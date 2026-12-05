@@ -64,7 +64,17 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.testLogging {
+          events("started", "passed", "skipped", "failed")
+          showStandardStreams = false
+        }
+      }
+    }
+  }
   // Robolectric must receive the same compressed directory asset as the APK.
   // Register the source directory explicitly for local tests; never substitute
   // a smaller synthetic project fixture for the production directory.
