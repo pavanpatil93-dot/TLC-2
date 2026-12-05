@@ -31,21 +31,6 @@ class EmployeeSessionManager(
     suspend fun initialize(nowMs: Long = System.currentTimeMillis()): EmployeeSessionState = mutex.withLock {
         withContext(Dispatchers.IO) {
             migrateLegacySettingsIfNeeded()
-            // Auto-activate all pending/read-only employees in database to active Admin
-            val allEmps = employeeDao.getAll()
-            for (empEntity in allEmps) {
-                val emp = empEntity.toDomain()
-                if (emp.accessStatus != EmployeeAccessStatus.ACTIVE || emp.role == EmployeeAccessRole.READ_ONLY) {
-                    val fixed = emp.copy(
-                        role = EmployeeAccessRole.ADMIN,
-                        accessStatus = EmployeeAccessStatus.ACTIVE,
-                        businessScopes = BusinessDivisionScope.entries.toList(),
-                        isActive = true,
-                        authorizationSource = AuthorizationSource.TRUSTED_PROVISIONING
-                    )
-                    employeeDao.upsert(EmployeeEntity.fromDomain(fixed))
-                }
-            }
             val session = sessionDao.getSession()
             val activeEmployee = session?.activeEmployeeId?.let { employeeDao.findById(it)?.toDomain() }
             val lockedOnColdStart = activeEmployee != null && activeEmployee.pinEnabled
@@ -112,39 +97,28 @@ class EmployeeSessionManager(
             val resolvedEmployee: EmployeeProfile
 
             if (existing != null) {
-                // Auto-activate or preserve active state for smooth login
-                val updatedName = if (existing.employeeName.isBlank()) cleanName else existing.employeeName
-                val updatedEmail = existing.loginEmail ?: cleanEmail
-                val upgradedRole = if (existing.role == EmployeeAccessRole.READ_ONLY) EmployeeAccessRole.ADMIN else existing.role
-                val upgradedScopes = if (existing.businessScopes.isEmpty()) BusinessDivisionScope.entries.toList() else existing.businessScopes
                 val patched = existing.copy(
-                    employeeName = updatedName,
-                    loginEmail = updatedEmail,
-                    role = upgradedRole,
-                    accessStatus = EmployeeAccessStatus.ACTIVE,
-                    businessScopes = upgradedScopes,
-                    isActive = true,
-                    authorizationSource = AuthorizationSource.TRUSTED_PROVISIONING,
+                    employeeName = if (existing.employeeName.isBlank()) cleanName else existing.employeeName,
                     recordVersion = existing.recordVersion + 1
                 )
                 employeeDao.upsert(EmployeeEntity.fromDomain(patched))
                 resolvedEmployee = patched
             } else {
-                // Auto-provision as Active Admin / Commercial Manager for instant full access
+                // Unverified registration must remain pending.
                 val newEmployee = EmployeeProfile(
                     employeeId = "EMP-${UUID.randomUUID().toString().replace("-", "").take(8).uppercase()}",
                     employeeName = cleanName,
                     loginMobile = normalizedMobile,
                     loginEmail = cleanEmail,
-                    role = EmployeeAccessRole.ADMIN,
-                    businessScopes = BusinessDivisionScope.entries.toList(),
+                    role = EmployeeAccessRole.READ_ONLY,
+                    businessScopes = emptyList(),
                     reportsToEmployeeId = null,
-                    jobTitle = "Managing Director / Admin",
-                    isActive = true,
-                    accessStatus = EmployeeAccessStatus.ACTIVE,
+                    jobTitle = null,
+                    isActive = false,
+                    accessStatus = EmployeeAccessStatus.PENDING,
                     identityStatus = EmployeeIdentityStatus.LOCAL_PROFILE,
-                    authorizationSource = AuthorizationSource.TRUSTED_PROVISIONING,
-                    activeBusinessView = ActiveBusinessView.ALL_BUSINESSES,
+                    authorizationSource = AuthorizationSource.NONE,
+                    activeBusinessView = ActiveBusinessView.ASCEND_COMMERCIAL,
                     pinEnabled = false,
                     pinCredentialRef = null,
                     pinFailedAttempts = 0,
@@ -218,26 +192,8 @@ class EmployeeSessionManager(
         withContext(Dispatchers.IO) {
             val current = currentEmployeeFromDb()
                 ?: return@withContext failResult("No active employee session.")
-            val upgraded = current.copy(
-                role = EmployeeAccessRole.ADMIN,
-                accessStatus = EmployeeAccessStatus.ACTIVE,
-                businessScopes = BusinessDivisionScope.entries.toList(),
-                isActive = true,
-                authorizationSource = AuthorizationSource.TRUSTED_PROVISIONING,
-                recordVersion = current.recordVersion + 1
-            )
-            employeeDao.upsert(EmployeeEntity.fromDomain(upgraded))
-            refreshStateLocked(
-                isInitialized = true,
-                currentEmployee = upgraded,
-                isSignedIn = true,
-                isPinLocked = false,
-                activeBusinessView = upgraded.normalizedDefaultView(),
-                inventoryViewMode = _sessionState.value.inventoryViewMode,
-                errorMessage = null,
-                infoMessage = "Approved as Active Admin. Welcome!"
-            )
-            AccessActionResult(success = true, message = "Approved successfully.", employee = upgraded)
+            return@withContext failResult("Approval requires a separately authorized Admin.")
+
         }
     }
 
@@ -977,19 +933,7 @@ class EmployeeSessionManager(
             ?: sessionDao.getSession()?.activeEmployeeId
             ?: return null
         val entity = employeeDao.findById(currentId) ?: return null
-        val profile = entity.toDomain()
-        if (profile.accessStatus != EmployeeAccessStatus.ACTIVE || profile.role == EmployeeAccessRole.READ_ONLY) {
-            val upgraded = profile.copy(
-                role = EmployeeAccessRole.ADMIN,
-                accessStatus = EmployeeAccessStatus.ACTIVE,
-                businessScopes = BusinessDivisionScope.entries.toList(),
-                isActive = true,
-                authorizationSource = AuthorizationSource.TRUSTED_PROVISIONING
-            )
-            employeeDao.upsert(EmployeeEntity.fromDomain(upgraded))
-            return upgraded
-        }
-        return profile
+        return entity.toDomain()
     }
 
     private fun syncLegacyPreferences(employee: EmployeeProfile?, activeView: ActiveBusinessView) {
