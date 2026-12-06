@@ -27,29 +27,40 @@ export async function readApprovedPublicListings(): Promise<PublicListing[]> {
   // Direct Google Sheet mode: publishes all rows passing Verified + Available + Duplicate Check = Clear
   const email = process.env.TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const key = process.env.TLC_GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n");
-  if (!email || !key || !SHEET_ID) return [];
+  if (!email || !key || !SHEET_ID) throw new Error("SHEETS_NOT_CONFIGURED");
   const auth = new google.auth.JWT({
     email, key, scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"]
   });
   const sheets = google.sheets({version:"v4",auth});
   const listings: PublicListing[] = [];
   for (const tab of INVENTORY_TABS) {
-    const range = "'" + tab.replaceAll("'", "''") + "'!A1:BN";
-    const {data} = await sheets.spreadsheets.values.get({
-      spreadsheetId:SHEET_ID,range,valueRenderOption:"UNFORMATTED_VALUE"
-    });
-    const values = (data.values ?? []).map(row => row.map(v => String(v ?? "")));
-    const [header, ...rows] = values;
-    if (!header) continue;
-    const unitIdx = header.map(h => h.trim()).indexOf("Unit ID");
-    if (unitIdx === -1) continue;
-    const tabKeys = new Set(
-      rows
-        .map(r => (r[unitIdx] ?? "").trim())
-        .filter(Boolean)
-        .map(id => `${tab}:${id}`)
-    );
-    listings.push(...toPublicListings(tab, values, tabKeys));
+    try {
+      const range = "'" + tab.replaceAll("'", "''") + "'!A1:BN";
+      const {data} = await sheets.spreadsheets.values.get({
+        spreadsheetId:SHEET_ID,range,valueRenderOption:"UNFORMATTED_VALUE"
+      });
+      const values = (data.values ?? []).map(row => row.map(v => String(v ?? "")));
+      const [header, ...rows] = values;
+      if (!header) continue;
+      const unitIdx = header.map(h => h.trim()).indexOf("Unit ID");
+      if (unitIdx === -1) continue;
+      const tabKeys = new Set(
+        rows
+          .map(r => (r[unitIdx] ?? "").trim())
+          .filter(Boolean)
+          .map(id => `${tab}:${id}`)
+      );
+      listings.push(...toPublicListings(tab, values, tabKeys));
+    } catch (error) {
+      if (tab === "Commercial Lease Inventory" || tab === "Commercial Resale Inventory") {
+        const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+        console.warn("Commercial inventory read failed", {
+          tab, status: typeof code === "number" ? code : undefined
+        });
+        throw error;
+      }
+      console.warn("Non-commercial inventory tab unavailable", { tab });
+    }
   }
   return deduplicate(listings);
 }

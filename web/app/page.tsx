@@ -1025,13 +1025,14 @@ export default function App() {
     }
   };
 
-  // Fetch live inventory from Google Apps Script endpoint
+  // The default public catalogue is read server-side from the Master Sheet.
   const fetchLiveListings = useCallback(async (targetUrl) => {
     if (!targetUrl) return;
     setFeedStatus('loading');
     setStatusNote('Syncing live TLC Master Sheet...');
     try {
-      const res = await fetch(targetUrl);
+      const useWebsiteFeed = targetUrl === DEFAULT_FEED_URL;
+      const res = await fetch(useWebsiteFeed ? '/api/public-properties' : targetUrl);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const rawItems = Array.isArray(data)
@@ -1044,18 +1045,41 @@ export default function App() {
 
       if (rawItems && rawItems.length > 0) {
         const normalized = rawItems
-          .map((r, i) => normalizeListing(r, i))
+          .map((item, index) => {
+            if (!useWebsiteFeed) return normalizeListing(item, index);
+            const separator = item.id.indexOf(':');
+            const listing = enrichListingFields({
+              tab: item.id.slice(0, separator),
+              unitId: item.id.slice(separator + 1),
+              projectName: item.projectName || item.title,
+              location: item.location,
+              assetType: item.assetType,
+              carpetArea: item.areaSqFt,
+              builtUpArea: item.builtUpSqFt,
+              priceInr: item.priceInr,
+              condition: item.furnishing,
+              isPreLeased: item.isPreLeased,
+              currentMonthlyRent: item.currentRentInr,
+              constructionStage: item.constructionStatus,
+              targetPossessionDate: item.targetPossessionDate
+            });
+            return { ...listing, postedDate: item.postedDate || '' };
+          })
           .filter((item) => !isDummyOrTestRecord(item));
         setAllRecords(normalized);
         setFeedStatus('live');
-        setStatusNote(`Synced ${normalized.length} verified records from TLC Master Sheet`);
+        setStatusNote(data.status === 'VERIFIED_INVENTORY_SNAPSHOT'
+          ? `Showing ${normalized.length} listings from the last verified inventory update`
+          : `Synced ${normalized.length} verified records from TLC Master Sheet`);
       } else {
+        setAllRecords([]);
         setFeedStatus('empty');
         setStatusNote('Connected to TLC Master Sheet — Awaiting Live Inventory');
       }
     } catch {
       setFeedStatus('offline');
-      setStatusNote('Configure permanent /exec?public=1 Feed URL to sync live sheet');
+      if (targetUrl === DEFAULT_FEED_URL) setAllRecords([]);
+      setStatusNote('Inventory refresh is temporarily unavailable.');
     }
   }, []);
 
