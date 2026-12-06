@@ -68,6 +68,7 @@ import {
   ClipboardCheck,
   Link2
 } from 'lucide-react';
+import { authenticatedFetch } from '../lib/auth-client';
 import { AdminPhotoPicker } from '../components/admin-photo-picker';
 import { GeraImperiumAlphaGuide } from '../components/gera-imperium-alpha-guide';
 
@@ -539,10 +540,12 @@ function normalizeListing(raw, index) {
     balanceTenure: String(raw['Balance Lease Tenure'] || '').trim(),
     postedDate: String(raw['Posted Date'] || '').trim(),
     imageUrl: normalizeImageUrl(rawImageUrl),
-    inventoryStatus: String(raw['Inventory Status'] || 'Available').trim(),
-    verificationStatus: String(raw['Verification Status'] || 'Confirmed / Verified').trim(),
-    duplicateCheck: String(raw['Duplicate Check'] || 'Clear').trim(),
-    ownerName: String(raw['Owner / Developer Name'] || raw['Contact Name'] || '').trim(),
+    inventoryStatus: String(raw['Inventory Status'] || 'Availability to Confirm').trim(),
+    verificationStatus: String(raw['Verification Status'] || 'Availability to Confirm').trim(),
+    duplicateCheck: String(raw['Duplicate Check'] || 'Review required').trim(),
+    ownerName: String(raw['Owner / Developer Name'] || raw['Contact Person'] || raw['Contact Name'] || '').trim(),
+    brokerName: String(raw['Broker Name'] || raw['Broker / Agency'] || '').trim(),
+    brokerPhone: String(raw['Broker Phone'] || raw['Broker Contact'] || '').trim(),
     ownerPhone: String(raw['Owner / Developer Phone'] || raw['Contact Phone'] || '').trim(),
     internalRemarks: String(raw['Remarks'] || '').trim()
   });
@@ -690,7 +693,7 @@ function buildBulkWhatsAppUrl(listings) {
   return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
-function buildBrokerGroupBroadcastUrl(listings, unbrandedForClient = false) {
+function buildBrokerGroupBroadcastUrl(listings, unbrandedForClient = false, includePublicLink = true) {
   const items = Array.isArray(listings) ? listings : [listings];
   const header = unbrandedForClient
     ? `*COMMERCIAL PROPERTY OPTION — PUNE*`
@@ -714,7 +717,9 @@ function buildBrokerGroupBroadcastUrl(listings, unbrandedForClient = false) {
       `• Type: ${item.categoryLabel} — ${item.assetType}${condStr}`,
       `• Area: ${areaStr}`,
       `• Quoting: ${priceStr}${yieldStr}${seatingStr}`,
-      unbrandedForClient
+      !includePublicLink
+        ? '• Availability: Please confirm before arranging a visit'
+        : unbrandedForClient
         ? `• Preview: ${buildPropertyDeepLink(item.unitId, true)}`
         : `• Ref ID: ${item.unitId} | Preview: ${buildPropertyDeepLink(item.unitId, false)}`
     ]
@@ -835,6 +840,11 @@ export default function App() {
   // Admin & View States
   const [activeView, setActiveView] = useState('public');
   const [adminSubTab, setAdminSubTab] = useState('inventory');
+  const [staffInventory, setStaffInventory] = useState(null);
+  const [staffInventoryNote, setStaffInventoryNote] = useState('');
+  const [staffCanEdit, setStaffCanEdit] = useState(false);
+  const [staffCanPublish, setStaffCanPublish] = useState(false);
+  const [pendingAvailabilityId, setPendingAvailabilityId] = useState(null);
   const [adminPin, setAdminPin] = useState(() => {
     try {
       return localStorage.getItem(STORAGE_ADMIN_PIN_KEY) || DEFAULT_ADMIN_PIN;
@@ -1051,7 +1061,7 @@ export default function App() {
 
       if (rawItems && rawItems.length > 0) {
         const normalized = rawItems
-          .map((r, i) => normalizeListing(r, i))
+          .map((r, i) => ({ ...normalizeListing(r, i), ownerName: '', ownerPhone: '', brokerName: '', brokerPhone: '', internalRemarks: '' }))
           .filter((item) => !isDummyOrTestRecord(item));
         setAllRecords(normalized);
         setFeedStatus('live');
@@ -1069,6 +1079,55 @@ export default function App() {
   useEffect(() => {
     fetchLiveListings(feedUrl);
   }, [feedUrl, fetchLiveListings]);
+
+  const loadStaffInventory = useCallback(async () => {
+    setStaffInventoryNote('Loading Master Sheet…');
+    try {
+      const response = await authenticatedFetch('/api/v1/admin/master-inventory');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Staff inventory is unavailable.');
+      const unitCounts = new Map();
+      for (const row of data.listings) {
+        const key = `${row.tab}:${String(row['Unit ID'] || '').toLowerCase()}`;
+        unitCounts.set(key, (unitCounts.get(key) || 0) + 1);
+      }
+      setStaffInventory(data.listings.map((row, index) => {
+        const listing = normalizeListing({
+          ...row,
+          'Inventory Status': row['Inventory Status'] || 'Availability to Confirm',
+          'Verification Status': row['Verification Status'] || 'Availability to Confirm',
+          'Duplicate Check': row['Duplicate Check'] || 'Review required'
+        }, index);
+        const key = `${row.tab}:${String(row['Unit ID'] || '').toLowerCase()}`;
+        const invalidSheetId = !row['Unit ID'] || unitCounts.get(key) > 1;
+        return invalidSheetId
+          ? { ...listing, id: `${row.tab}:row-${row.sheetRow}`, invalidSheetId: true }
+          : listing;
+      }));
+      setStaffCanEdit(data.canEdit === true);
+      setStaffCanPublish(data.canPublish === true);
+      setStaffInventoryNote('');
+    } catch (error) {
+      setStaffInventory(null);
+      setStaffCanEdit(false);
+      setStaffCanPublish(false);
+      const reason = error instanceof Error ? error.message : '';
+      setStaffInventoryNote(
+        reason === 'LOGIN_REQUIRED' ? 'Sign in with your staff account to see all Master Sheet rows and private contacts.'
+          : reason === 'IDENTITY_PROVIDER_NOT_CONFIGURED' ? 'Staff sign-in is unavailable on this deployment.'
+          : reason || 'Staff inventory is unavailable.'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeView === 'admin' && isAdminUnlocked) void loadStaffInventory();
+    else {
+      setStaffInventory(null);
+      setStaffCanEdit(false);
+      setStaffCanPublish(false);
+    }
+  }, [activeView, isAdminUnlocked, loadStaffInventory]);
 
   // Handle ?unit= deep link when shared via WhatsApp
   useEffect(() => {
@@ -1782,7 +1841,7 @@ export default function App() {
   const openAddModal = (defaultTab = 'Commercial Lease Inventory') => {
     setEditingOriginalId(null);
     setFormError('');
-    setFormState(getEmptyFormState(defaultTab, allRecords));
+    setFormState(getEmptyFormState(defaultTab, staffInventory || allRecords));
     setEditorModalOpen(true);
   };
 
@@ -1843,13 +1902,18 @@ export default function App() {
     const parsedPrice = parseNumeric(formState.priceInr);
 
     if (!cleanUnitId) return setFormError('Unit ID is required.');
+    if (editingOriginalId && staffInventory && !staffCanEdit) return setFormError('Staff edit permission is required.');
     if (!cleanProject) return setFormError('Project Name is required.');
     if (!cleanLocation) return setFormError('Please select a locality.');
     if (!parsedArea) return setFormError('Enter a valid Carpet Area.');
     if (!parsedPrice) return setFormError('Enter a valid Price or Monthly Rent.');
 
     setIsSavingRecord(true);
-    const original = allRecords.find((item) => item.id === editingOriginalId);
+    const original = (staffInventory || allRecords).find((item) => item.id === editingOriginalId);
+    if (original && (cleanUnitId !== original.unitId || formState.tab !== original.tab)) {
+      setIsSavingRecord(false);
+      return setFormError('Edit the Unit ID or inventory tab directly in the Master Sheet.');
+    }
     const enriched = enrichListingFields({
       ...original,
       tab: formState.tab,
@@ -1891,57 +1955,45 @@ export default function App() {
       isLocalAdminEdit: true
     });
 
-    setAllRecords((prev) =>
-      editingOriginalId
-        ? prev.map((item) => (item.id === editingOriginalId ? enriched : item))
-        : [enriched, ...prev]
-    );
     const synced = await pushAdminMutationToAppsScript(editingOriginalId ? 'update' : 'create', enriched);
     setIsSavingRecord(false);
+    if (!synced) {
+      setFormError('The inventory sheet did not confirm the save. Your changes are still in this form.');
+      return;
+    }
     setEditorModalOpen(false);
-    showToast(synced
-      ? `Saved ${enriched.unitId} to the inventory sheet.`
-      : `Saved ${enriched.unitId} in this browser. The inventory sheet did not confirm the update.`);
+    await Promise.all([loadStaffInventory(), fetchLiveListings(feedUrl)]);
+    showToast(`Saved ${enriched.unitId} to the inventory sheet.`);
   };
 
+  const canUpdateWebsiteAvailability = staffCanPublish && /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec(?:[?#]|$)/.test(feedUrl);
   const handleQuickArchiveToggle = async (item) => {
+    if (!canUpdateWebsiteAvailability || pendingAvailabilityId || item.invalidSheetId) return;
     const currentlyPublic = isListingPublicEligible(item);
-    const nextStatus = currentlyPublic ? (item.isLease ? 'Leased' : 'Sold') : 'Available';
     const updated = enrichListingFields({
       ...item,
-      inventoryStatus: nextStatus,
-      verificationStatus: currentlyPublic ? item.verificationStatus : 'Confirmed / Verified',
-      duplicateCheck: 'Clear',
-      isLocalAdminEdit: true
+      inventoryStatus: currentlyPublic
+        ? 'On Hold'
+        : item.isPreLeased ? 'Available - Pre-Leased' : 'Available',
+      verificationStatus: currentlyPublic ? item.verificationStatus : 'Confirmed / Verified'
     });
-    setAllRecords((prev) => prev.map((r) => (r.id === item.id ? updated : r)));
-    await pushAdminMutationToAppsScript('update', updated);
-    showToast(currentlyPublic ? `Archived ${item.unitId}.` : `Published ${item.unitId} live!`);
-  };
+    if (!currentlyPublic && !isListingPublicEligible(updated)) {
+      showToast('Check the unit’s price, carpet area, category and duplicate status before publishing.', 'error');
+      return;
+    }
 
-  const handleApprovePartnerSubmission = async (item) => {
-    const approved = enrichListingFields({
-      ...item,
-      inventoryStatus: 'Available',
-      verificationStatus: 'Confirmed / Verified',
-      duplicateCheck: 'Clear',
-      isLocalAdminEdit: true
-    });
-    setAllRecords((prev) => prev.map((r) => (r.id === item.id ? approved : r)));
-    await pushAdminMutationToAppsScript('update', approved);
-    showToast(`Approved ${item.unitId} — now live on Public Portal!`);
-  };
-
-  const handleRejectPartnerSubmission = async (item) => {
-    const rejected = enrichListingFields({
-      ...item,
-      inventoryStatus: 'On Hold',
-      verificationStatus: 'Rejected / Unverified',
-      isLocalAdminEdit: true
-    });
-    setAllRecords((prev) => prev.map((r) => (r.id === item.id ? rejected : r)));
-    await pushAdminMutationToAppsScript('update', rejected);
-    showToast(`Marked ${item.unitId} as On Hold.`);
+    setPendingAvailabilityId(item.id);
+    try {
+      const saved = await pushAdminMutationToAppsScript('update', updated);
+      if (!saved) {
+        showToast('The inventory sheet did not confirm the change. Website visibility was not updated here.', 'error');
+        return;
+      }
+      await Promise.all([loadStaffInventory(), fetchLiveListings(feedUrl)]);
+      showToast(currentlyPublic ? 'Availability set to On Hold in the inventory sheet.' : 'Availability verified in the inventory sheet.');
+    } finally {
+      setPendingAvailabilityId(null);
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -2100,11 +2152,12 @@ export default function App() {
   }, [publicListings, shortlistIds]);
 
   const filteredAdminRecords = useMemo(() => {
-    return allRecords.filter((item) => {
+    return (staffInventory || allRecords).filter((item) => {
       if (adminTabFilter !== 'all' && item.tab !== adminTabFilter) return false;
-      const isLivePublic = isListingPublicEligible(item);
-      const isPending =
-        String(item.verificationStatus || '').toLowerCase() === 'pending admin approval';
+      const isLivePublic = !item.invalidSheetId && isListingPublicEligible(item);
+      const isPending = !['confirmed / verified', 'verified', 'verified confirmed'].includes(
+        String(item.verificationStatus || '').toLowerCase().trim()
+      );
       if (adminStatusFilter === 'live' && !isLivePublic) return false;
       if (adminStatusFilter === 'pending' && !isPending) return false;
       if (adminStatusFilter === 'hidden' && isLivePublic) return false;
@@ -2117,8 +2170,7 @@ export default function App() {
           item.projectName,
           item.location,
           item.assetType,
-          item.ownerName,
-          item.ownerPhone
+          ...(staffInventory ? [item.ownerName, item.ownerPhone, item.brokerName, item.brokerPhone] : [])
         ]
           .join(' ')
           .toLowerCase();
@@ -2126,7 +2178,7 @@ export default function App() {
       }
       return true;
     });
-  }, [allRecords, adminTabFilter, adminStatusFilter, adminSearch]);
+  }, [staffInventory, allRecords, adminTabFilter, adminStatusFilter, adminSearch]);
 
   const adminStats = useMemo(() => {
     const liveCount = allRecords.filter((r) => isListingPublicEligible(r)).length;
@@ -3365,118 +3417,107 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-white border border-[#E5E2DC] overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-[#F3F1EC] border-b border-[#E5E2DC] text-[11px] font-extrabold uppercase text-[#64748B]">
-                          <th className="py-3 px-4">Unit / Project ID</th>
-                          <th className="py-3 px-4">Project &amp; Locality</th>
-                          <th className="py-3 px-4">Quoting &amp; Area</th>
-                          <th className="py-3 px-4">Media Status</th>
-                          <th className="py-3 px-4">Owner / Broker (Private)</th>
-                          <th className="py-3 px-4 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E5E2DC] text-xs sm:text-sm">
-                        {filteredAdminRecords.length === 0 ? (
-                          <tr>
-                            <td colSpan={6} className="py-10 text-center text-[#64748B]">
-                              No properties in Admin Inventory yet. Click{' '}
-                              <strong>+ Add Property</strong> or sync your Google Sheet Feed URL.
-                            </td>
-                          </tr>
-                        ) : (
-                          filteredAdminRecords.map((item) => {
-                            const isPending =
-                              String(item.verificationStatus || '').toLowerCase() ===
-                              'pending admin approval';
-                            const mediaInfo = resolvePropertyMedia(item, mediaRegistry);
-
+                  {staffInventoryNote && (
+                    <p role="status" className="rounded-xl bg-white p-3 text-sm text-slate-700">
+                      {staffInventoryNote}{' '}
+                      <a href="/login" className="font-bold underline">Staff sign-in</a>
+                    </p>
+                  )}
+                  {staffCanPublish && !canUpdateWebsiteAvailability && (
+                    <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                      Website availability switches require the inventory sheet’s writable Apps Script connection.
+                    </p>
+                  )}
+                  <p className="text-sm text-slate-600">
+                    {filteredAdminRecords.length} properties shown · {(staffInventory || allRecords).length} loaded
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <input aria-label="Search admin properties" value={adminSearch}
+                      onChange={(event) => setAdminSearch(event.target.value)} placeholder="Search building, unit or locality"
+                      className="min-h-11 flex-1 rounded-lg border border-[#DEDAD2] bg-white px-3 text-sm" />
+                    <select aria-label="Filter by website status" value={adminStatusFilter}
+                      onChange={(event) => setAdminStatusFilter(event.target.value)}
+                      className="min-h-11 rounded-lg border border-[#DEDAD2] bg-white px-3 text-sm">
+                      <option value="all">All properties</option>
+                      <option value="live">Eligible for website</option>
+                      <option value="pending">Needs verification</option>
+                      <option value="hidden">Hidden from website</option>
+                    </select>
+                    <select aria-label="Filter by transaction" value={adminTabFilter}
+                      onChange={(event) => setAdminTabFilter(event.target.value)}
+                      className="min-h-11 rounded-lg border border-[#DEDAD2] bg-white px-3 text-sm">
+                      <option value="all">Lease and sale</option>
+                      <option value="Commercial Lease Inventory">Lease</option>
+                      <option value="Commercial Resale Inventory">Sale</option>
+                    </select>
+                    <button type="button" onClick={() => void loadStaffInventory()}
+                      className="min-h-11 rounded-lg border border-[#DEDAD2] bg-white px-3 text-sm font-semibold">
+                      Reload Sheet
+                    </button>
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {filteredAdminRecords.map((item) => {
+                      const live = !item.invalidSheetId && isListingPublicEligible(item);
+                      const photo = resolvePropertyMedia(item, mediaRegistry).photos[0];
+                      const contacts = staffInventory ? [
+                        { label: 'Owner / source contact', name: item.ownerName, phone: item.ownerPhone },
+                        { label: 'Broker', name: item.brokerName, phone: item.brokerPhone }
+                      ].filter(({ name, phone }) => name || phone) : [];
+                      return (
+                        <article key={item.id} className="rounded-2xl border border-[#DEDAD2] bg-white p-4 space-y-3">
+                          <div className="flex items-start gap-3">
+                            {photo && <img src={photo.url} alt="" loading="lazy" className="h-16 w-20 shrink-0 rounded-lg object-cover" />}
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#9A3412]">{item.unitId} · {item.assetType}</p>
+                              <h3 className="font-extrabold text-[#111827]">{item.projectName}</h3>
+                              <p className="text-xs text-slate-600">{item.location}</p>
+                            </div>
+                          </div>
+                          <p className="text-sm font-semibold">{formatInrCompact(item.priceInr, item.isLease)}
+                            {item.carpetArea ? ` · ${item.carpetArea.toLocaleString('en-IN')} sq.ft. carpet` : ''}
+                          </p>
+                          <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FAF8F5] px-3 py-2">
+                            <div>
+                              <p className="text-sm font-bold">{live ? 'Eligible for website' : 'Hidden from website'}</p>
+                              <p className="text-xs text-slate-600">{item.inventoryStatus} · {item.verificationStatus}</p>
+                              {item.invalidSheetId && <p className="text-xs text-amber-800">Resolve missing or duplicate Unit ID in the sheet.</p>}
+                              {item.duplicateCheck?.trim().toLowerCase() !== 'clear' && (
+                                <p className="text-xs text-amber-800">Duplicate check: {item.duplicateCheck}</p>
+                              )}
+                            </div>
+                            <button type="button" role="switch" aria-checked={live}
+                              aria-label={`Website availability for ${item.unitId}`}
+                              disabled={!canUpdateWebsiteAvailability || !!pendingAvailabilityId || item.invalidSheetId}
+                              onClick={() => void handleQuickArchiveToggle(item)}
+                              className={`min-h-11 min-w-16 rounded-full px-3 text-xs font-bold text-white disabled:opacity-60 ${live ? 'bg-emerald-700' : 'bg-slate-600'}`}>
+                              {pendingAvailabilityId === item.id ? 'Saving…' : live ? 'On' : 'Off'}
+                            </button>
+                          </div>
+                          {contacts.map(({ label, name, phone }) => {
+                            const digits = String(phone || '').replace(/\D/g, '');
+                            const number = digits.length === 10 ? `91${digits}` : /^91\d{10}$/.test(digits) ? digits : '';
                             return (
-                              <tr key={item.id} className="hover:bg-[#FAF8F5]">
-                                <td className="py-3 px-4">
-                                  <span className="font-mono font-bold text-[#C8531E] block">
-                                    {item.unitId}
-                                  </span>
-                                  {item.projectId && (
-                                    <span className="text-[11px] font-mono text-slate-500">
-                                      Proj: {item.projectId}
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="py-3 px-4">
-                                  <span className="font-bold text-[#111827] block">
-                                    {item.projectName}
-                                  </span>
-                                  <span className="text-xs text-[#64748B]">{item.location}</span>
-                                </td>
-                                <td className="py-3 px-4">
-                                  <span className="font-bold text-emerald-700 block">
-                                    {formatInrCompact(item.priceInr, item.isLease)}
-                                  </span>
-                                  <span className="text-xs text-[#64748B]">
-                                    {item.carpetArea?.toLocaleString('en-IN')} sq.ft.
-                                  </span>
-                                </td>
-                                <td className="py-3 px-4">
-                                  {mediaInfo.photos.length > 0 ? (
-                                    <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
-                                      {mediaInfo.photos.length} Photo(s) ({mediaInfo.sourceType})
-                                    </span>
-                                  ) : (
-                                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
-                                      Missing Photos
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="py-3 px-4 text-xs">
-                                  <span className="font-semibold text-[#111827] block">
-                                    {item.ownerName || 'TLC Direct Mandate'}
-                                  </span>
-                                  <span className="text-slate-500">{item.ownerPhone}</span>
-                                </td>
-                                <td className="py-3 px-4 text-right space-x-1.5">
-                                  {isPending && (
-                                    <>
-                                      <button
-                                        onClick={() => handleApprovePartnerSubmission(item)}
-                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                                      >
-                                        Approve
-                                      </button>
-                                      <button
-                                        onClick={() => handleRejectPartnerSubmission(item)}
-                                        className="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
-                                      >
-                                        Reject
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    onClick={() => openEditModal(item)}
-                                    className="p-1.5 rounded-lg bg-[#FAF8F5] border border-[#DEDAD2]"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    onClick={() => handleQuickArchiveToggle(item)}
-                                    className="p-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800"
-                                  >
-                                    <Archive className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    onClick={() => setDeleteConfirmItem(item)}
-                                    className="p-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </td>
-                              </tr>
+                              <div key={label} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div><strong>{label}</strong><p>{[name, phone].filter(Boolean).join(' · ')}</p></div>
+                                {number && <a href={`https://wa.me/${number}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-bold text-emerald-800 underline">WhatsApp</a>}
+                              </div>
                             );
-                          })
-                        )}
-                      </tbody>
-                    </table>
+                          })}
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" disabled={!staffCanEdit || item.invalidSheetId}
+                              onClick={() => openEditModal(item)}
+                              className="min-h-11 rounded-lg border border-[#DEDAD2] px-3 text-sm font-bold disabled:opacity-50">
+                              Edit
+                            </button>
+                            <a href={buildBrokerGroupBroadcastUrl(item, true, live)} target="_blank" rel="noopener noreferrer"
+                              className="inline-flex min-h-11 items-center rounded-lg border border-[#DEDAD2] px-3 text-sm font-bold">
+                              Share Property
+                            </a>
+                          </div>
+                        </article>
+                      );
+                    })}
+                    {!filteredAdminRecords.length && <p className="py-4 text-sm text-slate-600">No properties match these filters.</p>}
                   </div>
                 </div>
               )}
@@ -5120,6 +5161,7 @@ export default function App() {
                   <label className="block text-xs font-bold mb-1">Transaction *</label>
                   <select
                     value={formState.tab}
+                    disabled={Boolean(editingOriginalId)}
                     onChange={(e) => setFormState({ ...formState, tab: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
                   >
@@ -5132,6 +5174,7 @@ export default function App() {
                   <input
                     type="text"
                     value={formState.unitId}
+                    readOnly={Boolean(editingOriginalId)}
                     onChange={(e) => setFormState({ ...formState, unitId: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs font-mono"
                   />
