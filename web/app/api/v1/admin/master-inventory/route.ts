@@ -28,8 +28,8 @@ export async function GET(request: Request) {
       valueRenderOption: 'UNFORMATTED_VALUE'
     });
     if (data.valueRanges?.length !== commercialTabs.length) throw new Error('Incomplete sheet response');
-    const listings = data.valueRanges.flatMap(({ values = [] }, index) => {
-      const [header, ...rows] = values;
+    const listings = data.valueRanges.flatMap(({ values }, index) => {
+      const [header, ...rows] = values ?? [];
       const columns = header?.map((name) => String(name ?? '').trim());
       if (!columns?.includes('Unit ID')) throw new Error('Missing unit ID column');
       return rows.flatMap((row, rowIndex) => {
