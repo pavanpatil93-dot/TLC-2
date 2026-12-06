@@ -62,6 +62,9 @@ export function toPublicListings(sheet:InventoryTab,values:string[][],approved:R
   if(!id&&!get(r,projectCol)&&!get(r,priceCol))continue;
   if(diagnostic)diagnostic.rows++;
   if(!/^[A-Za-z0-9_-]{1,64}$/.test(id)){reject("invalid_id");continue;}
+  if (/^TEST-/i.test(id) || /^TEST SAMPLE|EXAMPLE (INVESTMENT|FUTURE|BUSINESS|COMMERCIAL)/i.test(get(r,projectCol))) {
+   reject("test_record");continue;
+  }
   if(counts.get(id)!==1){reject("duplicate_id");continue;}
   if(!diagnostic&&!approved.has(key))continue;
   const status=norm(get(r,"Inventory Status"));
