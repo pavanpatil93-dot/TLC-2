@@ -89,7 +89,7 @@ const STORAGE_AUTH_USER_KEY = 'tlc_auth_user_v3';
 const STORAGE_ALLOWED_ADMINS_KEY = 'tlc_allowed_admin_emails_v3';
 const DEFAULT_ADMIN_PIN = '2026';
 const DEFAULT_ALLOWED_ADMINS = ['pawan@theleasingcompany.in', 'admin@theleasingcompany.in'];
-const FREE_PREVIEW_LIMIT = 4;
+const FREE_PREVIEW_LIMIT = 12;
 
 const PUNE_LOCALITIES = [
   'Kharadi',
@@ -3150,46 +3150,15 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Pagination Gate Banner (Page 2 / View All Verified Properties) */}
-                {!currentUser &&
-                  !isPrivilegedAdmin &&
-                  !unlockedFullCatalog &&
-                  filteredListings.length > visibleLimit && (
-                    <div className="rounded-2xl bg-white border-2 border-[#E86124]/40 p-6 sm:p-8 text-center shadow-sm space-y-3">
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FDF4EF] text-[#C8531E] text-xs font-extrabold uppercase tracking-wider">
-                        <Lock className="w-3.5 h-3.5" />
-                        Showing {visibleLimit} of {filteredListings.length} Verified Properties
-                      </span>
-                      <h4 className="text-xl font-extrabold text-[#111827]">
-                        Unlock All {filteredListings.length} Commercial Mandates &amp; Floor Plans
-                      </h4>
-                      <p className="text-xs sm:text-sm text-[#4B5563] max-w-lg mx-auto">
-                        Sign in once as a <strong>Client / Investor</strong>,{' '}
-                        <strong>Property Owner</strong>, or{' '}
-                        <strong>Channel Partner / Broker</strong> to view Page 2+, download
-                        approved brochures, and access multi-filter search.
-                      </p>
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            promptLoginGate(
-                              `Unlock all ${filteredListings.length} verified commercial properties (Page 2+)`,
-                              { type: 'pagination' },
-                              'Client'
-                            )
-                          }
-                          className="px-6 py-3 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white font-bold text-sm shadow transition inline-flex items-center gap-2"
-                        >
-                          <LogIn className="w-4 h-4" />
-                          <span>
-                            Log In to View Next Property Page (
-                            {filteredListings.length - visibleLimit} More)
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                {displayedListings.length < filteredListings.length && (
+                  <div className="text-center">
+                    <button type="button"
+                      onClick={() => setVisibleLimit((limit) => limit + FREE_PREVIEW_LIMIT)}
+                      className="rounded-xl bg-[#E86124] px-6 py-3 text-sm font-bold text-white hover:bg-[#D45319]">
+                      Show more properties ({filteredListings.length - displayedListings.length} remaining)
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </main>
