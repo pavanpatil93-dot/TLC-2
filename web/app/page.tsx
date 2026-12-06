@@ -68,6 +68,7 @@ import {
   ClipboardCheck,
   Link2
 } from 'lucide-react';
+import { AdminPhotoPicker } from '../components/admin-photo-picker';
 import { GeraImperiumAlphaGuide } from '../components/gera-imperium-alpha-guide';
 
 // Default Google Apps Script endpoint
@@ -580,16 +581,19 @@ function resolvePropertyMedia(listing, mediaRegistry) {
       label: 'Actual Unit Photo'
     }));
     sourceType = 'unit';
-  } else if (listing.imageUrl) {
+  }
+  if (listing.imageUrl) {
+    const coverUrl = normalizeImageUrl(listing.imageUrl);
     photos = [
       {
-        url: normalizeImageUrl(listing.imageUrl),
+        url: coverUrl,
         alt: `${listing.projectName} — ${listing.unitId}`,
         label: 'Verified Unit Photo'
-      }
+      },
+      ...photos.filter((photo) => photo.url !== coverUrl)
     ];
     sourceType = 'direct-field';
-  } else if (projectPhotos.length > 0) {
+  } else if (photos.length === 0 && projectPhotos.length > 0) {
     photos = projectPhotos.map((m) => ({
       url: normalizeImageUrl(m.websiteImageUrl),
       alt: m.altText || `${listing.projectName} Representative Image`,
@@ -974,6 +978,8 @@ export default function App() {
   const [formState, setFormState] = useState(() => getEmptyFormState());
   const [formError, setFormError] = useState('');
   const [isSavingRecord, setIsSavingRecord] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoPending, setPhotoPending] = useState(false);
   const [deleteConfirmItem, setDeleteConfirmItem] = useState(null);
   const [isScriptModalOpen, setIsScriptModalOpen] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
@@ -1088,7 +1094,7 @@ export default function App() {
       if (!isPermanentExec) return false;
       try {
         const cleanEndpoint = feedUrl.split('?')[0];
-        await fetch(cleanEndpoint, {
+        const response = await fetch(cleanEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
@@ -1101,7 +1107,8 @@ export default function App() {
             listing
           })
         });
-        return true;
+        const result = await response.json();
+        return response.ok && (result?.ok === true || result?.success === true);
       } catch {
         return false;
       }
@@ -1766,6 +1773,12 @@ export default function App() {
     }
   };
 
+  const closePropertyEditor = () => {
+    if (isSavingRecord || photoUploading) return;
+    setPhotoPending(false);
+    setEditorModalOpen(false);
+  };
+
   const openAddModal = (defaultTab = 'Commercial Lease Inventory') => {
     setEditingOriginalId(null);
     setFormError('');
@@ -1819,6 +1832,7 @@ export default function App() {
   const handleSavePropertyForm = async (e) => {
     e.preventDefault();
     setFormError('');
+    if (isSavingRecord || photoUploading || photoPending) return;
     const cleanUnitId = formState.unitId.trim();
     const cleanProject = formState.projectName.trim();
     const cleanLocation =
@@ -1835,7 +1849,9 @@ export default function App() {
     if (!parsedPrice) return setFormError('Enter a valid Price or Monthly Rent.');
 
     setIsSavingRecord(true);
+    const original = allRecords.find((item) => item.id === editingOriginalId);
     const enriched = enrichListingFields({
+      ...original,
       tab: formState.tab,
       unitId: cleanUnitId,
       projectId: formState.projectId.trim(),
@@ -1880,10 +1896,12 @@ export default function App() {
         ? prev.map((item) => (item.id === editingOriginalId ? enriched : item))
         : [enriched, ...prev]
     );
-    await pushAdminMutationToAppsScript(editingOriginalId ? 'update' : 'create', enriched);
+    const synced = await pushAdminMutationToAppsScript(editingOriginalId ? 'update' : 'create', enriched);
     setIsSavingRecord(false);
     setEditorModalOpen(false);
-    showToast(`${editingOriginalId ? 'Updated' : 'Saved'} ${enriched.unitId}.`);
+    showToast(synced
+      ? `Saved ${enriched.unitId} to the inventory sheet.`
+      : `Saved ${enriched.unitId} in this browser. The inventory sheet did not confirm the update.`);
   };
 
   const handleQuickArchiveToggle = async (item) => {
@@ -3256,11 +3274,10 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#E5E2DC]">
                 <div>
                   <h2 className="text-2xl font-extrabold text-[#111827]">
-                    TLC Master Control Center
+                    Manage Properties
                   </h2>
                   <p className="text-xs text-[#64748B] mt-0.5">
-                    Manage Commercial Inventory, Property Media Registry (
-                    <code>TLC1_Property_Media</code>), and Captured Leads.
+                    Add listings, update details and manage property photos.
                   </p>
                 </div>
 
@@ -3291,7 +3308,7 @@ export default function App() {
                       : 'bg-white text-slate-700 border-[#E5E2DC]'
                   }`}
                 >
-                  1. Inventory &amp; Approvals ({allRecords.length})
+                  Properties ({allRecords.length})
                 </button>
                 <button
                   onClick={() => setAdminSubTab('media')}
@@ -3302,7 +3319,7 @@ export default function App() {
                   }`}
                 >
                   <ImageIcon className="w-4 h-4 text-[#E86124]" />
-                  <span>2. Property Media Registry ({mediaRegistry.length})</span>
+                  <span>Photos ({mediaRegistry.length})</span>
                 </button>
                 <button
                   onClick={() => setAdminSubTab('leads')}
@@ -3314,7 +3331,7 @@ export default function App() {
                 >
                   <Users className="w-4 h-4 text-[#E86124]" />
                   <span>
-                    3. Captured Leads — Clients / Owners / Brokers ({capturedLeads.length})
+                    Enquiries ({capturedLeads.length})
                   </span>
                 </button>
               </div>
@@ -5081,7 +5098,7 @@ export default function App() {
       {/* Admin Add/Edit Modal with Complete Commercial Office & Financial Fields */}
       {editorModalOpen && (
         <div
-          onClick={() => setEditorModalOpen(false)}
+          onClick={closePropertyEditor}
           className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto"
         >
           <div
@@ -5090,9 +5107,9 @@ export default function App() {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-[#111827]">
-                {editingOriginalId ? `Edit ${formState.unitId}` : 'Add Verified Commercial Unit'}
+                {editingOriginalId ? `Edit ${formState.unitId}` : 'Add Property'}
               </h3>
-              <button onClick={() => setEditorModalOpen(false)}>
+              <button onClick={closePropertyEditor}>
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -5100,14 +5117,14 @@ export default function App() {
             <form onSubmit={handleSavePropertyForm} className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Tab *</label>
+                  <label className="block text-xs font-bold mb-1">Transaction *</label>
                   <select
                     value={formState.tab}
                     onChange={(e) => setFormState({ ...formState, tab: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
                   >
-                    <option value="Commercial Lease Inventory">Commercial Lease Inventory</option>
-                    <option value="Commercial Resale Inventory">Commercial Resale Inventory</option>
+                    <option value="Commercial Lease Inventory">Lease</option>
+                    <option value="Commercial Resale Inventory">Sale</option>
                   </select>
                 </div>
                 <div>
@@ -5210,196 +5227,198 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-xs font-bold mb-1">Building Grade</label>
-                  <input
-                    type="text"
-                    value={formState.buildingGrade}
-                    onChange={(e) => setFormState({ ...formState, buildingGrade: e.target.value })}
-                    placeholder="Grade-A IT Park"
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Floor Number</label>
-                  <input
-                    type="text"
-                    value={formState.floorNumber}
-                    onChange={(e) => setFormState({ ...formState, floorNumber: e.target.value })}
-                    placeholder="e.g., 8th Floor"
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Workstations</label>
-                  <input
-                    type="number"
-                    value={formState.workstations}
-                    onChange={(e) => setFormState({ ...formState, workstations: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Cabins / Meeting Rms</label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input
-                      type="number"
-                      value={formState.cabins}
-                      onChange={(e) => setFormState({ ...formState, cabins: e.target.value })}
-                      placeholder="Cabins"
-                      className="w-full px-2 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                    />
-                    <input
-                      type="number"
-                      value={formState.meetingRooms}
-                      onChange={(e) => setFormState({ ...formState, meetingRooms: e.target.value })}
-                      placeholder="Mtg"
-                      className="w-full px-2 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-xs font-bold mb-1">Car Parking</label>
-                  <input
-                    type="text"
-                    value={formState.carParking}
-                    onChange={(e) => setFormState({ ...formState, carParking: e.target.value })}
-                    placeholder="e.g., 3 Covered"
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Pantry / Frontage</label>
-                  <input
-                    type="text"
-                    value={formState.pantry}
-                    onChange={(e) => setFormState({ ...formState, pantry: e.target.value })}
-                    placeholder="Dry Pantry / 30ft Frontage"
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Security Deposit</label>
-                  <input
-                    type="text"
-                    value={formState.securityDeposit}
-                    onChange={(e) =>
-                      setFormState({ ...formState, securityDeposit: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">Lock-in Period</label>
-                  <input
-                    type="text"
-                    value={formState.lockInPeriod}
-                    onChange={(e) => setFormState({ ...formState, lockInPeriod: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-              </div>
-
-              {formState.tab === 'Commercial Resale Inventory' && (
-                <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] space-y-2.5">
-                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formState.isPreLeased}
-                      onChange={(e) =>
-                        setFormState({ ...formState, isPreLeased: e.target.checked })
-                      }
-                      className="accent-[#E86124] rounded"
-                    />
-                    <span>Pre-Leased Investment Asset (Auto-calculates Gross Yield %)</span>
-                  </label>
-                  {formState.isPreLeased && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <AdminPhotoPicker
+                clientId={googleClientId}
+                value={formState.imageUrl}
+                imageUrl={normalizeImageUrl(formState.imageUrl)}
+                onChange={(imageUrl) => setFormState((previous) => ({ ...previous, imageUrl }))}
+                onBusyChange={setPhotoUploading}
+                onPendingChange={setPhotoPending}
+                disabled={isSavingRecord}
+              />
+              <details open={formState.isPreLeased} className="rounded-xl border border-[#DEDAD2] p-3">
+                <summary className="cursor-pointer text-sm font-bold">More details and private contacts</summary>
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Building Grade</label>
                       <input
                         type="text"
-                        value={formState.currentMonthlyRent}
-                        onChange={(e) =>
-                          setFormState({ ...formState, currentMonthlyRent: e.target.value })
-                        }
-                        placeholder="Current Monthly Rent (₹)"
-                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={formState.tenantProfile}
-                        onChange={(e) =>
-                          setFormState({ ...formState, tenantProfile: e.target.value })
-                        }
-                        placeholder="Tenant Profile (e.g., MNC IT)"
-                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={formState.balanceTenure}
-                        onChange={(e) =>
-                          setFormState({ ...formState, balanceTenure: e.target.value })
-                        }
-                        placeholder="Balance Tenure (e.g., 6 Yrs)"
+                        value={formState.buildingGrade}
+                        onChange={(e) => setFormState({ ...formState, buildingGrade: e.target.value })}
+                        placeholder="Grade-A IT Park"
                         className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Floor Number</label>
+                      <input
+                        type="text"
+                        value={formState.floorNumber}
+                        onChange={(e) => setFormState({ ...formState, floorNumber: e.target.value })}
+                        placeholder="e.g., 8th Floor"
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Workstations</label>
+                      <input
+                        type="number"
+                        value={formState.workstations}
+                        onChange={(e) => setFormState({ ...formState, workstations: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Cabins / Meeting Rms</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="number"
+                          value={formState.cabins}
+                          onChange={(e) => setFormState({ ...formState, cabins: e.target.value })}
+                          placeholder="Cabins"
+                          className="w-full px-2 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                        />
+                        <input
+                          type="number"
+                          value={formState.meetingRooms}
+                          onChange={(e) => setFormState({ ...formState, meetingRooms: e.target.value })}
+                          placeholder="Mtg"
+                          className="w-full px-2 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Car Parking</label>
+                      <input
+                        type="text"
+                        value={formState.carParking}
+                        onChange={(e) => setFormState({ ...formState, carParking: e.target.value })}
+                        placeholder="e.g., 3 Covered"
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Pantry / Frontage</label>
+                      <input
+                        type="text"
+                        value={formState.pantry}
+                        onChange={(e) => setFormState({ ...formState, pantry: e.target.value })}
+                        placeholder="Dry Pantry / 30ft Frontage"
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Security Deposit</label>
+                      <input
+                        type="text"
+                        value={formState.securityDeposit}
+                        onChange={(e) =>
+                          setFormState({ ...formState, securityDeposit: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Lock-in Period</label>
+                      <input
+                        type="text"
+                        value={formState.lockInPeriod}
+                        onChange={(e) => setFormState({ ...formState, lockInPeriod: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {formState.tab === 'Commercial Resale Inventory' && (
+                    <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] space-y-2.5">
+                      <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={formState.isPreLeased}
+                          onChange={(e) =>
+                            setFormState({ ...formState, isPreLeased: e.target.checked })
+                          }
+                          className="accent-[#E86124] rounded"
+                        />
+                        <span>Pre-Leased Investment Asset (Auto-calculates Gross Yield %)</span>
+                      </label>
+                      {formState.isPreLeased && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <input
+                            type="text"
+                            value={formState.currentMonthlyRent}
+                            onChange={(e) =>
+                              setFormState({ ...formState, currentMonthlyRent: e.target.value })
+                            }
+                            placeholder="Current Monthly Rent (₹)"
+                            className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={formState.tenantProfile}
+                            onChange={(e) =>
+                              setFormState({ ...formState, tenantProfile: e.target.value })
+                            }
+                            placeholder="Tenant Profile (e.g., MNC IT)"
+                            className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={formState.balanceTenure}
+                            onChange={(e) =>
+                              setFormState({ ...formState, balanceTenure: e.target.value })
+                            }
+                            placeholder="Balance Tenure (e.g., 6 Yrs)"
+                            className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                          />
+                        </div>
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    Owner / Broker Name (Private CRM Only)
-                  </label>
-                  <input
-                    type="text"
-                    value={formState.ownerName}
-                    onChange={(e) => setFormState({ ...formState, ownerName: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    Owner / Broker Phone (Private CRM Only)
-                  </label>
-                  <input
-                    type="tel"
-                    value={formState.ownerPhone}
-                    onChange={(e) => setFormState({ ...formState, ownerPhone: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                  />
-                </div>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">
+                        Owner / Broker Name (Private CRM Only)
+                      </label>
+                      <input
+                        type="text"
+                        value={formState.ownerName}
+                        onChange={(e) => setFormState({ ...formState, ownerName: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">
+                        Owner / Broker Phone (Private CRM Only)
+                      </label>
+                      <input
+                        type="tel"
+                        value={formState.ownerPhone}
+                        onChange={(e) => setFormState({ ...formState, ownerPhone: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
+                      />
+                    </div>
+                  </div>
 
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  Cover Photo URL (Google Drive Share Link or File ID)
-                </label>
-                <input
-                  type="text"
-                  value={formState.imageUrl}
-                  onChange={(e) => setFormState({ ...formState, imageUrl: e.target.value })}
-                  placeholder="https://drive.google.com/file/d/.../view"
-                  className="w-full px-3 py-2 rounded-xl border border-[#DEDAD2] text-xs"
-                />
-              </div>
+                </div>
+              </details>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEditorModalOpen(false)}
+                  onClick={closePropertyEditor}
                   className="px-4 py-2 rounded-xl border border-[#DEDAD2] text-xs font-bold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingRecord}
+                  disabled={isSavingRecord || photoUploading || photoPending}
                   className="px-5 py-2 rounded-xl bg-[#E86124] text-white text-xs font-bold"
                 >
                   {isSavingRecord ? 'Saving...' : 'Save Property'}
