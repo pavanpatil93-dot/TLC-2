@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { readApprovedPublicListings } from "../../../lib/approved-sheets";
+import BrokerShare from "../../../components/broker-share";
+import { readBrokerReferral } from "../../../lib/server/broker-referral";
 import snapshot from "../../../lib/commercial-public-snapshot.json";
 import { slugifyProjectName } from "../../../lib/public-inventory";
 
@@ -85,9 +87,10 @@ export async function generateMetadata({
 }
 
 export default async function PropertyDetailPage({
-  params
+  params, searchParams
 }: {
   params: Promise<{ unitId: string }>;
+  searchParams: Promise<{ ref?: string }>;
 }) {
   const { unitId } = await params;
   const decodedId = unitId;
@@ -103,6 +106,10 @@ export default async function PropertyDetailPage({
 
   const isLease = unit.transaction === "lease";
   const unitCode = unit.unitId || decodedId;
+  const { ref } = await searchParams;
+  const referral = await readBrokerReferral(ref);
+  const enquiryParams = new URLSearchParams({ property: unitCode, visit: "1" });
+  if (referral && ref) enquiryParams.set("ref", ref);
   const projectTitle = unit.projectName || unit.title;
   const projectSlug = slugifyProjectName(projectTitle);
   const shareUrl = "https://www.theleasingcompany.in/property/" + encodeURIComponent(unitCode);
@@ -252,6 +259,9 @@ export default async function PropertyDetailPage({
               </div>
             </div>
 
+            {referral && <p className="text-sm font-semibold text-[#374151]">Shared by {referral.brokerName}</p>}
+            <BrokerShare unitCode={unitCode} verifiedReferral={referral ? ref : undefined} />
+            <Link href={"/enquire?" + enquiryParams.toString()} className="btn">Request a Site Visit</Link>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-[#E5E2DC]">
               <a
                 href={"https://wa.me/919766880099?text=" + waMessage}
