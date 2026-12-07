@@ -5,7 +5,7 @@
  */
 export type PublicListing = {
   id: string;
-  unitId: string;
+  unitId?: string;
   title: string;
   location: string;
   zone?: string;
@@ -14,13 +14,13 @@ export type PublicListing = {
   priceInr: number | null;
   transaction: "lease" | "sale";
   description: string;
-  projectName: string;
-  projectSlug: string;
+  projectName?: string;
+  projectSlug?: string;
   projectId?: string;
-  assetType: string;
-  floor: string;
+  assetType?: string;
+  floor?: string;
   floorIsStandard?: boolean;
-  builtUpSqFt: number | null;
+  builtUpSqFt?: number | null;
   carpetEstimated?: boolean;
   builtUpEstimated?: boolean;
   loadingPercent?: number;
@@ -28,7 +28,7 @@ export type PublicListing = {
   builtUpRatePerSqFt?: number | null;
   priceIsStandard?: boolean;
   areaIsStandard?: boolean;
-  furnishing: string;
+  furnishing?: string;
   furnishingIsStandard?: boolean;
   possessionStatus?: string;
   possessionIsStandard?: boolean;
