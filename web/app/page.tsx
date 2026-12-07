@@ -34,7 +34,6 @@ const STORAGE_MEDIA_REGISTRY_KEY = 'tlc_property_media_registry_v2';
 const STORAGE_CAPTURED_LEADS_KEY = 'tlc_website_leads_v1';
 const STORAGE_ADMIN_PIN_KEY = 'tlc_admin_pin_v2';
 const STORAGE_ADMIN_KEY_KEY = 'tlc_admin_api_key_v2';
-const STORAGE_GOOGLE_CLIENT_ID_KEY = 'tlc_google_client_id_v3';
 const STORAGE_AUTH_USER_KEY = 'tlc_auth_user_v3';
 const STORAGE_ALLOWED_ADMINS_KEY = 'tlc_allowed_admin_emails_v3';
 const DEFAULT_ADMIN_PIN = '2026';
@@ -62,8 +61,6 @@ const RE_DRIVE_ID_ONLY = new RegExp('^[a-zA-Z0-9_-]{25,}$');
 const RE_DRIVE_FILE = new RegExp('drive\.google\.com/file/d/([a-zA-Z0-9_-]+)');
 const RE_DRIVE_OPEN = new RegExp('drive\.google\.com/open\?id=([a-zA-Z0-9_-]+)');
 const RE_DRIVE_UC = new RegExp('drive\.google\.com/uc\?.*?id=([a-zA-Z0-9_-]+)');
-const RE_ANY_ID = new RegExp('[?&]id=([a-zA-Z0-9_-]+)');
-const RE_GUSER_ID = new RegExp('googleusercontent\.com/d/([a-zA-Z0-9_-]+)');
 const RE_CLEAN_NUM = new RegExp('[,₹\s]', 'g');
 const RE_PARSE_NUM = new RegExp('^(\d+(?:\.\d+)?)(k|l|lac|lakh|lakhs|cr|crore|crores)?$');
 const RE_NON_DIGIT = new RegExp('\D', 'g');function slugifyProjectName(name) {
@@ -94,12 +91,6 @@ if (driveUcMatch) {
 return 'https://lh3.googleusercontent.com/d/' + driveUcMatch[1] + '=w1400';
 }
 return firstUrl;
-}function extractDriveFileId(rawUrl) {
-const str = String(rawUrl || '').trim();
-if (RE_DRIVE_ID_ONLY.test(str)) return str;
-const match =
-str.match(RE_DRIVE_FILE) || str.match(RE_ANY_ID) || str.match(RE_GUSER_ID);
-return match ? match[1] : '';
 }const INITIAL_MEDIA_REGISTRY = [
 {
 mediaId: 'MED-CP0415-FP',
@@ -109,50 +100,14 @@ mediaType: 'Public_Brochure',
 originalFilename: 'CP-0415 Retail Floor Plans.pdf',
 driveFileId: '1OQl0JShcCAwAFtzto6zrPGVP9ssifl5U',
 driveUrl: 'https://drive.google.com/drive/folders/1OQl0JShcCAwAFtzto6zrPGVP9ssifl5U',
-storagePath: 'Projects/CP-0415/Public_Brochures/CP-0415_Retail_Floor_Plans.pdf',
 websiteImageUrl: '',
 isCover: false,
 displayOrder: 1,
 altText: 'CP-0415 Pristine Magarpatta Retail Floor Plans PDF',
 visibility: 'Public',
-uploadDate: '2026-11-25',
-publicationStatus: 'Approved',
-isProjectFallback: true
-},
-{
-mediaId: 'MED-CP0405-BR',
-unitId: '',
-projectId: 'CP-0405',
-mediaType: 'Public_Brochure',
-originalFilename: 'CP-0405 Pristine Amore The Highstreet Retail Brochure.pdf',
-driveFileId: '1OQl0JShcCAwAFtzto6zrPGVP9ssifl5U',
-driveUrl: 'https://drive.google.com/drive/folders/1OQl0JShcCAwAFtzto6zrPGVP9ssifl5U',
-storagePath: 'Projects/CP-0405/Public_Brochures/CP-0405_Pristine_Amore_Brochure.pdf',
-websiteImageUrl: '',
-isCover: false,
-displayOrder: 1,
-altText: 'CP-0405 Pristine Amore Highstreet Retail Brochure',
-visibility: 'Public',
-uploadDate: '2026-11-25',
-publicationStatus: 'Approved',
-isProjectFallback: true
+publicationStatus: 'Approved'
 }
-];function decodeGoogleJwtPayload(token) {
-try {
-const parts = String(token || '').split('.');
-if (parts.length < 2) return null;
-const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-const jsonPayload = decodeURIComponent(
-atob(base64)
-.split('')
-.map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-.join('')
-);
-return JSON.parse(jsonPayload);
-} catch {
-return null;
-}
-}function parseNumeric(val) {
+];function parseNumeric(val) {
 if (val === null || val === undefined || val === '') return null;
 if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : null;
 const cleaned = String(val).replace(RE_CLEAN_NUM, '').toLowerCase();
@@ -400,31 +355,15 @@ priceInr,
 condition,
 isPreLeased,
 currentMonthlyRent,
-constructionStage: String(raw['Construction Stage'] || '').trim(),
-targetPossessionDate: String(raw['Target Possession Date'] || '').trim(),
-workstations: String(raw['Workstations'] || '').trim(),
-cabins: String(raw['Cabins'] || '').trim(),
-meetingRooms: String(raw['Meeting Rooms'] || '').trim(),
-pantry: String(raw['Pantry'] || '').trim(),
-buildingGrade: String(raw['Building Grade'] || '').trim(),
 floorNumber: String(raw['Floor No'] || raw['Floor Number'] || raw['Floor'] || '').trim(),
 carParking: String(raw['Car Parking'] || raw['Parking'] || '').trim(),
 possessionStatus: String(raw['Possession Status'] || raw['Possession'] || '').trim(),
-retailFrontage: String(raw['Retail Frontage'] || '').trim(),
 securityDeposit: String(raw['Security Deposit'] || raw['Deposit'] || '').trim(),
-lockInPeriod: String(raw['Lock-in Period'] || '').trim(),
-escalation: String(raw['Escalation'] || '').trim(),
-camCharges: String(raw['CAM Charges'] || '').trim(),
-tenantProfile: String(raw['Tenant Profile'] || '').trim(),
-balanceTenure: String(raw['Balance Lease Tenure'] || '').trim(),
 postedDate: String(raw['Posted Date'] || '').trim(),
 imageUrl: normalizeImageUrl(rawImageUrl),
 inventoryStatus: String(raw['Inventory Status'] || 'Available').trim(),
 verificationStatus: String(raw['Verification Status'] || 'Confirmed / Verified').trim(),
-duplicateCheck: String(raw['Duplicate Check'] || 'Clear').trim(),
-ownerName: String(raw['Owner / Developer Name'] || raw['Contact Name'] || '').trim(),
-ownerPhone: String(raw['Owner / Developer Phone'] || raw['Contact Phone'] || '').trim(),
-internalRemarks: String(raw['Remarks'] || '').trim()
+duplicateCheck: String(raw['Duplicate Check'] || 'Clear').trim()
 });
 }function resolvePropertyMedia(listing, mediaRegistry) {
 const approvedPublic = (mediaRegistry || [])
@@ -435,19 +374,9 @@ String(m.publicationStatus).toLowerCase() === 'approved'
 )
 .sort((a, b) => (Number(a.displayOrder) || 99) - (Number(b.displayOrder) || 99));const unitPhotos = approvedPublic.filter(
 (m) => m.unitId && m.unitId === listing.unitId && m.mediaType === 'Photo' && m.websiteImageUrl
-);
-const projectPhotos = listing.projectId
-? approvedPublic.filter(
-(m) =>
-!m.unitId &&
-m.projectId === listing.projectId &&
-m.mediaType === 'Photo' &&
-m.websiteImageUrl
-)
-: [];let photos = [];
+);let photos = [];
 let sourceType = 'none';if (unitPhotos.length > 0) {
-const coverFirst = [...unitPhotos].sort((a, b) => (b.isCover ? 1 : 0) - (a.isCover ? 1 : 0));
-photos = coverFirst.map((m) => ({
+photos = unitPhotos.map((m) => ({
 url: normalizeImageUrl(m.websiteImageUrl),
 alt: m.altText || listing.projectName + ' — ' + listing.unitId,
 label: 'Actual Unit Photo'
@@ -462,26 +391,11 @@ label: 'Verified Unit Photo'
 }
 ];
 sourceType = 'direct-field';
-} else if (projectPhotos.length > 0) {
-photos = projectPhotos.map((m) => ({
-url: normalizeImageUrl(m.websiteImageUrl),
-alt: m.altText || listing.projectName + ' Representative Image',
-label: 'Project Representative Image'
-}));
-sourceType = 'project-fallback';
-}const documents = approvedPublic.filter(
-(m) =>
-(m.mediaType === 'Public_Brochure' || m.mediaType === 'Floor_Plan') &&
-((m.unitId && m.unitId === listing.unitId) ||
-(listing.projectId && m.projectId === listing.projectId))
-);return { photos, documents, sourceType };
+}return { photos, documents: [], sourceType };
 }function generateSuggestedUnitId(tab, existingListings) {
 const prefixMap = {
 'Commercial Lease Inventory': 'CLI',
-'Commercial Resale Inventory': 'CRI',
-'Residential Under Construction': 'RUC',
-'Residential Resale': 'RR',
-'Residential Rentals': 'RL'
+'Commercial Resale Inventory': 'CRI'
 };
 const prefix = prefixMap[tab] || 'TLC';
 let num = 101;
@@ -525,34 +439,21 @@ user?.name ? '• Registered Name: ' + user.name + ' (' + (user.role || 'Client'
 const items = Array.isArray(listings) ? listings : [listings];
 const header = unbrandedForClient
 ? 'COMMERCIAL PROPERTY OPTION — PUNE'
-: items.length === 1
-? 'VERIFIED MANDATE AVAILABLE — PUNE\n_(Direct Mandate via The Leasing Company — Side-by-Side Co-Broking Welcome)'
-: 'VERIFIED PUNE INVENTORY LIST (' +
-items.length +
-' UNITS)\n(Direct Mandates via The Leasing Company — Co-Broking Welcome)_';const body = items.map((item, idx) => {
+: 'VERIFIED PUNE INVENTORY LIST (' + items.length + ' UNITS)\n_(Direct Mandates via The Leasing Company — Co-Broking Welcome)_';const body = items.map((item, idx) => {
 const prefix = items.length > 1 ? '' + (idx + 1) + '. ' : '';
 const priceStr = formatInrCompact(item.priceInr, item.isLease);
 const areaStr = item.carpetArea
 ? item.carpetArea.toLocaleString('en-IN') + ' sq.ft. Carpet'
 : 'Area on Request';
-const yieldStr = item.isPreLeased && item.yieldPct ? ' | Yield: ' + item.yieldPct + '%' : '';
-const condStr = item.condition ? ' | ' + item.condition : '';
 return [
 prefix + item.projectName + '* (' + item.location + ', ' + item.floorNumber + ')',
-'• Type: ' + item.categoryLabel + ' — ' + item.assetType + condStr,
+'• Type: ' + item.categoryLabel + ' — ' + item.assetType,
 '• Area: ' + areaStr,
-'• Quoting: ' + priceStr + yieldStr,
+'• Quoting: ' + priceStr,
 '• Ref ID: ' + item.unitId + ' | Preview: ' + buildPropertyDeepLink(item.unitId)
-]
-.filter(Boolean)
-.join('\n');
-});const footer = unbrandedForClient
-? '\nLet me know if you would like to schedule a site inspection.'
-: [
-'',
-'Browse full live inventory: https://www.theleasingcompany.in',
-'Call / WhatsApp for inspection: +91 9766880099'
-].join('\n');return 'https://wa.me/?text=' + encodeURIComponent([header, '', body.join('\n\n'), footer].join('\n'));
+].join('\n');
+});const footer =
+'\nBrowse full live inventory: https://www.theleasingcompany.in\nCall / WhatsApp for inspection: +91 9766880099';return 'https://wa.me/?text=' + encodeURIComponent([header, '', body.join('\n\n'), footer].join('\n'));
 }function getEmptyFormState(tab = 'Commercial Lease Inventory', existingListings = []) {
 return {
 tab,
@@ -569,27 +470,14 @@ priceInr: '',
 condition: 'Warm Shell',
 isPreLeased: false,
 currentMonthlyRent: '',
-workstations: '',
-cabins: '',
-meetingRooms: '',
-pantry: '',
-buildingGrade: 'Grade-A IT Park',
 floorNumber: '',
 carParking: '',
 possessionStatus: '',
-retailFrontage: '',
 securityDeposit: '',
-lockInPeriod: '',
-escalation: '',
-tenantProfile: '',
-balanceTenure: '',
 imageUrl: '',
 inventoryStatus: 'Available',
 verificationStatus: 'Confirmed / Verified',
-duplicateCheck: 'Clear',
-ownerName: '',
-ownerPhone: '',
-internalRemarks: ''
+duplicateCheck: 'Clear'
 };
 }function getDaysSincePosted(postedDateStr) {
 if (!postedDateStr) return 999;
@@ -647,17 +535,8 @@ return '';
 const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
 const [pinEntry, setPinEntry] = useState('');
 const [pinError, setPinError] = useState('');
-const [showPinValue, setShowPinValue] = useState(false);const [adminTabFilter] = useState('all');
-const [adminStatusFilter, setAdminStatusFilter] = useState('all');
-const [adminSearch] = useState('');
-const [editorModalOpen, setEditorModalOpen] = useState(false);const [googleClientId] = useState(() => {
-try {
-return localStorage.getItem(STORAGE_GOOGLE_CLIENT_ID_KEY) || '';
-} catch {
-return '';
-}
-});
-const [allowedAdminEmails] = useState(() => {
+const [showPinValue, setShowPinValue] = useState(false);const [adminStatusFilter, setAdminStatusFilter] = useState('all');
+const [editorModalOpen, setEditorModalOpen] = useState(false);const [allowedAdminEmails] = useState(() => {
 try {
 const saved = JSON.parse(localStorage.getItem(STORAGE_ALLOWED_ADMINS_KEY) || 'null');
 return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_ALLOWED_ADMINS;
@@ -687,8 +566,7 @@ name: '',
 phone: '',
 locality: 'Kharadi',
 transaction: 'Commercial Lease',
-areaReq: '2,000 - 4,000 sq.ft.',
-budgetReq: ''
+areaReq: '2,000 - 4,000 sq.ft.'
 });
 const [reqBannerSubmitted, setReqBannerSubmitted] = useState(false);const [editingOriginalId, setEditingOriginalId] = useState(null);
 const [formState, setFormState] = useState(() => getEmptyFormState());
@@ -807,9 +685,7 @@ method: 'POST',
 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
 body: JSON.stringify({
 adminAction: action,
-websitePartnerSubmission: action === 'partner-create',
 adminKey: adminApiKey,
-googleIdToken: currentUser?.idToken || '',
 tab: listing.tab,
 unitId: listing.unitId,
 listing
@@ -820,7 +696,7 @@ return true;
 return false;
 }
 },
-[feedUrl, adminApiKey, currentUser]
+[feedUrl, adminApiKey]
 );useEffect(() => {
 try {
 localStorage.setItem(STORAGE_ADMIN_INVENTORY_KEY, JSON.stringify(allRecords));
@@ -850,17 +726,14 @@ return fallbackRole;
 if (currentUser && resolveUserRole(currentUser.email, currentUser.role) === 'Admin') {
 setIsAdminUnlocked(true);
 }
-}, [currentUser, resolveUserRole]);const recordLeadAndIntent = useCallback(
-async (leadPayload) => {
+}, [currentUser, resolveUserRole]);const recordLeadAndIntent = useCallback(async (leadPayload) => {
 const entry = {
 id: 'LEAD-' + Date.now(),
 timestamp: new Date().toISOString(),
 ...leadPayload
 };
 setCapturedLeads((prev) => [entry, ...prev.slice(0, 199)]);
-},
-[]
-);const promptLoginGate = useCallback(
+}, []);const promptLoginGate = useCallback(
 (reason, pendingAction = null, preferredRole = 'Client') => {
 setRegError('');
 setRegRole(preferredRole);
@@ -884,7 +757,6 @@ const userObj = {
   phone: cleanPhone,
   email: cleanEmail,
   role: assignedRole,
-  provider: 'tlc-verified-lead',
   signedInAt: new Date().toISOString()
 };
 
@@ -1034,27 +906,14 @@ priceInr: item.priceInr ? String(item.priceInr) : '',
 condition: item.condition || 'Warm Shell',
 isPreLeased: Boolean(item.isPreLeased),
 currentMonthlyRent: item.currentMonthlyRent ? String(item.currentMonthlyRent) : '',
-workstations: item.workstations || '',
-cabins: item.cabins || '',
-meetingRooms: item.meetingRooms || '',
-pantry: item.pantry || '',
-buildingGrade: item.buildingGrade || 'Grade-A IT Park',
 floorNumber: item.floorNumber || '',
 carParking: item.carParking || '',
 possessionStatus: item.possessionStatus || '',
-retailFrontage: item.retailFrontage || '',
 securityDeposit: item.securityDeposit || '',
-lockInPeriod: item.lockInPeriod || '',
-escalation: item.escalation || '',
-tenantProfile: item.tenantProfile || '',
-balanceTenure: item.balanceTenure || '',
 imageUrl: item.imageUrl || '',
 inventoryStatus: item.inventoryStatus || 'Available',
 verificationStatus: item.verificationStatus || 'Confirmed / Verified',
-duplicateCheck: item.duplicateCheck || 'Clear',
-ownerName: item.ownerName || '',
-ownerPhone: item.ownerPhone || '',
-internalRemarks: item.internalRemarks || ''
+duplicateCheck: item.duplicateCheck || 'Clear'
 });
 setEditorModalOpen(true);
 };const handleSavePropertyForm = async (e) => {
@@ -1087,7 +946,6 @@ const enriched = enrichListingFields({
     formState.tab === 'Commercial Resale Inventory' && formState.isPreLeased
       ? parseNumeric(formState.currentMonthlyRent)
       : null,
-  buildingGrade: formState.buildingGrade.trim(),
   floorNumber: formState.floorNumber.trim(),
   carParking: formState.carParking.trim(),
   possessionStatus: formState.possessionStatus.trim(),
@@ -1095,11 +953,7 @@ const enriched = enrichListingFields({
   imageUrl: normalizeImageUrl(formState.imageUrl),
   inventoryStatus: formState.inventoryStatus,
   verificationStatus: formState.verificationStatus,
-  duplicateCheck: formState.duplicateCheck,
-  ownerName: formState.ownerName.trim(),
-  ownerPhone: formState.ownerPhone.trim(),
-  internalRemarks: formState.internalRemarks.trim(),
-  isLocalAdminEdit: true
+  duplicateCheck: formState.duplicateCheck
 });
 
 setAllRecords((prev) =>
@@ -1118,8 +972,7 @@ const updated = enrichListingFields({
 ...item,
 inventoryStatus: nextStatus,
 verificationStatus: currentlyPublic ? item.verificationStatus : 'Confirmed / Verified',
-duplicateCheck: 'Clear',
-isLocalAdminEdit: true
+duplicateCheck: 'Clear'
 });
 setAllRecords((prev) => prev.map((r) => (r.id === item.id ? updated : r)));
 await pushAdminMutationToAppsScript('update', updated);
@@ -1225,28 +1078,12 @@ if (currentUser || isPrivilegedAdmin || unlockedFullCatalog) return filteredList
 return filteredListings.slice(0, visibleLimit);
 }, [filteredListings, currentUser, isPrivilegedAdmin, unlockedFullCatalog, visibleLimit]);const filteredAdminRecords = useMemo(() => {
 return allRecords.filter((item) => {
-if (adminTabFilter !== 'all' && item.tab !== adminTabFilter) return false;
-const isLivePublic = isListingPublicEligible(item);
 const isNeedsCompletion =
 item.priceIsStandard || item.areaIsStandard || !item.imageUrl;
-if (adminStatusFilter === 'live' && !isLivePublic) return false;
 if (adminStatusFilter === 'needs-completion' && !isNeedsCompletion) return false;
-if (adminStatusFilter === 'hidden' && isLivePublic) return false;  if (adminSearch.trim()) {
-    const q = adminSearch.toLowerCase().trim();
-    const hay = [
-      item.unitId,
-      item.projectId,
-      item.projectName,
-      item.location,
-      item.assetType
-    ]
-      .join(' ')
-      .toLowerCase();
-    if (!hay.includes(q)) return false;
-  }
-  return true;
+return true;
 });
-}, [allRecords, adminTabFilter, adminStatusFilter, adminSearch]);const adminStats = useMemo(() => {
+}, [allRecords, adminStatusFilter]);const adminStats = useMemo(() => {
 const liveCount = allRecords.filter((r) => isListingPublicEligible(r)).length;
 const needsCompletionCount = allRecords.filter(
 (r) => r.priceIsStandard || r.areaIsStandard || !r.imageUrl
