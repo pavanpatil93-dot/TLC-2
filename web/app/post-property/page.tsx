@@ -1,13 +1,112 @@
 "use client";
-import {useState} from "react";
+
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import SiteHeader from "../../components/site-header";import SiteFooter from "../../components/site-footer";
-import {authenticatedFetch} from "../../lib/auth-client";
-type Form={projectName:string;location:string;unitNumber:string;floor:string;assetType:string;transactionType:string;carpetSqFt:string;builtupSqFt:string;askingRentInr:string;askingPriceInr:string;description:string};
-export default function PostProperty(){
- const [form,setForm]=useState<Form>({projectName:"",location:"",unitNumber:"",floor:"",assetType:"office",transactionType:"lease",carpetSqFt:"",builtupSqFt:"",askingRentInr:"",askingPriceInr:"",description:""});
- const [consent,setConsent]=useState(false),[saving,setSaving]=useState(false),[message,setMessage]=useState("");
- function change(k:keyof Form,v:string){setForm(f=>({...f,[k]:v}));}
- async function submit(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setSaving(true);setMessage("");try{const res=await authenticatedFetch("/api/v1/submissions",{method:"POST",body:JSON.stringify({...form,carpetSqFt:form.carpetSqFt||null,builtupSqFt:form.builtupSqFt||null,askingRentInr:form.askingRentInr||null,askingPriceInr:form.askingPriceInr||null,ownerContactConsent:consent})});const data=await res.json();setMessage(res.ok?"Submission received for private review. Not publicly listed.":data.error||"Unable to submit.");}catch(e){setMessage(e instanceof Error?e.message:"Login required.");}finally{setSaving(false);}}
- return <><SiteHeader/><main className="container workspace"><span className="kicker">PARTNER / OWNER INTAKE</span><h1>Submit a commercial property</h1><p className="section-lede">For verified owners, developers and brokers. New submissions go to internal review and are not immediately published.</p><form className="property-editor" onSubmit={e=>void submit(e)}><div className="editor-fields">{([{key:"projectName",label:"Project / Building *",required:true},{key:"location",label:"Location / Locality *",required:true},{key:"unitNumber",label:"Unit Number"},{key:"floor",label:"Floor"}] as const).map(x=><div className="field" key={x.key}><label htmlFor={x.key}>{x.label}</label><input id={x.key} required={!!("required" in x&&x.required)} value={form[x.key]} onChange={e=>change(x.key,e.target.value)}/></div>)}<div className="field"><label htmlFor="asset">Property Type</label><select id="asset" value={form.assetType} onChange={e=>change("assetType",e.target.value)}><option value="office">Office</option><option value="shop">Shop</option><option value="showroom">Showroom</option><option value="warehouse">Warehouse</option><option value="commercial_land">Commercial Land</option><option value="other">Other Commercial</option></select></div><div className="field"><label htmlFor="txn">Transaction</label><select id="txn" value={form.transactionType} onChange={e=>change("transactionType",e.target.value)}><option value="lease">Lease</option><option value="sale">Outright Sale</option><option value="pre_leased_sale">Pre-Leased Sale</option></select></div>{([{key:"carpetSqFt",label:"Carpet Area · sq.ft."},{key:"builtupSqFt",label:"Built-up Area · sq.ft."},{key:"askingRentInr",label:"Monthly Rent · ₹"},{key:"askingPriceInr",label:"Asking Price · ₹"}] as const).filter(x=>form.transactionType==="lease"?x.key!=="askingPriceInr":x.key!=="askingRentInr").map(x=><div className="field" key={x.key}><label htmlFor={x.key}>{x.label}</label><input type="number" min="0" step=".01" id={x.key} value={form[x.key]} onChange={e=>change(x.key,e.target.value)}/></div>)}</div><div className="field"><label htmlFor="description">Property Features / Notes</label><textarea id="description" rows={4} maxLength={1000} value={form.description} onChange={e=>change("description",e.target.value)} placeholder="Only information you are authorized to share"/></div><label className="checkbox-row"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} required/>I confirm I am authorized to submit this property and request review. This does not authorize automatic public publication.</label><button className="btn" disabled={saving||!consent} type="submit">{saving?"Submitting…":"Submit for Verification →"}</button>{message?<p role="status" className="form-status">{message}</p>:null}<p><Link href="/login">Sign in / verify your account</Link></p></form></main><SiteFooter/></>;
+import SiteHeader from "../../components/site-header";
+import SiteFooter from "../../components/site-footer";
+import { authenticatedFetch, authClient, clientAuthConfigured } from "../../lib/auth-client";
+
+const initialForm = {
+  projectName: "", location: "", unitNumber: "", floor: "", assetType: "office",
+  transactionType: "lease", carpetSqFt: "", builtupSqFt: "", askingRentInr: "",
+  askingPriceInr: "", contactPhone: "", furnishing: "", parking: "", availability: "",
+  maintenance: "", deposit: "", frontage: "", workstations: "", cabins: "",
+  conferenceRooms: "", tenantRent: "", leaseTerm: "", lockIn: "", escalation: "", description: ""
+};
+
+export default function PostProperty() {
+  const [role, setRole] = useState<"broker" | "owner">("broker");
+  const [signedIn, setSignedIn] = useState(false);
+  const [form, setForm] = useState(initialForm);
+  const [consent, setConsent] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [reference, setReference] = useState("");
+  const lease = form.transactionType === "lease";
+  const preLeased = form.transactionType === "pre_leased_sale";
+
+  useEffect(() => {
+    const client = authClient();
+    if (!client) return;
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      setSignedIn(Boolean(session));
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  function input(key: keyof typeof initialForm, label: string, required = false, inputMode?: "decimal" | "tel") {
+    return <div className="field" key={key}>
+      <label htmlFor={key}>{label}{required ? " *" : ""}</label>
+      <input id={key} required={required} value={form[key]} inputMode={inputMode}
+        onChange={(event) => setForm({ ...form, [key]: event.target.value })} />
+    </div>;
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || reference) return;
+    setSaving(true);
+    setMessage("");
+    try {
+      const response = await authenticatedFetch("/api/v1/submissions", {
+        method: "POST",
+        body: JSON.stringify({ ...form, askingRentInr: lease ? form.askingRentInr : null,
+          askingPriceInr: lease ? null : form.askingPriceInr, ownerContactConsent: consent })
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setMessage(response.status === 503 ? "Submission is temporarily unavailable. Your form is still here." : data.error || "Unable to submit.");
+        return;
+      }
+      setReference(data.item.id);
+    } catch {
+      setMessage("Unable to save. Check your connection and staff-issued sign-in, then try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <><SiteHeader/><main className="container workspace">
+    <h1>{role === "broker" ? "List with TLC as a broker" : "List your property with TLC"}</h1>
+    <div role="group" aria-label="Choose your role">
+      <button type="button" className="btn btn-outline" aria-pressed={role === "broker"} onClick={() => setRole("broker")}>Broker</button>{" "}
+      <button type="button" className="btn btn-outline" aria-pressed={role === "owner"} onClick={() => setRole("owner")}>Property owner</button>
+    </div>
+    <p className="section-lede">{role === "broker"
+      ? "Browse Pune commercial inventory, share listing links with clients and submit your stock for TLC review."
+      : "Submit your space for TLC review. Approved listings can be presented on their own property page with a TLC enquiry link."}</p>
+    {reference ? <p className="form-status" role="status">Pending Review · Submission reference {reference}</p>
+      : !signedIn ? <>
+        <p>{clientAuthConfigured() ? "Sign in with your verified account to submit a property." : "Online submissions are currently unavailable."}</p>
+        <Link className="btn" href={clientAuthConfigured() ? "/login?next=post-property" : "/"}>{clientAuthConfigured() ? "Sign in to post a property" : "Explore Inventory"}</Link>
+      </> : <form className="property-editor" onSubmit={submit}>
+        <div className="editor-fields">
+          <div className="field"><label htmlFor="assetType">Property Type</label><select id="assetType" value={form.assetType} onChange={(event) => setForm({ ...form, assetType: event.target.value })}>
+            <option value="office">Office</option><option value="shop">Shop</option><option value="showroom">Showroom</option><option value="warehouse">Warehouse</option><option value="commercial_land">Commercial Land</option><option value="other">Other Commercial</option>
+          </select></div>
+          <div className="field"><label htmlFor="transactionType">Transaction</label><select id="transactionType" value={form.transactionType} onChange={(event) => setForm({ ...form, transactionType: event.target.value })}>
+            <option value="lease">Lease</option><option value="sale">Outright Sale</option><option value="pre_leased_sale">Pre-Leased Sale</option>
+          </select></div>
+          {input("projectName", "Project / Building", true)}{input("location", "Location / Locality", true)}
+          {input("carpetSqFt", "Carpet Area · sq.ft.", false, "decimal")}{input("builtupSqFt", "Built-up Area · sq.ft.", false, "decimal")}
+          {input(lease ? "askingRentInr" : "askingPriceInr", lease ? "Asking Monthly Rent · ₹" : "Asking Price · ₹", true, "decimal")}
+          {input("contactPhone", "Contact Number for TLC Review", false, "tel")}
+        </div>
+        <details open={preLeased}>
+          <summary>Additional property details</summary>
+          <div className="editor-fields">
+            {input("unitNumber", "Unit Number · private")}{input("floor", "Floor")}
+            {input("availability", "Availability / Possession")}{input("parking", "Parking")}
+            {form.assetType === "office" && <>{input("furnishing", "Furnishing / Fit-out")}{input("workstations", "Workstations")}{input("cabins", "Cabins")}{input("conferenceRooms", "Conference Rooms")}</>}
+            {["shop", "showroom"].includes(form.assetType) && input("frontage", "Frontage")}
+            {lease && <>{input("maintenance", "Maintenance")}{input("deposit", "Security Deposit")}</>}
+            {preLeased && <>{input("tenantRent", "Current Monthly Rent · ₹", false, "decimal")}{input("leaseTerm", "Lease Term")}{input("lockIn", "Lock-in")}{input("escalation", "Escalation")}</>}
+          </div>
+          <div className="field"><label htmlFor="description">Notes for TLC Review</label><textarea id="description" maxLength={1000} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })}/></div>
+        </details>
+        <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} required/>I am authorised to submit this property for private review.</label>
+        <button className="btn" disabled={saving || !consent} type="submit">{saving ? "Submitting…" : "Submit for Review"}</button>
+        {message && <p role="status" className="form-status">{message}</p>}
+      </form>}
+  </main><SiteFooter/></>;
 }

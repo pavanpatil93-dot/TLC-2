@@ -2,10 +2,22 @@ import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { readApprovedPublicCatalog } from "../../../lib/approved-sheets";
+import { readApprovedPublicListings } from "../../../lib/approved-sheets";
+import snapshot from "../../../lib/commercial-public-snapshot.json";
 import { slugifyProjectName } from "../../../lib/public-inventory";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
+
+async function readShareableListings() {
+  try {
+    return await readApprovedPublicListings();
+  } catch {
+    if (process.env.TLC_MASTER_PUBLICATION_MODE !== "registry" && Date.now() < Date.parse(snapshot.expiresAt)) {
+      return snapshot.listings as Awaited<ReturnType<typeof readApprovedPublicListings>>;
+    }
+    throw new Error("Public inventory is temporarily unavailable");
+  }
+}
 
 function formatInrCompact(amount: number | null, isLease = false): string {
   if (!amount || amount <= 0) return "Price on Request";
@@ -25,8 +37,8 @@ export async function generateMetadata({
   params: Promise<{ unitId: string }>;
 }): Promise<Metadata> {
   const { unitId } = await params;
-  const decodedId = decodeURIComponent(unitId);
-  const { listings } = await readApprovedPublicCatalog();
+  const decodedId = unitId;
+  const listings = await readShareableListings();
   const unit = listings.find(
     (l) =>
       (l.unitId || "").toLowerCase() === decodedId.toLowerCase() ||
@@ -56,9 +68,7 @@ export async function generateMetadata({
   const description =
     areaText +
     " · " +
-    (unit.floor || "Commercial Floor") +
-    " · " +
-    (unit.furnishing || "Warm Shell") +
+    [unit.floor, unit.furnishing].filter(Boolean).join(" · ") +
     ". Verified mandate by The Leasing Company, Pune.";
 
   return {
@@ -68,7 +78,8 @@ export async function generateMetadata({
       title,
       description,
       type: "website",
-      images: unit.photoUrl ? [{ url: unit.photoUrl, width: 1200, height: 630 }] : []
+      url: "https://www.theleasingcompany.in/property/" + encodeURIComponent(decodedId),
+      images: [{ url: unit.photoUrl || "https://www.theleasingcompany.in/property-share-cover", width: 1200, height: 630 }]
     }
   };
 }
@@ -79,8 +90,8 @@ export default async function PropertyDetailPage({
   params: Promise<{ unitId: string }>;
 }) {
   const { unitId } = await params;
-  const decodedId = decodeURIComponent(unitId);
-  const { listings } = await readApprovedPublicCatalog();
+  const decodedId = unitId;
+  const listings = await readShareableListings();
 
   const unit = listings.find(
     (l) =>
@@ -220,7 +231,7 @@ export default async function PropertyDetailPage({
               <div className="p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#E5E2DC]">
                 <span className="text-[#64748B] block text-xs">Fit-Out &amp; Possession</span>
                 <span className="font-extrabold text-[#111827] mt-0.5 block">
-                  {unit.furnishing || "Warm Shell"}
+                  {unit.furnishing || "To be confirmed"}
                 </span>
                 <span className="text-[11px] font-semibold text-[#64748B] block">
                   {unit.possessionStatus || "Immediate"}

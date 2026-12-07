@@ -289,25 +289,19 @@ export function toPublicListings(
       reject("duplicate_id");
       continue;
     }
-    if (!diagnostic && approved.size > 0 && !approved.has(key)) {
-      continue;
-    }
+    if (!diagnostic && !approved.has(key)) continue;
 
     const status = norm(get(r, "Inventory Status"));
-    const isExcludedStatus =
-      status.includes("sold") ||
-      status.includes("leased") ||
-      status.includes("withdrawn") ||
-      status.includes("on hold") ||
-      status.includes("unavailable") ||
-      status.includes("inactive");
-    if (isExcludedStatus) {
+    if (!["available", "available - verified", "available - pre-leased"].includes(status)) {
       reject("availability");
       continue;
     }
-
-    const dupCheck = norm(get(r, "Duplicate Check"));
-    if (dupCheck && dupCheck !== "clear") {
+    const verification = norm(get(r, "Verification Status"));
+    if (!["confirmed / verified", "verified", "verified confirmed"].includes(verification)) {
+      reject("verification");
+      continue;
+    }
+    if (norm(get(r, "Duplicate Check")) !== "clear") {
       reject("duplicate_check");
       continue;
     }
@@ -328,14 +322,17 @@ export function toPublicListings(
       reject("required_public_fields");
       continue;
     }
+    const rawCarpet = amount(get(r, areaCol));
+    const rawBuiltUp = amount(get(r, "Total Built-Up Area (Sq Ft)"));
+    const priceInr = amount(get(r, priceCol));
+    if (!rawCarpet || !priceInr || (status === "available - pre-leased" && !pre)) {
+      reject("required_public_fields");
+      continue;
+    }
     if (diagnostic) {
       diagnostic.eligible++;
       continue;
     }
-
-    const rawCarpet = amount(get(r, areaCol));
-    const rawBuiltUp = amount(get(r, "Total Built-Up Area (Sq Ft)"));
-    const priceInr = amount(get(r, priceCol));
 
     const {
       areaSqFt,
@@ -347,40 +344,28 @@ export function toPublicListings(
       builtUpRatePerSqFt
     } = resolveAreasAndRates(rawCarpet, rawBuiltUp, assetType, priceInr);
 
-    const typeLower = assetType.toLowerCase();
-    const isRetailOrShowroom =
-      typeLower.includes("shop") ||
-      typeLower.includes("showroom") ||
-      typeLower.includes("retail") ||
-      typeLower.includes("f&b");
-
     const rawCondition = safe(get(r, fitCol));
     const furnishingIsStandard = !rawCondition;
-    const furnishing = rawCondition || (isRetailOrShowroom ? "Bare Shell" : "Warm Shell");
-
-    const isFurnished =
-      furnishing.toLowerCase().includes("furnished") &&
-      !furnishing.toLowerCase().includes("unfurnished") &&
-      !furnishing.toLowerCase().includes("semi");
+    const furnishing = rawCondition;
 
     const rawFloor = safe(getAny(r, ["Floor No", "Floor Number", "Floor"]));
     const floorIsStandard = !rawFloor;
     const floor =
-      rawFloor || (isRetailOrShowroom ? "Ground / High-Street" : "Mid / Upper Floor");
+      rawFloor;
 
     const rawPossession = safe(getAny(r, ["Possession Status", "Possession"]));
     const possessionIsStandard = !rawPossession;
-    const possessionStatus = rawPossession || "Immediate / Ready to Move";
+    const possessionStatus = rawPossession;
 
     const rawDeposit = safe(getAny(r, ["Security Deposit", "Deposit"]));
     const depositIsStandard = lease && !rawDeposit;
     const securityDeposit =
-      rawDeposit || (lease ? (isFurnished ? "6 Months Rent" : "3 Months Rent") : "As per agreement");
+      rawDeposit;
 
     const rawParking = safe(getAny(r, ["Car Parking", "Parking"]));
     const parkingIsStandard = !rawParking;
     const carParking =
-      rawParking || (areaSqFt ? "1 Covered Parking per 1,000 sq.ft." : "As per building norms");
+      rawParking;
 
     const priceIsStandard = !priceInr;
     const areaIsStandard = !areaSqFt && !builtUpSqFt;

@@ -637,10 +637,8 @@ function buildPropertyDeepLink(unitId, isBrokerUnbranded = false) {
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : 'https://theleasingcompany.in';
-  const params = new URLSearchParams();
-  params.set('unit', unitId);
-  if (isBrokerUnbranded) params.set('mode', 'partner');
-  return `${origin}/?${params.toString()}`;
+  const url = `${origin}/property/${encodeURIComponent(unitId)}`;
+  return isBrokerUnbranded ? `${url}?mode=partner` : url;
 }
 
 function buildWhatsAppUrl(listing, user = null) {
@@ -661,7 +659,7 @@ function buildWhatsAppUrl(listing, user = null) {
     ``,
     `• *Unit ID:* ${listing.unitId}${listing.projectId ? ` (${listing.projectId})` : ''}`,
     `• *Project:* ${listing.projectName}`,
-    `• *Location:* ${listing.location} (${listing.zone})`,
+    `• *Location:* ${[listing.location, listing.zone].filter(Boolean).join(" · ")}`,
     `• *Category:* ${listing.categoryLabel} — ${listing.assetType}`,
     `• *Area:* ${areaText}`,
     `• *Quoting:* ${priceText}`,
@@ -713,7 +711,7 @@ function buildBrokerGroupBroadcastUrl(listings, unbrandedForClient = false, incl
       ? `\n• Layout: ${item.workstations} WS, ${item.cabins || 0} Cabins`
       : '';
     return [
-      `${prefix}${item.projectName}* (${item.location}, ${item.zone})`,
+      `${prefix}${item.projectName}* (${[item.location, item.zone].filter(Boolean).join(", ")})`,
       `• Type: ${item.categoryLabel} — ${item.assetType}${condStr}`,
       `• Area: ${areaStr}`,
       `• Quoting: ${priceStr}${yieldStr}${seatingStr}`,
@@ -1497,30 +1495,7 @@ export default function App() {
     setSelectedProperty(item);
   };
 
-  const countActiveFilters = () => {
-    let count = 0;
-    if (activeCategory !== 'all') count += 1;
-    if (selectedLocation !== 'all') count += 1;
-    if (selectedAssetTypes.length > 0) count += 1;
-    if (budgetPreset !== 'all' || minBudgetInput || maxBudgetInput) count += 1;
-    if (areaPreset !== 'all' || minAreaInput || maxAreaInput) count += 1;
-    if (freshnessFilter !== 'all') count += 1;
-    if (searchQuery.trim()) count += 1;
-    return count;
-  };
-
-  const applyFilterWithGate = (applyFn, filterLabel) => {
-    const currentFilters = countActiveFilters();
-    if (!currentUser && !isPrivilegedAdmin && currentFilters >= 1) {
-      promptLoginGate(
-        `Log in once to unlock multi-filter search results (${filterLabel})`,
-        { type: 'filter', applyFilter: applyFn },
-        'Client'
-      );
-      return;
-    }
-    applyFn();
-  };
+  const applyInventoryFilter = (apply: () => void, _label?: string) => apply();
 
   const openPartnerSubmissionModal = (initialView = 'form') => {
     if (!currentUser && !isPrivilegedAdmin) {
@@ -1846,7 +1821,7 @@ export default function App() {
   };
 
   const toggleAssetTypeSelection = (type) => {
-    applyFilterWithGate(() => {
+    applyInventoryFilter(() => {
       setSelectedAssetTypes((prev) =>
         prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]
       );
@@ -2337,7 +2312,7 @@ export default function App() {
                   key={nav.id}
                   onClick={() => {
                     setActiveView('public');
-                    applyFilterWithGate(() => setActiveCategory(nav.id), nav.label);
+                    applyInventoryFilter(() => setActiveCategory(nav.id), nav.label);
                   }}
                   className={`transition hover:text-[#E86124] ${
                     isActive ? 'text-[#E86124] font-semibold' : ''
@@ -2374,12 +2349,12 @@ export default function App() {
               </button>
             )}
 
-            <button
-              onClick={() => openPartnerSubmissionModal('form')}
+            <a
+              href="/post-property"
               className="px-4 py-2.5 rounded-xl bg-white hover:bg-[#F7F5F0] text-[#111827] border border-[#DEDAD2] text-xs sm:text-sm font-bold shadow-xs transition"
             >
               List Property
-            </button>
+            </a>
 
             {currentUser ? (
               <div className="inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#DEDAD2]">
@@ -2469,11 +2444,6 @@ export default function App() {
               <aside className="lg:col-span-3 lg:sticky lg:top-24 rounded-2xl bg-white border border-[#E5E2DC] p-5 shadow-xs space-y-5">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-extrabold text-[#111827]">Filter properties</h3>
-                  {!currentUser && !isPrivilegedAdmin && (
-                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#FDF4EF] text-[#C8531E]">
-                      1 Free Filter
-                    </span>
-                  )}
                 </div>
 
                 <div>
@@ -2485,7 +2455,7 @@ export default function App() {
                     value={searchQuery}
                     onChange={(e) => {
                       const val = e.target.value;
-                      applyFilterWithGate(() => setSearchQuery(val), 'Keyword Search');
+                      applyInventoryFilter(() => setSearchQuery(val), 'Keyword Search');
                     }}
                     placeholder="Location, building or unit"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:border-[#E86124]"
@@ -2500,7 +2470,7 @@ export default function App() {
                     value={activeCategory}
                     onChange={(e) => {
                       const nextCat = e.target.value;
-                      applyFilterWithGate(() => setActiveCategory(nextCat), 'Transaction Type');
+                      applyInventoryFilter(() => setActiveCategory(nextCat), 'Transaction Type');
                     }}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
                   >
@@ -2525,7 +2495,7 @@ export default function App() {
                     value={selectedLocation}
                     onChange={(e) => {
                       const nextLoc = e.target.value;
-                      applyFilterWithGate(
+                      applyInventoryFilter(
                         () => setSelectedLocation(nextLoc),
                         `Locality: ${nextLoc}`
                       );
@@ -2586,7 +2556,7 @@ export default function App() {
                     value={budgetPreset}
                     onChange={(e) => {
                       const val = e.target.value;
-                      applyFilterWithGate(() => setBudgetPreset(val), 'Budget Filter');
+                      applyInventoryFilter(() => setBudgetPreset(val), 'Budget Filter');
                     }}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
                   >
@@ -2608,7 +2578,7 @@ export default function App() {
                       value={minBudgetInput}
                       onChange={(e) => {
                         const val = e.target.value;
-                        applyFilterWithGate(() => setMinBudgetInput(val), 'Min Budget');
+                        applyInventoryFilter(() => setMinBudgetInput(val), 'Min Budget');
                       }}
                       placeholder="Min (e.g. 1L / 1Cr)"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
@@ -2618,7 +2588,7 @@ export default function App() {
                       value={maxBudgetInput}
                       onChange={(e) => {
                         const val = e.target.value;
-                        applyFilterWithGate(() => setMaxBudgetInput(val), 'Max Budget');
+                        applyInventoryFilter(() => setMaxBudgetInput(val), 'Max Budget');
                       }}
                       placeholder="Max (e.g. 3L / 5Cr)"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
@@ -2634,7 +2604,7 @@ export default function App() {
                     value={areaPreset}
                     onChange={(e) => {
                       const val = e.target.value;
-                      applyFilterWithGate(() => setAreaPreset(val), 'Carpet Area Filter');
+                      applyInventoryFilter(() => setAreaPreset(val), 'Carpet Area Filter');
                     }}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
                   >
@@ -2649,7 +2619,7 @@ export default function App() {
                       value={minAreaInput}
                       onChange={(e) => {
                         const val = e.target.value;
-                        applyFilterWithGate(() => setMinAreaInput(val), 'Min Area');
+                        applyInventoryFilter(() => setMinAreaInput(val), 'Min Area');
                       }}
                       placeholder="Min sq.ft."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
@@ -2659,7 +2629,7 @@ export default function App() {
                       value={maxAreaInput}
                       onChange={(e) => {
                         const val = e.target.value;
-                        applyFilterWithGate(() => setMaxAreaInput(val), 'Max Area');
+                        applyInventoryFilter(() => setMaxAreaInput(val), 'Max Area');
                       }}
                       placeholder="Max sq.ft."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
@@ -2681,7 +2651,7 @@ export default function App() {
                         key={f.id}
                         type="button"
                         onClick={() =>
-                          applyFilterWithGate(() => setFreshnessFilter(f.id), `Posted ${f.label}`)
+                          applyInventoryFilter(() => setFreshnessFilter(f.id), `Posted ${f.label}`)
                         }
                         className={`py-1.5 px-2 rounded-lg text-xs font-bold border transition ${
                           freshnessFilter === f.id
@@ -2732,7 +2702,7 @@ export default function App() {
                         <button
                           key={pill.id}
                           onClick={() =>
-                            applyFilterWithGate(() => setActiveCategory(pill.id), pill.label)
+                            applyInventoryFilter(() => setActiveCategory(pill.id), pill.label)
                           }
                           className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition ${
                             active
@@ -2970,7 +2940,7 @@ export default function App() {
                                   <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                   <span>
                                     {item.location}, Pune
-                                    {item.floorNumber ? ` · ${item.floorNumber}` : ` · ${item.zone}`}
+                                    {item.floorNumber ? ` · ${item.floorNumber}` : item.zone ? ` · ${item.zone}` : ''}
                                   </span>
                                 </p>
 
@@ -3044,9 +3014,7 @@ export default function App() {
 
                                 <div className="mt-3.5 flex items-center justify-between">
                                   <span className="inline-flex items-center gap-1 text-xs font-bold text-[#C8531E] border-b border-[#C8531E]/60 pb-0.5">
-                                    {currentUser || isPrivilegedAdmin
-                                      ? 'View specs, deposit & floor plan →'
-                                      : 'Login for fit-out, deposit & photos →'}
+                                    View property details →
                                   </span>
                                   {mediaInfo.documents.length > 0 && (
                                     <span className="text-[10px] font-extrabold text-[#C8531E] bg-[#FDF4EF] px-2 py-0.5 rounded">
@@ -3060,19 +3028,13 @@ export default function App() {
                             {/* Role-Scoped Card Action Buttons */}
                             <div className="px-5 pb-5 pt-3 border-t border-[#F0EDE6] space-y-2">
                               <div className="grid grid-cols-2 gap-2.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handlePropertyClick(item);
-                                  }}
-                                  className="py-2.5 px-3 rounded-xl bg-white hover:bg-[#FAF8F5] text-[#111827] border border-[#DEDAD2] text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-1.5"
+                                <a
+                                  href={buildPropertyDeepLink(item.unitId)}
+                                  onClick={(event) => event.stopPropagation()}
+                                  className="py-2.5 px-3 rounded-xl bg-white text-[#111827] border border-[#DEDAD2] text-xs sm:text-sm font-bold inline-flex items-center justify-center"
                                 >
-                                  {!currentUser && !isPrivilegedAdmin && (
-                                    <Lock className="w-3.5 h-3.5 text-[#E86124]" />
-                                  )}
-                                  <span>View details</span>
-                                </button>
+                                  View details
+                                </a>
 
                                 <a
                                   href={buildWhatsAppUrl(item, currentUser)}

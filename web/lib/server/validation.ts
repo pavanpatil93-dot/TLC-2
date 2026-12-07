@@ -27,6 +27,12 @@ export function submissionDraft(raw:unknown):{value?:Record<string,unknown>;erro
  if(!["lease","sale","pre_leased_sale"].includes(transactionType))return {error:"INVALID_TRANSACTION"};
  for(const k of ["carpetSqFt","builtupSqFt","askingRentInr","askingPriceInr"]){if(x[k]!==null&&x[k]!==undefined&&x[k]!==""&&safeAmount(x[k])===null)return {error:"INVALID_"+k.toUpperCase()};}
  const value={projectName,location,assetType,transactionType,unitNumber:safeText(x.unitNumber,60),floor:safeText(x.floor,60),carpetSqFt:safeAmount(x.carpetSqFt),builtupSqFt:safeAmount(x.builtupSqFt),askingRentInr:safeAmount(x.askingRentInr),askingPriceInr:safeAmount(x.askingPriceInr),description:safeText(x.description,1000),ownerContactConsent:x.ownerContactConsent===true};
+ const detailFields = ["contactPhone", "furnishing", "parking", "availability", "maintenance", "deposit",
+  "frontage", "workstations", "cabins", "conferenceRooms", "tenantRent", "leaseTerm", "lockIn", "escalation"] as const;
+ const details = Object.fromEntries(detailFields.map((key) => [key, safeText(x[key], 120)]));
+ if (!(value.carpetSqFt && value.carpetSqFt > 0) && !(value.builtupSqFt && value.builtupSqFt > 0)) return {error:"AREA_REQUIRED"};
+ const asking = transactionType === "lease" ? value.askingRentInr : value.askingPriceInr;
+ if (!asking || asking <= 0) return {error:"ASKING_AMOUNT_REQUIRED"};
  if(!value.ownerContactConsent)return {error:"OWNER_AUTHORITY_CONFIRMATION_REQUIRED"};
- return {value};
+ return {value:{...value,...details}};
 }
