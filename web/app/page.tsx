@@ -70,7 +70,6 @@ import {
 } from 'lucide-react';
 import { authenticatedFetch } from '../lib/auth-client';
 import { AdminPhotoPicker } from '../components/admin-photo-picker';
-import { GeraImperiumAlphaGuide } from '../components/gera-imperium-alpha-guide';
 
 // Default Google Apps Script endpoint
 const DEFAULT_FEED_URL =
@@ -2007,17 +2006,6 @@ export default function App() {
     return allRecords.filter((item) => isListingPublicEligible(item));
   }, [allRecords]);
 
-  const geraOffices = useMemo(() => {
-    if (feedStatus !== 'live') return [];
-    return publicListings
-      .filter((office) =>
-        office.isLease &&
-        office.projectName.trim().toLowerCase() === 'gera imperium alpha' &&
-        /\boffice\b/i.test(office.assetType)
-      )
-      .sort((a, b) => a.priceInr - b.priceInr || a.unitId.localeCompare(b.unitId));
-  }, [feedStatus, publicListings]);
-
   const locations = useMemo(() => {
     return Array.from(new Set(publicListings.map((l) => l.location).filter(Boolean))).sort();
   }, [publicListings]);
@@ -2419,11 +2407,6 @@ export default function App() {
                   Verified Grade-A offices, high-street retail, and pre-leased investment assets
                   across Pune.
                 </p>
-                <a href="#gera-imperium-alpha-guide"
-                  className="mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-bold text-[#9A3412] underline underline-offset-4">
-                  <Building2 className="h-4 w-4" aria-hidden="true" />
-                  Compare offices at Gera Imperium Alpha
-                </a>
               </div>
 
               {currentUser && (
@@ -3206,20 +3189,6 @@ export default function App() {
                   </div>
                 )}
               </div>
-            </div>
-            <div className="mt-8">
-              <GeraImperiumAlphaGuide
-                offices={geraOffices}
-                loading={feedStatus === 'loading'}
-                whatsappNumber={WHATSAPP_NUMBER}
-                visitUrl={(office) => buildWhatsAppUrl(office)}
-                photoFor={(office) => {
-                  const media = resolvePropertyMedia(office, mediaRegistry);
-                  return media.sourceType === 'unit' || media.sourceType === 'direct-field'
-                    ? media.photos[0]
-                    : undefined;
-                }}
-              />
             </div>
           </main>
         </>
