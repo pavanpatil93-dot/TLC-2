@@ -2424,38 +2424,47 @@ export default function App() {
           <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
               {/* LEFT SIDEBAR: Filter properties */}
-              <aside className="lg:col-span-3 lg:sticky lg:top-24 rounded-2xl bg-white border border-[#E5E2DC] p-5 shadow-xs space-y-5">
-                <div className="flex items-center justify-between">
+              <aside className="lg:col-span-3 lg:sticky lg:top-24 rounded-2xl bg-white border border-[#E5E2DC] p-3 sm:p-4 shadow-xs grid grid-cols-2 lg:grid-cols-1 gap-x-2.5 gap-y-3">
+                <div className="col-span-full flex items-center justify-between gap-2">
                   <h3 className="text-base font-extrabold text-[#111827]">Filter properties</h3>
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="min-h-11 px-2 text-xs font-bold text-[#9A3412] underline underline-offset-4"
+                >
+                  Clear filters
+                </button>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5">
+                <div className="col-span-full min-w-0">
+                  <label htmlFor="inventory-search" className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1">
                     LOCATION / PROJECT
                   </label>
                   <input
                     type="text"
+                    id="inventory-search"
                     value={searchQuery}
                     onChange={(e) => {
                       const val = e.target.value;
                       applyInventoryFilter(() => setSearchQuery(val), 'Keyword Search');
                     }}
                     placeholder="Location, building or unit"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:border-[#E86124]"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5">
+                <div className="min-w-0">
+                  <label htmlFor="inventory-transaction" className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1">
                     TRANSACTION
                   </label>
                   <select
+                    id="inventory-transaction"
                     value={activeCategory}
                     onChange={(e) => {
                       const nextCat = e.target.value;
                       applyInventoryFilter(() => setActiveCategory(nextCat), 'Transaction Type');
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
                   >
                     <option value="all">All Commercial ({categoryCounts.all})</option>
                     <option value="commercial-lease">
@@ -2465,16 +2474,17 @@ export default function App() {
                       Outright Sale ({categoryCounts['commercial-sale']})
                     </option>
                     <option value="pre-leased">
-                      Pre-Leased Investment ({categoryCounts['pre-leased']})
+                      Pre-Leased ({categoryCounts['pre-leased']})
                     </option>
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5">
+                <div className="min-w-0">
+                  <label htmlFor="inventory-locality" className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1">
                     PUNE LOCALITY
                   </label>
                   <select
+                    id="inventory-locality"
                     value={selectedLocation}
                     onChange={(e) => {
                       const nextLoc = e.target.value;
@@ -2483,9 +2493,9 @@ export default function App() {
                         `Locality: ${nextLoc}`
                       );
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
                   >
-                    <option value="all">All Pune localities</option>
+                    <option value="all">All localities</option>
                     {locations.map((loc) => (
                       <option key={loc} value={loc}>
                         {loc}
@@ -2494,14 +2504,15 @@ export default function App() {
                   </select>
                 </div>
 
-                <div className="relative">
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5 leading-snug">
+                <div className="relative col-span-full min-w-0">
+                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1 leading-snug">
                     PROPERTY TYPES · SELECT MULTIPLE
                   </label>
                   <button
                     type="button"
+                    aria-expanded={isAssetDropdownOpen}
                     onClick={() => setIsAssetDropdownOpen(!isAssetDropdownOpen)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] flex items-center justify-between text-left hover:border-slate-400"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] flex items-center justify-between text-left hover:border-slate-400"
                   >
                     <span className="truncate">
                       {selectedAssetTypes.length === 0
@@ -2531,17 +2542,18 @@ export default function App() {
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5">
+                <div className="min-w-0">
+                  <label htmlFor="inventory-budget" className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1">
                     PRICE / RENT
                   </label>
                   <select
+                    id="inventory-budget"
                     value={budgetPreset}
                     onChange={(e) => {
                       const val = e.target.value;
                       applyInventoryFilter(() => setBudgetPreset(val), 'Budget Filter');
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
                   >
                     <option value="all">Any budget</option>
                     <optgroup label="Monthly Rent">
@@ -2555,7 +2567,36 @@ export default function App() {
                       <option value="buy-above-3cr">Above ₹3 Cr</option>
                     </optgroup>
                   </select>
-                  <div className="grid grid-cols-2 gap-2 mt-2">
+                </div>
+
+                <div className="min-w-0">
+                  <label htmlFor="inventory-area" className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1">
+                    CARPET AREA (SQ.FT.)
+                  </label>
+                  <select
+                    id="inventory-area"
+                    value={areaPreset}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      applyInventoryFilter(() => setAreaPreset(val), 'Carpet Area Filter');
+                    }}
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                  >
+                    <option value="all">Any area</option>
+                    <option value="under-1000">Under 1,000 sq.ft.</option>
+                    <option value="1000-2500">1,000 – 2,500 sq.ft.</option>
+                    <option value="above-2500">Above 2,500 sq.ft.</option>
+                  </select>
+                </div>
+
+                <details className="col-span-full rounded-xl border border-[#DEDAD2] px-3">
+                  <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-[#111827]">
+                    More filters{minBudgetInput || maxBudgetInput || minAreaInput || maxAreaInput || freshnessFilter !== 'all' ? ' · Active' : ''}
+                  </summary>
+                  <div className="space-y-3 pb-3">
+                    <div>
+                      <p className="text-xs font-semibold">Custom budget</p>
+                  <div className="grid grid-cols-2 gap-2 mt-1">
                     <input
                       type="text"
                       value={minBudgetInput}
@@ -2563,7 +2604,7 @@ export default function App() {
                         const val = e.target.value;
                         applyInventoryFilter(() => setMinBudgetInput(val), 'Min Budget');
                       }}
-                      placeholder="Min (e.g. 1L / 1Cr)"
+                      aria-label="Minimum budget" placeholder="Min budget"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
                     />
                     <input
@@ -2573,30 +2614,14 @@ export default function App() {
                         const val = e.target.value;
                         applyInventoryFilter(() => setMaxBudgetInput(val), 'Max Budget');
                       }}
-                      placeholder="Max (e.g. 3L / 5Cr)"
+                      aria-label="Maximum budget" placeholder="Max budget"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5">
-                    CARPET AREA (SQ.FT.)
-                  </label>
-                  <select
-                    value={areaPreset}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      applyInventoryFilter(() => setAreaPreset(val), 'Carpet Area Filter');
-                    }}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
-                  >
-                    <option value="all">Any area</option>
-                    <option value="under-1000">Under 1,000 sq.ft.</option>
-                    <option value="1000-2500">1,000 – 2,500 sq.ft.</option>
-                    <option value="above-2500">Above 2,500 sq.ft.</option>
-                  </select>
-                  <div className="grid grid-cols-2 gap-2 mt-2">
+                    </div>
+                    <div>
+                      <p className="text-xs font-semibold">Custom carpet area</p>
+                  <div className="grid grid-cols-2 gap-2 mt-1">
                     <input
                       type="number"
                       value={minAreaInput}
@@ -2604,7 +2629,7 @@ export default function App() {
                         const val = e.target.value;
                         applyInventoryFilter(() => setMinAreaInput(val), 'Min Area');
                       }}
-                      placeholder="Min sq.ft."
+                      aria-label="Minimum carpet area" placeholder="Min sq.ft."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
                     />
                     <input
@@ -2614,14 +2639,13 @@ export default function App() {
                         const val = e.target.value;
                         applyInventoryFilter(() => setMaxAreaInput(val), 'Max Area');
                       }}
-                      placeholder="Max sq.ft."
+                      aria-label="Maximum carpet area" placeholder="Max sq.ft."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1.5">
+                    </div>
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-1">
                     POSTED WITHIN (FRESHNESS)
                   </label>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -2647,14 +2671,8 @@ export default function App() {
                     ))}
                   </div>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={resetAllFilters}
-                  className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#FAF8F5] text-[#111827] border border-[#DEDAD2] text-xs font-extrabold transition"
-                >
-                  Clear filters
-                </button>
+                  </div>
+                </details>
               </aside>
 
               {/* RIGHT MAIN COLUMN: Category Pills, Toolbar & 2-Column Property Grid */}
