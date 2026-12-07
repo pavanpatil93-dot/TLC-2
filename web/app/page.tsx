@@ -2372,18 +2372,11 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <button
-                onClick={() =>
-                  promptLoginGate(
-                    'Sign in as a Client, Property Owner, or Channel Partner / Broker',
-                    null,
-                    'Client'
-                  )
-                }
+              <a href="/login"
                 className="px-5 py-2.5 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white text-xs sm:text-sm font-bold shadow-sm transition"
               >
                 Login
-              </button>
+              </a>
             )}
           </div>
         </div>
