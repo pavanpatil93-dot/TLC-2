@@ -8,6 +8,10 @@ import { authenticatedFetch, authClient, clientAuthConfigured } from "../../lib/
 
 function destination() {
   const params = new URLSearchParams(window.location.search);
+  const enquiry = params.get("enquiry");
+  if (enquiry && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(enquiry)) {
+    return "/dashboard/enquiries?enquiry=" + enquiry;
+  }
   const share = params.get("share");
   if (share && /^[a-z0-9_-]{1,64}$/i.test(share)) return "/property/" + encodeURIComponent(share);
   const listing = params.get("submission");

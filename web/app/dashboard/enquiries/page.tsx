@@ -8,6 +8,7 @@ import { authenticatedFetch } from "../../../lib/auth-client";
 
 type Referral = { brokerId: string; brokerName: string; sharedProperty: string };
 type Enquiry = {
+  visit_handoff: { contacts: { label: string; url: string }[]; message: string } | null;
   id: string; contact_name: string; contact_phone_e164: string; property_public_ref: string | null;
   requested_location: string | null; requirement: string; status: string;
   web_broker_referrals: Referral[]; web_credited_broker: string | null; web_visit_requested_at: string | null;
@@ -18,10 +19,12 @@ export default function Enquiries() {
   const [message, setMessage] = useState("Loading private CRM enquiries…");
   const [canCredit, setCanCredit] = useState(false);
   const [pending, setPending] = useState("");
+  const [signInUrl, setSignInUrl] = useState("/login");
   const [signInNeeded, setSignInNeeded] = useState(false);
 
   useEffect(() => {
     const selected = new URLSearchParams(window.location.search).get("enquiry");
+    if (selected) setSignInUrl("/login?enquiry=" + encodeURIComponent(selected));
     void authenticatedFetch("/api/v1/admin/enquiries" + (selected ? "?enquiry=" + encodeURIComponent(selected) : ""))
       .then(async result => {
         const data = await result.json();
@@ -54,7 +57,7 @@ export default function Enquiries() {
 
   return <><SiteHeader/><main className="container workspace">
     <div className="workspace-head"><div><h1>Website Enquiries</h1><p>Review enquiries, visit requests and broker referrals.</p></div><Link href="/dashboard" className="btn btn-outline">Workspace</Link></div>
-    {message && <div className="empty-note" role="status">{message} {signInNeeded && <Link href="/login">Staff sign-in</Link>}</div>}
+    {message && <div className="empty-note" role="status">{message} {signInNeeded && <Link href={signInUrl}>Staff sign-in</Link>}</div>}
     <div className="workspace-table">
       {items.map(item => {
         const credited = item.web_broker_referrals.find(referral => referral.brokerId === item.web_credited_broker);
@@ -74,6 +77,10 @@ export default function Enquiries() {
         </div><div>
           <a className="btn btn-outline" href={"tel:" + item.contact_phone_e164}>Call client</a>{" "}
           {slot && <a className="btn btn-outline" target="_blank" rel="noopener noreferrer" href={"https://wa.me/" + item.contact_phone_e164.replace(/^\+/, "") + "?text=" + encodeURIComponent(`Hi ${item.contact_name}, TLC received your site visit request for ${item.property_public_ref} on ${slot} IST. We'll check availability and confirm the slot.`)}>WhatsApp client ↗</a>}
+          {item.visit_handoff?.contacts.map(contact => <span key={contact.label}>{" "}
+            <a className="btn btn-outline" href={contact.url} target="_blank" rel="noopener noreferrer">{contact.label} ↗</a>
+          </span>)}
+          {item.visit_handoff?.message && <p>{item.visit_handoff.message}</p>}
         </div></div>;
       })}
     </div>

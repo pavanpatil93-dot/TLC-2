@@ -61,7 +61,7 @@ export async function POST(request:Request){
   `Property: ${propertyRef}`, `Client: ${name} · ${phone}`,
   `Preferred slot: ${visitAt.toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST`,
   `Broker referrals: ${referrals.map(item=>item.brokerName).join(", ") || "None recorded"}`,
-  `Notes: ${requirement}`, "Open private enquiry: "+adminSiteUrl()+"/dashboard/enquiries?enquiry="+id
+  `Notes: ${requirement}`, "Open the private enquiry to coordinate on WhatsApp: "+adminSiteUrl()+"/dashboard/enquiries?enquiry="+id
  ].join("\n"));
  return respond({received:true,status:visitAt?"PENDING_CONFIRMATION":"PRIVATE_CRM_QUEUE"},201);
 }
