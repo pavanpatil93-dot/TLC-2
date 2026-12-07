@@ -15,7 +15,7 @@ const rolePermissions:Record<string,Permission[]>={
 };
 export function identityConfigured():boolean{return Boolean(process.env.TLC_AUTH_JWKS_URL&&process.env.TLC_AUTH_ISSUER&&process.env.TLC_AUTH_AUDIENCE&&process.env.TLC_DATABASE_URL);}
 let jwks:ReturnType<typeof createRemoteJWKSet>|null=null;
-async function verifySubject(request:Request):Promise<string|null>{
+export async function verifyIdentity(request:Request):Promise<{subject:string;email:string}|null>{
  if(!identityConfigured())return null;
  const header=request.headers.get("authorization")||"";
  const match=/^Bearer ([A-Za-z0-9_.-]+)$/.exec(header);
@@ -25,7 +25,8 @@ async function verifySubject(request:Request):Promise<string|null>{
   if(url.protocol!=="https:")return null;
   if(!jwks)jwks=createRemoteJWKSet(url,{timeoutDuration:3000,cooldownDuration:30000,cacheMaxAge:300000});
   const {payload}=await jwtVerify(match[1],jwks,{issuer:process.env.TLC_AUTH_ISSUER!,audience:process.env.TLC_AUTH_AUDIENCE!,clockTolerance:10});
-  return typeof payload.sub==="string"&&payload.sub.length>5?payload.sub:null;
+  return typeof payload.sub==="string"&&payload.sub.length>5
+   ? {subject:payload.sub,email:typeof payload.email==="string"?payload.email:""} : null;
  }catch{return null;}
 }
 export async function withSubjectTransaction<T>(subject:string,operation:(db:PoolClient)=>Promise<T>,write=false):Promise<T>{
@@ -40,7 +41,7 @@ export async function withSubjectTransaction<T>(subject:string,operation:(db:Poo
  finally{db.release();}
 }
 export async function resolveVerifiedPrincipal(request:Request):Promise<VerifiedPrincipal|null>{
- const subject=await verifySubject(request);
+ const subject=(await verifyIdentity(request))?.subject;
  if(!subject)return null;
  try{
   return await withSubjectTransaction(subject,async db=>{

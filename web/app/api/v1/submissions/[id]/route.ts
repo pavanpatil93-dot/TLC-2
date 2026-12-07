@@ -14,6 +14,7 @@ export async function PATCH(request:Request,{params}:Props){
  const data=input as {state?:unknown;reason?:unknown};
  const state=safeText(data?.state,30);const reason=safeText(data?.reason,500);
  if(!["under_review","returned","approved","rejected"].includes(state))return reply({error:"INVALID_REVIEW_STATE"},422);
+ if(state==="approved"&&!hasPermission(p,"property:publish"))return reply({error:"FORBIDDEN"},403);
  if(reason.length<6)return reply({error:"REVIEW_REASON_REQUIRED"},422);
  try{
   const item=await withSubjectTransaction(p.subject,async db=>{

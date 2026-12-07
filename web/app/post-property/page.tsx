@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import SiteHeader from "../../components/site-header";
 import SiteFooter from "../../components/site-footer";
@@ -22,6 +22,7 @@ export default function PostProperty() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [reference, setReference] = useState("");
+  const requestId = useRef<string>("");
   const lease = form.transactionType === "lease";
   const preLeased = form.transactionType === "pre_leased_sale";
 
@@ -45,12 +46,13 @@ export default function PostProperty() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || reference) return;
+    requestId.current ||= crypto.randomUUID();
     setSaving(true);
     setMessage("");
     try {
       const response = await authenticatedFetch("/api/v1/submissions", {
         method: "POST",
-        body: JSON.stringify({ ...form, askingRentInr: lease ? form.askingRentInr : null,
+        body: JSON.stringify({ ...form, requestId: requestId.current, askingRentInr: lease ? form.askingRentInr : null,
           askingPriceInr: lease ? null : form.askingPriceInr, ownerContactConsent: consent })
       });
       const data = await response.json();

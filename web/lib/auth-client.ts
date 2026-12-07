@@ -4,7 +4,7 @@ let instance:SupabaseClient|null=null;
 export function clientAuthConfigured(){return Boolean(process.env.NEXT_PUBLIC_TLC_SUPABASE_URL&&process.env.NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY);}
 export function authClient():SupabaseClient|null{
  if(!clientAuthConfigured())return null;
- if(!instance)instance=createClient(process.env.NEXT_PUBLIC_TLC_SUPABASE_URL!,process.env.NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY!,{auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:false}});
+ if(!instance)instance=createClient(process.env.NEXT_PUBLIC_TLC_SUPABASE_URL!,process.env.NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY!,{auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:false,flowType:"pkce"}});
  return instance;
 }
 export async function authenticatedFetch(url:string,options:RequestInit={}):Promise<Response>{
