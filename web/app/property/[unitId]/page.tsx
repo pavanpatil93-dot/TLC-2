@@ -23,20 +23,36 @@ type PropertyRoute = {
   searchParams: Promise<{ ref?: string }>;
 };
 
+async function readPropertyListings(): Promise<{ listings: PublicListing[]; buildingOrigin: string | null }> {
+  try {
+    return { listings: await readApprovedPublicListings(), buildingOrigin: "" };
+  } catch (error) {
+    if (process.env.TLC_MASTER_PUBLICATION_MODE === "registry") throw error;
+
+    // Branch previews can read the published catalogue without access to the Master Sheet.
+    if (process.env.VERCEL_ENV === "preview") {
+      const published = await fetch(siteOrigin + "/api/public-properties", {
+        signal: AbortSignal.timeout(4000),
+      }).then(async (response) => response.ok
+        ? await response.json() as { status?: string; listings?: PublicListing[] }
+        : null
+      ).catch(() => null);
+      if (published?.status === "APPROVED_LISTINGS" && Array.isArray(published.listings)) {
+        return { listings: published.listings, buildingOrigin: siteOrigin };
+      }
+    }
+
+    if (Date.now() >= Date.parse(snapshot.expiresAt)) throw error;
+    return { listings: snapshot.listings as PublicListing[], buildingOrigin: null };
+  }
+}
+
 const propertyByCode = cache(async (key: string) => {
   const code = key.toLowerCase();
-  let listings: PublicListing[];
-  try {
-    listings = await readApprovedPublicListings();
-  } catch (error) {
-    if (process.env.TLC_MASTER_PUBLICATION_MODE === "registry" || Date.now() >= Date.parse(snapshot.expiresAt)) {
-      throw error;
-    }
-    listings = snapshot.listings as PublicListing[];
-  }
-
-  return listings.find((listing) => listing.id.toLowerCase() === code) ??
+  const { listings, buildingOrigin } = await readPropertyListings();
+  const unit = listings.find((listing) => listing.id.toLowerCase() === code) ??
     listings.find((listing) => listing.unitId?.toLowerCase() === code || listing.id.toLowerCase().endsWith(":" + code));
+  return unit ? { unit, buildingOrigin } : null;
 });
 
 function unitCodeFor(unit: PublicListing) {
@@ -50,8 +66,9 @@ function areaLabel(value: number | null | undefined, estimated?: boolean) {
 
 export async function generateMetadata({ params }: Pick<PropertyRoute, "params">): Promise<Metadata> {
   const { unitId } = await params;
-  const unit = await propertyByCode(unitId);
-  if (!unit) return { title: "Property details | The Leasing Company" };
+  const listing = await propertyByCode(unitId);
+  if (!listing) return { title: "Property details | The Leasing Company" };
+  const { unit } = listing;
 
   const project = unit.projectName || unit.title;
   const url = siteOrigin + "/property/" + encodeURIComponent(unitCodeFor(unit));
@@ -80,13 +97,18 @@ export async function generateMetadata({ params }: Pick<PropertyRoute, "params">
 
 export default async function PropertyDetailPage({ params, searchParams }: PropertyRoute) {
   const { unitId } = await params;
-  const unit = await propertyByCode(unitId);
-  if (!unit) notFound();
+  const listing = await propertyByCode(unitId);
+  if (!listing) notFound();
+  const { unit, buildingOrigin } = listing;
 
   const project = unit.projectName || unit.title;
   const unitCode = unitCodeFor(unit);
   const location = [unit.location, "Pune"].filter(Boolean).join(", ");
   const projectSlug = unit.projectSlug || slugifyProjectName(project);
+  const hasBuildingPage = buildingOrigin !== null && Boolean(projectSlug);
+  const buildingUrl = hasBuildingPage
+    ? buildingOrigin + "/projects/" + encodeURIComponent(projectSlug)
+    : "/properties?search=" + encodeURIComponent(project);
   const asset = unit.assetType || "Property";
   const lease = unit.transaction === "lease";
   const asking = unit.priceIsStandard ? null : unit.priceInr;
@@ -241,8 +263,10 @@ export default async function PropertyDetailPage({ params, searchParams }: Prope
               <p className={styles.address}>{project}, {location}</p>
               <div className={styles.locationLinks}>
                 <a className={styles.textLink} href={mapsUrl} target="_blank" rel="noopener noreferrer">View building on Google Maps</a>
-                {projectSlug && unit.type !== "residential" && (
-                  <Link className={styles.textLink} href={"/projects/" + encodeURIComponent(projectSlug)}>Explore the building</Link>
+                {unit.type !== "residential" && (
+                  <Link className={styles.textLink} href={buildingUrl}>
+                    {hasBuildingPage ? "Explore the building" : "Browse listings in this building"}
+                  </Link>
                 )}
               </div>
             </section>
