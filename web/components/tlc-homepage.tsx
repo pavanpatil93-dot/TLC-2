@@ -34,10 +34,9 @@ const localities = [
 type IntroProps = {
   assetTypes: string[];
   onBrowse: (filters: InventorySearch) => void;
-  whatsAppNumber: string;
 };
 
-export function HomepageIntro({ assetTypes, onBrowse, whatsAppNumber }: IntroProps) {
+export function HomepageIntro({ assetTypes, onBrowse }: IntroProps) {
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -50,22 +49,8 @@ export function HomepageIntro({ assetTypes, onBrowse, whatsAppNumber }: IntroPro
     });
   }
 
-  const offices = assetTypes.filter((type) => /\boffices?\b/i.test(type));
-  const retail = assetTypes.filter((type) => /\b(?:shops?|showrooms?|retail)\b/i.test(type));
-  const categories = [
-    { title: "Offices", summary: "Workspaces for lease and sale", photo: styles.officePhoto,
-      filters: { assets: offices.length ? offices : ["Office", "Office Space"] } },
-    { title: "Shops & Showrooms", summary: "Retail space for your business", photo: styles.retailPhoto,
-      filters: { assets: retail.length ? retail : ["Shop", "Showroom", "Retail"] } },
-    { title: "Pre-Leased Investments", summary: "Properties with tenants in place", photo: styles.investmentPhoto,
-      filters: { category: "pre-leased" } },
-  ] satisfies Array<{ title: string; summary: string; photo: string; filters: InventorySearch }>;
-
-  const homesMessage = "Hi TLC, I am looking for a home in Pune. Please share available options.";
-
   return (
-    <>
-      <section className={styles.hero} aria-labelledby="homepage-title">
+    <section className={styles.hero} aria-labelledby="homepage-title">
         <img
           className={styles.heroPhoto}
           src="/homepage/pune-business-district.webp"
@@ -75,16 +60,19 @@ export function HomepageIntro({ assetTypes, onBrowse, whatsAppNumber }: IntroPro
           fetchPriority="high"
         />
         <div className={styles.wrap + " " + styles.heroInner}>
-          <p className={styles.eyebrow}>Commercial &amp; residential</p>
-          <h1 id="homepage-title">Find your next <em>space in Pune.</em></h1>
-          <p className={styles.heroDescription}>Lease a workspace, invest in commercial property, or find a home.</p>
+          <h1 id="homepage-title">Find property <em>in Pune</em></h1>
+          <p className={styles.heroDescription}>Explore verified offices, shops and investment properties.</p>
 
           <form className={styles.searchPanel} onSubmit={search} aria-label="Search commercial properties">
             <fieldset className={styles.dealOptions}>
               <legend className={styles.visuallyHidden}>Transaction type</legend>
-              {transactions.map(({ value, label }, index) => (
+              <label className={styles.dealOption}>
+                <input type="radio" name="transaction" value="all" defaultChecked />
+                <span>All</span>
+              </label>
+              {transactions.map(({ value, label }) => (
                 <label key={value} className={styles.dealOption}>
-                  <input type="radio" name="transaction" value={value} defaultChecked={index === 0} />
+                  <input type="radio" name="transaction" value={value} />
                   <span>{label}</span>
                 </label>
               ))}
@@ -108,8 +96,26 @@ export function HomepageIntro({ assetTypes, onBrowse, whatsAppNumber }: IntroPro
             </div>
           </form>
         </div>
-      </section>
+    </section>
+  );
+}
 
+export function HomepageExplore({ assetTypes, onBrowse, whatsAppNumber }: IntroProps & { whatsAppNumber: string }) {
+  const offices = assetTypes.filter((type) => /\boffices?\b/i.test(type));
+  const retail = assetTypes.filter((type) => /\b(?:shops?|showrooms?|retail)\b/i.test(type));
+  const categories = [
+    { title: "Offices", summary: "Workspaces for lease and sale", photo: styles.officePhoto,
+      filters: { assets: offices.length ? offices : ["Office", "Office Space"] } },
+    { title: "Shops & Showrooms", summary: "Retail space for your business", photo: styles.retailPhoto,
+      filters: { assets: retail.length ? retail : ["Shop", "Showroom", "Retail"] } },
+    { title: "Pre-Leased Investments", summary: "Properties with tenants in place", photo: styles.investmentPhoto,
+      filters: { category: "pre-leased" } },
+  ] satisfies Array<{ title: string; summary: string; photo: string; filters: InventorySearch }>;
+
+  const homesMessage = "Hi TLC, I am looking for a home in Pune. Please share available options.";
+
+  return (
+    <>
       <section className={styles.wrap + " " + styles.categories} aria-labelledby="property-types-title">
         <div className={styles.sectionHeading}>
           <h2 id="property-types-title">Explore by property type</h2>
