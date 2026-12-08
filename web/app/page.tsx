@@ -43,8 +43,6 @@ import {
   Globe,
   RotateCcw,
   LogIn,
-  LogOut,
-  UserCheck,
   Users,
   Send,
   FileCheck2,
@@ -68,7 +66,10 @@ import {
   ClipboardCheck,
   Link2
 } from 'lucide-react';
-import { authenticatedFetch } from '../lib/auth-client';
+import { authenticatedFetch, clientAuthConfigured } from '../lib/auth-client';
+import SiteHeader from '../components/site-header';
+import SiteFooter from '../components/site-footer';
+import { HomepageIntro, HomepageGuide, type InventorySearch } from '../components/tlc-homepage';
 import { AdminPhotoPicker } from '../components/admin-photo-picker';
 
 // Default Google Apps Script endpoint
@@ -1819,6 +1820,19 @@ export default function App() {
     setFreshnessFilter('all');
   };
 
+  const browseInventory = ({ category = 'all', query = '', assets = [] }: InventorySearch) => {
+    resetAllFilters();
+    setActiveCategory(category);
+    setSearchQuery(query);
+    setSelectedAssetTypes(assets);
+    setVisibleLimit(FREE_PREVIEW_LIMIT);
+    window.requestAnimationFrame(() => {
+      const results = document.getElementById('inventory-results');
+      results?.focus({ preventScroll: true });
+      results?.scrollIntoView({ block: 'start' });
+    });
+  };
+
   const toggleAssetTypeSelection = (type) => {
     applyInventoryFilter(() => {
       setSelectedAssetTypes((prev) =>
@@ -2196,7 +2210,7 @@ export default function App() {
   }, [selectedProperty, mediaRegistry]);
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#111827] font-sans antialiased selection:bg-[#E86124] selection:text-white">
+    <div className="min-h-screen bg-white text-[#0F233C] antialiased selection:bg-[#DCEEEA]">
       {/* Floating Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl bg-white border border-[#E86124]/50 shadow-2xl flex items-center gap-3 text-xs sm:text-sm text-[#111827]">
@@ -2211,219 +2225,100 @@ export default function App() {
         </div>
       )}
 
-      {/* Subtle Live Sheet Sync Utility Ribbon */}
-      <div className="bg-[#F3F1EC] border-b border-[#E5E2DC] text-[11px] text-slate-600">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white text-slate-700 border border-[#DEDAD2] font-medium">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  feedStatus === 'live'
-                    ? 'bg-emerald-500 animate-pulse'
-                    : feedStatus === 'loading'
-                    ? 'bg-amber-500 animate-ping'
-                    : 'bg-slate-400'
-                }`}
-              />
-              <span>{statusNote}</span>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3 ml-auto">
-            <a
-              href={`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
-                'Hello The Leasing Company, I would like to discuss a commercial property requirement in Pune.'
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden sm:inline-flex items-center gap-1 text-slate-700 hover:text-[#E86124] font-semibold transition"
-            >
-              <Phone className="w-3 h-3 text-[#E86124]" />
-              <span>+91 9766880099</span>
-            </a>
-            <button
-              onClick={() => fetchLiveListings(feedUrl)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-slate-100 text-slate-700 border border-[#DEDAD2] font-medium transition"
-            >
-              <RefreshCw className={`w-3 h-3 ${feedStatus === 'loading' ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-            <button
-              onClick={() => {
-                setUrlInput(feedUrl);
-                setIsSettingsOpen(true);
-              }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-slate-100 text-slate-700 border border-[#DEDAD2] font-medium transition"
-            >
-              <Settings className="w-3 h-3 text-[#E86124]" />
-              <span>Feed URL</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Main White Editorial Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E8E5DF]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
-          <div
-            onClick={() => {
-              setActiveView('public');
-              setActiveCategory('all');
-            }}
-            className="flex items-center gap-3 cursor-pointer select-none"
+      <SiteHeader
+        onHomepage={activeView === 'public'}
+        extraNavigation={
+          <button
+            type="button"
+            onClick={() => setActiveView(activeView === 'admin' ? 'public' : 'admin')}
           >
-            <svg className="w-10 h-6 text-[#111827] shrink-0" viewBox="0 0 64 32" fill="currentColor">
-              <path d="M2 6 L28 15 L25 19 L5 11 Z M6 13 L26 20 L24 23 L9 17 Z M11 19 L25 24 L23 27 L14 23 Z" />
-              <path d="M62 6 L36 15 L39 19 L59 11 Z M58 13 L38 20 L40 23 L55 17 Z M53 19 L39 24 L41 27 L50 23 Z" />
-              <polygon points="32,12 28,22 32,20 36,22" />
-            </svg>
-            <div>
-              <h1 className="text-sm sm:text-base font-extrabold tracking-[0.06em] text-[#111827] leading-none">
-                THE LEASING COMPANY
-              </h1>
-              <p className="text-[9px] sm:text-[10px] font-bold tracking-[0.22em] text-slate-500 uppercase mt-1">
-                COMMERCIAL REAL ESTATE
-              </p>
-            </div>
-          </div>
-
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-[#1F2937]">
-            {[
-              { id: 'all', label: 'All Commercial' },
-              { id: 'commercial-lease', label: 'Lease' },
-              { id: 'commercial-sale', label: 'Outright Sale' },
-              { id: 'pre-leased', label: 'Pre-Leased' }
-            ].map((nav) => {
-              const isActive = activeView === 'public' && activeCategory === nav.id;
-              return (
-                <button
-                  key={nav.id}
-                  onClick={() => {
-                    setActiveView('public');
-                    applyInventoryFilter(() => setActiveCategory(nav.id), nav.label);
-                  }}
-                  className={`transition hover:text-[#E86124] ${
-                    isActive ? 'text-[#E86124] font-semibold' : ''
-                  }`}
-                >
-                  {nav.label}
-                </button>
-              );
-            })}
-            <button
-              onClick={() => setActiveView(activeView === 'admin' ? 'public' : 'admin')}
-              className={`inline-flex items-center gap-1.5 transition hover:text-[#E86124] ${
-                activeView === 'admin' ? 'text-[#E86124] font-semibold' : ''
-              }`}
-            >
-              <span>Admin</span>
-              {(adminStats.pendingCount > 0 || adminStats.totalLeads > 0) && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#E86124] text-white">
-                  {adminStats.pendingCount + adminStats.totalLeads}
-                </span>
-              )}
+            {activeView === 'admin' ? 'Back to website' : 'Admin'}
+          </button>
+        }
+        account={
+          currentUser ? (
+            <button type="button" onClick={handleGoogleSignOut} aria-label={'Sign out ' + currentUser.name}>
+              Sign Out
             </button>
-          </nav>
+          ) : undefined
+        }
+        shortlist={
+          shortlistIds.length > 0 && activeView === 'public' ? (
+            <button type="button" onClick={() => setIsShortlistOpen(true)} aria-label={'Open shortlist (' + shortlistIds.length + ')'}>
+              <BookmarkCheck className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden min-[1100px]:inline">Shortlist</span>
+              <span>{shortlistIds.length}</span>
+            </button>
+          ) : undefined
+        }
+      />
 
-          {/* Right Action Buttons */}
-          <div className="flex items-center gap-2.5">
-            {shortlistIds.length > 0 && activeView === 'public' && (
-              <button
-                onClick={() => setIsShortlistOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-[#111827] border border-[#DEDAD2] text-xs sm:text-sm font-semibold transition"
+      {activeView === 'admin' && staffCanEdit && (
+        <div className="bg-[#F3F1EC] border-b border-[#E5E2DC] text-[11px] text-slate-600">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white text-slate-700 border border-[#DEDAD2] font-medium">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    feedStatus === 'live'
+                      ? 'bg-emerald-500 animate-pulse'
+                      : feedStatus === 'loading'
+                      ? 'bg-amber-500 animate-ping'
+                      : 'bg-slate-400'
+                  }`}
+                />
+                <span>{statusNote}</span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 ml-auto">
+              <a
+                href={`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
+                  'Hello The Leasing Company, I would like to discuss a commercial property requirement in Pune.'
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hidden sm:inline-flex items-center gap-1 text-slate-700 hover:text-[#E86124] font-semibold transition"
               >
-                <BookmarkCheck className="w-4 h-4 text-[#E86124]" />
-                <span>Shortlist ({shortlistIds.length})</span>
-              </button>
-            )}
-
-            <a
-              href="/post-property"
-              className="px-4 py-2.5 rounded-xl bg-white hover:bg-[#F7F5F0] text-[#111827] border border-[#DEDAD2] text-xs sm:text-sm font-bold shadow-xs transition"
-            >
-              List Property
-            </a>
-
-            {currentUser ? (
-              <div className="inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#DEDAD2]">
-                <div className="w-6 h-6 rounded-full bg-[#E86124] text-white flex items-center justify-center text-xs font-bold uppercase">
-                  {currentUser.name?.[0] || 'U'}
-                </div>
-                <div className="hidden sm:block text-left leading-tight">
-                  <span className="block text-xs font-bold text-[#111827] max-w-[100px] truncate">
-                    {currentUser.name}
-                  </span>
-                  <span className="block text-[9px] font-bold uppercase tracking-wider text-[#C8531E]">
-                    {currentUser.role}
-                  </span>
-                </div>
-                <button
-                  onClick={() => setActiveView(activeView === 'admin' ? 'public' : 'admin')}
-                  className="px-2 py-1 rounded-lg bg-white border border-[#DEDAD2] text-[11px] font-semibold text-slate-700 hover:text-[#E86124]"
-                >
-                  {activeView === 'admin' ? 'Portal' : 'Admin'}
-                </button>
-                <button
-                  onClick={handleGoogleSignOut}
-                  title="Sign Out"
-                  className="p-1 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
-              <a href="/login"
-                className="px-5 py-2.5 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white text-xs sm:text-sm font-bold shadow-sm transition"
-              >
-                Login
+                <Phone className="w-3 h-3 text-[#E86124]" />
+                <span>+91 9766880099</span>
               </a>
-            )}
+              <button
+                onClick={() => fetchLiveListings(feedUrl)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-slate-100 text-slate-700 border border-[#DEDAD2] font-medium transition"
+              >
+                <RefreshCw className={`w-3 h-3 ${feedStatus === 'loading' ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+              <button
+                onClick={() => {
+                  setUrlInput(feedUrl);
+                  setIsSettingsOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white hover:bg-slate-100 text-slate-700 border border-[#DEDAD2] font-medium transition"
+              >
+                <Settings className="w-3 h-3 text-[#E86124]" />
+                <span>Feed URL</span>
+              </button>
+            </div>
           </div>
         </div>
-      </header>
+      )}
 
-      {/* ===================================================================== */}
-      {/* VIEW 1: PUBLIC COMMERCIAL PORTAL                                      */}
-      {/* ===================================================================== */}
       {activeView === 'public' ? (
-        <>
-          <section className="bg-[#ECEAE4] border-b border-[#E2DFD7]">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-9 sm:py-11 flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#C8531E]">
-                  THE LEASING COMPANY / COMMERCIAL INVENTORY
-                </p>
-                <h2 className="mt-2 text-3xl sm:text-4xl font-extrabold text-[#111827] tracking-tight">
-                  Explore Commercial Properties
-                </h2>
-                <p className="mt-2 text-sm sm:text-base text-[#4B5563]">
-                  Verified Grade-A offices, high-street retail, and pre-leased investment assets
-                  across Pune.
-                </p>
-              </div>
+        <main>
+          <HomepageIntro assetTypes={assetTypes} onBrowse={browseInventory} whatsAppNumber={WHATSAPP_NUMBER} />
 
-              {currentUser && (
-                <div className="px-4 py-2.5 rounded-xl bg-white border border-[#DEDAD2] text-xs flex items-center gap-2.5">
-                  <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>
-                    Signed in as <strong>{currentUser.name}</strong> ({currentUser.role}) — Full
-                    Inventory &amp; Brochures Unlocked
-                  </span>
-                </div>
-              )}
-            </div>
-          </section>
-
-          <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div id="inventory-results" tabIndex={-1} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
               {/* LEFT SIDEBAR: Filter properties */}
-              <aside className="lg:col-span-3 lg:sticky lg:top-24 rounded-2xl bg-white border border-[#E5E2DC] p-3 sm:p-4 shadow-xs grid grid-cols-2 lg:grid-cols-1 gap-x-2.5 gap-y-3">
+              <aside className="lg:col-span-3 lg:sticky lg:top-24 rounded-2xl bg-white border border-[#DAE0E6] p-3 sm:p-4 shadow-xs grid grid-cols-2 lg:grid-cols-1 gap-x-2.5 gap-y-3">
                 <div className="col-span-full flex items-center justify-between gap-2">
                   <h3 className="text-base font-extrabold text-[#111827]">Filter properties</h3>
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="min-h-11 px-2 text-xs font-bold text-[#9A3412] underline underline-offset-4"
+                  className="min-h-11 px-2 text-xs font-bold text-[#12665C] underline underline-offset-4"
                 >
                   Clear filters
                 </button>
@@ -2442,7 +2337,7 @@ export default function App() {
                       applyInventoryFilter(() => setSearchQuery(val), 'Keyword Search');
                     }}
                     placeholder="Location, building or unit"
-                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm text-[#111827] placeholder-slate-400 focus:outline-none focus:border-[#12665C]"
                   />
                 </div>
 
@@ -2457,7 +2352,7 @@ export default function App() {
                       const nextCat = e.target.value;
                       applyInventoryFilter(() => setActiveCategory(nextCat), 'Transaction Type');
                     }}
-                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">All Commercial ({categoryCounts.all})</option>
                     <option value="commercial-lease">
@@ -2486,7 +2381,7 @@ export default function App() {
                         `Locality: ${nextLoc}`
                       );
                     }}
-                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">All localities</option>
                     {locations.map((loc) => (
@@ -2505,7 +2400,7 @@ export default function App() {
                     type="button"
                     aria-expanded={isAssetDropdownOpen}
                     onClick={() => setIsAssetDropdownOpen(!isAssetDropdownOpen)}
-                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] flex items-center justify-between text-left hover:border-slate-400"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] flex items-center justify-between text-left hover:border-slate-400"
                   >
                     <span className="truncate">
                       {selectedAssetTypes.length === 0
@@ -2516,17 +2411,17 @@ export default function App() {
                   </button>
 
                   {isAssetDropdownOpen && (
-                    <div className="mt-1.5 p-2.5 rounded-xl bg-white border border-[#DEDAD2] shadow-lg space-y-1.5">
+                    <div className="mt-1.5 p-2.5 rounded-xl bg-white border border-[#DAE0E6] shadow-lg space-y-1.5">
                       {assetTypes.map((type) => (
                         <label
                           key={type}
-                          className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-[#FAF8F5] cursor-pointer text-xs font-medium text-[#111827]"
+                          className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-[#F4F7F9] cursor-pointer text-xs font-medium text-[#111827]"
                         >
                           <input
                             type="checkbox"
                             checked={selectedAssetTypes.includes(type)}
                             onChange={() => toggleAssetTypeSelection(type)}
-                            className="accent-[#E86124] rounded"
+                            className="accent-[#12665C] rounded"
                           />
                           <span>{type}</span>
                         </label>
@@ -2546,7 +2441,7 @@ export default function App() {
                       const val = e.target.value;
                       applyInventoryFilter(() => setBudgetPreset(val), 'Budget Filter');
                     }}
-                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">Any budget</option>
                     <optgroup label="Monthly Rent">
@@ -2573,7 +2468,7 @@ export default function App() {
                       const val = e.target.value;
                       applyInventoryFilter(() => setAreaPreset(val), 'Carpet Area Filter');
                     }}
-                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DEDAD2] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#E86124]"
+                    className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">Any area</option>
                     <option value="under-1000">Under 1,000 sq.ft.</option>
@@ -2582,7 +2477,7 @@ export default function App() {
                   </select>
                 </div>
 
-                <details className="col-span-full rounded-xl border border-[#DEDAD2] px-3">
+                <details className="col-span-full rounded-xl border border-[#DAE0E6] px-3">
                   <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-[#111827]">
                     More filters{minBudgetInput || maxBudgetInput || minAreaInput || maxAreaInput || freshnessFilter !== 'all' ? ' · Active' : ''}
                   </summary>
@@ -2598,7 +2493,7 @@ export default function App() {
                         applyInventoryFilter(() => setMinBudgetInput(val), 'Min Budget');
                       }}
                       aria-label="Minimum budget" placeholder="Min budget"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DAE0E6] text-xs"
                     />
                     <input
                       type="text"
@@ -2608,7 +2503,7 @@ export default function App() {
                         applyInventoryFilter(() => setMaxBudgetInput(val), 'Max Budget');
                       }}
                       aria-label="Maximum budget" placeholder="Max budget"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DAE0E6] text-xs"
                     />
                   </div>
                     </div>
@@ -2623,7 +2518,7 @@ export default function App() {
                         applyInventoryFilter(() => setMinAreaInput(val), 'Min Area');
                       }}
                       aria-label="Minimum carpet area" placeholder="Min sq.ft."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DAE0E6] text-xs"
                     />
                     <input
                       type="number"
@@ -2633,7 +2528,7 @@ export default function App() {
                         applyInventoryFilter(() => setMaxAreaInput(val), 'Max Area');
                       }}
                       aria-label="Maximum carpet area" placeholder="Max sq.ft."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DEDAD2] text-xs"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DAE0E6] text-xs"
                     />
                   </div>
                     </div>
@@ -2655,8 +2550,8 @@ export default function App() {
                         }
                         className={`py-1.5 px-2 rounded-lg text-xs font-bold border transition ${
                           freshnessFilter === f.id
-                            ? 'bg-[#FDF4EF] border-[#E86124] text-[#C8531E]'
-                            : 'bg-white border-[#DEDAD2] text-slate-600'
+                            ? 'bg-[#E9F2F0] border-[#12665C] text-[#12665C]'
+                            : 'bg-white border-[#DAE0E6] text-slate-600'
                         }`}
                       >
                         {f.label}
@@ -2700,8 +2595,8 @@ export default function App() {
                           }
                           className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition ${
                             active
-                              ? 'bg-[#FDF4EF] text-[#111827] border-[#E86124] shadow-2xs'
-                              : 'bg-white text-slate-700 border-[#DEDAD2] hover:border-slate-400'
+                              ? 'bg-[#E9F2F0] text-[#111827] border-[#12665C] shadow-2xs'
+                              : 'bg-white text-slate-700 border-[#DAE0E6] hover:border-slate-400'
                           }`}
                         >
                           {pill.label}{' '}
@@ -2715,7 +2610,7 @@ export default function App() {
                     <select
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
-                      className="px-3 py-2 rounded-xl bg-white border border-[#DEDAD2] text-xs font-bold text-[#111827]"
+                      className="px-3 py-2 rounded-xl bg-white border border-[#DAE0E6] text-xs font-bold text-[#111827]"
                     >
                       <option value="featured">Sort: Featured</option>
                       <option value="price-asc">Rent / Price: Low to High</option>
@@ -2751,52 +2646,55 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Results Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <h3 className="text-xl font-extrabold text-[#111827]">Property results</h3>
-                    <p className="text-xs text-[#64748B] mt-0.5">
-                      Showing {displayedListings.length} of {filteredListings.length} verified
-                      commercial properties in Pune
+                    <h2 className="tlc-results-title">Property results</h2>
+                    <p className="text-sm text-[#536172] mt-1" aria-live="polite">
+                      {feedStatus === 'loading'
+                        ? 'Finding verified listings…'
+                        : 'Showing ' + displayedListings.length + ' of ' + filteredListings.length + ' verified commercial properties'}
                     </p>
+                    {currentUser && (
+                      <p className="mt-1 text-sm text-[#536172]">
+                        Signed in as <strong>{currentUser.name}</strong> ({currentUser.role})
+                      </p>
+                    )}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => fetchLiveListings(feedUrl)}
+                    disabled={feedStatus === 'loading'}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#DAE0E6] bg-white px-3 text-sm font-semibold text-[#12665C] hover:bg-[#E9F2F0] disabled:opacity-60"
+                  >
+                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    Refresh listings
+                  </button>
                 </div>
 
                 {publicListings.length === 0 ? (
-                  <div className="rounded-2xl bg-white border border-[#E5E2DC] p-10 text-center space-y-4">
-                    <Building2 className="w-11 h-11 text-[#E86124] mx-auto" />
-                    <h4 className="text-lg font-extrabold text-[#111827]">
-                      {feedStatus === 'loading'
-                        ? 'Syncing Verified Inventory from TLC Master Sheet...'
-                        : 'Awaiting Live Verified Inventory Sync'}
-                    </h4>
-                    <p className="text-xs sm:text-sm text-[#64748B] max-w-lg mx-auto leading-relaxed">
-                      All sample / dummy listings have been removed. Connect your permanent Google
-                      Apps Script URL (ending in <code>/exec?public=1</code>) or add verified units
-                      in the <strong>Admin Panel</strong> to publish live properties immediately.
-                    </p>
-                    <div className="flex flex-wrap justify-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUrlInput(feedUrl);
-                          setIsSettingsOpen(true);
-                        }}
-                        className="px-4 py-2.5 rounded-xl bg-white hover:bg-[#FAF8F5] text-[#111827] border border-[#DEDAD2] text-xs font-bold"
-                      >
-                        Configure Feed URL
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveView('admin')}
-                        className="px-4 py-2.5 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white text-xs font-bold"
-                      >
-                        Open Admin Console
-                      </button>
-                    </div>
+                  <div className="space-y-3 rounded-2xl border border-[#DAE0E6] bg-white px-5 py-10 text-center">
+                    <Building2 className="mx-auto h-10 w-10 text-[#12665C]" aria-hidden="true" />
+                    <h3 className="text-lg font-bold text-[#0F233C]">
+                      {feedStatus === 'loading' ? 'Loading properties' : 'No listings available right now'}
+                    </h3>
+                    {feedStatus !== 'loading' && (
+                      <>
+                        <p className="mx-auto max-w-md text-sm text-[#536172]">
+                          Tell us which area, property type and budget you have in mind.
+                        </p>
+                        <a
+                          href={'https://wa.me/' + WHATSAPP_NUMBER + '?text=' + encodeURIComponent('Hi TLC, please help me find a commercial property in Pune.')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn"
+                        >
+                          Enquire on WhatsApp
+                        </a>
+                      </>
+                    )}
                   </div>
                 ) : displayedListings.length === 0 ? (
-                  <div className="rounded-2xl bg-white border border-[#E5E2DC] p-10 text-center space-y-3">
+                  <div className="rounded-2xl bg-white border border-[#DAE0E6] p-10 text-center space-y-3">
                     <Building2 className="w-10 h-10 text-slate-400 mx-auto" />
                     <h4 className="text-base font-extrabold text-[#111827]">
                       No commercial properties match these filters
@@ -2807,7 +2705,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={resetAllFilters}
-                      className="px-4 py-2 rounded-xl bg-[#E86124] text-white text-xs font-bold"
+                      className="px-4 py-2 rounded-xl bg-[#12665C] text-white text-xs font-bold"
                     >
                       Reset All Filters
                     </button>
@@ -2826,11 +2724,11 @@ export default function App() {
                         <React.Fragment key={item.id}>
                           <article
                             onClick={() => handlePropertyClick(item)}
-                            className="group cursor-pointer rounded-2xl bg-white border border-[#E5E2DC] hover:border-[#E86124]/60 shadow-xs hover:shadow-xl transition-all duration-200 overflow-hidden flex flex-col justify-between"
+                            className="group cursor-pointer rounded-2xl bg-white border border-[#DAE0E6] hover:border-[#12665C]/60 shadow-xs hover:shadow-xl transition-all duration-200 overflow-hidden flex flex-col justify-between"
                           >
                             <div>
                               {/* Property Media Frame */}
-                              <div className="relative h-56 w-full bg-[#ECEAE4] overflow-hidden">
+                              <div className="relative h-56 w-full bg-[#F2F6F7] overflow-hidden">
                                 {primaryPhoto ? (
                                   <>
                                     <img
@@ -2880,7 +2778,7 @@ export default function App() {
                                     className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold shadow transition inline-flex items-center gap-1 ${
                                       isCompared
                                         ? 'bg-[#111827] text-white'
-                                        : 'bg-white/95 text-slate-700 hover:text-[#E86124]'
+                                        : 'bg-white/95 text-slate-700 hover:text-[#12665C]'
                                     }`}
                                   >
                                     <Scale className="w-3 h-3" />
@@ -2894,8 +2792,8 @@ export default function App() {
                                     }
                                     className={`p-2 rounded-lg shadow transition ${
                                       isShortlisted
-                                        ? 'bg-[#E86124] text-white'
-                                        : 'bg-white/95 text-slate-700 hover:text-[#E86124]'
+                                        ? 'bg-[#12665C] text-white'
+                                        : 'bg-white/95 text-slate-700 hover:text-[#12665C]'
                                     }`}
                                   >
                                     {isShortlisted ? (
@@ -2926,7 +2824,7 @@ export default function App() {
                                   </div>
                                 </div>
 
-                                <h4 className="mt-3 text-lg sm:text-xl font-extrabold text-[#111827] group-hover:text-[#E86124] transition leading-snug">
+                                <h4 className="mt-3 text-lg sm:text-xl font-extrabold text-[#111827] group-hover:text-[#12665C] transition leading-snug">
                                   {item.projectName} · {item.assetType}
                                 </h4>
 
@@ -2939,7 +2837,7 @@ export default function App() {
                                 </p>
 
                                 {/* Warm Stone Financial & Carpet Area Metric Box */}
-                                <div className="mt-4 p-4 rounded-xl bg-[#F7F5F0] grid grid-cols-2 gap-4">
+                                <div className="mt-4 p-4 rounded-xl bg-[#F4F7F9] grid grid-cols-2 gap-4">
                                   <div>
                                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] block">
                                       {item.isLease ? 'MONTHLY RENT' : 'ASKING PRICE'}
@@ -2975,22 +2873,22 @@ export default function App() {
                                 {/* Commercial Office & Retail Micro-Spec Strip */}
                                 <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
                                   {item.workstations && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#FAF8F5] border border-[#E5E2DC] text-[#1F2937] text-[11px] font-semibold">
+                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
                                       {item.workstations} Workstations
                                     </span>
                                   )}
                                   {item.cabins && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#FAF8F5] border border-[#E5E2DC] text-[#1F2937] text-[11px] font-semibold">
+                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
                                       {item.cabins} Cabins
                                     </span>
                                   )}
                                   {item.carParking && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#FAF8F5] border border-[#E5E2DC] text-[#1F2937] text-[11px] font-semibold">
+                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
                                       {item.carParking}
                                     </span>
                                   )}
                                   {item.retailFrontage && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#FAF8F5] border border-[#E5E2DC] text-[#1F2937] text-[11px] font-semibold">
+                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
                                       {item.retailFrontage}
                                     </span>
                                   )}
@@ -3000,18 +2898,18 @@ export default function App() {
                                     </span>
                                   )}
                                   {item.condition && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#F7F5F0] text-[#374151] text-[11px] font-semibold">
+                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] text-[#374151] text-[11px] font-semibold">
                                       {item.condition}
                                     </span>
                                   )}
                                 </div>
 
                                 <div className="mt-3.5 flex items-center justify-between">
-                                  <span className="inline-flex items-center gap-1 text-xs font-bold text-[#C8531E] border-b border-[#C8531E]/60 pb-0.5">
+                                  <span className="inline-flex items-center gap-1 text-xs font-bold text-[#12665C] border-b border-[#12665C]/60 pb-0.5">
                                     View property details →
                                   </span>
                                   {mediaInfo.documents.length > 0 && (
-                                    <span className="text-[10px] font-extrabold text-[#C8531E] bg-[#FDF4EF] px-2 py-0.5 rounded">
+                                    <span className="text-[10px] font-extrabold text-[#12665C] bg-[#E9F2F0] px-2 py-0.5 rounded">
                                       PDF Brochure
                                     </span>
                                   )}
@@ -3025,7 +2923,7 @@ export default function App() {
                                 <a
                                   href={buildPropertyDeepLink(item.unitId)}
                                   onClick={(event) => event.stopPropagation()}
-                                  className="py-2.5 px-3 rounded-xl bg-white text-[#111827] border border-[#DEDAD2] text-xs sm:text-sm font-bold inline-flex items-center justify-center"
+                                  className="py-2.5 px-3 rounded-xl bg-white text-[#111827] border border-[#DAE0E6] text-xs sm:text-sm font-bold inline-flex items-center justify-center"
                                 >
                                   View details
                                 </a>
@@ -3035,7 +2933,7 @@ export default function App() {
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={(e) => e.stopPropagation()}
-                                  className="py-2.5 px-3 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white text-xs sm:text-sm font-bold text-center shadow-xs transition inline-flex items-center justify-center gap-1"
+                                  className="py-2.5 px-3 rounded-xl bg-[#12665C] hover:bg-[#0D5149] text-white text-xs sm:text-sm font-bold text-center shadow-xs transition inline-flex items-center justify-center gap-1"
                                 >
                                   <span>Enquire / Visit</span>
                                   <span>↗</span>
@@ -3069,9 +2967,9 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={(e) => handleCopyPropertyLink(item, e)}
-                                  className="w-full py-2 px-3 rounded-xl bg-[#FAF8F5] hover:bg-[#F3F1EC] text-slate-700 border border-[#DEDAD2] text-xs font-bold text-center transition flex items-center justify-center gap-1.5"
+                                  className="w-full py-2 px-3 rounded-xl bg-[#F4F7F9] hover:bg-[#F3F1EC] text-slate-700 border border-[#DAE0E6] text-xs font-bold text-center transition flex items-center justify-center gap-1.5"
                                 >
-                                  <Link2 className="w-3.5 h-3.5 text-[#E86124]" />
+                                  <Link2 className="w-3.5 h-3.5 text-[#12665C]" />
                                   <span>Copy WhatsApp Preview Link</span>
                                 </button>
                               )}
@@ -3131,7 +3029,7 @@ export default function App() {
                                         setReqBannerForm({ ...reqBannerForm, name: e.target.value })
                                       }
                                       placeholder="Your Name *"
-                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#E86124]"
+                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#12665C]"
                                     />
                                     <input
                                       type="tel"
@@ -3143,7 +3041,7 @@ export default function App() {
                                         })
                                       }
                                       placeholder="WhatsApp Number *"
-                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#E86124]"
+                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#12665C]"
                                     />
                                     <select
                                       value={reqBannerForm.locality}
@@ -3153,7 +3051,7 @@ export default function App() {
                                           locality: e.target.value
                                         })
                                       }
-                                      className="px-3.5 py-2.5 rounded-xl bg-[#1E293B] border border-white/20 text-xs text-white focus:outline-none focus:border-[#E86124]"
+                                      className="px-3.5 py-2.5 rounded-xl bg-[#1E293B] border border-white/20 text-xs text-white focus:outline-none focus:border-[#12665C]"
                                     >
                                       {PUNE_LOCALITIES.map((loc) => (
                                         <option key={loc} value={loc}>
@@ -3171,11 +3069,11 @@ export default function App() {
                                         })
                                       }
                                       placeholder="Area (e.g., 3,000 sq.ft.)"
-                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#E86124]"
+                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#12665C]"
                                     />
                                     <button
                                       type="submit"
-                                      className="py-2.5 px-4 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white text-xs font-extrabold shadow transition"
+                                      className="py-2.5 px-4 rounded-xl bg-[#12665C] hover:bg-[#0D5149] text-white text-xs font-extrabold shadow transition"
                                     >
                                       Get Options on WhatsApp →
                                     </button>
@@ -3194,15 +3092,17 @@ export default function App() {
                   <div className="text-center">
                     <button type="button"
                       onClick={() => setVisibleLimit((limit) => limit + FREE_PREVIEW_LIMIT)}
-                      className="rounded-xl bg-[#E86124] px-6 py-3 text-sm font-bold text-white hover:bg-[#D45319]">
+                      className="rounded-xl bg-[#12665C] px-6 py-3 text-sm font-bold text-white hover:bg-[#0D5149]">
                       Show more properties ({filteredListings.length - displayedListings.length} remaining)
                     </button>
                   </div>
                 )}
               </div>
             </div>
-          </main>
-        </>
+          </div>
+
+          <HomepageGuide whatsAppNumber={WHATSAPP_NUMBER} onlineListingAvailable={clientAuthConfigured()} />
+        </main>
       ) : (
         /* ===================================================================== */
         /* VIEW 2: ADMIN CONSOLE (INVENTORY + MEDIA REGISTRY + CAPTURED LEADS)   */
@@ -3697,54 +3597,7 @@ export default function App() {
         </main>
       )}
 
-      {/* Editorial Footer */}
-      <footer className="mt-16 bg-[#ECEAE4] border-t border-[#E2DFD7] text-[#4B5563]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 md:grid-cols-3 gap-8">
-          <div>
-            <div className="flex items-center gap-2.5 text-[#111827] font-extrabold text-sm tracking-wide">
-              <span className="px-2 py-0.5 rounded bg-[#E86124] text-white text-xs font-extrabold">
-                TLC
-              </span>
-              <span>THE LEASING COMPANY</span>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed">
-              Pune&apos;s commercial real estate advisory across Grade-A IT office leasing,
-              high-street retail, and pre-leased institutional assets under{' '}
-              <span className="text-[#111827] font-semibold">Ascend Commercial Solutions</span>.
-            </p>
-          </div>
-          <div>
-            <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#C8531E]">
-              Micro-Markets Covered
-            </h4>
-            <ul className="mt-3 space-y-1.5 text-xs">
-              <li>Kharadi · EON IT Park · World Trade Center</li>
-              <li>Viman Nagar · Kalyani Nagar · Koregaon Park</li>
-              <li>Magarpatta City · Hadapsar · Yerwada</li>
-              <li>Baner · Balewadi High Street · Hinjawadi</li>
-            </ul>
-          </div>
-          <div>
-            <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#C8531E]">
-              Direct Advisory Desk
-            </h4>
-            <p className="mt-3 text-xs text-[#111827] font-bold">
-              Pawan S. Thorat Patil — Founder &amp; Director
-            </p>
-            <div className="mt-2 flex flex-col gap-1.5 text-xs">
-              <a
-                href={`https://wa.me/${WHATSAPP_NUMBER}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[#C8531E] hover:underline font-bold inline-flex items-center gap-1.5"
-              >
-                <MessageSquare className="w-3.5 h-3.5" /> WhatsApp / Call: +91 9766880099
-              </a>
-              <span>Email: Pawan@theleasingcompany.in</span>
-            </div>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
 
       {/* ===================================================================== */}
       {/* PROGRESSIVE LEAD CAPTURE & 4-ROLE LOGIN MODAL                         */}
