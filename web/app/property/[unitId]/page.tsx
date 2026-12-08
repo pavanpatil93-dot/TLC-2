@@ -1,286 +1,255 @@
-import React from "react";
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { readApprovedPublicListings } from "../../../lib/approved-sheets";
+import SiteHeader from "../../../components/site-header";
+import SiteFooter from "../../../components/site-footer";
 import BrokerShare from "../../../components/broker-share";
+import { readApprovedPublicListings } from "../../../lib/approved-sheets";
 import { readBrokerReferral } from "../../../lib/server/broker-referral";
+import { amountLabel, propertyCategory } from "../../../lib/property-display";
+import { slugifyProjectName, type PublicListing } from "../../../lib/public-inventory";
 import snapshot from "../../../lib/commercial-public-snapshot.json";
-import { slugifyProjectName } from "../../../lib/public-inventory";
+import PropertyPhoto from "./property-photo";
+import styles from "./property-detail.module.css";
 
 export const dynamic = "force-dynamic";
 
-async function readShareableListings() {
-  try {
-    return await readApprovedPublicListings();
-  } catch {
-    if (process.env.TLC_MASTER_PUBLICATION_MODE !== "registry" && Date.now() < Date.parse(snapshot.expiresAt)) {
-      return snapshot.listings as Awaited<ReturnType<typeof readApprovedPublicListings>>;
-    }
-    throw new Error("Public inventory is temporarily unavailable");
-  }
-}
+const siteOrigin = "https://www.theleasingcompany.in";
+const whatsappNumber = "919766880099";
 
-function formatInrCompact(amount: number | null, isLease = false): string {
-  if (!amount || amount <= 0) return "Price on Request";
-  const suffix = isLease ? " / mo" : "";
-  if (amount >= 10000000) {
-    return "₹" + (amount / 10000000).toFixed(2).replace(/\.00$/, "") + " Cr" + suffix;
-  }
-  if (amount >= 100000) {
-    return "₹" + (amount / 100000).toFixed(2).replace(/\.00$/, "") + " L" + suffix;
-  }
-  return "₹" + amount.toLocaleString("en-IN") + suffix;
-}
-
-export async function generateMetadata({
-  params
-}: {
+type PropertyRoute = {
   params: Promise<{ unitId: string }>;
-}): Promise<Metadata> {
-  const { unitId } = await params;
-  const decodedId = unitId;
-  const listings = await readShareableListings();
-  const unit = listings.find(
-    (l) =>
-      (l.unitId || "").toLowerCase() === decodedId.toLowerCase() ||
-      l.id.toLowerCase().endsWith(":" + decodedId.toLowerCase())
-  );
+  searchParams: Promise<{ ref?: string }>;
+};
 
-  if (!unit) {
-    return {
-      title: "Commercial Property | The Leasing Company Pune"
-    };
+const propertyByCode = cache(async (key: string) => {
+  const code = key.toLowerCase();
+  let listings: PublicListing[];
+  try {
+    listings = await readApprovedPublicListings();
+  } catch (error) {
+    if (process.env.TLC_MASTER_PUBLICATION_MODE === "registry" || Date.now() >= Date.parse(snapshot.expiresAt)) {
+      throw error;
+    }
+    listings = snapshot.listings as PublicListing[];
   }
 
-  const isLease = unit.transaction === "lease";
-  const priceText = formatInrCompact(unit.priceInr, isLease);
-  const areaText = unit.areaSqFt
-    ? unit.areaSqFt.toLocaleString("en-IN") + " sq.ft. Carpet"
-    : "Commercial Space";
-  const title =
-    (unit.projectName || unit.title) +
-    " · " +
-    (unit.assetType || "Commercial") +
-    " in " +
-    unit.location +
-    ", Pune (" +
-    priceText +
-    ")";
-  const description =
-    areaText +
-    " · " +
-    [unit.floor, unit.furnishing].filter(Boolean).join(" · ") +
-    ". Verified mandate by The Leasing Company, Pune.";
+  return listings.find((listing) => listing.id.toLowerCase() === code) ??
+    listings.find((listing) => listing.unitId?.toLowerCase() === code || listing.id.toLowerCase().endsWith(":" + code));
+});
+
+function unitCodeFor(unit: PublicListing) {
+  return unit.unitId || unit.id.split(":").at(-1) || unit.id;
+}
+
+function areaLabel(value: number | null | undefined, estimated?: boolean) {
+  if (!value || value <= 0) return "On request";
+  return (estimated ? "Approx. " : "") + value.toLocaleString("en-IN") + " sq.ft.";
+}
+
+export async function generateMetadata({ params }: Pick<PropertyRoute, "params">): Promise<Metadata> {
+  const { unitId } = await params;
+  const unit = await propertyByCode(unitId);
+  if (!unit) return { title: "Property details | The Leasing Company" };
+
+  const project = unit.projectName || unit.title;
+  const url = siteOrigin + "/property/" + encodeURIComponent(unitCodeFor(unit));
+  const title = project + " | " + (unit.assetType || "Property") + " · " + unit.location;
+  const description = [
+    propertyCategory(unit),
+    "Carpet area " + areaLabel(unit.areaSqFt, unit.carpetEstimated || unit.areaIsStandard),
+    unit.priceIsStandard ? "Price on request" : amountLabel(unit.priceInr, unit.transaction),
+  ].join(" · ");
 
   return {
     title,
     description,
+    alternates: { canonical: url },
     openGraph: {
       title,
       description,
       type: "website",
-      url: "https://www.theleasingcompany.in/property/" + encodeURIComponent(decodedId),
-      images: [{ url: unit.photoUrl || "https://www.theleasingcompany.in/property-share-cover", width: 1200, height: 630 }]
-    }
+      url,
+      images: unit.photoUrl
+        ? [{ url: unit.photoUrl }]
+        : [{ url: siteOrigin + "/property-share-cover", width: 1200, height: 630 }],
+    },
   };
 }
 
-export default async function PropertyDetailPage({
-  params, searchParams
-}: {
-  params: Promise<{ unitId: string }>;
-  searchParams: Promise<{ ref?: string }>;
-}) {
+export default async function PropertyDetailPage({ params, searchParams }: PropertyRoute) {
   const { unitId } = await params;
-  const decodedId = unitId;
-  const listings = await readShareableListings();
-
-  const unit = listings.find(
-    (l) =>
-      (l.unitId || "").toLowerCase() === decodedId.toLowerCase() ||
-      l.id.toLowerCase().endsWith(":" + decodedId.toLowerCase())
-  );
-
+  const unit = await propertyByCode(unitId);
   if (!unit) notFound();
 
-  const isLease = unit.transaction === "lease";
-  const unitCode = unit.unitId || decodedId;
+  const project = unit.projectName || unit.title;
+  const unitCode = unitCodeFor(unit);
+  const location = [unit.location, "Pune"].filter(Boolean).join(", ");
+  const projectSlug = unit.projectSlug || slugifyProjectName(project);
+  const asset = unit.assetType || "Property";
+  const lease = unit.transaction === "lease";
+  const asking = unit.priceIsStandard ? null : unit.priceInr;
+  const carpet = areaLabel(unit.areaSqFt, unit.carpetEstimated || unit.areaIsStandard);
+  const builtUp = areaLabel(unit.builtUpSqFt, unit.builtUpEstimated);
+  const shareUrl = siteOrigin + "/property/" + encodeURIComponent(unitCode);
   const { ref } = await searchParams;
   const referral = await readBrokerReferral(ref);
-  const enquiryParams = new URLSearchParams({ property: unitCode, visit: "1" });
-  if (referral && ref) enquiryParams.set("ref", ref);
-  const projectTitle = unit.projectName || unit.title;
-  const projectSlug = slugifyProjectName(projectTitle);
-  const shareUrl = "https://www.theleasingcompany.in/property/" + encodeURIComponent(unitCode);
+  const visitParams = new URLSearchParams({ property: unitCode, visit: "1" });
+  if (referral && ref) visitParams.set("ref", ref);
 
-  const waMessage = encodeURIComponent(
-    [
-      "Hello The Leasing Company, I am interested in this verified commercial property:",
-      "",
-      "• Unit ID: " + unitCode,
-      "• Building: " + projectTitle + " (" + unit.location + ", Pune)",
-      "• Floor & Asset: " + (unit.floor || "Commercial") + " · " + (unit.assetType || "Office"),
-      "• Carpet Area: " +
-        (unit.areaSqFt ? unit.areaSqFt.toLocaleString("en-IN") + " sq.ft." : "Area on Request"),
-      "• Quoting: " + formatInrCompact(unit.priceInr, isLease),
-      "",
-      "Link: " + shareUrl,
-      "Please share full details and schedule a site visit."
-    ].join("\n")
+  const visitFormReady = Boolean(
+    process.env.NEXT_PUBLIC_TLC_TURNSTILE_SITE_KEY &&
+    process.env.TLC_TURNSTILE_SECRET &&
+    process.env.TLC_PUBLIC_HOSTNAME &&
+    process.env.TLC_DATABASE_URL
   );
+  const summary = [
+    "Property code: " + unitCode,
+    "Property: " + project,
+    "Locality: " + location,
+    "Configuration: " + [asset, unit.furnishingIsStandard ? "" : unit.furnishing].filter(Boolean).join(" · "),
+    "Carpet area: " + carpet,
+    (lease ? "Monthly rent: " : "Asking price: ") + amountLabel(asking, unit.transaction),
+    shareUrl,
+  ].join("\n");
+  const requestSummary = referral ? summary + "\nShared by: " + referral.brokerName : summary;
+  const visitUrl = visitFormReady
+    ? "/enquire?" + visitParams.toString()
+    : "https://wa.me/" + whatsappNumber + "?text=" + encodeURIComponent(
+      "Hi TLC, I’d like to request a site visit.\n\n" + requestSummary +
+      "\n\nMy preferred date and time: "
+    );
+  const enquiryUrl = "https://wa.me/" + whatsappNumber + "?text=" + encodeURIComponent(
+    "Hi TLC, please share details and availability for this property.\n\n" + requestSummary
+  );
+  const photosUrl = "https://wa.me/" + whatsappNumber + "?text=" + encodeURIComponent(
+    "Hi TLC, please share the current property photos and a walkthrough video if available.\n\n" + requestSummary
+  );
+  const sendPropertyUrl = "https://wa.me/?text=" + encodeURIComponent(
+    project + " · " + propertyCategory(unit) + "\n" + summary
+  );
+  const mapsUrl = "https://www.google.com/maps/search/?api=1&query=" +
+    encodeURIComponent(project + ", " + location);
+  const carpetRate = unit.areaIsStandard || unit.carpetEstimated || !asking ? null : unit.carpetRatePerSqFt;
+  const terms = [
+    { label: "Fit-out", value: unit.furnishingIsStandard ? "Confirm with TLC" : unit.furnishing },
+    { label: "Floor", value: unit.floorIsStandard ? "Confirm with TLC" : unit.floor },
+    { label: "Possession", value: unit.possessionIsStandard ? "Confirm with TLC" : unit.possessionStatus },
+    { label: "Car parking", value: unit.parkingIsStandard ? "Confirm with TLC" : unit.carParking },
+    ...(lease ? [{ label: "Security deposit", value: unit.depositIsStandard ? "Confirm with TLC" : unit.securityDeposit }] : []),
+    ...(unit.isPreLeased ? [
+      { label: "Monthly rental income", value: unit.currentRentInr ? amountLabel(unit.currentRentInr, "lease") : undefined },
+      { label: "Gross rental yield", value: unit.yieldPct ? unit.yieldPct.toFixed(2) + "%" : undefined },
+    ] : []),
+    ...(unit.isUnderConstruction ? [
+      { label: "Construction stage", value: unit.constructionStatus },
+      { label: "Expected possession", value: unit.targetPossessionDate },
+    ] : []),
+  ].filter(({ value }) => Boolean(value));
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#111827]">
-      <header className="bg-white border-b border-[#E8E5DF]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-          <Link href="/" className="font-extrabold text-sm tracking-wider text-[#111827]">
-            ← ALL PUNE PROPERTIES
-          </Link>
-          <Link
-            href={"/projects/" + projectSlug}
-            className="text-xs font-extrabold text-[#C8531E] hover:underline"
-          >
-            View All Units in {projectTitle} →
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
-        <article className="rounded-3xl bg-white border border-[#E5E2DC] overflow-hidden shadow-xs">
-          {unit.photoUrl ? (
-            <div className="h-64 sm:h-96 w-full bg-[#ECEAE4]">
-              <img
-                src={unit.photoUrl}
-                alt={projectTitle + " — " + unitCode}
-                className="w-full h-full object-cover"
-              />
-            </div>
-          ) : (
-            <div className="h-44 w-full bg-gradient-to-br from-[#F3F1EC] to-[#E6E2D8] flex flex-col items-center justify-center p-6 text-center">
-              <span className="text-sm font-extrabold text-[#374151]">{projectTitle}</span>
-              <span className="text-xs text-[#64748B] mt-1">
-                Request live walkthrough video &amp; photos via WhatsApp below
-              </span>
-            </div>
+    <div className={styles.page}>
+      <SiteHeader />
+      <main className={styles.wrap}>
+        <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
+          <Link href="/properties">Properties</Link>
+          <span aria-hidden="true">/</span>
+          {unit.location && (
+            <>
+              <Link href={"/properties?search=" + encodeURIComponent(unit.location)}>{unit.location}</Link>
+              <span aria-hidden="true">/</span>
+            </>
           )}
+          <span aria-current="page">{project}</span>
+        </nav>
 
-          <div className="p-6 sm:p-8 space-y-6">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2.5 py-1 rounded-md bg-[#E8F5EC] text-[#1E6F3D] text-xs font-extrabold">
-                    Verified by TLC
-                  </span>
-                  <span className="px-2.5 py-1 rounded-md bg-[#FDF4EF] text-[#C8531E] text-xs font-extrabold uppercase">
-                    {unit.isPreLeased ? "Pre-Leased" : isLease ? "For Lease" : "For Sale"}
-                  </span>
-                  {unit.floor && (
-                    <span className="px-2.5 py-1 rounded-md bg-[#FAF8F5] border border-[#DEDAD2] text-xs font-bold text-[#111827]">
-                      Floor: {unit.floor}{" "}
-                      {unit.floorIsStandard ? <em className="text-slate-400">(Standard)</em> : null}
-                    </span>
-                  )}
-                  <span className="text-xs font-mono font-extrabold text-[#C8531E]">
-                    Unit ID: {unitCode}
-                  </span>
-                </div>
-
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-[#111827] mt-2">
-                  <Link href={"/projects/" + projectSlug} className="hover:text-[#E86124] underline decoration-[#E86124]/40">
-                    {projectTitle}
-                  </Link>{" "}
-                  · {unit.assetType}
-                </h1>
-                <p className="text-sm text-[#64748B] mt-1">
-                  {unit.location}, {unit.zone || "Pune"}
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-[#F7F5F0] text-right">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] block">
-                  {isLease ? "MONTHLY RENT" : "ASKING PRICE"}
-                </span>
-                <span className="text-2xl font-extrabold text-[#111827]">
-                  {formatInrCompact(unit.priceInr, isLease)}
-                </span>
-                {unit.priceIsStandard && (
-                  <span className="text-[10px] font-bold text-slate-400 block">Standard</span>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs sm:text-sm">
-              <div className="p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#E5E2DC]">
-                <span className="text-[#64748B] block text-xs">Carpet Area</span>
-                <span className="font-extrabold text-[#111827] mt-0.5 block">
-                  {unit.areaSqFt ? unit.areaSqFt.toLocaleString("en-IN") + " sq.ft." : "Area on Request"}
-                </span>
-                {unit.carpetRatePerSqFt && (
-                  <span className="text-[11px] font-semibold text-[#64748B] block">
-                    ₹{unit.carpetRatePerSqFt.toLocaleString("en-IN")}/sq.ft.
-                  </span>
-                )}
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#E5E2DC]">
-                <span className="text-[#64748B] block text-xs">Built-Up Area</span>
-                <span className="font-extrabold text-[#111827] mt-0.5 block">
-                  {unit.builtUpSqFt ? unit.builtUpSqFt.toLocaleString("en-IN") + " sq.ft." : "On Request"}
-                </span>
-                {unit.builtUpRatePerSqFt && (
-                  <span className="text-[11px] font-semibold text-[#64748B] block">
-                    ₹{unit.builtUpRatePerSqFt.toLocaleString("en-IN")}/sq.ft.
-                  </span>
-                )}
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#E5E2DC]">
-                <span className="text-[#64748B] block text-xs">Fit-Out &amp; Possession</span>
-                <span className="font-extrabold text-[#111827] mt-0.5 block">
-                  {unit.furnishing || "To be confirmed"}
-                </span>
-                <span className="text-[11px] font-semibold text-[#64748B] block">
-                  {unit.possessionStatus || "Immediate"}
-                  {unit.possessionIsStandard ? " (Standard)" : ""}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-[#FAF8F5] border border-[#E5E2DC]">
-                <span className="text-[#64748B] block text-xs">
-                  {isLease ? "Deposit & Parking" : "Parking & Terms"}
-                </span>
-                <span className="font-extrabold text-[#111827] mt-0.5 block">
-                  {unit.securityDeposit || "Standard"}
-                </span>
-                <span className="text-[11px] font-semibold text-[#64748B] block">
-                  {unit.carParking || "1 Covered / 1,000 sq.ft."}
-                </span>
-              </div>
-            </div>
-
-            {referral && <p className="text-sm font-semibold text-[#374151]">Shared by {referral.brokerName}</p>}
-            <BrokerShare unitCode={unitCode} verifiedReferral={referral ? ref : undefined} />
-            <Link href={"/enquire?" + enquiryParams.toString()} className="btn">Request a Site Visit</Link>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-[#E5E2DC]">
-              <a
-                href={"https://wa.me/919766880099?text=" + waMessage}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="py-3.5 px-5 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white text-sm font-extrabold text-center shadow transition"
-              >
-                Schedule Site Visit on WhatsApp ↗
-              </a>
-              <Link
-                href={"/projects/" + projectSlug}
-                className="py-3.5 px-5 rounded-xl bg-white hover:bg-[#FAF8F5] text-[#111827] border border-[#DEDAD2] text-sm font-extrabold text-center transition"
-              >
-                Explore All Units in {projectTitle} →
-              </Link>
-            </div>
+        <header className={styles.intro}>
+          <div className={styles.tags}>
+            <span className={styles.transaction}>{propertyCategory(unit)}</span>
+            <span className={styles.verified}>Verified by TLC</span>
           </div>
-        </article>
+          <h1>{project}</h1>
+          <p className={styles.subtitle}>{asset} <span aria-hidden="true">·</span> {location}</p>
+          {referral && <p className={styles.referral}>Shared by {referral.brokerName}</p>}
+        </header>
+
+        <div className={styles.layout}>
+          <aside className={styles.summary} aria-label="Price, area and enquiries">
+            <div className={styles.summaryTop}>
+              <div>
+                <p className={styles.priceLabel}>{lease ? "Asking monthly rent" : "Asking price"}</p>
+                <strong className={styles.price}>{amountLabel(asking, unit.transaction).replace("/month", "")}</strong>
+              </div>
+              <span className={styles.code}>{unitCode}</span>
+            </div>
+            {carpetRate ? (
+              <p className={styles.rate}>
+                ₹{carpetRate.toLocaleString("en-IN")}/sq.ft. carpet{lease ? " per month" : ""}
+              </p>
+            ) : null}
+
+            <dl className={styles.areas}>
+              <div><dt>Carpet area</dt><dd>{carpet}</dd></div>
+              <div><dt>Built-up area</dt><dd>{builtUp}</dd></div>
+            </dl>
+
+            <div className={styles.actions}>
+              <div className={styles.visitAction}>
+                <a
+                  className={styles.primaryButton}
+                  href={visitUrl}
+                  target={visitFormReady ? undefined : "_blank"}
+                  rel={visitFormReady ? undefined : "noopener noreferrer"}
+                >
+                  Schedule a Visit
+                </a>
+              </div>
+              <a className={styles.enquiryButton} href={enquiryUrl} target="_blank" rel="noopener noreferrer">
+                Enquire on WhatsApp
+              </a>
+              <p>Suggest a time. TLC will confirm your visit.</p>
+            </div>
+
+            <div className={styles.shareActions}>
+              <a className={styles.textLink} href={sendPropertyUrl} target="_blank" rel="noopener noreferrer">Share Property</a>
+              <BrokerShare unitCode={unitCode} verifiedReferral={referral ? ref : undefined} />
+            </div>
+          </aside>
+
+          <section className={styles.media} aria-label="Property photos">
+            <PropertyPhoto photoUrl={unit.photoUrl} project={project} photosRequestUrl={photosUrl} />
+          </section>
+
+          <div className={styles.details}>
+            {(terms.length > 0 || unit.description) && (
+              <section className={styles.panel} aria-labelledby="details-title">
+                <h2 id="details-title">Property details</h2>
+                {terms.length > 0 && (
+                  <dl className={styles.terms}>
+                    {terms.map(({ label, value }) => (
+                      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+                    ))}
+                  </dl>
+                )}
+                {unit.description && <p className={styles.description}>{unit.description}</p>}
+              </section>
+            )}
+
+            <section className={styles.panel} aria-labelledby="location-title">
+              <h2 id="location-title">Building and location</h2>
+              <p className={styles.address}>{project}, {location}</p>
+              <div className={styles.locationLinks}>
+                <a className={styles.textLink} href={mapsUrl} target="_blank" rel="noopener noreferrer">View building on Google Maps</a>
+                {projectSlug && unit.type !== "residential" && (
+                  <Link className={styles.textLink} href={"/projects/" + encodeURIComponent(projectSlug)}>Explore the building</Link>
+                )}
+              </div>
+            </section>
+          </div>
+        </div>
       </main>
+      <SiteFooter />
     </div>
   );
 }
