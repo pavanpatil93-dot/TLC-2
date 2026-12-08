@@ -69,7 +69,7 @@ import {
 import { authenticatedFetch, clientAuthConfigured } from '../lib/auth-client';
 import SiteHeader from '../components/site-header';
 import SiteFooter from '../components/site-footer';
-import { HomepageIntro, HomepageGuide, type InventorySearch } from '../components/tlc-homepage';
+import { HomepageIntro, HomepageExplore, HomepageGuide, type InventorySearch } from '../components/tlc-homepage';
 import { AdminPhotoPicker } from '../components/admin-photo-picker';
 
 // Default Google Apps Script endpoint
@@ -92,7 +92,7 @@ const STORAGE_AUTH_USER_KEY = 'tlc_auth_user_v3';
 const STORAGE_ALLOWED_ADMINS_KEY = 'tlc_allowed_admin_emails_v3';
 const DEFAULT_ADMIN_PIN = '2026';
 const DEFAULT_ALLOWED_ADMINS = ['pawan@theleasingcompany.in', 'admin@theleasingcompany.in'];
-const FREE_PREVIEW_LIMIT = 12;
+const HOMEPAGE_PAGE_SIZE = 16;
 
 const PUNE_LOCALITIES = [
   'Kharadi',
@@ -918,7 +918,7 @@ export default function App() {
 
   // Pagination Unlock State
   const [unlockedFullCatalog, setUnlockedFullCatalog] = useState(false);
-  const [visibleLimit, setVisibleLimit] = useState(FREE_PREVIEW_LIMIT);
+  const [visibleLimit, setVisibleLimit] = useState(HOMEPAGE_PAGE_SIZE);
 
   // Owner & Broker Property Submission Portal State (3-Step Wizard)
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
@@ -963,17 +963,6 @@ export default function App() {
   // Side-by-Side Comparison Tray State
   const [compareIds, setCompareIds] = useState([]);
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
-
-  // Inline Requirement Callback Banner State
-  const [reqBannerForm, setReqBannerForm] = useState({
-    name: '',
-    phone: '',
-    locality: 'Kharadi',
-    transaction: 'Commercial Lease',
-    areaReq: '2,000 - 4,000 sq.ft.',
-    budgetReq: ''
-  });
-  const [reqBannerSubmitted, setReqBannerSubmitted] = useState(false);
 
   // Pre-Leased Yield & Appreciation Estimator State
   const [roiHorizonYears, setRoiHorizonYears] = useState(5);
@@ -1463,7 +1452,7 @@ export default function App() {
     setCurrentUser(null);
     setIsAdminUnlocked(false);
     setUnlockedFullCatalog(false);
-    setVisibleLimit(FREE_PREVIEW_LIMIT);
+    setVisibleLimit(HOMEPAGE_PAGE_SIZE);
     try {
       localStorage.removeItem(STORAGE_AUTH_USER_KEY);
     } catch {}
@@ -1658,28 +1647,6 @@ export default function App() {
     });
   };
 
-  const handleRequirementBannerSubmit = async (e) => {
-    e.preventDefault();
-    if (!reqBannerForm.name.trim() || reqBannerForm.phone.replace(/\D/g, '').length < 10) {
-      showToast('Please enter your name and 10-digit WhatsApp number.', 'error');
-      return;
-    }
-    await recordLeadAndIntent({
-      role: currentUser?.role || 'Client',
-      name: reqBannerForm.name.trim(),
-      phone: reqBannerForm.phone.trim(),
-      email: currentUser?.email || '',
-      companyOrRera: currentUser?.companyOrRera || '',
-      triggerReason: 'Custom Requirement Callback Banner',
-      intentSummary: `${reqBannerForm.transaction} in ${reqBannerForm.locality} | Area: ${reqBannerForm.areaReq} | Budget: ${
-        reqBannerForm.budgetReq || 'Flexible'
-      }`,
-      whatsappAlerts: true
-    });
-    setReqBannerSubmitted(true);
-    showToast('Requirement received! TLC Advisory will share 3 matching options on WhatsApp.');
-  };
-
   const handleAddMediaRecord = (e) => {
     e.preventDefault();
     const cleanUrl = mediaForm.driveUrl.trim();
@@ -1825,7 +1792,7 @@ export default function App() {
     setActiveCategory(category);
     setSearchQuery(query);
     setSelectedAssetTypes(assets);
-    setVisibleLimit(FREE_PREVIEW_LIMIT);
+    setVisibleLimit(HOMEPAGE_PAGE_SIZE);
     window.requestAnimationFrame(() => {
       const results = document.getElementById('inventory-results');
       results?.focus({ preventScroll: true });
@@ -2307,12 +2274,37 @@ export default function App() {
 
       {activeView === 'public' ? (
         <main>
-          <HomepageIntro assetTypes={assetTypes} onBrowse={browseInventory} whatsAppNumber={WHATSAPP_NUMBER} />
+          <HomepageIntro assetTypes={assetTypes} onBrowse={browseInventory} />
 
-          <div id="inventory-results" tabIndex={-1} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* LEFT SIDEBAR: Filter properties */}
-              <aside className="lg:col-span-3 lg:sticky lg:top-24 rounded-2xl bg-white border border-[#DAE0E6] p-3 sm:p-4 shadow-xs grid grid-cols-2 lg:grid-cols-1 gap-x-2.5 gap-y-3">
+          <div id="inventory-results" tabIndex={-1} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+            <div className="space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h2 className="tlc-results-title">Available properties</h2>
+                    <p className="text-sm text-[#536172] mt-1" aria-live="polite">
+                      {feedStatus === 'loading'
+                        ? 'Finding verified listings…'
+                        : 'Showing ' + displayedListings.length + ' of ' + filteredListings.length + ' verified commercial properties'}
+                    </p>
+                    {currentUser && (
+                      <p className="mt-1 text-sm text-[#536172]">
+                        Signed in as <strong>{currentUser.name}</strong> ({currentUser.role})
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fetchLiveListings(feedUrl)}
+                    disabled={feedStatus === 'loading'}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#DAE0E6] bg-white px-3 text-sm font-semibold text-[#12665C] hover:bg-[#E9F2F0] disabled:opacity-60"
+                  >
+                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    Refresh listings
+                  </button>
+                </div>
+              <details className="rounded-lg bg-white border border-[#DAE0E6]">
+                <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-bold text-[#12665C]">Filter by locality, budget or area</summary>
+                <div className="border-t border-[#DAE0E6] p-3 sm:p-4 grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-3">
                 <div className="col-span-full flex items-center justify-between gap-2">
                   <h3 className="text-base font-extrabold text-[#111827]">Filter properties</h3>
                 <button
@@ -2561,10 +2553,10 @@ export default function App() {
                 </div>
                   </div>
                 </details>
-              </aside>
+                </div>
+              </details>
 
-              {/* RIGHT MAIN COLUMN: Category Pills, Toolbar & 2-Column Property Grid */}
-              <div className="lg:col-span-9 space-y-6">
+              <div className="space-y-4">
                 {/* Category Filter Pills & Sort Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
@@ -2590,6 +2582,8 @@ export default function App() {
                       return (
                         <button
                           key={pill.id}
+                          type="button"
+                          aria-pressed={active}
                           onClick={() =>
                             applyInventoryFilter(() => setActiveCategory(pill.id), pill.label)
                           }
@@ -2608,6 +2602,7 @@ export default function App() {
 
                   <div className="flex items-center gap-2">
                     <select
+                      aria-label="Sort properties"
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
                       className="px-3 py-2 rounded-xl bg-white border border-[#DAE0E6] text-xs font-bold text-[#111827]"
@@ -2644,31 +2639,6 @@ export default function App() {
                         </a>
                       )}
                   </div>
-                </div>
-
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <h2 className="tlc-results-title">Property results</h2>
-                    <p className="text-sm text-[#536172] mt-1" aria-live="polite">
-                      {feedStatus === 'loading'
-                        ? 'Finding verified listings…'
-                        : 'Showing ' + displayedListings.length + ' of ' + filteredListings.length + ' verified commercial properties'}
-                    </p>
-                    {currentUser && (
-                      <p className="mt-1 text-sm text-[#536172]">
-                        Signed in as <strong>{currentUser.name}</strong> ({currentUser.role})
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => fetchLiveListings(feedUrl)}
-                    disabled={feedStatus === 'loading'}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#DAE0E6] bg-white px-3 text-sm font-semibold text-[#12665C] hover:bg-[#E9F2F0] disabled:opacity-60"
-                  >
-                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    Refresh listings
-                  </button>
                 </div>
 
                 {publicListings.length === 0 ? (
@@ -2711,9 +2681,8 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
-                  /* 2-Column Editorial Property Cards with Role-Scoped Sharing & Accurate Details */
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {displayedListings.map((item, idx) => {
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {displayedListings.map((item) => {
                       const isShortlisted = shortlistIds.includes(item.id);
                       const isCompared = compareIds.includes(item.id);
                       const mediaInfo = resolvePropertyMedia(item, mediaRegistry);
@@ -2721,14 +2690,14 @@ export default function App() {
                       const isRecentlyAdded = getDaysSincePosted(item.postedDate) <= 7;
 
                       return (
-                        <React.Fragment key={item.id}>
                           <article
+                            key={item.id}
                             onClick={() => handlePropertyClick(item)}
                             className="group cursor-pointer rounded-2xl bg-white border border-[#DAE0E6] hover:border-[#12665C]/60 shadow-xs hover:shadow-xl transition-all duration-200 overflow-hidden flex flex-col justify-between"
                           >
                             <div>
                               {/* Property Media Frame */}
-                              <div className="relative h-56 w-full bg-[#F2F6F7] overflow-hidden">
+                              <div className={`relative w-full bg-[#F2F6F7] overflow-hidden ${primaryPhoto ? 'h-40' : 'h-24'}`}>
                                 {primaryPhoto ? (
                                   <>
                                     <img
@@ -2746,20 +2715,14 @@ export default function App() {
                                     </span>
                                   </>
                                 ) : (
-                                  <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#F3F1EC] to-[#E6E2D8]">
-                                    <Building2 className="w-9 h-9 text-[#9CA3AF] mb-2" />
-                                    <span className="text-xs font-extrabold text-[#374151]">
-                                      {item.projectName}
-                                    </span>
-                                    <span className="text-[11px] text-[#64748B] mt-1">
-                                      Unit Photos Awaiting Upload · Request Photos on WhatsApp
-                                    </span>
+                                  <div className="w-full h-full flex items-end px-3 pb-3 bg-gradient-to-br from-[#F1F5F6] to-[#E6EEF0]">
+                                    <span className="text-xs text-[#536172]">Photos on request</span>
                                   </div>
                                 )}
 
                                 {/* Top-Left Category & Freshness Pills */}
-                                <div className="absolute top-3.5 left-3.5 flex items-center gap-1.5">
-                                  <span className="px-3 py-1.5 rounded-lg bg-white text-[#111827] text-[10px] font-extrabold uppercase tracking-wider shadow">
+                                <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
+                                  <span className="px-2 py-1 rounded-md bg-white text-[#0F233C] text-xs font-bold shadow-xs">
                                     {item.categoryLabel}
                                   </span>
                                   {isRecentlyAdded && (
@@ -2770,7 +2733,7 @@ export default function App() {
                                 </div>
 
                                 {/* Top-Right Compare + Bookmark Actions */}
-                                <div className="absolute top-3.5 right-3.5 flex items-center gap-1.5">
+                                <div className="absolute top-2 right-2 flex items-center gap-1">
                                   <button
                                     type="button"
                                     onClick={(e) => toggleCompareProperty(item.id, e)}
@@ -2805,120 +2768,35 @@ export default function App() {
                                 </div>
                               </div>
 
-                              {/* Card Body */}
-                              <div className="p-5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#E8F5EC] text-[#1E6F3D] text-xs font-bold">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#228B4E]" />
-                                    Verified by TLC
-                                  </span>
-                                  <div className="flex items-center gap-1.5">
-                                    {item.buildingGrade && (
-                                      <span className="px-2 py-0.5 rounded bg-[#F3F1EC] text-slate-700 text-[10px] font-bold">
-                                        {item.buildingGrade}
-                                      </span>
-                                    )}
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                                      {item.unitId}
-                                    </span>
-                                  </div>
+                              <div className="p-3.5">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-semibold text-[#12665C]">Verified by TLC</span>
+                                  <span className="text-[#536172]">{item.unitId}</span>
                                 </div>
-
-                                <h4 className="mt-3 text-lg sm:text-xl font-extrabold text-[#111827] group-hover:text-[#12665C] transition leading-snug">
-                                  {item.projectName} · {item.assetType}
-                                </h4>
-
-                                <p className="mt-1 text-xs sm:text-sm text-[#64748B] flex items-center gap-1.5">
-                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                  <span>
-                                    {item.location}, Pune
-                                    {item.floorNumber ? ` · ${item.floorNumber}` : item.zone ? ` · ${item.zone}` : ''}
-                                  </span>
-                                </p>
-
-                                {/* Warm Stone Financial & Carpet Area Metric Box */}
-                                <div className="mt-4 p-4 rounded-xl bg-[#F4F7F9] grid grid-cols-2 gap-4">
+                                <h3 className="mt-2 text-lg font-bold leading-tight text-[#0F233C]">
+                                  {item.projectName}
+                                </h3>
+                                <p className="mt-1 text-sm text-[#536172]">{item.location}, Pune · {item.assetType}</p>
+                                <dl className="mt-3 grid grid-cols-2 gap-2.5 rounded-lg bg-[#F4F7F9] p-2.5">
                                   <div>
-                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] block">
-                                      {item.isLease ? 'MONTHLY RENT' : 'ASKING PRICE'}
-                                    </span>
-                                    <span className="text-lg sm:text-xl font-extrabold text-[#111827] mt-0.5 block">
-                                      {formatInrCompact(item.priceInr, item.isLease)}
-                                    </span>
-                                    {item.ratePerSqFt && (
-                                      <span className="text-[11px] font-semibold text-[#64748B] block mt-0.5">
-                                        ₹{item.ratePerSqFt.toLocaleString('en-IN')}/sq.ft.
-                                        {item.isLease ? '/mo' : ''}
-                                      </span>
-                                    )}
+                                    <dt className="text-xs text-[#536172]">{item.isLease ? 'Monthly rent' : 'Asking price'}</dt>
+                                    <dd className="mt-0.5 font-bold text-[#0F233C]">{formatInrCompact(item.priceInr, item.isLease)}</dd>
                                   </div>
-
                                   <div>
-                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] block">
-                                      CARPET AREA
-                                    </span>
-                                    <span className="text-lg sm:text-xl font-extrabold text-[#111827] mt-0.5 block">
-                                      {item.carpetArea
-                                        ? `${item.carpetArea.toLocaleString('en-IN')} sq.ft.`
-                                        : 'On Request'}
-                                    </span>
-                                    {item.builtUpArea && (
-                                      <span className="text-[11px] font-semibold text-[#64748B] block mt-0.5">
-                                        {item.builtUpArea.toLocaleString('en-IN')} sq.ft. built-up
-                                      </span>
-                                    )}
+                                    <dt className="text-xs text-[#536172]">Carpet area</dt>
+                                    <dd className="mt-0.5 font-bold text-[#0F233C]">{item.carpetArea ? item.carpetArea.toLocaleString('en-IN') + ' sq.ft.' : 'On request'}</dd>
                                   </div>
-                                </div>
-
-                                {/* Commercial Office & Retail Micro-Spec Strip */}
-                                <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
-                                  {item.workstations && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
-                                      {item.workstations} Workstations
-                                    </span>
-                                  )}
-                                  {item.cabins && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
-                                      {item.cabins} Cabins
-                                    </span>
-                                  )}
-                                  {item.carParking && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
-                                      {item.carParking}
-                                    </span>
-                                  )}
-                                  {item.retailFrontage && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] border border-[#DAE0E6] text-[#1F2937] text-[11px] font-semibold">
-                                      {item.retailFrontage}
-                                    </span>
-                                  )}
-                                  {item.isPreLeased && item.yieldPct && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#E8F5EC] text-[#1E6F3D] text-[11px] font-extrabold">
-                                      {item.yieldPct.toFixed(2)}% Gross Yield
-                                    </span>
-                                  )}
-                                  {item.condition && (
-                                    <span className="px-2.5 py-1 rounded-md bg-[#F4F7F9] text-[#374151] text-[11px] font-semibold">
-                                      {item.condition}
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="mt-3.5 flex items-center justify-between">
-                                  <span className="inline-flex items-center gap-1 text-xs font-bold text-[#12665C] border-b border-[#12665C]/60 pb-0.5">
-                                    View property details →
-                                  </span>
-                                  {mediaInfo.documents.length > 0 && (
-                                    <span className="text-[10px] font-extrabold text-[#12665C] bg-[#E9F2F0] px-2 py-0.5 rounded">
-                                      PDF Brochure
-                                    </span>
-                                  )}
-                                </div>
+                                </dl>
+                                {(item.condition || item.floorNumber || (item.isPreLeased && item.yieldPct)) && (
+                                  <p className="mt-2 text-xs text-[#536172]">
+                                    {[item.condition, item.floorNumber, item.isPreLeased && item.yieldPct ? item.yieldPct.toFixed(2) + '% gross yield' : ''].filter(Boolean).join(' · ')}
+                                  </p>
+                                )}
                               </div>
                             </div>
 
                             {/* Role-Scoped Card Action Buttons */}
-                            <div className="px-5 pb-5 pt-3 border-t border-[#F0EDE6] space-y-2">
+                            <div className="px-3.5 pb-3 pt-2 border-t border-[#F0EDE6] space-y-2">
                               <div className="grid grid-cols-2 gap-2.5">
                                 <a
                                   href={buildPropertyDeepLink(item.unitId)}
@@ -2935,8 +2813,8 @@ export default function App() {
                                   onClick={(e) => e.stopPropagation()}
                                   className="py-2.5 px-3 rounded-xl bg-[#12665C] hover:bg-[#0D5149] text-white text-xs sm:text-sm font-bold text-center shadow-xs transition inline-flex items-center justify-center gap-1"
                                 >
-                                  <span>Enquire / Visit</span>
-                                  <span>↗</span>
+                                  <span>Enquire on WhatsApp</span>
+                                  <span aria-hidden="true">↗</span>
                                 </a>
                               </div>
 
@@ -2967,122 +2845,16 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={(e) => handleCopyPropertyLink(item, e)}
-                                  className="w-full py-2 px-3 rounded-xl bg-[#F4F7F9] hover:bg-[#F3F1EC] text-slate-700 border border-[#DAE0E6] text-xs font-bold text-center transition flex items-center justify-center gap-1.5"
+                                  className="w-full min-h-9 text-[#12665C] text-xs font-semibold hover:underline flex items-center justify-center gap-1.5"
                                 >
                                   <Link2 className="w-3.5 h-3.5 text-[#12665C]" />
-                                  <span>Copy WhatsApp Preview Link</span>
+                                  <span>Copy property link</span>
                                 </button>
                               )}
                             </div>
                           </article>
 
-                          {/* Inline Lead-Capture Banner After Row 1 (2nd Card) */}
-                          {idx === 1 && (
-                            <div className="md:col-span-2 rounded-2xl bg-gradient-to-r from-[#111827] via-[#1E293B] to-[#111827] text-white p-6 sm:p-7 shadow-lg border border-slate-800">
-                              {reqBannerSubmitted ? (
-                                <div className="flex flex-wrap items-center justify-between gap-4">
-                                  <div className="flex items-center gap-3">
-                                    <CheckCircle2 className="w-8 h-8 text-emerald-400 shrink-0" />
-                                    <div>
-                                      <h4 className="text-base sm:text-lg font-extrabold">
-                                        Requirement Logged with TLC Advisory Desk
-                                      </h4>
-                                      <p className="text-xs text-slate-300 mt-0.5">
-                                        We are curating 3 off-market commercial spaces in{' '}
-                                        {reqBannerForm.locality} and sending them to{' '}
-                                        {reqBannerForm.phone} on WhatsApp.
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setReqBannerSubmitted(false)}
-                                    className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold"
-                                  >
-                                    Submit Another Requirement
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="space-y-4">
-                                  <div>
-                                    <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#F59E0B]">
-                                      OFF-MARKET MANDATE DESK · PUNE
-                                    </span>
-                                    <h4 className="text-lg sm:text-xl font-extrabold mt-0.5">
-                                      Looking for a specific floor plate, fit-out or pre-leased
-                                      yield?
-                                    </h4>
-                                    <p className="text-xs text-slate-300 mt-0.5">
-                                      Share your exact requirement — TLC Advisory sends 3 curated
-                                      options on WhatsApp within 2 hours.
-                                    </p>
-                                  </div>
 
-                                  <form
-                                    onSubmit={handleRequirementBannerSubmit}
-                                    className="grid grid-cols-1 sm:grid-cols-5 gap-2.5"
-                                  >
-                                    <input
-                                      type="text"
-                                      value={reqBannerForm.name}
-                                      onChange={(e) =>
-                                        setReqBannerForm({ ...reqBannerForm, name: e.target.value })
-                                      }
-                                      placeholder="Your Name *"
-                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#12665C]"
-                                    />
-                                    <input
-                                      type="tel"
-                                      value={reqBannerForm.phone}
-                                      onChange={(e) =>
-                                        setReqBannerForm({
-                                          ...reqBannerForm,
-                                          phone: e.target.value
-                                        })
-                                      }
-                                      placeholder="WhatsApp Number *"
-                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#12665C]"
-                                    />
-                                    <select
-                                      value={reqBannerForm.locality}
-                                      onChange={(e) =>
-                                        setReqBannerForm({
-                                          ...reqBannerForm,
-                                          locality: e.target.value
-                                        })
-                                      }
-                                      className="px-3.5 py-2.5 rounded-xl bg-[#1E293B] border border-white/20 text-xs text-white focus:outline-none focus:border-[#12665C]"
-                                    >
-                                      {PUNE_LOCALITIES.map((loc) => (
-                                        <option key={loc} value={loc}>
-                                          {loc}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    <input
-                                      type="text"
-                                      value={reqBannerForm.areaReq}
-                                      onChange={(e) =>
-                                        setReqBannerForm({
-                                          ...reqBannerForm,
-                                          areaReq: e.target.value
-                                        })
-                                      }
-                                      placeholder="Area (e.g., 3,000 sq.ft.)"
-                                      className="px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs text-white placeholder-slate-300 focus:outline-none focus:border-[#12665C]"
-                                    />
-                                    <button
-                                      type="submit"
-                                      className="py-2.5 px-4 rounded-xl bg-[#12665C] hover:bg-[#0D5149] text-white text-xs font-extrabold shadow transition"
-                                    >
-                                      Get Options on WhatsApp →
-                                    </button>
-                                  </form>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </React.Fragment>
                       );
                     })}
                   </div>
@@ -3091,7 +2863,7 @@ export default function App() {
                 {displayedListings.length < filteredListings.length && (
                   <div className="text-center">
                     <button type="button"
-                      onClick={() => setVisibleLimit((limit) => limit + FREE_PREVIEW_LIMIT)}
+                      onClick={() => setVisibleLimit((limit) => limit + HOMEPAGE_PAGE_SIZE)}
                       className="rounded-xl bg-[#12665C] px-6 py-3 text-sm font-bold text-white hover:bg-[#0D5149]">
                       Show more properties ({filteredListings.length - displayedListings.length} remaining)
                     </button>
@@ -3101,6 +2873,17 @@ export default function App() {
             </div>
           </div>
 
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2" aria-labelledby="property-help">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DAE0E6] bg-white px-4 py-4">
+              <div>
+                <h2 id="property-help" className="font-bold text-[#0F233C]">Looking for something specific?</h2>
+                <p className="mt-1 text-sm text-[#536172]">Tell us your preferred locality, carpet area and budget.</p>
+              </div>
+              <a href={'https://wa.me/' + WHATSAPP_NUMBER + '?text=' + encodeURIComponent('Hi TLC, I am looking for a property in Pune.\nLocality: \nProperty type: \nCarpet area: \nBudget: ')}
+                target="_blank" rel="noopener noreferrer" className="btn">Send requirement on WhatsApp</a>
+            </div>
+          </section>
+          <HomepageExplore assetTypes={assetTypes} onBrowse={browseInventory} whatsAppNumber={WHATSAPP_NUMBER} />
           <HomepageGuide whatsAppNumber={WHATSAPP_NUMBER} onlineListingAvailable={clientAuthConfigured()} />
         </main>
       ) : (
