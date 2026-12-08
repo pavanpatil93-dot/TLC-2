@@ -1,17 +1,137 @@
 "use client";
-import {useEffect,useState} from "react";
+
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import SiteHeader from "../../../components/site-header";
 import SiteFooter from "../../../components/site-footer";
-import {authenticatedFetch} from "../../../lib/auth-client";
-type Submission={id:string;state:string;created_at:string;proposed_values:Record<string,unknown>};
-export default function Submissions(){
- const [focusId,setFocusId]=useState("");
- const [items,setItems]=useState<Submission[]>([]),[status,setStatus]=useState("Loading private submissions…"),[canReview,setCanReview]=useState(false);
- useEffect(()=>{authenticatedFetch("/api/v1/auth/me").then(r=>r.json()).then(x=>setCanReview(Array.isArray(x.permissions)&&x.permissions.includes("submission:review"))).catch(()=>{});
-  const id = new URLSearchParams(window.location.search).get("submission");
-  setFocusId(id||"");
-  authenticatedFetch("/api/v1/submissions"+(id?"?submission="+encodeURIComponent(id):"")).then(async r=>{const x=await r.json();if(r.ok){setItems(x.items||[]);setStatus("");}else setStatus(r.status===401?"Please sign in":r.status===403?"You lack submission access":"Submission service not activated");}).catch(()=>setStatus("Secure service unavailable."));},[]);
- async function review(id:string,state:string){const reason=state==="approved"?"Listing details verified by TLC":window.prompt("What details should the submitter correct?");if(!reason||reason.trim().length<6)return;try{const r=await authenticatedFetch("/api/v1/submissions/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({state,reason})});const x=await r.json();if(!r.ok){setStatus("Review not saved: "+(x.error||"Unavailable"));return;}setItems(old=>old.map(item=>item.id===id?{...item,state}:item));setStatus("Review saved privately. No public listing was created.");}catch{setStatus("Unable to complete review.");}}
- return <><SiteHeader/><main className="container workspace"><div className="workspace-head"><div><span className="kicker">PRIVATE PROPERTY INTAKE</span><h1>Property Submissions</h1><p>Owner, developer and broker listings stay in review until independently approved and linked.</p></div><Link href="/dashboard" className="btn btn-outline">Workspace</Link></div>{status?<div className="empty-note" role="status">{status} {focusId && <Link href={"/login?submission="+encodeURIComponent(focusId)}>Staff sign-in</Link>}</div>:null}{items.length?<div className="workspace-table">{items.map(x=><div className="workspace-row" key={x.id}><div><strong>{String(x.proposed_values?.projectName||"New submission")}</strong><p>Received {new Date(x.created_at).toLocaleDateString("en-IN")} · Status: {x.state}</p><small>{String(x.proposed_values?.location||"Location to verify")}</small><details open={Boolean(focusId)}><summary>Submitted details</summary><dl>{Object.entries(x.proposed_values||{}).filter(([,value])=>value!==""&&value!==null).map(([key,value])=><div key={key}><dt>{key.replace(/[A-Z]/g,character=>" "+character.toLowerCase())}</dt><dd>{String(value)}</dd></div>)}</dl></details></div>{canReview&&["submitted","under_review","returned"].includes(x.state)?<div className="review-actions"><button className="btn btn-outline" type="button" onClick={()=>void review(x.id,"returned")}>Return for Correction</button><button className="btn" type="button" onClick={()=>void review(x.id,"approved")}>Verify & Approve</button></div>:<span className="status">{x.state}</span>}</div>)}</div>:<div className="empty-note">No submissions in your accessible queue.</div>}</main><SiteFooter/></>;
+import { authenticatedFetch } from "../../../lib/auth-client";
+
+type Submission = {
+  id: string;
+  state: string;
+  created_at: string;
+  proposed_values: Record<string, unknown>;
+  published_key?: string;
+};
+
+const stateLabels: Record<string, string> = {
+  approved: "Approved for publishing", submitted: "Awaiting review", under_review: "In review",
+  returned: "Returned for corrections", rejected: "Rejected"
+};
+const residential = ["apartment", "penthouse", "villa", "bungalow", "residential_plot"];
+
+function publicLink(key: string) {
+  return `/property/${encodeURIComponent(key.slice(key.indexOf(":") + 1))}`;
+}
+
+export default function Submissions() {
+  const [focusId, setFocusId] = useState("");
+  const [items, setItems] = useState<Submission[]>([]);
+  const [status, setStatus] = useState("Loading submissions…");
+  const [canReview, setCanReview] = useState(false);
+  const [canPublish, setCanPublish] = useState(false);
+  const [canPublishResidential, setCanPublishResidential] = useState(false);
+  const [publisher, setPublisher] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [evidence, setEvidence] = useState("");
+  const [verified, setVerified] = useState(false);
+  const [actionMessage, setActionMessage] = useState("");
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("submission");
+    setFocusId(id || "");
+    authenticatedFetch(`/api/v1/submissions${id ? `?submission=${encodeURIComponent(id)}` : ""}`).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) {
+        setStatus(response.status === 403 ? "Your account cannot view these submissions." : "The submissions list is temporarily unavailable.");
+        return;
+      }
+      setItems(data.items || []);
+      setCanReview(data.canReview === true);
+      setCanPublish(data.canPublish === true);
+      setCanPublishResidential(data.canPublishResidential === true);
+      setStatus("");
+    }).catch((error) => setStatus(error instanceof Error && error.message === "LOGIN_REQUIRED"
+      ? "Sign in to view property submissions." : "The submissions list is temporarily unavailable."));
+  }, []);
+
+  async function returnForCorrection(id: string) {
+    const reason = window.prompt("What details should be corrected?");
+    if (!reason || reason.trim().length < 6) return;
+    setBusyId(id);
+    setActionMessage("");
+    try {
+      const response = await authenticatedFetch(`/api/v1/submissions/${encodeURIComponent(id)}`, {
+        method: "PATCH", body: JSON.stringify({ state: "returned", reason })
+      });
+      if (!response.ok) throw new Error();
+      setItems((old) => old.map((item) => item.id === id ? { ...item, state: "returned" } : item));
+      setActionMessage("Returned for corrections.");
+    } catch {
+      setActionMessage("The review could not be saved. Try again.");
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  function openReview(id: string) {
+    setPublisher(id);
+    setVerified(false);
+    setEvidence("");
+    setActionMessage("");
+  }
+
+  async function publish(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault();
+    if (busyId || !verified || evidence.trim().length < 3) return;
+    setBusyId(id);
+    setActionMessage("");
+    try {
+      const response = await authenticatedFetch(`/api/v1/submissions/${encodeURIComponent(id)}/publish`, {
+        method: "POST", body: JSON.stringify({ verified, evidenceReference: evidence })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setItems((old) => old.map((item) => item.id === id ? { ...item, state: "approved", published_key: data.propertyCode } : item));
+      setPublisher("");
+      setActionMessage("Published to the website.");
+    } catch (error) {
+      setActionMessage(error instanceof Error ? error.message : "Publishing could not be confirmed. Try again.");
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  return <><SiteHeader/><main className="container workspace">
+    <div className="workspace-head"><div><h1>Property submissions</h1><p>Check the listing details before publishing.</p></div><Link href="/dashboard" className="btn btn-outline">Workspace</Link></div>
+    {status && <div className="empty-note" role="status">{status} <Link href="/staff">TLC staff sign-in</Link></div>}
+    {!status && items.length === 0 && <p className="empty-note">No submissions to display.</p>}
+    {actionMessage && <p className="form-status" role="status">{actionMessage}</p>}
+    <div className="workspace-table">{items.map((item) => {
+      const itemIsResidential = residential.includes(String(item.proposed_values.assetType));
+      const reviewable = ["submitted", "under_review", "returned"].includes(item.state);
+      const publishable = canPublish && !item.published_key && (reviewable || item.state === "approved") && (!itemIsResidential || canPublishResidential);
+      return <div className="property-editor submission-review" key={item.id}>
+        <h2>{String(item.proposed_values.projectName || "Property submission")}</h2>
+        <p>{String(item.proposed_values.location || "Location to verify")} · {item.published_key ? "Published" : stateLabels[item.state] || item.state}</p>
+        <details open={item.id === focusId || item.id === publisher}>
+          <summary>Submitted details</summary>
+          <dl>{Object.entries(item.proposed_values).filter(([, value]) => value !== "" && value != null).map(([key, value]) => <div key={key}>
+            <dt>{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</dt>
+            <dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd>
+          </div>)}</dl>
+        </details>
+        {item.published_key && <Link className="btn" href={publicLink(item.published_key)}>View live listing</Link>}
+        {publisher === item.id ? <form className="account-card submission-publish" onSubmit={(event) => void publish(event, item.id)}>
+          <label htmlFor={`proof-${item.id}`}>Owner’s permission reference (private)</label>
+          <input id={`proof-${item.id}`} minLength={3} maxLength={500} required placeholder="For example, approval email and date" value={evidence} onChange={(event) => setEvidence(event.target.value)}/>
+          <label className="checkbox-row"><input type="checkbox" required checked={verified} onChange={(event) => setVerified(event.target.checked)}/>I checked the owner’s permission, listing details, availability and duplicates.</label>
+          <button className="btn" type="submit" disabled={Boolean(busyId) || !verified}>{busyId === item.id ? "Publishing…" : "Publish listing"}</button>
+        </form> : <div className="review-actions">
+          {canReview && reviewable && <button className="btn btn-outline" type="button" disabled={Boolean(busyId)} onClick={() => void returnForCorrection(item.id)}>Return for corrections</button>}
+          {publishable && <button className="btn" type="button" disabled={Boolean(busyId)} onClick={() => openReview(item.id)}>Verify and publish</button>}
+        </div>}
+      </div>;
+    })}</div>
+  </main><SiteFooter/></>;
 }

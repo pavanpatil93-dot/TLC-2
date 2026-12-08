@@ -7,6 +7,9 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   const reply = (body: unknown, status: number) => NextResponse.json(body, { status, headers: privateNoStore });
+  if (process.env.TLC_STAFF_SIGN_IN === "enabled" && process.env.TLC_PUBLIC_ONBOARDING !== "enabled") {
+    return reply({ error: "New public profiles are currently unavailable." }, 503);
+  }
   const identity = await verifyIdentity(request);
   if (!identity?.email) return reply({ error: "Verified email sign-in is required." }, 401);
 

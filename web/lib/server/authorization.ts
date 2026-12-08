@@ -1,5 +1,6 @@
 import "server-only";
 import {createRemoteJWKSet,jwtVerify} from "jose";
+import {createClient, type SupabaseClient} from "@supabase/supabase-js";
 import {databasePool} from "./database";
 import type {PoolClient} from "pg";
 export type Permission="property:read_private"|"property:create"|"property:edit"|"property:archive"|"property:publish"|"project:manage"|"submission:create"|"submission:review"|"account:manage";
@@ -13,14 +14,28 @@ const rolePermissions:Record<string,Permission[]>={
  read_only:["property:read_private"],
  owner:["submission:create"],developer:["submission:create"],broker:["submission:create"],client:[]
 };
-export function identityConfigured():boolean{return Boolean(process.env.TLC_AUTH_JWKS_URL&&process.env.TLC_AUTH_ISSUER&&process.env.TLC_AUTH_AUDIENCE&&process.env.TLC_DATABASE_URL);}
+export function staffSignInConfigured(): boolean {
+ return process.env.TLC_STAFF_SIGN_IN === "enabled" && Boolean(
+  process.env.NEXT_PUBLIC_TLC_SUPABASE_URL && process.env.NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY && process.env.TLC_DATABASE_URL
+ );
+}
+export function identityConfigured():boolean{return staffSignInConfigured()||Boolean(process.env.TLC_AUTH_JWKS_URL&&process.env.TLC_AUTH_ISSUER&&process.env.TLC_AUTH_AUDIENCE&&process.env.TLC_DATABASE_URL);}
 let jwks:ReturnType<typeof createRemoteJWKSet>|null=null;
+let staffAuth:SupabaseClient|undefined;
 export async function verifyIdentity(request:Request):Promise<{subject:string;email:string}|null>{
  if(!identityConfigured())return null;
  const header=request.headers.get("authorization")||"";
- const match=/^Bearer ([A-Za-z0-9_.-]+)$/.exec(header);
+ const match=header.length<=8192&&/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(header);
  if(!match)return null;
  try{
+  if(staffSignInConfigured()){
+   staffAuth ??= createClient(process.env.NEXT_PUBLIC_TLC_SUPABASE_URL!,process.env.NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY!,{
+    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
+   });
+   const {data:{user},error}=await staffAuth.auth.getUser(match[1]);
+   return !error&&user?.email_confirmed_at&&user.email&&!user.is_anonymous
+    ? {subject:user.id,email:user.email} : null;
+  }
   const url=new URL(process.env.TLC_AUTH_JWKS_URL!);
   if(url.protocol!=="https:")return null;
   if(!jwks)jwks=createRemoteJWKSet(url,{timeoutDuration:3000,cooldownDuration:30000,cacheMaxAge:300000});

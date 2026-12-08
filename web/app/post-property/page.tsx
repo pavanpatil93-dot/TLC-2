@@ -9,7 +9,7 @@ import { authenticatedFetch, authClient, clientAuthConfigured } from "../../lib/
 const initialForm = {
   projectName: "", location: "", unitNumber: "", floor: "", assetType: "office",
   transactionType: "lease", carpetSqFt: "", builtupSqFt: "", askingRentInr: "",
-  askingPriceInr: "", contactPhone: "", furnishing: "", parking: "", availability: "",
+  askingPriceInr: "", configuration: "", contactPhone: "", furnishing: "", parking: "", availability: "",
   maintenance: "", deposit: "", frontage: "", workstations: "", cabins: "",
   conferenceRooms: "", tenantRent: "", leaseTerm: "", lockIn: "", escalation: "", description: ""
 };
@@ -17,6 +17,9 @@ const initialForm = {
 export default function PostProperty() {
   const [role, setRole] = useState<"broker" | "owner">("broker");
   const [signedIn, setSignedIn] = useState(false);
+  const [staff, setStaff] = useState(false);
+  const [canReview, setCanReview] = useState(false);
+  const [segment, setSegment] = useState<"commercial" | "residential">("commercial");
   const [form, setForm] = useState(initialForm);
   const [consent, setConsent] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -34,6 +37,18 @@ export default function PostProperty() {
     });
     return () => subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (signedIn) void authenticatedFetch("/api/v1/auth/me").then(async (response) => {
+      if (!response.ok || !active) return;
+      const profile = await response.json();
+      if (!active) return;
+      setStaff(profile.account?.kind === "employee");
+      setCanReview(profile.permissions?.includes("submission:review") === true);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [signedIn]);
 
   function input(key: keyof typeof initialForm, label: string, required = false, inputMode?: "decimal" | "tel") {
     return <div className="field" key={key}>
@@ -69,28 +84,35 @@ export default function PostProperty() {
   }
 
   return <><SiteHeader/><main className="container workspace">
-    <h1>{role === "broker" ? "List with TLC as a broker" : "List your property with TLC"}</h1>
-    <div role="group" aria-label="Choose your role">
+    <h1>{staff && signedIn ? "Post a property" : role === "broker" ? "List with TLC as a broker" : "List your property with TLC"}</h1>
+    {staff && signedIn ? <p className="section-lede">Save the listing for review. An authorised TLC publisher can then make it live.</p> : <><div role="group" aria-label="Choose your role">
       <button type="button" className="btn btn-outline" aria-pressed={role === "broker"} onClick={() => setRole("broker")}>Broker</button>{" "}
       <button type="button" className="btn btn-outline" aria-pressed={role === "owner"} onClick={() => setRole("owner")}>Property owner</button>
     </div>
     <p className="section-lede">{role === "broker"
       ? "Browse Pune commercial inventory, share listing links with clients and submit your stock for TLC review."
-      : "Submit your space for TLC review. Approved listings can be presented on their own property page with a TLC enquiry link."}</p>
-    {reference ? <p className="form-status" role="status">Pending Review · Submission reference {reference}</p>
+      : "Submit your space for TLC review. Approved listings can be presented on their own property page with a TLC enquiry link."}</p></>}
+    {reference ? <div className="form-status" role="status"><p>Property saved for review.</p>{canReview && <Link className="btn" href={`/dashboard/submissions?submission=${encodeURIComponent(reference)}`}>Review this property</Link>}</div>
       : !signedIn ? <>
         <p>{clientAuthConfigured() ? "Sign in with your verified account to submit a property." : "Online submissions are currently unavailable."}</p>
         <Link className="btn" href={clientAuthConfigured() ? "/login?next=post-property" : "/"}>{clientAuthConfigured() ? "Sign in to post a property" : "Explore Inventory"}</Link>
+        {clientAuthConfigured() && <p><Link href="/staff">TLC staff sign-in</Link></p>}
       </> : <form className="property-editor" onSubmit={submit}>
         <div className="editor-fields">
+          {staff && <div className="field"><label htmlFor="segment">Property category</label><select id="segment" value={segment} onChange={(event) => {
+            const next = event.target.value === "residential" ? "residential" : "commercial";
+            setSegment(next);
+            setForm({ ...form, assetType: next === "residential" ? "apartment" : "office", configuration: "", transactionType: next === "residential" && preLeased ? "sale" : form.transactionType });
+          }}><option value="commercial">Commercial</option><option value="residential">Residential</option></select></div>}
           <div className="field"><label htmlFor="assetType">Property Type</label><select id="assetType" value={form.assetType} onChange={(event) => setForm({ ...form, assetType: event.target.value })}>
-            <option value="office">Office</option><option value="shop">Shop</option><option value="showroom">Showroom</option><option value="warehouse">Warehouse</option><option value="commercial_land">Commercial Land</option><option value="other">Other Commercial</option>
+            {segment === "residential" ? <><option value="apartment">Apartment</option><option value="penthouse">Penthouse</option><option value="villa">Villa</option><option value="bungalow">Bungalow</option><option value="residential_plot">Residential Plot</option></> : <><option value="office">Office</option><option value="shop">Shop</option><option value="showroom">Showroom</option><option value="warehouse">Warehouse</option><option value="commercial_land">Commercial Land</option><option value="other">Other Commercial</option></>}
           </select></div>
           <div className="field"><label htmlFor="transactionType">Transaction</label><select id="transactionType" value={form.transactionType} onChange={(event) => setForm({ ...form, transactionType: event.target.value })}>
-            <option value="lease">Lease</option><option value="sale">Outright Sale</option><option value="pre_leased_sale">Pre-Leased Sale</option>
+            <option value="lease">Lease</option><option value="sale">Outright Sale</option>{segment === "commercial" && <option value="pre_leased_sale">Pre-Leased Sale</option>}
           </select></div>
           {input("projectName", "Project / Building", true)}{input("location", "Location / Locality", true)}
-          {input("carpetSqFt", "Carpet Area · sq.ft.", false, "decimal")}{input("builtupSqFt", "Built-up Area · sq.ft.", false, "decimal")}
+          {segment === "residential" && input("configuration", "Configuration (for example, 3 BHK)", true)}
+          {input("carpetSqFt", "Carpet Area · sq.ft.", staff, "decimal")}{input("builtupSqFt", "Built-up Area · sq.ft.", false, "decimal")}
           {input(lease ? "askingRentInr" : "askingPriceInr", lease ? "Asking Monthly Rent · ₹" : "Asking Price · ₹", true, "decimal")}
           {input("contactPhone", "Contact Number for TLC Review", false, "tel")}
         </div>
