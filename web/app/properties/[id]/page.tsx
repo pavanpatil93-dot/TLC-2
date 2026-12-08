@@ -4,7 +4,7 @@ import SiteHeader from "../../../components/site-header";
 import SiteFooter from "../../../components/site-footer";
 import PropertyGallery from "../../../components/property-gallery";
 import { sampleProperties } from "../../../components/property-card";
-import { amountLabel, propertyCategory, valueLabel } from "../../../lib/property-display";
+import { amountLabel, decodePropertyId, propertyCategory, valueLabel } from "../../../lib/property-display";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,8 @@ type Props = {
 };
 
 export default async function PropertyDetails({ params, searchParams }: Props) {
-  const { id } = await params;
+  const { id: encodedId } = await params;
+  const id = decodePropertyId(encodedId);
   const example = sampleProperties.find((property) => property.id === id);
   if (!example) {
     const { ref } = await searchParams;

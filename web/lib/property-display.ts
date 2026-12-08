@@ -6,6 +6,11 @@ export function amountLabel(value:number|null,transaction:"lease"|"sale"):string
 }
 export function valueLabel(n:number|null|undefined,unit="sq.ft."):string {return n&&n>0?n.toLocaleString("en-IN")+" "+unit:"Not provided";}
 export function propertyPath(id:string){return "/properties/"+encodeURIComponent(id);}
+export function decodePropertyId(value: string): string {
+ try { return decodeURIComponent(value); }
+ catch { return value; }
+}
+
 export function projectSlug(project:string,location:string){
  const key=[project,location].join("--").normalize("NFKD").toLowerCase();
  return key.replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,130);

@@ -7,7 +7,7 @@ import SiteFooter from "../../../components/site-footer";
 import BrokerShare from "../../../components/broker-share";
 import { readApprovedPublicListings } from "../../../lib/approved-sheets";
 import { readBrokerReferral } from "../../../lib/server/broker-referral";
-import { amountLabel, propertyCategory } from "../../../lib/property-display";
+import { amountLabel, decodePropertyId, propertyCategory } from "../../../lib/property-display";
 import { slugifyProjectName, type PublicListing } from "../../../lib/public-inventory";
 import snapshot from "../../../lib/commercial-public-snapshot.json";
 import PropertyPhoto from "./property-photo";
@@ -48,7 +48,7 @@ async function readPropertyListings(): Promise<{ listings: PublicListing[]; buil
 }
 
 const propertyByCode = cache(async (key: string) => {
-  const code = key.toLowerCase();
+  const code = decodePropertyId(key).toLowerCase();
   const { listings, buildingOrigin } = await readPropertyListings();
   const unit = listings.find((listing) => listing.id.toLowerCase() === code) ??
     listings.find((listing) => listing.unitId?.toLowerCase() === code || listing.id.toLowerCase().endsWith(":" + code));
