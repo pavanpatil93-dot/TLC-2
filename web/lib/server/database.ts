@@ -8,7 +8,15 @@ export function databaseConfigured():boolean {return Boolean(process.env.TLC_DAT
 export function databasePool():Pool {
  if(!databaseConfigured())throw new Error("DATABASE_NOT_CONFIGURED");
  if(!pool){
-  pool=new Pool({connectionString:process.env.TLC_DATABASE_URL,
+  let connectionString = process.env.TLC_DATABASE_URL!;
+  const ca = process.env.TLC_DATABASE_CA?.replace(/\\n/g, "\n");
+  if(ca){
+   const connection = new URL(connectionString);
+   for(const option of ["ssl", "sslmode", "sslcert", "sslkey", "sslrootcert"]) connection.searchParams.delete(option);
+   connectionString = connection.toString();
+  }
+  pool=new Pool({connectionString,
+   ...(ca ? {ssl:{ca,rejectUnauthorized:true}} : {}),
    max:5,connectionTimeoutMillis:7000,idleTimeoutMillis:10000,
    statement_timeout:4000,query_timeout:4500,
    application_name:"tlc2_web_staging"});
