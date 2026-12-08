@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fix/android-v1-ci-isolation-20261208
       - fix/persistence-integrity-20261111
       - fix/master-import-classification-20261111
       - fix/property-storage-fields-20261111
@@ -23,9 +24,9 @@ on:
 jobs:
   compile:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -48,8 +49,9 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 3650 \
             -storepass android -keypass android \
             -dname "CN=Android Debug,O=CI,C=US" -noprompt
-      - name: Test and assemble Android debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace --no-daemon
+      - name: Assemble Android debug APK
+        timeout-minutes: 25
+        run: gradle :app:assembleDebug --stacktrace --no-daemon
       - name: Upload installable debug APK
         id: apk_artifact
         continue-on-error: true
@@ -59,16 +61,16 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 3
-      - name: Deliver APK through private draft release if artifact storage is full
-        if: steps.apk_artifact.outcome == 'failure' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APK_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          test -f app/build/outputs/apk/debug/app-debug.apk
-          sha256sum app/build/outputs/apk/debug/app-debug.apk
-          gh release create "apk-$APK_COMMIT" app/build/outputs/apk/debug/app-debug.apk \
-            --repo "$GITHUB_REPOSITORY" --target "$APK_COMMIT" --draft --prerelease \
-            --title "TLC-1 combined Android test APK" \
-            --notes "Tests and Android assembly passed for commit $APK_COMMIT. Personal Samsung testing build. Shared team authentication and cross-phone confidential-access approvals remain incomplete. Back up installed app records before resolving any signing conflict."
-
+      - name: Run mandatory Android unit tests
+        timeout-minutes: 20
+        run: gradle :app:testDebugUnitTest --stacktrace --info --no-daemon
+      - name: Upload unit test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlc-android-unit-test-diagnostics
+          path: |
+            app/build/test-results/
+            app/build/reports/tests/
+          if-no-files-found: warn
+          retention-days: 3
