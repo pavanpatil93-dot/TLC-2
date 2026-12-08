@@ -2,6 +2,7 @@ import {NextResponse} from "next/server";
 import {resolveVerifiedPrincipal,hasPermission,privateNoStore,withSubjectTransaction} from "../../../../lib/server/authorization";
 import {submissionDraft} from "../../../../lib/server/validation";
 import {adminSiteUrl,sendAdminAlert} from "../../../../lib/server/admin-email";
+import {staffSheetPublishingEnabled} from "../../../../lib/server/staff-sheet-publication";
 export const runtime="nodejs";export const dynamic="force-dynamic";
 const response=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:privateNoStore});
 export async function GET(request:Request){
@@ -11,10 +12,15 @@ export async function GET(request:Request){
  try{
   const id = new URL(request.url).searchParams.get("submission");
   if (id && !/^[0-9a-f-]{36}$/i.test(id)) return response({error:"INVALID_ID"},400);
+  const staffPublishing = p.accountKind === "employee" && staffSheetPublishingEnabled();
   const items = await withSubjectTransaction(p.subject, async db => (await db.query(
-   "SELECT id,state,created_at,proposed_values - 'requestId' AS proposed_values FROM tlc.property_submissions WHERE ($1::uuid IS NULL OR id=$1) ORDER BY created_at DESC LIMIT 100", [id]
+   `SELECT s.id, s.state, s.created_at, s.proposed_values - 'requestId' AS proposed_values
+    ${staffPublishing ? ", CASE WHEN r.published_at IS NOT NULL THEN r.public_key END AS published_key" : ""}
+    FROM tlc.property_submissions s
+    ${staffPublishing ? "LEFT JOIN tlc.submission_publications r ON r.submission_id = s.id" : ""}
+    WHERE ($1::uuid IS NULL OR s.id = $1) ORDER BY s.created_at DESC LIMIT 100`, [id]
   )).rows);
-  return response({items});
+  return response({items,canReview:hasPermission(p,"submission:review"),canPublish:staffPublishing&&hasPermission(p,"property:publish"),canPublishResidential:hasPermission(p,"account:manage")});
  }catch{return response({error:"NOT_ACTIVATED"},503);}
 }
 export async function POST(request:Request){

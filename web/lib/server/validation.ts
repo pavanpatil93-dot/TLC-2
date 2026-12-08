@@ -1,5 +1,6 @@
 import "server-only";
 export type PropertyDraft={projectId:string|null;propertyCode:string|null;unitNumber:string|null;assetType:string;transactionType:string;carpetSqFt:number|null;builtupSqFt:number|null;askingRentInr:number|null;askingPriceInr:number|null;furnishing:string|null};
+export const residentialAssets = ["apartment", "penthouse", "villa", "bungalow", "residential_plot"];
 export function safeText(v:unknown,max=200){return typeof v==="string"?v.trim().slice(0,max):"";}
 export function safeAmount(v:unknown,max=100000000000){if(v===null||v===undefined||v==="")return null;const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=max?Math.round(n*100)/100:null;}
 export function propertyDraft(raw:unknown):{value?:PropertyDraft;error?:string}{
@@ -23,10 +24,13 @@ export function submissionDraft(raw:unknown):{value?:Record<string,unknown>;erro
  const x=raw as Record<string,unknown>;
  const projectName=safeText(x.projectName,180),location=safeText(x.location,150),assetType=safeText(x.assetType,40).toLowerCase(),transactionType=safeText(x.transactionType,30).toLowerCase();
  if(projectName.length<3||location.length<3)return {error:"PROJECT_AND_LOCATION_REQUIRED"};
- if(!["office","shop","showroom","warehouse","commercial_land","other"].includes(assetType))return {error:"INVALID_ASSET_TYPE"};
- if(!["lease","sale","pre_leased_sale"].includes(transactionType))return {error:"INVALID_TRANSACTION"};
+ const residential = residentialAssets.includes(assetType);
+ if(!residential&&!["office","shop","showroom","warehouse","commercial_land","other"].includes(assetType))return {error:"INVALID_ASSET_TYPE"};
+ if(!["lease","sale","pre_leased_sale"].includes(transactionType)||(residential&&transactionType==="pre_leased_sale"))return {error:"INVALID_TRANSACTION"};
+ const configuration=safeText(x.configuration,60);
+ if(residential&&!configuration)return {error:"CONFIGURATION_REQUIRED"};
  for(const k of ["carpetSqFt","builtupSqFt","askingRentInr","askingPriceInr"]){if(x[k]!==null&&x[k]!==undefined&&x[k]!==""&&safeAmount(x[k])===null)return {error:"INVALID_"+k.toUpperCase()};}
- const value={projectName,location,assetType,transactionType,unitNumber:safeText(x.unitNumber,60),floor:safeText(x.floor,60),carpetSqFt:safeAmount(x.carpetSqFt),builtupSqFt:safeAmount(x.builtupSqFt),askingRentInr:safeAmount(x.askingRentInr),askingPriceInr:safeAmount(x.askingPriceInr),description:safeText(x.description,1000),ownerContactConsent:x.ownerContactConsent===true};
+ const value={projectName,location,assetType,transactionType,configuration,unitNumber:safeText(x.unitNumber,60),floor:safeText(x.floor,60),carpetSqFt:safeAmount(x.carpetSqFt),builtupSqFt:safeAmount(x.builtupSqFt),askingRentInr:safeAmount(x.askingRentInr),askingPriceInr:safeAmount(x.askingPriceInr),description:safeText(x.description,1000),ownerContactConsent:x.ownerContactConsent===true};
  const detailFields = ["contactPhone", "furnishing", "parking", "availability", "maintenance", "deposit",
   "frontage", "workstations", "cabins", "conferenceRooms", "tenantRent", "leaseTerm", "lockIn", "escalation"] as const;
  const details = Object.fromEntries(detailFields.map((key) => [key, safeText(x[key], 120)]));
