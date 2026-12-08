@@ -1,2 +1,42 @@
 import Link from "next/link";
-export default function SiteHeader(){return <header className="site-header"><div className="container masthead"><Link href="/" className="brand" aria-label="The Leasing Company home"><img className="brand-mark" src="/tlc-mark.svg" alt="The Leasing Company wing logo" width="57" height="32"/><span className="brand-text"><strong>THE LEASING COMPANY</strong><small>COMMERCIAL REAL ESTATE</small></span></Link><nav className="nav" aria-label="Main navigation"><Link href="/properties?type=lease">Lease</Link><Link href="/properties?type=resale">Outright Sale</Link><Link href="/properties?type=resale&deal=preleased">Pre-Leased</Link><Link href="/projects?category=underconstruction">Under Construction</Link><Link href="/projects">Projects</Link></nav><div className="header-right"><Link href="/post-property" className="btn btn-outline">List Property</Link><Link href="/login" className="btn">Login</Link></div></div></header>}
+import type { ReactNode } from "react";
+import styles from "./site-header.module.css";
+
+type SiteHeaderProps = {
+  onHomepage?: boolean;
+  extraNavigation?: ReactNode;
+  account?: ReactNode;
+  shortlist?: ReactNode;
+};
+
+export default function SiteHeader({
+  onHomepage = false,
+  extraNavigation,
+  account,
+  shortlist,
+}: SiteHeaderProps = {}) {
+  return (
+    <header className={styles.header}>
+      <div className={styles.inner}>
+        <Link href="/" className={styles.brand} aria-label="The Leasing Company home">
+          <img src="/tlc-mark.svg" width={52} height={13} alt="" />
+          <span>
+            <strong>The Leasing Company</strong>
+            <small>Pune Real Estate</small>
+          </span>
+        </Link>
+        <nav className={styles.navigation} aria-label="Main navigation">
+          <Link href={onHomepage ? "#inventory-results" : "/properties"}>Properties</Link>
+          <Link href={onHomepage ? "#localities" : "/#localities"}>Localities</Link>
+          <Link href={onHomepage ? "#new-projects" : "/projects"}>Projects</Link>
+          {extraNavigation}
+          {account ?? <Link href="/login">Sign In</Link>}
+        </nav>
+        <div className={styles.actions}>
+          {shortlist}
+          <Link href={onHomepage ? "#list-property" : "/#list-property"} className={styles.listButton}>List Your Property</Link>
+        </div>
+      </div>
+    </header>
+  );
+}
