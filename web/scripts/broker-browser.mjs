@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import {chromium} from "playwright";
+import {mkdir} from "node:fs/promises";
+const out=process.env.PHASE3A_BROWSER_OUT||"phase3a-browser";
+await mkdir(out,{recursive:true});
+const browser=await chromium.launch({headless:true});
+const origin="http://127.0.0.1:4173";
+try {
+ for(const width of [1440,768,390,320]){
+  const page=await browser.newPage({viewport:{width,height:900},permissions:["clipboard-read","clipboard-write"]});
+  const errors=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.goto(origin+"/internal/broker-qa",{waitUntil:"networkidle"});
+  await page.getByText("SYNTHETIC TEST DATA ONLY",{exact:false}).waitFor();
+  const results=page.getByRole("region",{name:"Property results"});
+  const count=async n=>{await results.getByRole("heading",{name:n+" matching opportunities",exact:true}).waitFor();assert.equal(await results.locator("article").count(),n);};
+  await count(3);
+  await page.getByLabel("Project or location").fill("Example East");await count(2);
+  await page.getByLabel("Property type").selectOption("residential");await count(1);
+  await page.getByRole("button",{name:"Reset filters"}).click();await count(3);
+  await page.getByLabel("Transaction",{exact:true}).selectOption("lease");await count(2);
+  await page.getByLabel("Maximum monthly rent (₹)").fill("50000");await count(1);
+  await page.getByRole("button",{name:"Reset filters"}).click();await count(3);
+  await page.getByLabel("Minimum carpet (sq.ft.)").fill("900");await count(1);
+  await page.getByRole("button",{name:"Reset filters"}).click();await count(3);
+  await page.getByLabel("Fit-out",{exact:true}).selectOption("Warm shell");await count(1);
+  await page.getByRole("button",{name:"Reset filters"}).click();await count(3);
+  await page.getByLabel("Reported rental income").check();await count(1);
+  await results.getByRole("button",{name:"Shortlist",exact:true}).click();
+  await page.getByRole("button",{name:"Reset filters"}).click();
+  await page.getByLabel("Shortlist (1)").check();await count(1);
+  await results.getByRole("button",{name:"View details"}).click();
+  const detail=page.locator("#broker-detail");
+  await detail.getByRole("heading",{name:"Synthetic Beta Retail",exact:true}).waitFor();
+  await detail.getByText("7.20%",{exact:true}).waitFor();
+  assert.equal(await detail.getByRole("link",{name:"WhatsApp inquiry"}).getAttribute("href"),"#synthetic-only");
+  assert.equal(await detail.getByRole("link",{name:"Request site visit"}).getAttribute("href"),"#synthetic-only");
+  assert.match(page.url(),/ref=b-[a-f0-9]{32}/);
+  await detail.getByRole("button",{name:"Copy preview link"}).click();
+  await page.getByText("Preview review link copied.",{exact:false}).waitFor();
+  const url=page.url();
+  await page.goto(url,{waitUntil:"networkidle"});
+  await page.locator("#broker-detail").getByRole("heading",{name:"Synthetic Beta Retail",exact:true}).waitFor();
+  await page.goto(origin+"/internal/broker-qa?ref=invalid",{waitUntil:"networkidle"});
+  await page.getByRole("heading",{name:"Opportunity unavailable",exact:true}).waitFor();
+  await page.getByRole("button",{name:"View available opportunities"}).click();
+  await count(3);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,"overflow "+width);
+  assert.deepEqual(errors,[]);
+  if(width===1440||width===390)await page.screenshot({path:out+"/broker-"+width+".png",fullPage:true});
+  await page.goto(origin+"/broker",{waitUntil:"networkidle"});
+  await page.getByRole("heading",{name:"0 matching opportunities",exact:true}).waitFor();
+  assert.equal(await page.locator("article").count(),0);
+  assert.ok(!(await page.locator("body").innerText()).includes("Synthetic Alpha Office"));
+  console.log("PASS BROKER "+width+"px: populated synthetic catalogue, filters, shortlist, share reference, inquiry controls, empty live state, no overflow/errors");
+  await page.close();
+ }
+}finally{await browser.close();}
