@@ -14,7 +14,7 @@ export async function GET(request:Request){
  try{
   const auth=createClient(url,key,{auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false}});
   const {data,error}=await auth.auth.getUser(token);
-  if(error||!data.user)return result({error:"Staff sign-in required"},401);
+  if(error||!data.user||!data.user.email_confirmed_at||data.user.is_anonymous)return result({error:"Verified reviewer sign-in required"},401);
   const role=data.user.app_metadata?.tlc_property_intelligence_role;
   if(!["admin","staff","analyst","internal_reviewer"].includes(role))return result({error:"Preview role not assigned"},403);
   const raw=process.env.TLC_PHASE3A_PRIVATE_FIXTURE;
