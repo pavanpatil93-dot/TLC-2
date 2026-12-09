@@ -49,7 +49,7 @@ export async function generateMetadata({
 
   if (!unit) {
     return {
-      title: "Commercial Property | The Leasing Company Pune"
+      title: "Commercial Property | The Leasing Company Pune", robots: { index: false, follow: false }
     };
   }
 
@@ -73,14 +73,16 @@ export async function generateMetadata({
     [unit.floor, unit.furnishing].filter(Boolean).join(" · ") +
     ". Verified mandate by The Leasing Company, Pune.";
 
+  const canonical = "/property/" + encodeURIComponent(unit.unitId || unit.id.split(":").at(-1) || decodedId);
   return {
+    alternates: { canonical },
     title,
     description,
     openGraph: {
       title,
       description,
       type: "website",
-      url: "https://www.theleasingcompany.in/property/" + encodeURIComponent(decodedId),
+      url: "https://www.theleasingcompany.in" + canonical,
       images: [{ url: unit.photoUrl || "https://www.theleasingcompany.in/property-share-cover", width: 1200, height: 630 }]
     }
   };
