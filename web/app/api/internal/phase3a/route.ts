@@ -1,6 +1,6 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
-import { validateDraft } from "../../../../lib/phase3a-engine";
+import { validateDraft, validateSpecifications, validateApprovedMedia } from "../../../../lib/phase3a-engine";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
 const headers={"Cache-Control":"private, no-store, max-age=0","X-Robots-Tag":"noindex, nofollow","Vary":"Authorization"};
@@ -20,6 +20,14 @@ export async function GET(request:Request){
   const raw=process.env.TLC_PHASE3A_PRIVATE_FIXTURE;
   const draft=raw?validateDraft(JSON.parse(raw)):null;
   if(!draft)return result({error:"Reviewed draft unavailable"},503);
-  return result(draft,200);
+  // Only operator-curated, authenticated, branch-scoped extras; no raw drive links or free-text notes.
+  const specRaw=process.env.TLC_PHASE3A_PRIVATE_SPECIFICATIONS;
+  const mediaRaw=process.env.TLC_PHASE3A_APPROVED_MEDIA;
+  const specifications=specRaw?validateSpecifications(JSON.parse(specRaw)):undefined;
+  const approvedMedia=mediaRaw?validateApprovedMedia(JSON.parse(mediaRaw)):[];
+  if(specifications===null||approvedMedia===null)return result({error:"Reviewed draft extras failed validation"},503);
+  const full=validateDraft({...draft,...(specifications?{specifications}:{}),approvedMedia});
+  if(!full)return result({error:"Reviewed draft unavailable"},503);
+  return result(full,200);
  }catch{return result({error:"Preview unavailable"},503);}
 }
