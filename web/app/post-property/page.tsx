@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import SiteHeader from "../../components/site-header";
 import SiteFooter from "../../components/site-footer";
+import SubmissionPhotoPicker from "../../components/submission-photo-picker";
+import type {PhotoDraft} from "../../lib/submission-photos";
 import { authenticatedFetch, authClient, clientAuthConfigured } from "../../lib/auth-client";
 
 const initialForm = {
@@ -25,6 +27,9 @@ export default function PostProperty() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [reference, setReference] = useState("");
+  const [photoDraft,setPhotoDraft]=useState<PhotoDraft|null>(null);
+  const [photoBusy,setPhotoBusy]=useState(false);
+  const [photoCount,setPhotoCount]=useState(0);
   const requestId = useRef<string>("");
   const lease = form.transactionType === "lease";
   const preLeased = form.transactionType === "pre_leased_sale";
@@ -34,6 +39,7 @@ export default function PostProperty() {
     if (!client) return;
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
       setSignedIn(Boolean(session));
+      if(!session){setPhotoDraft(null);setPhotoBusy(false);setReference("");setPhotoCount(0);requestId.current="";setStaff(false);setCanReview(false);setForm(initialForm);setConsent(false);}
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -60,7 +66,7 @@ export default function PostProperty() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || reference) return;
+    if (saving || reference || photoBusy) return;
     requestId.current ||= crypto.randomUUID();
     setSaving(true);
     setMessage("");
@@ -68,13 +74,15 @@ export default function PostProperty() {
       const response = await authenticatedFetch("/api/v1/submissions", {
         method: "POST",
         body: JSON.stringify({ ...form, requestId: requestId.current, askingRentInr: lease ? form.askingRentInr : null,
-          askingPriceInr: lease ? null : form.askingPriceInr, ownerContactConsent: consent })
+          askingPriceInr: lease ? null : form.askingPriceInr, ownerContactConsent: consent, ...(photoDraft?{photoDraft}:{}) })
       });
       const data = await response.json();
       if (!response.ok) {
         setMessage(response.status === 503 ? "Submission is temporarily unavailable. Your form is still here." : data.error || "Unable to submit.");
         return;
       }
+      setPhotoCount(typeof data.item.photoCount==="number"?data.item.photoCount:0);
+      setPhotoDraft(null);
       setReference(data.item.id);
     } catch {
       setMessage("Unable to save. Check your connection and staff-issued sign-in, then try again.");
@@ -92,7 +100,7 @@ export default function PostProperty() {
     <p className="section-lede">{role === "broker"
       ? "Browse Pune commercial inventory, share listing links with clients and submit your stock for TLC review."
       : "Submit your space for TLC review. Approved listings can be presented on their own property page with a TLC enquiry link."}</p></>}
-    {reference ? <div className="form-status" role="status"><p>Property saved for review.</p>{canReview && <Link className="btn" href={`/dashboard/submissions?submission=${encodeURIComponent(reference)}`}>Review this property</Link>}</div>
+    {reference ? <div className="form-status" role="status"><p>Property saved for review. {photoCount>0?photoCount+" private photo thumbnails saved.":"No review photographs saved."}</p>{canReview && <Link className="btn" href={`/dashboard/submissions?submission=${encodeURIComponent(reference)}`}>Review this property</Link>}</div>
       : !signedIn ? <>
         <p>{clientAuthConfigured() ? "Sign in with your verified account to submit a property." : "Online submissions are currently unavailable."}</p>
         <Link className="btn" href={clientAuthConfigured() ? "/login?next=post-property" : "/"}>{clientAuthConfigured() ? "Sign in to post a property" : "Explore Inventory"}</Link>
@@ -128,8 +136,9 @@ export default function PostProperty() {
           </div>
           <div className="field"><label htmlFor="description">Notes for TLC Review</label><textarea id="description" maxLength={1000} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })}/></div>
         </details>
+        <SubmissionPhotoPicker draft={photoDraft} onChange={setPhotoDraft} onBusyChange={setPhotoBusy} disabled={saving}/>
         <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} required/>I am authorised to submit this property for private review.</label>
-        <button className="btn" disabled={saving || !consent} type="submit">{saving ? "Submitting…" : "Submit for Review"}</button>
+        <button className="btn" disabled={saving || photoBusy || !consent} type="submit">{saving ? "Submitting…" : "Submit for Review"}</button>
         {message && <p role="status" className="form-status">{message}</p>}
       </form>}
   </main><SiteFooter/></>;
