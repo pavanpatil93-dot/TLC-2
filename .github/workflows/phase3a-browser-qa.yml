@@ -11,7 +11,7 @@ concurrency:
 jobs:
   browser:
     if: github.ref == 'refs/heads/feat/phase-3a-property-intelligence'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
       run:
@@ -42,10 +42,6 @@ jobs:
             sleep 1
           done
           node scripts/phase3a-browser.mjs
-      - name: Save synthetic screenshots
+      - name: Confirm synthetic screenshot output
         if: success()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: phase3a-responsive-synthetic
-          path: web/phase3a-browser/
-          retention-days: 7
+        run: ls -lh phase3a-browser/
