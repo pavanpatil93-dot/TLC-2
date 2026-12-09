@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { validateDraft, validateSpecifications, validateApprovedMedia } from "../../../../lib/phase3a-engine";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
-const headers={"Cache-Control":"private, no-store, max-age=0","X-Robots-Tag":"noindex, nofollow","Vary":"Authorization"};
+const headers={"Cache-Control":"private, no-store, max-age=0","X-Robots-Tag":"noindex, nofollow","Vary":"Authorization","X-Content-Type-Options":"nosniff"};
 const result=(value:unknown,status:number)=>Response.json(value,{status,headers});
 export async function GET(request:Request){
  if(process.env.VERCEL_ENV!=="preview"||process.env.TLC_PHASE3A_ENABLED!=="true")return result({error:"Not found"},404);
