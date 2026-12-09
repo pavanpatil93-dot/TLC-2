@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { readApprovedPublicListings } from "../../../lib/approved-sheets";
 import BrokerShare from "../../../components/broker-share";
+import { PropertyEnquiryButton } from "../../../components/property-enquiry";
 import { readBrokerReferral } from "../../../lib/server/broker-referral";
 import snapshot from "../../../lib/commercial-public-snapshot.json";
 import { slugifyProjectName } from "../../../lib/public-inventory";
@@ -261,7 +262,18 @@ export default async function PropertyDetailPage({
 
             {referral && <p className="text-sm font-semibold text-[#374151]">Shared by {referral.brokerName}</p>}
             <BrokerShare unitCode={unitCode} verifiedReferral={referral ? ref : undefined} />
-            <Link href={"/enquire?" + enquiryParams.toString()} className="btn">Request a Site Visit</Link>
+            <div className="property-enquiry-actions">
+              <PropertyEnquiryButton property={{
+                name: projectTitle,
+                reference: unitCode,
+                location: unit.location,
+                price: formatInrCompact(unit.priceInr, isLease),
+                carpetArea: unit.areaSqFt,
+                url: shareUrl,
+                verifiedReferral: referral ? ref : undefined
+              }} />
+              <Link href={"/enquire?" + enquiryParams.toString()} className="btn btn-outline">Request a site visit</Link>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-[#E5E2DC]">
               <a
                 href={"https://wa.me/919766880099?text=" + waMessage}

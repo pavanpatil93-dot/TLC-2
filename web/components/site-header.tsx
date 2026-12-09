@@ -4,6 +4,7 @@ import styles from "./site-header.module.css";
 
 type SiteHeaderProps = {
   onHomepage?: boolean;
+  onBrowseLeases?: () => void;
   extraNavigation?: ReactNode;
   account?: ReactNode;
   shortlist?: ReactNode;
@@ -11,6 +12,7 @@ type SiteHeaderProps = {
 
 export default function SiteHeader({
   onHomepage = false,
+  onBrowseLeases,
   extraNavigation,
   account,
   shortlist,
@@ -22,13 +24,17 @@ export default function SiteHeader({
           <img src="/tlc-mark.svg" width={52} height={13} alt="" />
           <span>
             <strong>The Leasing Company</strong>
-            <small>Pune Real Estate</small>
+            <small>Pune Commercial Real Estate</small>
           </span>
         </Link>
         <nav className={styles.navigation} aria-label="Main navigation">
-          <Link href={onHomepage ? "#inventory-results" : "/properties"}>Properties</Link>
-          <Link href={onHomepage ? "#localities" : "/#localities"}>Localities</Link>
-          <Link href={onHomepage ? "#new-projects" : "/projects"}>Projects</Link>
+          {onBrowseLeases ? (
+            <button type="button" onClick={onBrowseLeases}>Lease</button>
+          ) : (
+            <Link href="/#inventory-results">Lease</Link>
+          )}
+          <Link href={onHomepage ? "#new-projects" : "/#new-projects"}>Buy</Link>
+          <Link href="/projects">Projects</Link>
           {extraNavigation}
           {account ?? <Link href="/login">Sign In</Link>}
         </nav>

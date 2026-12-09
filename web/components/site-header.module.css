@@ -75,8 +75,9 @@
   }
   .brand { gap: .4rem; }
   .brand img { width: 2rem; }
+  .brand span { min-width: 0; white-space: normal; }
   .brand strong { font-size: .72rem; letter-spacing: .025em; }
-  .brand small { font-size: .7rem; letter-spacing: .04em; }
+  .brand small { font-size: .64rem; letter-spacing: .035em; }
   .navigation { grid-column: 1 / -1; grid-row: 2; gap: .35rem .9rem; flex-wrap: wrap; }
   .navigation > a, .navigation > button { font-size: .85rem; }
   .listButton, .actions button { min-height: 2.75rem; padding-inline: .56rem; font-size: .83rem; }

@@ -279,3 +279,23 @@ body{font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;background:
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+/* Public leasing homepage */
+.property-enquiry-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-block: .85rem; }
+#homepage-title { scroll-margin-top: 8rem; }
+.tlc-inventory-results { scroll-margin-top: 7rem; }
+.tlc-lease-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.tlc-lease-card { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.tlc-card-core { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.tlc-card-core > div { min-width: 0; }
+.tlc-card-media { position: relative; min-height: 10rem; overflow: hidden; }
+.tlc-card-media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tlc-card-no-photo > div:first-child { position: absolute; inset: 0; }
+@media (max-width: 62rem) {
+  .tlc-lease-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 34rem) {
+  .tlc-card-core { grid-template-columns: minmax(0, 1fr); }
+  .tlc-card-media { min-height: 8.5rem; }
+  .tlc-card-media.tlc-card-no-photo { min-height: 5.2rem; }
+}

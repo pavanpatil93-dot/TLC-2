@@ -4,151 +4,145 @@ import Link from "next/link";
 import type { FormEvent } from "react";
 import styles from "./tlc-homepage.module.css";
 
-const transactions = [
-  { value: "commercial-lease", label: "Lease" },
-  { value: "commercial-sale", label: "Outright Sale" },
-  { value: "pre-leased", label: "Pre-Leased" },
-] as const;
+export const leaseCategory = "commercial-lease";
 
-export type InventorySearch = {
-  category?: (typeof transactions)[number]["value"] | "all";
-  query?: string;
-  assets?: string[];
+export const inventoryBudgetOptions = {
+  lease: [
+    { value: "rent-under-1l", label: "Under ₹1 L / month" },
+    { value: "rent-1l-3l", label: "₹1 L–₹3 L / month" },
+    { value: "rent-above-3l", label: "Above ₹3 L / month" }
+  ],
+  sale: [
+    { value: "buy-under-1cr", label: "Under ₹1 Cr" },
+    { value: "buy-1cr-3cr", label: "₹1 Cr–₹3 Cr" },
+    { value: "buy-above-3cr", label: "Above ₹3 Cr" }
+  ]
 };
 
-const localities = [
-  { label: "Kharadi" },
-  { label: "Viman Nagar" },
-  { label: "Kalyani Nagar" },
-  { label: "Koregaon Park" },
-  { label: "Koregaon Park NX" },
-  { label: "Magarpatta City", query: "Magarpatta" },
-  { label: "Mundhwa" },
-  { label: "Hadapsar" },
-  { label: "Amanora Park Town", query: "Amanora" },
-  { label: "Wadgaon Sheri", query: "Sheri" },
-  { label: "Manjari" },
-  { label: "Keshav Nagar", query: "Keshav" },
+export const inventoryAreaOptions = [
+  { value: "under-1000", label: "Under 1,000 sq.ft." },
+  { value: "1000-2500", label: "1,000–2,500 sq.ft." },
+  { value: "above-2500", label: "Above 2,500 sq.ft." }
 ];
+
+export type InventorySearch = {
+  category?: "commercial-lease" | "commercial-sale" | "commercial-buy" | "pre-leased" | "all";
+  query?: string;
+  assets?: string[];
+  budget?: string;
+  area?: string;
+};
+
+const localities = ["Kharadi", "Viman Nagar", "Mundhwa", "Hadapsar", "Baner", "PCMC"];
 
 type IntroProps = {
   assetTypes: string[];
+  deal: "lease" | "sale";
+  onDealChange: (deal: IntroProps["deal"]) => void;
   onBrowse: (filters: InventorySearch) => void;
 };
 
-export function HomepageIntro({ assetTypes, onBrowse }: IntroProps) {
+export function HomepageIntro({ assetTypes, deal, onDealChange, onBrowse }: IntroProps) {
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const category = transactions.find((item) => item.value === fields.get("transaction"))?.value;
     const asset = String(fields.get("asset") || "");
     onBrowse({
-      category,
+      category: deal === "lease" ? leaseCategory : "commercial-buy",
       query: String(fields.get("query") || "").trim(),
       assets: asset ? [asset] : [],
+      budget: String(fields.get("budget") || "all"),
+      area: String(fields.get("area") || "all")
     });
   }
 
   return (
     <section className={styles.hero} aria-labelledby="homepage-title">
-        <img
-          className={styles.heroPhoto}
-          src="/homepage/pune-business-district.webp"
-          width={1536}
-          height={1024}
-          alt=""
-          fetchPriority="high"
-        />
-        <div className={styles.wrap + " " + styles.heroInner}>
-          <h1 id="homepage-title">Find property <em>in Pune</em></h1>
-          <p className={styles.heroDescription}>Explore verified offices, shops and investment properties.</p>
-
-          <form className={styles.searchPanel} onSubmit={search} aria-label="Search commercial properties">
-            <fieldset className={styles.dealOptions}>
-              <legend className={styles.visuallyHidden}>Transaction type</legend>
-              <label className={styles.dealOption}>
-                <input type="radio" name="transaction" value="all" defaultChecked />
-                <span>All</span>
-              </label>
-              {transactions.map(({ value, label }) => (
-                <label key={value} className={styles.dealOption}>
-                  <input type="radio" name="transaction" value={value} />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </fieldset>
-            <div className={styles.searchFields}>
-              <label className={styles.searchField}>
-                <span>Locality or building</span>
-                <input name="query" type="search" maxLength={100} placeholder="Try Kharadi or a project name" />
-              </label>
-              <label className={styles.searchField + " " + styles.selectField}>
-                <span>Property type</span>
-                <select name="asset">
-                  <option value="">All commercial</option>
-                  {assetTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-                </select>
-              </label>
-              <button className={styles.button} type="submit" aria-controls="inventory-results">
-                <span className={styles.searchIcon} aria-hidden="true" />
-                Search Properties
-              </button>
-            </div>
-          </form>
+      <div className={styles.wrap}>
+        <div className={styles.heroIntro}>
+          <h1 id="homepage-title">Find commercial space for lease in Pune</h1>
+          <img
+            className={styles.heroPhoto}
+            src="/homepage/pune-business-district.webp"
+            width={1536}
+            height={1024}
+            alt=""
+            fetchPriority="high"
+          />
         </div>
+
+        <form className={styles.searchPanel} onSubmit={search} aria-label="Search commercial properties">
+          <fieldset className={styles.dealOptions}>
+            <legend className={styles.visuallyHidden}>Transaction type</legend>
+            <label className={styles.dealOption}>
+              <input type="radio" name="transaction" value="lease" checked={deal === "lease"} onChange={() => onDealChange("lease")} />
+              <span>For Lease</span>
+            </label>
+            <label className={styles.dealOption}>
+              <input type="radio" name="transaction" value="sale" checked={deal === "sale"} onChange={() => onDealChange("sale")} />
+              <span>For Sale</span>
+            </label>
+          </fieldset>
+          <div className={styles.searchFields}>
+            <label className={styles.searchField}>
+              <span>Locality or building</span>
+              <input name="query" type="search" maxLength={100} placeholder="e.g. Kharadi" />
+            </label>
+            <label className={styles.searchField}>
+              <span>Property type</span>
+              <select name="asset">
+                <option value="">Any type</option>
+                {assetTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+              </select>
+            </label>
+            <label className={styles.searchField}>
+              <span>{deal === "lease" ? "Monthly budget" : "Asking price"}</span>
+              <select key={deal} name="budget">
+                <option value="all">Any budget</option>
+                {inventoryBudgetOptions[deal].map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <label className={styles.searchField}>
+              <span>Carpet area</span>
+              <select name="area">
+                <option value="all">Any area</option>
+                {inventoryAreaOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <button className={styles.button} type="submit" aria-controls="inventory-results">Search spaces</button>
+          </div>
+        </form>
+
+        <nav className={styles.localities} id="localities" aria-label="Find commercial leases by locality">
+          <span>Lease by locality</span>
+          {localities.map((locality) => (
+            <button key={locality} type="button" onClick={() => onBrowse({ category: leaseCategory, query: locality })}>
+              {locality}
+            </button>
+          ))}
+        </nav>
+      </div>
     </section>
   );
 }
 
-export function HomepageExplore({ assetTypes, onBrowse, whatsAppNumber }: IntroProps & { whatsAppNumber: string }) {
-  const offices = assetTypes.filter((type) => /\boffices?\b/i.test(type));
-  const retail = assetTypes.filter((type) => /\b(?:shops?|showrooms?|retail)\b/i.test(type));
-  const categories = [
-    { title: "Offices", summary: "Workspaces for lease and sale", photo: styles.officePhoto,
-      filters: { assets: offices.length ? offices : ["Office", "Office Space"] } },
-    { title: "Shops & Showrooms", summary: "Retail space for your business", photo: styles.retailPhoto,
-      filters: { assets: retail.length ? retail : ["Shop", "Showroom", "Retail"] } },
-    { title: "Pre-Leased Investments", summary: "Properties with tenants in place", photo: styles.investmentPhoto,
-      filters: { category: "pre-leased" } },
-  ] satisfies Array<{ title: string; summary: string; photo: string; filters: InventorySearch }>;
-
-  const homesMessage = "Hi TLC, I am looking for a home in Pune. Please share available options.";
-
+export function HomepageBuying({ onBrowse }: Pick<IntroProps, "onBrowse">) {
   return (
-    <>
-      <section className={styles.wrap + " " + styles.categories} aria-labelledby="property-types-title">
-        <div className={styles.sectionHeading}>
-          <h2 id="property-types-title">Explore by property type</h2>
-          <button className={styles.textLink} type="button" onClick={() => onBrowse({})}>View commercial listings</button>
-        </div>
-        <div className={styles.categoryGrid}>
-          {categories.map(({ title, summary, photo, filters }) => (
-            <button key={title} type="button" className={styles.category} onClick={() => onBrowse(filters)}>
-              <span className={styles.categoryPhoto + " " + photo} aria-hidden="true" />
-              <span className={styles.categoryCopy}><strong>{title}</strong><span>{summary}</span></span>
-            </button>
-          ))}
-          <a className={styles.category} href={whatsAppLink(whatsAppNumber, homesMessage)} target="_blank" rel="noopener noreferrer">
-            <span className={styles.categoryPhoto + " " + styles.homePhoto} aria-hidden="true" />
-            <span className={styles.categoryCopy}><strong>Homes</strong><span>Enquire about apartments and villas</span></span>
-          </a>
-        </div>
-      </section>
-
-      <section className={styles.localities} id="localities" aria-labelledby="localities-title">
-        <div className={styles.wrap + " " + styles.localitiesInner}>
-          <div>
-            <h2 id="localities-title">Explore East Pune</h2>
-            <p>Choose a locality to browse commercial properties there.</p>
-          </div>
-          <nav className={styles.localityLinks} aria-label="Commercial property by locality">
-            {localities.map(({ label, query }) => (
-              <button key={label} type="button" onClick={() => onBrowse({ query: query || label })}>{label}</button>
-            ))}
-          </nav>
-        </div>
-      </section>
-    </>
+    <section className={styles.wrap + " " + styles.buying} id="new-projects" aria-labelledby="buying-title">
+      <h2 id="buying-title">Buy commercial property</h2>
+      <div className={styles.buyingGrid}>
+        <button className={styles.buyingLink} type="button" onClick={() => onBrowse({ category: "commercial-sale" })}>
+          <strong>Outright &amp; Resale</strong><span>Browse commercial units for purchase</span>
+        </button>
+        <button className={styles.buyingLink} type="button" onClick={() => onBrowse({ category: "pre-leased" })}>
+          <strong>Pre-Leased</strong><span>Explore units with a tenant in place</span>
+        </button>
+        <Link className={styles.buyingLink} href="/properties?type=resale&amp;deal=underconstruction">
+          <strong>Under Construction</strong><span>Browse commercial units under development</span>
+        </Link>
+      </div>
+      <Link className={styles.projectLink} href="/projects">Browse commercial buildings and projects</Link>
+    </section>
   );
 }
 
@@ -164,48 +158,26 @@ export function HomepageGuide({
   onlineListingAvailable: boolean;
 }) {
   const listingDetails = "\nProperty type: \nLocality / building: \nCarpet area: \nAsking rent or price: ";
-  const ownerMessage = "Hi TLC, I am a property owner and would like to list my property." + listingDetails;
-  const brokerMessage = "Hi TLC, I am a broker and would like to submit a property for review." + listingDetails;
-  const projectMessage = "Hi TLC, I am looking for a residential project in Pune. Please share available options.";
+  const ownerMessage = "Hi TLC, I am a property owner and would like to list my commercial property." + listingDetails;
+  const brokerMessage = "Hi TLC, I am a broker and would like to submit a commercial property for review." + listingDetails;
 
   return (
-    <>
-      <section className={styles.wrap + " " + styles.projects} id="new-projects" aria-labelledby="new-projects-title">
-        <div className={styles.sectionHeading}>
-          <h2 id="new-projects-title">Explore new projects</h2>
+    <section className={styles.wrap + " " + styles.listSection} id="list-property" aria-labelledby="list-property-title">
+      <div className={styles.listPanel}>
+        <div>
+          <h2 id="list-property-title">List your commercial property</h2>
+          <p>Send the property type, location, carpet area and asking rent or price for TLC review.</p>
         </div>
-        <div className={styles.projectGrid}>
-          <Link className={styles.project} href="/projects">
-            <strong>Commercial Projects</strong>
-            <span>Browse office and retail developments</span>
-            <span className={styles.projectAction}>Browse projects</span>
-          </Link>
-          <a className={styles.project} href={whatsAppLink(whatsAppNumber, projectMessage)} target="_blank" rel="noopener noreferrer">
-            <strong>Residential Projects</strong>
-            <span>Ask about upcoming and ready-to-move homes</span>
-            <span className={styles.projectAction}>Enquire on WhatsApp</span>
+        <div className={styles.listActions}>
+          <a className={styles.ownerButton} href={whatsAppLink(whatsAppNumber, ownerMessage)} target="_blank" rel="noopener noreferrer">
+            Owner on WhatsApp
           </a>
+          <a className={styles.brokerButton} href={whatsAppLink(whatsAppNumber, brokerMessage)} target="_blank" rel="noopener noreferrer">
+            Broker on WhatsApp
+          </a>
+          {onlineListingAvailable && <Link className={styles.onlineForm} href="/post-property">Use the online listing form</Link>}
         </div>
-      </section>
-
-      <section className={styles.wrap + " " + styles.listSection} id="list-property" aria-labelledby="list-property-title">
-        <div className={styles.listPanel}>
-          <div>
-            <h2 id="list-property-title">Have a property to list?</h2>
-            <p>Send the property type, location, carpet area and asking price or rent. The TLC team will review the details.</p>
-          </div>
-          <div className={styles.listActions}>
-            <a className={styles.button + " " + styles.ownerButton} href={whatsAppLink(whatsAppNumber, ownerMessage)} target="_blank" rel="noopener noreferrer">
-              I’m a Property Owner
-            </a>
-            <a className={styles.button + " " + styles.brokerButton} href={whatsAppLink(whatsAppNumber, brokerMessage)} target="_blank" rel="noopener noreferrer">
-              I’m a Broker
-            </a>
-            <p>Both options open WhatsApp.</p>
-            {onlineListingAvailable && <Link className={styles.onlineForm} href="/post-property">Use the online listing form</Link>}
-          </div>
-        </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

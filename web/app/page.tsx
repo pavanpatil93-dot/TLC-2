@@ -69,8 +69,10 @@ import {
 import { authenticatedFetch, clientAuthConfigured } from '../lib/auth-client';
 import SiteHeader from '../components/site-header';
 import SiteFooter from '../components/site-footer';
-import { HomepageIntro, HomepageExplore, HomepageGuide, type InventorySearch } from '../components/tlc-homepage';
+import { HomepageIntro, HomepageBuying, HomepageGuide, inventoryAreaOptions, inventoryBudgetOptions, leaseCategory, type InventorySearch } from '../components/tlc-homepage';
 import { AdminPhotoPicker } from '../components/admin-photo-picker';
+import { PropertyEnquiryDialog } from '../components/property-enquiry';
+import './inventory-utilities.css';
 
 // Default Google Apps Script endpoint
 const DEFAULT_FEED_URL =
@@ -308,23 +310,6 @@ function handleWebsitePost(e) {
   return null;
 }`;
 
-function decodeGoogleJwtPayload(token) {
-  try {
-    const parts = String(token || '').split('.');
-    if (parts.length < 2) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    return JSON.parse(jsonPayload);
-  } catch {
-    return null;
-  }
-}
-
 function parseNumeric(val) {
   if (val === null || val === undefined || val === '') return null;
   if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : null;
@@ -353,11 +338,6 @@ function formatInrCompact(amount, isRent = false) {
   if (amount >= 100000) {
     return `₹${(amount / 100000).toFixed(2).replace(/\.00$/, '')} L`;
   }
-  return `₹${amount.toLocaleString('en-IN')}`;
-}
-
-function formatInrExact(amount) {
-  if (!amount || amount <= 0) return '';
   return `₹${amount.toLocaleString('en-IN')}`;
 }
 
@@ -641,39 +621,6 @@ function buildPropertyDeepLink(unitId, isBrokerUnbranded = false) {
   return isBrokerUnbranded ? `${url}?mode=partner` : url;
 }
 
-function buildWhatsAppUrl(listing, user = null) {
-  const priceText = `${formatInrCompact(listing.priceInr, listing.isLease)} (${formatInrExact(
-    listing.priceInr
-  )})`;
-  const areaText = listing.carpetArea
-    ? `${listing.carpetArea.toLocaleString('en-IN')} Sq Ft Carpet`
-    : 'Area on Request';
-
-  const roleHeader =
-    user?.role === 'Broker'
-      ? `Hello The Leasing Company, I am a Channel Partner / Broker requesting side-by-side inspection details for:`
-      : `Hello The Leasing Company, I am interested in the following verified property:`;
-
-  const message = [
-    roleHeader,
-    ``,
-    `• *Unit ID:* ${listing.unitId}${listing.projectId ? ` (${listing.projectId})` : ''}`,
-    `• *Project:* ${listing.projectName}`,
-    `• *Location:* ${[listing.location, listing.zone].filter(Boolean).join(" · ")}`,
-    `• *Category:* ${listing.categoryLabel} — ${listing.assetType}`,
-    `• *Area:* ${areaText}`,
-    `• *Quoting:* ${priceText}`,
-    user?.name ? `• *Registered Name:* ${user.name} (${user.role || 'Client'})` : '',
-    ``,
-    `Property Link: ${buildPropertyDeepLink(listing.unitId, false)}`,
-    `Please share complete details and availability for a site visit.`
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
-}
-
 function buildBulkWhatsAppUrl(listings) {
   const lines = [
     `Hello The Leasing Company,`,
@@ -784,16 +731,6 @@ function getDaysSincePosted(postedDateStr) {
 }
 
 export default function App() {
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    if (!document.getElementById('tlc-tailwind-cdn')) {
-      const script = document.createElement('script');
-      script.id = 'tlc-tailwind-cdn';
-      script.src = 'https://cdn.tailwindcss.com';
-      document.head.appendChild(script);
-    }
-  }, []);
-
   const [feedUrl, setFeedUrl] = useState(() => {
     try {
       return localStorage.getItem(STORAGE_URL_KEY) || DEFAULT_FEED_URL;
@@ -822,7 +759,7 @@ export default function App() {
     return INITIAL_MEDIA_REGISTRY;
   });
 
-  const [capturedLeads, setCapturedLeads] = useState(() => {
+  const [capturedLeads] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_CAPTURED_LEADS_KEY) || 'null');
       return Array.isArray(saved) ? saved : [];
@@ -901,23 +838,6 @@ export default function App() {
 
   const isPrivilegedAdmin = Boolean(isAdminUnlocked || currentUser?.role === 'Admin');
 
-  // Progressive Lead-Capture Gate Modal State
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [gateTriggerContext, setGateTriggerContext] = useState({
-    reason: 'Unlock Verified Commercial Inventory & Floor Plans',
-    pendingAction: null
-  });
-  const [regRole, setRegRole] = useState('Client');
-  const [regName, setRegName] = useState('');
-  const [regPhone, setRegPhone] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regCompanyOrRera, setRegCompanyOrRera] = useState('');
-  const [regWhatsappAlerts, setRegWhatsappAlerts] = useState(true);
-  const [regError, setRegError] = useState('');
-  const [gisReady, setGisReady] = useState(false);
-
-  // Pagination Unlock State
-  const [unlockedFullCatalog, setUnlockedFullCatalog] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(HOMEPAGE_PAGE_SIZE);
 
   // Owner & Broker Property Submission Portal State (3-Step Wizard)
@@ -979,7 +899,8 @@ export default function App() {
   const [copiedScript, setCopiedScript] = useState(false);
 
   // Public Filter States
-  const [activeCategory, setActiveCategory] = useState('all');
+  const [activeCategory, setActiveCategory] = useState(leaseCategory);
+  const [homepageDeal, setHomepageDeal] = useState<'lease' | 'sale'>('lease');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('all');
   const [selectedAssetTypes, setSelectedAssetTypes] = useState([]);
@@ -995,6 +916,7 @@ export default function App() {
 
   // Public UI Drawers & Lightbox Modals
   const [selectedProperty, setSelectedProperty] = useState(null);
+  const [enquiryProperty, setEnquiryProperty] = useState(null);
   const [activeGalleryIdx, setActiveGalleryIdx] = useState(0);
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -1060,6 +982,11 @@ export default function App() {
               unitId: item.id.slice(separator + 1),
               projectName: item.projectName || item.title,
               location: item.location,
+              zone: item.zone,
+              imageUrl: item.photoUrl,
+              projectId: item.projectId,
+              floorNumber: item.floor,
+              carParking: item.carParking,
               assetType: item.assetType,
               carpetArea: item.areaSqFt,
               builtUpArea: item.builtUpSqFt,
@@ -1209,12 +1136,6 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_CAPTURED_LEADS_KEY, JSON.stringify(capturedLeads));
-    } catch {}
-  }, [capturedLeads]);
-
-  useEffect(() => {
-    try {
       localStorage.setItem(STORAGE_SHORTLIST_KEY, JSON.stringify(shortlistIds));
     } catch {}
   }, [shortlistIds]);
@@ -1240,218 +1161,9 @@ export default function App() {
     }
   }, [currentUser, resolveUserRole]);
 
-  const recordLeadAndIntent = useCallback(
-    async (leadPayload) => {
-      const entry = {
-        id: `LEAD-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        ...leadPayload
-      };
-      setCapturedLeads((prev) => [entry, ...prev.slice(0, 199)]);
-
-      const isPermanentExec =
-        feedUrl.includes('script.google.com/macros/s/') && feedUrl.includes('/exec');
-      if (isPermanentExec) {
-        try {
-          const cleanEndpoint = feedUrl.split('?')[0];
-          await fetch(cleanEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              websiteLeadCapture: true,
-              lead: entry
-            })
-          });
-        } catch {}
-      }
-    },
-    [feedUrl]
-  );
-
-  const promptLoginGate = useCallback(
-    (reason, pendingAction = null, preferredRole = 'Client') => {
-      setRegError('');
-      setRegRole(preferredRole);
-      setGateTriggerContext({ reason, pendingAction });
-      setIsAuthModalOpen(true);
-    },
-    []
-  );
-
-  const executePendingGateAction = useCallback((pendingAction, userObj) => {
-    if (!pendingAction) return;
-    if (pendingAction.type === 'property' && pendingAction.item) {
-      setActiveGalleryIdx(0);
-      setSelectedProperty(pendingAction.item);
-    } else if (pendingAction.type === 'pagination') {
-      setUnlockedFullCatalog(true);
-      setVisibleLimit(50);
-    } else if (pendingAction.type === 'post-property') {
-      setPartnerForm((prev) => ({
-        ...prev,
-        submitterRole: userObj?.role === 'Broker' ? 'Channel Partner / Broker' : 'Owner',
-        submitterName: userObj?.name || prev.submitterName,
-        submitterPhone: userObj?.phone || prev.submitterPhone,
-        submitterEmail: userObj?.email || prev.submitterEmail,
-        reraOrFirm: userObj?.companyOrRera || prev.reraOrFirm
-      }));
-      setSubmitSuccessId(null);
-      setWizardStep(1);
-      setSubmitModalTab('form');
-      setIsSubmitModalOpen(true);
-    } else if (pendingAction.type === 'filter' && pendingAction.applyFilter) {
-      pendingAction.applyFilter();
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!googleClientId) {
-      setGisReady(false);
-      return;
-    }
-    const existingScript = document.getElementById('google-gsi-client');
-    const initGis = () => {
-      if (!window.google?.accounts?.id) return;
-      window.google.accounts.id.initialize({
-        client_id: googleClientId,
-        callback: (response) => {
-          const payload = decodeGoogleJwtPayload(response.credential);
-          if (!payload?.email) return;
-          setRegEmail(payload.email);
-          if (!regName && payload.name) setRegName(payload.name);
-          const role = resolveUserRole(payload.email, regRole);
-          const userObj = {
-            name: payload.name || payload.email.split('@')[0],
-            email: payload.email,
-            phone: regPhone.trim(),
-            companyOrRera: regCompanyOrRera.trim(),
-            role,
-            provider: 'google-live',
-            idToken: response.credential,
-            signedInAt: new Date().toISOString()
-          };
-          setCurrentUser(userObj);
-          try {
-            localStorage.setItem(STORAGE_AUTH_USER_KEY, JSON.stringify(userObj));
-          } catch {}
-          recordLeadAndIntent({
-            role,
-            name: userObj.name,
-            phone: userObj.phone || 'Google OAuth Sign-In',
-            email: userObj.email,
-            companyOrRera: userObj.companyOrRera,
-            triggerReason: gateTriggerContext.reason,
-            intentSummary: `Category: ${activeCategory}, Locality: ${selectedLocation}`,
-            whatsappAlerts: regWhatsappAlerts
-          });
-          setIsAuthModalOpen(false);
-          executePendingGateAction(gateTriggerContext.pendingAction, userObj);
-          showToast(`Welcome ${userObj.name}! Signed in as ${role}.`);
-        }
-      });
-      setGisReady(true);
-    };
-
-    if (existingScript) {
-      initGis();
-      return;
-    }
-    const script = document.createElement('script');
-    script.id = 'google-gsi-client';
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = initGis;
-    document.head.appendChild(script);
-  }, [
-    googleClientId,
-    resolveUserRole,
-    regRole,
-    regName,
-    regPhone,
-    regCompanyOrRera,
-    regWhatsappAlerts,
-    gateTriggerContext,
-    activeCategory,
-    selectedLocation,
-    recordLeadAndIntent,
-    executePendingGateAction,
-    showToast
-  ]);
-
-  useEffect(() => {
-    if (!isAuthModalOpen || !gisReady || !window.google?.accounts?.id) return;
-    const container = document.getElementById('tlc-google-signin-btn');
-    if (container) {
-      container.innerHTML = '';
-      window.google.accounts.id.renderButton(container, {
-        theme: 'outline',
-        size: 'large',
-        width: 340,
-        text: 'continue_with'
-      });
-    }
-  }, [isAuthModalOpen, gisReady]);
-
-  const handleCompleteGateRegistration = async (e) => {
-    e.preventDefault();
-    setRegError('');
-    const cleanName = regName.trim();
-    const cleanPhone = regPhone.trim();
-    const cleanEmail = regEmail.trim().toLowerCase();
-
-    if (!cleanName) return setRegError('Please enter your full name.');
-    if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 10) {
-      return setRegError('Please enter a valid 10-digit WhatsApp / Mobile number.');
-    }
-
-    const assignedRole = resolveUserRole(cleanEmail, regRole);
-    const userObj = {
-      name: cleanName,
-      phone: cleanPhone,
-      email: cleanEmail,
-      companyOrRera: regCompanyOrRera.trim(),
-      role: assignedRole,
-      provider: 'tlc-verified-lead',
-      signedInAt: new Date().toISOString()
-    };
-
-    setCurrentUser(userObj);
-    try {
-      localStorage.setItem(STORAGE_AUTH_USER_KEY, JSON.stringify(userObj));
-    } catch {}
-
-    const intentParts = [
-      gateTriggerContext.pendingAction?.item
-        ? `Viewed Unit: ${gateTriggerContext.pendingAction.item.unitId} (${gateTriggerContext.pendingAction.item.projectName})`
-        : '',
-      activeCategory !== 'all' ? `Category: ${activeCategory}` : '',
-      selectedLocation !== 'all' ? `Locality: ${selectedLocation}` : '',
-      budgetPreset !== 'all' ? `Budget: ${budgetPreset}` : ''
-    ]
-      .filter(Boolean)
-      .join(' | ');
-
-    await recordLeadAndIntent({
-      role: assignedRole,
-      name: cleanName,
-      phone: cleanPhone,
-      email: cleanEmail,
-      companyOrRera: regCompanyOrRera.trim(),
-      triggerReason: gateTriggerContext.reason,
-      intentSummary: intentParts || 'Full Inventory Access',
-      whatsappAlerts: regWhatsappAlerts
-    });
-
-    setIsAuthModalOpen(false);
-    executePendingGateAction(gateTriggerContext.pendingAction, userObj);
-    showToast(`Access unlocked for ${cleanName} (${assignedRole}).`);
-  };
-
   const handleGoogleSignOut = () => {
     setCurrentUser(null);
     setIsAdminUnlocked(false);
-    setUnlockedFullCatalog(false);
     setVisibleLimit(HOMEPAGE_PAGE_SIZE);
     try {
       localStorage.removeItem(STORAGE_AUTH_USER_KEY);
@@ -1460,55 +1172,11 @@ export default function App() {
   };
 
   const handlePropertyClick = (item) => {
-    if (!currentUser && !isPrivilegedAdmin) {
-      promptLoginGate(
-        `Sign in to unlock full floor details, photos & brochure for ${item.projectName}`,
-        { type: 'property', item },
-        'Client'
-      );
-      return;
-    }
-    if (currentUser) {
-      recordLeadAndIntent({
-        role: currentUser.role,
-        name: currentUser.name,
-        phone: currentUser.phone,
-        email: currentUser.email,
-        companyOrRera: currentUser.companyOrRera,
-        triggerReason: 'Property Detail Opened',
-        intentSummary: `${item.unitId} — ${item.projectName} (${item.location})`,
-        whatsappAlerts: true
-      });
-    }
     setActiveGalleryIdx(0);
     setSelectedProperty(item);
   };
 
   const applyInventoryFilter = (apply: () => void, _label?: string) => apply();
-
-  const openPartnerSubmissionModal = (initialView = 'form') => {
-    if (!currentUser && !isPrivilegedAdmin) {
-      promptLoginGate(
-        'Register as a Property Owner or Channel Partner / Broker to submit inventory',
-        { type: 'post-property' },
-        'Owner'
-      );
-      return;
-    }
-    setPartnerFormError('');
-    setSubmitSuccessId(null);
-    setWizardStep(1);
-    setSubmitModalTab(initialView);
-    setPartnerForm((prev) => ({
-      ...prev,
-      submitterRole: currentUser?.role === 'Broker' ? 'Channel Partner / Broker' : 'Owner',
-      submitterName: currentUser?.name || prev.submitterName,
-      submitterPhone: currentUser?.phone || prev.submitterPhone,
-      submitterEmail: currentUser?.email || prev.submitterEmail,
-      reraOrFirm: currentUser?.companyOrRera || prev.reraOrFirm
-    }));
-    setIsSubmitModalOpen(true);
-  };
 
   const handlePartnerSubmitProperty = async (e) => {
     e.preventDefault();
@@ -1774,7 +1442,6 @@ export default function App() {
   };
 
   const resetAllFilters = () => {
-    setActiveCategory('all');
     setSearchQuery('');
     setSelectedLocation('all');
     setSelectedAssetTypes([]);
@@ -1787,11 +1454,14 @@ export default function App() {
     setFreshnessFilter('all');
   };
 
-  const browseInventory = ({ category = 'all', query = '', assets = [] }: InventorySearch) => {
+  const browseInventory = ({ category = leaseCategory, query = '', assets = [], budget = 'all', area = 'all' }: InventorySearch) => {
     resetAllFilters();
     setActiveCategory(category);
+    setHomepageDeal(category === leaseCategory || category === 'all' ? 'lease' : 'sale');
     setSearchQuery(query);
     setSelectedAssetTypes(assets);
+    setBudgetPreset(budget);
+    setAreaPreset(area);
     setVisibleLimit(HOMEPAGE_PAGE_SIZE);
     window.requestAnimationFrame(() => {
       const results = document.getElementById('inventory-results');
@@ -2004,11 +1674,21 @@ export default function App() {
     };
   }, [publicListings]);
 
+  const resultsTitle = {
+    'commercial-lease': 'Spaces for lease',
+    'commercial-buy': 'Commercial property for sale',
+    'commercial-sale': 'Outright & resale properties',
+    'pre-leased': 'Pre-leased investments',
+    all: 'Available commercial properties'
+  }[activeCategory];
+
   const filteredListings = useMemo(() => {
     return publicListings
       .filter((item) => {
         if (activeCategory !== 'all') {
-          if (activeCategory === 'pre-leased') {
+          if (activeCategory === 'commercial-buy') {
+            if (item.isLease) return false;
+          } else if (activeCategory === 'pre-leased') {
             if (!item.isPreLeased) return false;
           } else if (item.categoryKey !== activeCategory) {
             return false;
@@ -2019,23 +1699,23 @@ export default function App() {
           return false;
 
         if (budgetPreset !== 'all' && item.priceInr) {
-          if (budgetPreset === 'rent-under-1l' && (!item.isLease || item.priceInr > 100000))
+          if (budgetPreset === 'rent-under-1l' && (!item.isLease || item.priceInr >= 100000))
             return false;
           if (
             budgetPreset === 'rent-1l-3l' &&
             (!item.isLease || item.priceInr < 100000 || item.priceInr > 300000)
           )
             return false;
-          if (budgetPreset === 'rent-above-3l' && (!item.isLease || item.priceInr < 300000))
+          if (budgetPreset === 'rent-above-3l' && (!item.isLease || item.priceInr <= 300000))
             return false;
-          if (budgetPreset === 'buy-under-1cr' && (item.isLease || item.priceInr > 10000000))
+          if (budgetPreset === 'buy-under-1cr' && (item.isLease || item.priceInr >= 10000000))
             return false;
           if (
             budgetPreset === 'buy-1cr-3cr' &&
             (item.isLease || item.priceInr < 10000000 || item.priceInr > 30000000)
           )
             return false;
-          if (budgetPreset === 'buy-above-3cr' && (item.isLease || item.priceInr < 30000000))
+          if (budgetPreset === 'buy-above-3cr' && (item.isLease || item.priceInr <= 30000000))
             return false;
         }
 
@@ -2108,9 +1788,9 @@ export default function App() {
   }, [publicListings, compareIds]);
 
   const displayedListings = useMemo(() => {
-    if (currentUser || isPrivilegedAdmin || unlockedFullCatalog) return filteredListings;
+    if (currentUser || isPrivilegedAdmin) return filteredListings;
     return filteredListings.slice(0, visibleLimit);
-  }, [filteredListings, currentUser, isPrivilegedAdmin, unlockedFullCatalog, visibleLimit]);
+  }, [filteredListings, currentUser, isPrivilegedAdmin, visibleLimit]);
 
   const shortlistedItems = useMemo(() => {
     return publicListings.filter((item) => shortlistIds.includes(item.id));
@@ -2177,7 +1857,7 @@ export default function App() {
   }, [selectedProperty, mediaRegistry]);
 
   return (
-    <div className="min-h-screen bg-white text-[#0F233C] antialiased selection:bg-[#DCEEEA]">
+    <div id="tlc-inventory-view">
       {/* Floating Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl bg-white border border-[#E86124]/50 shadow-2xl flex items-center gap-3 text-xs sm:text-sm text-[#111827]">
@@ -2194,6 +1874,7 @@ export default function App() {
 
       <SiteHeader
         onHomepage={activeView === 'public'}
+        onBrowseLeases={activeView === 'public' ? () => browseInventory({}) : undefined}
         extraNavigation={
           <button
             type="button"
@@ -2274,17 +1955,17 @@ export default function App() {
 
       {activeView === 'public' ? (
         <main>
-          <HomepageIntro assetTypes={assetTypes} onBrowse={browseInventory} />
+          <HomepageIntro assetTypes={assetTypes} deal={homepageDeal} onDealChange={setHomepageDeal} onBrowse={browseInventory} />
 
-          <div id="inventory-results" tabIndex={-1} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div id="inventory-results" tabIndex={-1} className="tlc-inventory-results max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
             <div className="space-y-4">
-                <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
                   <div>
-                    <h2 className="tlc-results-title">Available properties</h2>
+                    <h2 className="tlc-results-title">{resultsTitle}</h2>
                     <p className="text-sm text-[#536172] mt-1" aria-live="polite">
                       {feedStatus === 'loading'
                         ? 'Finding verified listings…'
-                        : 'Showing ' + displayedListings.length + ' of ' + filteredListings.length + ' verified commercial properties'}
+                        : 'Showing ' + displayedListings.length + ' of ' + filteredListings.length + ' verified listings'}
                     </p>
                     {currentUser && (
                       <p className="mt-1 text-sm text-[#536172]">
@@ -2294,16 +1975,21 @@ export default function App() {
                   </div>
                   <button
                     type="button"
+                    aria-label="Refresh listings"
                     onClick={() => fetchLiveListings(feedUrl)}
                     disabled={feedStatus === 'loading'}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#DAE0E6] bg-white px-3 text-sm font-semibold text-[#12665C] hover:bg-[#E9F2F0] disabled:opacity-60"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-[#DAE0E6] bg-white px-2.5 text-sm font-semibold text-[#12665C] hover:bg-[#E9F2F0] disabled:opacity-60 sm:px-3"
                   >
                     <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    Refresh listings
+                    <span className="hidden sm:inline">Refresh listings</span>
                   </button>
                 </div>
-              <details className="rounded-lg bg-white border border-[#DAE0E6]">
-                <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-bold text-[#12665C]">Filter by locality, budget or area</summary>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5">
+              <details className="peer rounded-lg bg-white border border-[#DAE0E6] open:col-span-full">
+                <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-bold text-[#12665C]">
+                  <span className="sm:hidden">Filters</span>
+                  <span className="hidden sm:inline">Filter by locality, budget or area</span>
+                </summary>
                 <div className="border-t border-[#DAE0E6] p-3 sm:p-4 grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-3">
                 <div className="col-span-full flex items-center justify-between gap-2">
                   <h3 className="text-base font-extrabold text-[#111827]">Filter properties</h3>
@@ -2342,7 +2028,13 @@ export default function App() {
                     value={activeCategory}
                     onChange={(e) => {
                       const nextCat = e.target.value;
-                      applyInventoryFilter(() => setActiveCategory(nextCat), 'Transaction Type');
+                      applyInventoryFilter(() => {
+                        setActiveCategory(nextCat);
+                        setHomepageDeal(nextCat === leaseCategory || nextCat === 'all' ? 'lease' : 'sale');
+                        setBudgetPreset('all');
+                        setMinBudgetInput('');
+                        setMaxBudgetInput('');
+                      }, 'Transaction Type');
                     }}
                     className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
@@ -2350,8 +2042,9 @@ export default function App() {
                     <option value="commercial-lease">
                       For Lease ({categoryCounts['commercial-lease']})
                     </option>
+                    <option value="commercial-buy">All Sales ({categoryCounts.all - categoryCounts[leaseCategory]})</option>
                     <option value="commercial-sale">
-                      Outright Sale ({categoryCounts['commercial-sale']})
+                      Outright &amp; Resale ({categoryCounts['commercial-sale']})
                     </option>
                     <option value="pre-leased">
                       Pre-Leased ({categoryCounts['pre-leased']})
@@ -2436,16 +2129,16 @@ export default function App() {
                     className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">Any budget</option>
-                    <optgroup label="Monthly Rent">
-                      <option value="rent-under-1l">Under ₹1 Lakh / month</option>
-                      <option value="rent-1l-3l">₹1 L – ₹3 L / month</option>
-                      <option value="rent-above-3l">Above ₹3 L / month</option>
-                    </optgroup>
-                    <optgroup label="Asking Price">
-                      <option value="buy-under-1cr">Under ₹1 Cr</option>
-                      <option value="buy-1cr-3cr">₹1 Cr – ₹3 Cr</option>
-                      <option value="buy-above-3cr">Above ₹3 Cr</option>
-                    </optgroup>
+                    {(activeCategory === 'all' || activeCategory === leaseCategory) && (
+                      <optgroup label="Monthly rent">
+                        {inventoryBudgetOptions.lease.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                      </optgroup>
+                    )}
+                    {activeCategory !== leaseCategory && (
+                      <optgroup label="Asking price">
+                        {inventoryBudgetOptions.sale.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
 
@@ -2463,9 +2156,7 @@ export default function App() {
                     className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">Any area</option>
-                    <option value="under-1000">Under 1,000 sq.ft.</option>
-                    <option value="1000-2500">1,000 – 2,500 sq.ft.</option>
-                    <option value="above-2500">Above 2,500 sq.ft.</option>
+                    {inventoryAreaOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
 
@@ -2556,61 +2247,18 @@ export default function App() {
                 </div>
               </details>
 
-              <div className="space-y-4">
-                {/* Category Filter Pills & Sort Controls */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {[
-                      { id: 'all', label: 'All Commercial', count: categoryCounts.all },
-                      {
-                        id: 'commercial-lease',
-                        label: 'For Lease',
-                        count: categoryCounts['commercial-lease']
-                      },
-                      {
-                        id: 'commercial-sale',
-                        label: 'Outright Sale',
-                        count: categoryCounts['commercial-sale']
-                      },
-                      {
-                        id: 'pre-leased',
-                        label: 'Pre-Leased',
-                        count: categoryCounts['pre-leased']
-                      }
-                    ].map((pill) => {
-                      const active = activeCategory === pill.id;
-                      return (
-                        <button
-                          key={pill.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() =>
-                            applyInventoryFilter(() => setActiveCategory(pill.id), pill.label)
-                          }
-                          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition ${
-                            active
-                              ? 'bg-[#E9F2F0] text-[#111827] border-[#12665C] shadow-2xs'
-                              : 'bg-white text-slate-700 border-[#DAE0E6] hover:border-slate-400'
-                          }`}
-                        >
-                          {pill.label}{' '}
-                          <span className="text-slate-500 font-semibold">({pill.count})</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
+                <div className="flex flex-wrap items-center justify-end gap-3 peer-open:col-span-full">
                   <div className="flex items-center gap-2">
                     <select
                       aria-label="Sort properties"
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
-                      className="px-3 py-2 rounded-xl bg-white border border-[#DAE0E6] text-xs font-bold text-[#111827]"
+                      className="min-h-11 px-3 py-2 rounded-lg bg-white border border-[#DAE0E6] text-xs font-bold text-[#111827]"
                     >
                       <option value="featured">Sort: Featured</option>
-                      <option value="price-asc">Rent / Price: Low to High</option>
-                      <option value="price-desc">Rent / Price: High to Low</option>
-                      <option value="area-desc">Carpet Area: Largest First</option>
+                      <option value="price-asc">Price: Low to high</option>
+                      <option value="price-desc">Price: High to low</option>
+                      <option value="area-desc">Largest carpet area</option>
                     </select>
 
                     {/* Role-Scoped Bulk Broadcast: Only shown to TLC Admin or Signed-in Broker */}
@@ -2640,7 +2288,9 @@ export default function App() {
                       )}
                   </div>
                 </div>
+              </div>
 
+              <div className="space-y-4">
                 {publicListings.length === 0 ? (
                   <div className="space-y-3 rounded-2xl border border-[#DAE0E6] bg-white px-5 py-10 text-center">
                     <Building2 className="mx-auto h-10 w-10 text-[#12665C]" aria-hidden="true" />
@@ -2681,23 +2331,31 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  <div className="tlc-lease-grid">
                     {displayedListings.map((item) => {
                       const isShortlisted = shortlistIds.includes(item.id);
                       const isCompared = compareIds.includes(item.id);
                       const mediaInfo = resolvePropertyMedia(item, mediaRegistry);
                       const primaryPhoto = mediaInfo.photos[0];
-                      const isRecentlyAdded = getDaysSincePosted(item.postedDate) <= 7;
+                      const office = /\boffices?\b/i.test(item.assetType);
+                      const retail = /\b(?:shops?|showrooms?|retail)\b/i.test(item.assetType);
+                      const cardDetails = [
+                        item.isPreLeased && item.currentMonthlyRent && formatInrCompact(item.currentMonthlyRent, true) + ' current rent',
+                        item.isPreLeased && item.yieldPct && item.yieldPct.toFixed(2) + '% gross yield',
+                        item.condition,
+                        office && /^\d+$/.test(item.workstations) && item.workstations + ' workstations',
+                        retail && item.retailFrontage && 'Frontage: ' + item.retailFrontage,
+                        item.floorNumber
+                      ].filter(Boolean).slice(0, 3);
 
                       return (
                           <article
                             key={item.id}
                             onClick={() => handlePropertyClick(item)}
-                            className="group cursor-pointer rounded-2xl bg-white border border-[#DAE0E6] hover:border-[#12665C]/60 shadow-xs hover:shadow-xl transition-all duration-200 overflow-hidden flex flex-col justify-between"
+                            className="tlc-lease-card group cursor-pointer rounded-xl bg-white border border-[#DAE0E6] hover:border-[#12665C]/60 overflow-hidden"
                           >
-                            <div>
-                              {/* Property Media Frame */}
-                              <div className={`relative w-full bg-[#F2F6F7] overflow-hidden ${primaryPhoto ? 'h-40' : 'h-24'}`}>
+                            <div className="tlc-card-core">
+                              <div className={`tlc-card-media relative w-full bg-[#F2F6F7] overflow-hidden ${!primaryPhoto ? 'tlc-card-no-photo' : ''}`}>
                                 {primaryPhoto ? (
                                   <>
                                     <img
@@ -2719,18 +2377,6 @@ export default function App() {
                                     <span className="text-xs text-[#536172]">Photos on request</span>
                                   </div>
                                 )}
-
-                                {/* Top-Left Category & Freshness Pills */}
-                                <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
-                                  <span className="px-2 py-1 rounded-md bg-white text-[#0F233C] text-xs font-bold shadow-xs">
-                                    {item.categoryLabel}
-                                  </span>
-                                  {isRecentlyAdded && (
-                                    <span className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow">
-                                      New
-                                    </span>
-                                  )}
-                                </div>
 
                                 {/* Top-Right Compare + Bookmark Actions */}
                                 <div className="absolute top-2 right-2 flex items-center gap-1">
@@ -2769,11 +2415,8 @@ export default function App() {
                               </div>
 
                               <div className="p-3.5">
-                                <div className="flex items-center justify-between gap-2 text-xs">
-                                  <span className="font-semibold text-[#12665C]">Verified by TLC</span>
-                                  <span className="text-[#536172]">{item.unitId}</span>
-                                </div>
-                                <h3 className="mt-2 text-lg font-bold leading-tight text-[#0F233C]">
+                                <p className="mb-1.5 text-xs font-semibold text-[#12665C]">{item.categoryLabel}</p>
+                                <h3 className="text-lg font-bold leading-tight text-[#0F233C]">
                                   {item.projectName}
                                 </h3>
                                 <p className="mt-1 text-sm text-[#536172]">{item.location}, Pune · {item.assetType}</p>
@@ -2787,10 +2430,8 @@ export default function App() {
                                     <dd className="mt-0.5 font-bold text-[#0F233C]">{item.carpetArea ? item.carpetArea.toLocaleString('en-IN') + ' sq.ft.' : 'On request'}</dd>
                                   </div>
                                 </dl>
-                                {(item.condition || item.floorNumber || (item.isPreLeased && item.yieldPct)) && (
-                                  <p className="mt-2 text-xs text-[#536172]">
-                                    {[item.condition, item.floorNumber, item.isPreLeased && item.yieldPct ? item.yieldPct.toFixed(2) + '% gross yield' : ''].filter(Boolean).join(' · ')}
-                                  </p>
+                                {cardDetails.length > 0 && (
+                                  <p className="mt-2 text-xs text-[#536172]">{cardDetails.join(' · ')}</p>
                                 )}
                               </div>
                             </div>
@@ -2801,21 +2442,22 @@ export default function App() {
                                 <a
                                   href={buildPropertyDeepLink(item.unitId)}
                                   onClick={(event) => event.stopPropagation()}
-                                  className="py-2.5 px-3 rounded-xl bg-white text-[#111827] border border-[#DAE0E6] text-xs sm:text-sm font-bold inline-flex items-center justify-center"
+                                  className="py-2.5 px-3 rounded-lg bg-[#0F233C] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center"
                                 >
-                                  View details
+                                  View property
                                 </a>
 
-                                <a
-                                  href={buildWhatsAppUrl(item, currentUser)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="py-2.5 px-3 rounded-xl bg-[#12665C] hover:bg-[#0D5149] text-white text-xs sm:text-sm font-bold text-center shadow-xs transition inline-flex items-center justify-center gap-1"
+                                <button
+                                  type="button"
+                                  aria-haspopup="dialog"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setEnquiryProperty(item);
+                                  }}
+                                  className="min-h-11 px-3 rounded-lg bg-white border border-[#DAE0E6] text-[#12665C] hover:bg-[#E9F2F0] text-xs sm:text-sm font-bold"
                                 >
-                                  <span>Enquire on WhatsApp</span>
-                                  <span aria-hidden="true">↗</span>
-                                </a>
+                                  Request details
+                                </button>
                               </div>
 
                               {/* Role-Scoped Secondary Action: Admin sees Broker Group Broadcast; Brokers see Unbranded Client Spec; Clients/Public see Copy Rich WhatsApp Link */}
@@ -2873,6 +2515,7 @@ export default function App() {
             </div>
           </div>
 
+          <HomepageBuying onBrowse={browseInventory} />
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2" aria-labelledby="property-help">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DAE0E6] bg-white px-4 py-4">
               <div>
@@ -2883,7 +2526,6 @@ export default function App() {
                 target="_blank" rel="noopener noreferrer" className="btn">Send requirement on WhatsApp</a>
             </div>
           </section>
-          <HomepageExplore assetTypes={assetTypes} onBrowse={browseInventory} whatsAppNumber={WHATSAPP_NUMBER} />
           <HomepageGuide whatsAppNumber={WHATSAPP_NUMBER} onlineListingAvailable={clientAuthConfigured()} />
         </main>
       ) : (
@@ -3297,8 +2939,7 @@ export default function App() {
                         Captured Website Leads &amp; Registered Users
                       </h3>
                       <p className="text-xs text-[#64748B]">
-                        Automatically captured whenever visitors unlock details, apply filters, view
-                        Page 2+, or post inventory.
+                        Earlier registrations from this browser. Open the <a className="underline" href="/dashboard/enquiries">private enquiry inbox</a> for new property requests.
                       </p>
                     </div>
                   </div>
@@ -3316,8 +2957,7 @@ export default function App() {
                       {capturedLeads.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="py-10 text-center text-[#64748B]">
-                            No website leads captured yet. Every visitor login or filter unlock
-                            will appear here and sync to your Google Sheet.
+                            No earlier registrations in this browser.
                           </td>
                         </tr>
                       ) : (
@@ -3382,155 +3022,19 @@ export default function App() {
 
       <SiteFooter />
 
-      {/* ===================================================================== */}
-      {/* PROGRESSIVE LEAD CAPTURE & 4-ROLE LOGIN MODAL                         */}
-      {/* ===================================================================== */}
-      {isAuthModalOpen && (
-        <div
-          onClick={() => setIsAuthModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl bg-white border border-[#E5E2DC] shadow-2xl overflow-hidden my-8"
-          >
-            <div className="px-6 py-4 bg-[#ECEAE4] border-b border-[#E2DFD7] flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#C8531E]">
-                  THE LEASING COMPANY · VERIFIED ACCESS
-                </span>
-                <h3 className="text-base sm:text-lg font-extrabold text-[#111827] mt-0.5">
-                  {gateTriggerContext.reason}
-                </h3>
-              </div>
-              <button
-                onClick={() => setIsAuthModalOpen(false)}
-                className="p-2 rounded-xl bg-white border border-[#DEDAD2]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] mb-2">
-                  Select Your Role *
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'Client', label: 'Client / Investor', desc: 'Searching space' },
-                    { id: 'Owner', label: 'Property Owner', desc: 'Post my property' },
-                    { id: 'Broker', label: 'Broker / Partner', desc: 'Explore & post' }
-                  ].map((r) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => setRegRole(r.id)}
-                      className={`p-2.5 rounded-xl border text-left transition ${
-                        regRole === r.id
-                          ? 'bg-[#FDF4EF] border-[#E86124] text-[#111827]'
-                          : 'bg-white border-[#DEDAD2] text-slate-600'
-                      }`}
-                    >
-                      <span className="block text-xs font-extrabold">{r.label}</span>
-                      <span className="block text-[10px] text-slate-500 mt-0.5">{r.desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {gisReady && (
-                <div className="flex flex-col items-center py-2 border-b border-[#E5E2DC]">
-                  <div id="tlc-google-signin-btn" />
-                  <span className="text-[11px] text-slate-400 mt-2">or register with mobile</span>
-                </div>
-              )}
-
-              {regError && (
-                <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold">
-                  {regError}
-                </div>
-              )}
-
-              <form onSubmit={handleCompleteGateRegistration} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold mb-1">Full Name *</label>
-                    <input
-                      type="text"
-                      value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
-                      placeholder="e.g., Rohan Kulkarni"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#DEDAD2] text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">
-                      10-Digit WhatsApp Number *
-                    </label>
-                    <input
-                      type="tel"
-                      value={regPhone}
-                      onChange={(e) => setRegPhone(e.target.value)}
-                      placeholder="e.g., 98220XXXXX"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#DEDAD2] text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold mb-1">Email (Optional)</label>
-                    <input
-                      type="email"
-                      value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      placeholder="name@company.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#DEDAD2] text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">
-                      {regRole === 'Broker'
-                        ? 'Agency Name / MahaRERA'
-                        : regRole === 'Owner'
-                        ? 'Building / Project Name'
-                        : 'Company / Brand Name'}
-                    </label>
-                    <input
-                      type="text"
-                      value={regCompanyOrRera}
-                      onChange={(e) => setRegCompanyOrRera(e.target.value)}
-                      placeholder={
-                        regRole === 'Broker'
-                          ? 'e.g., Apex Realty / A521000...'
-                          : 'e.g., TechCorp India Pvt Ltd'
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#DEDAD2] text-xs"
-                    />
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={regWhatsappAlerts}
-                    onChange={(e) => setRegWhatsappAlerts(e.target.checked)}
-                    className="accent-[#E86124] rounded"
-                  />
-                  <span>Send matching Pune commercial mandates &amp; floor plans on WhatsApp</span>
-                </label>
-
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white font-extrabold text-sm shadow transition"
-                >
-                  Unlock Full Inventory &amp; Continue →
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
+      {enquiryProperty && (
+        <PropertyEnquiryDialog
+          key={enquiryProperty.id}
+          property={{
+            name: enquiryProperty.projectName,
+            reference: enquiryProperty.unitId,
+            location: enquiryProperty.location,
+            price: formatInrCompact(enquiryProperty.priceInr, enquiryProperty.isLease),
+            carpetArea: enquiryProperty.carpetArea,
+            url: buildPropertyDeepLink(enquiryProperty.unitId)
+          }}
+          onDismiss={() => setEnquiryProperty(null)}
+        />
       )}
 
       {/* ===================================================================== */}
@@ -4010,15 +3514,14 @@ export default function App() {
 
               {/* Role-Scoped Bottom Action Buttons */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E5E2DC]">
-                <a
-                  href={buildWhatsAppUrl(selectedProperty, currentUser)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-3 px-4 rounded-xl bg-[#E86124] hover:bg-[#D45319] text-white text-xs sm:text-sm font-extrabold text-center shadow transition inline-flex items-center justify-center gap-1.5"
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => setEnquiryProperty(selectedProperty)}
+                  className="min-h-11 py-3 px-4 rounded-xl bg-[#12665C] hover:bg-[#0D5149] text-white text-xs sm:text-sm font-bold"
                 >
-                  <MessageSquare className="w-4 h-4" />
-                  <span>Schedule Site Visit on WhatsApp ↗</span>
-                </a>
+                  Request details
+                </button>
 
                 {isPrivilegedAdmin ? (
                   <a

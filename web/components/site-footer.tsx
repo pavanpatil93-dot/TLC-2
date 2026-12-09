@@ -10,16 +10,16 @@ export default function SiteFooter() {
               <img src="/tlc-mark.svg" className="brand-mark" width={52} height={13} alt="" />
               <span className="brand-text">
                 <strong>The Leasing Company</strong>
-                <small>Pune Real Estate</small>
+                <small>Pune Commercial Real Estate</small>
               </span>
             </Link>
-            <p>Commercial · Ascend Commercial Solutions LLP<br />Residential · Aurea Living LLP</p>
+            <p>Commercial · Ascend Commercial Solutions LLP</p>
           </div>
           <div>
-            <h4>Explore Pune Properties</h4>
+            <h4>Explore Commercial Properties</h4>
             <p>
               <Link href="/properties?type=lease">Commercial Leasing</Link><br />
-              <Link href="/properties?type=resale">Outright Sale</Link><br />
+              <Link href="/#new-projects">Buy Commercial Property</Link><br />
               <Link href="/projects">Commercial Projects</Link>
             </p>
           </div>
