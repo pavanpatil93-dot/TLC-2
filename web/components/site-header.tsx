@@ -22,13 +22,13 @@ export default function SiteHeader({
           <img src="/tlc-mark.svg" width={52} height={13} alt="" />
           <span>
             <strong>The Leasing Company</strong>
-            <small>Pune Real Estate</small>
+            <small>Pune Commercial Real Estate</small>
           </span>
         </Link>
         <nav className={styles.navigation} aria-label="Main navigation">
-          <Link href={onHomepage ? "#inventory-results" : "/properties"}>Properties</Link>
-          <Link href={onHomepage ? "#localities" : "/#localities"}>Localities</Link>
-          <Link href={onHomepage ? "#new-projects" : "/projects"}>Projects</Link>
+          <Link href={onHomepage ? "#homepage-title" : "/#homepage-title"}>Lease</Link>
+          <Link href={onHomepage ? "#new-projects" : "/#new-projects"}>Buy</Link>
+          <Link href="/projects">Projects</Link>
           {extraNavigation}
           {account ?? <Link href="/login">Sign In</Link>}
         </nav>
