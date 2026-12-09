@@ -69,7 +69,7 @@ import {
 import { authenticatedFetch, clientAuthConfigured } from '../lib/auth-client';
 import SiteHeader from '../components/site-header';
 import SiteFooter from '../components/site-footer';
-import { HomepageIntro, HomepageExplore, HomepageGuide, type InventorySearch } from '../components/tlc-homepage';
+import { HomepageIntro, HomepageBuying, HomepageGuide, inventoryAreaOptions, inventoryBudgetOptions, leaseCategory, type InventorySearch } from '../components/tlc-homepage';
 import { AdminPhotoPicker } from '../components/admin-photo-picker';
 
 // Default Google Apps Script endpoint
@@ -979,7 +979,7 @@ export default function App() {
   const [copiedScript, setCopiedScript] = useState(false);
 
   // Public Filter States
-  const [activeCategory, setActiveCategory] = useState('all');
+  const [activeCategory, setActiveCategory] = useState(leaseCategory);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('all');
   const [selectedAssetTypes, setSelectedAssetTypes] = useState([]);
@@ -1060,6 +1060,11 @@ export default function App() {
               unitId: item.id.slice(separator + 1),
               projectName: item.projectName || item.title,
               location: item.location,
+              zone: item.zone,
+              imageUrl: item.photoUrl,
+              projectId: item.projectId,
+              floorNumber: item.floor,
+              carParking: item.carParking,
               assetType: item.assetType,
               carpetArea: item.areaSqFt,
               builtUpArea: item.builtUpSqFt,
@@ -1774,7 +1779,6 @@ export default function App() {
   };
 
   const resetAllFilters = () => {
-    setActiveCategory('all');
     setSearchQuery('');
     setSelectedLocation('all');
     setSelectedAssetTypes([]);
@@ -1787,11 +1791,13 @@ export default function App() {
     setFreshnessFilter('all');
   };
 
-  const browseInventory = ({ category = 'all', query = '', assets = [] }: InventorySearch) => {
+  const browseInventory = ({ category = leaseCategory, query = '', assets = [], budget = 'all', area = 'all' }: InventorySearch) => {
     resetAllFilters();
     setActiveCategory(category);
     setSearchQuery(query);
     setSelectedAssetTypes(assets);
+    setBudgetPreset(budget);
+    setAreaPreset(area);
     setVisibleLimit(HOMEPAGE_PAGE_SIZE);
     window.requestAnimationFrame(() => {
       const results = document.getElementById('inventory-results');
@@ -2004,11 +2010,21 @@ export default function App() {
     };
   }, [publicListings]);
 
+  const resultsTitle = {
+    'commercial-lease': 'Spaces for lease',
+    'commercial-buy': 'Commercial property for sale',
+    'commercial-sale': 'Outright & resale properties',
+    'pre-leased': 'Pre-leased investments',
+    all: 'Available commercial properties'
+  }[activeCategory];
+
   const filteredListings = useMemo(() => {
     return publicListings
       .filter((item) => {
         if (activeCategory !== 'all') {
-          if (activeCategory === 'pre-leased') {
+          if (activeCategory === 'commercial-buy') {
+            if (item.isLease) return false;
+          } else if (activeCategory === 'pre-leased') {
             if (!item.isPreLeased) return false;
           } else if (item.categoryKey !== activeCategory) {
             return false;
@@ -2276,11 +2292,11 @@ export default function App() {
         <main>
           <HomepageIntro assetTypes={assetTypes} onBrowse={browseInventory} />
 
-          <div id="inventory-results" tabIndex={-1} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div id="inventory-results" tabIndex={-1} className="tlc-inventory-results max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
             <div className="space-y-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <h2 className="tlc-results-title">Available properties</h2>
+                    <h2 className="tlc-results-title">{resultsTitle}</h2>
                     <p className="text-sm text-[#536172] mt-1" aria-live="polite">
                       {feedStatus === 'loading'
                         ? 'Finding verified listings…'
@@ -2342,7 +2358,12 @@ export default function App() {
                     value={activeCategory}
                     onChange={(e) => {
                       const nextCat = e.target.value;
-                      applyInventoryFilter(() => setActiveCategory(nextCat), 'Transaction Type');
+                      applyInventoryFilter(() => {
+                        setActiveCategory(nextCat);
+                        setBudgetPreset('all');
+                        setMinBudgetInput('');
+                        setMaxBudgetInput('');
+                      }, 'Transaction Type');
                     }}
                     className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
@@ -2350,8 +2371,9 @@ export default function App() {
                     <option value="commercial-lease">
                       For Lease ({categoryCounts['commercial-lease']})
                     </option>
+                    <option value="commercial-buy">All Sales ({categoryCounts.all - categoryCounts[leaseCategory]})</option>
                     <option value="commercial-sale">
-                      Outright Sale ({categoryCounts['commercial-sale']})
+                      Outright &amp; Resale ({categoryCounts['commercial-sale']})
                     </option>
                     <option value="pre-leased">
                       Pre-Leased ({categoryCounts['pre-leased']})
@@ -2436,16 +2458,16 @@ export default function App() {
                     className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">Any budget</option>
-                    <optgroup label="Monthly Rent">
-                      <option value="rent-under-1l">Under ₹1 Lakh / month</option>
-                      <option value="rent-1l-3l">₹1 L – ₹3 L / month</option>
-                      <option value="rent-above-3l">Above ₹3 L / month</option>
-                    </optgroup>
-                    <optgroup label="Asking Price">
-                      <option value="buy-under-1cr">Under ₹1 Cr</option>
-                      <option value="buy-1cr-3cr">₹1 Cr – ₹3 Cr</option>
-                      <option value="buy-above-3cr">Above ₹3 Cr</option>
-                    </optgroup>
+                    {(activeCategory === 'all' || activeCategory === leaseCategory) && (
+                      <optgroup label="Monthly rent">
+                        {inventoryBudgetOptions.lease.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                      </optgroup>
+                    )}
+                    {activeCategory !== leaseCategory && (
+                      <optgroup label="Asking price">
+                        {inventoryBudgetOptions.sale.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
 
@@ -2463,9 +2485,7 @@ export default function App() {
                     className="w-full min-w-0 min-h-11 px-2.5 sm:px-3 rounded-xl bg-white border border-[#DAE0E6] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#12665C]"
                   >
                     <option value="all">Any area</option>
-                    <option value="under-1000">Under 1,000 sq.ft.</option>
-                    <option value="1000-2500">1,000 – 2,500 sq.ft.</option>
-                    <option value="above-2500">Above 2,500 sq.ft.</option>
+                    {inventoryAreaOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
 
@@ -2557,49 +2577,7 @@ export default function App() {
               </details>
 
               <div className="space-y-4">
-                {/* Category Filter Pills & Sort Controls */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {[
-                      { id: 'all', label: 'All Commercial', count: categoryCounts.all },
-                      {
-                        id: 'commercial-lease',
-                        label: 'For Lease',
-                        count: categoryCounts['commercial-lease']
-                      },
-                      {
-                        id: 'commercial-sale',
-                        label: 'Outright Sale',
-                        count: categoryCounts['commercial-sale']
-                      },
-                      {
-                        id: 'pre-leased',
-                        label: 'Pre-Leased',
-                        count: categoryCounts['pre-leased']
-                      }
-                    ].map((pill) => {
-                      const active = activeCategory === pill.id;
-                      return (
-                        <button
-                          key={pill.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() =>
-                            applyInventoryFilter(() => setActiveCategory(pill.id), pill.label)
-                          }
-                          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition ${
-                            active
-                              ? 'bg-[#E9F2F0] text-[#111827] border-[#12665C] shadow-2xs'
-                              : 'bg-white text-slate-700 border-[#DAE0E6] hover:border-slate-400'
-                          }`}
-                        >
-                          {pill.label}{' '}
-                          <span className="text-slate-500 font-semibold">({pill.count})</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
+                <div className="flex flex-wrap items-center justify-end gap-3">
                   <div className="flex items-center gap-2">
                     <select
                       aria-label="Sort properties"
@@ -2681,23 +2659,31 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                  <div className="tlc-lease-grid">
                     {displayedListings.map((item) => {
                       const isShortlisted = shortlistIds.includes(item.id);
                       const isCompared = compareIds.includes(item.id);
                       const mediaInfo = resolvePropertyMedia(item, mediaRegistry);
                       const primaryPhoto = mediaInfo.photos[0];
-                      const isRecentlyAdded = getDaysSincePosted(item.postedDate) <= 7;
+                      const office = /\boffices?\b/i.test(item.assetType);
+                      const retail = /\b(?:shops?|showrooms?|retail)\b/i.test(item.assetType);
+                      const cardDetails = [
+                        item.isPreLeased && item.currentMonthlyRent && formatInrCompact(item.currentMonthlyRent, true) + ' current rent',
+                        item.isPreLeased && item.yieldPct && item.yieldPct.toFixed(2) + '% gross yield',
+                        item.condition,
+                        office && /^\d+$/.test(item.workstations) && item.workstations + ' workstations',
+                        retail && item.retailFrontage && 'Frontage: ' + item.retailFrontage,
+                        item.floorNumber
+                      ].filter(Boolean).slice(0, 3);
 
                       return (
                           <article
                             key={item.id}
                             onClick={() => handlePropertyClick(item)}
-                            className="group cursor-pointer rounded-2xl bg-white border border-[#DAE0E6] hover:border-[#12665C]/60 shadow-xs hover:shadow-xl transition-all duration-200 overflow-hidden flex flex-col justify-between"
+                            className="tlc-lease-card group cursor-pointer rounded-xl bg-white border border-[#DAE0E6] hover:border-[#12665C]/60 overflow-hidden"
                           >
-                            <div>
-                              {/* Property Media Frame */}
-                              <div className={`relative w-full bg-[#F2F6F7] overflow-hidden ${primaryPhoto ? 'h-40' : 'h-24'}`}>
+                            <div className="tlc-card-core">
+                              <div className={`tlc-card-media relative w-full bg-[#F2F6F7] overflow-hidden ${!primaryPhoto ? 'tlc-card-no-photo' : ''}`}>
                                 {primaryPhoto ? (
                                   <>
                                     <img
@@ -2719,18 +2705,6 @@ export default function App() {
                                     <span className="text-xs text-[#536172]">Photos on request</span>
                                   </div>
                                 )}
-
-                                {/* Top-Left Category & Freshness Pills */}
-                                <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
-                                  <span className="px-2 py-1 rounded-md bg-white text-[#0F233C] text-xs font-bold shadow-xs">
-                                    {item.categoryLabel}
-                                  </span>
-                                  {isRecentlyAdded && (
-                                    <span className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow">
-                                      New
-                                    </span>
-                                  )}
-                                </div>
 
                                 {/* Top-Right Compare + Bookmark Actions */}
                                 <div className="absolute top-2 right-2 flex items-center gap-1">
@@ -2769,11 +2743,8 @@ export default function App() {
                               </div>
 
                               <div className="p-3.5">
-                                <div className="flex items-center justify-between gap-2 text-xs">
-                                  <span className="font-semibold text-[#12665C]">Verified by TLC</span>
-                                  <span className="text-[#536172]">{item.unitId}</span>
-                                </div>
-                                <h3 className="mt-2 text-lg font-bold leading-tight text-[#0F233C]">
+                                <p className="mb-1.5 text-xs font-semibold text-[#12665C]">{item.categoryLabel}</p>
+                                <h3 className="text-lg font-bold leading-tight text-[#0F233C]">
                                   {item.projectName}
                                 </h3>
                                 <p className="mt-1 text-sm text-[#536172]">{item.location}, Pune · {item.assetType}</p>
@@ -2787,10 +2758,8 @@ export default function App() {
                                     <dd className="mt-0.5 font-bold text-[#0F233C]">{item.carpetArea ? item.carpetArea.toLocaleString('en-IN') + ' sq.ft.' : 'On request'}</dd>
                                   </div>
                                 </dl>
-                                {(item.condition || item.floorNumber || (item.isPreLeased && item.yieldPct)) && (
-                                  <p className="mt-2 text-xs text-[#536172]">
-                                    {[item.condition, item.floorNumber, item.isPreLeased && item.yieldPct ? item.yieldPct.toFixed(2) + '% gross yield' : ''].filter(Boolean).join(' · ')}
-                                  </p>
+                                {cardDetails.length > 0 && (
+                                  <p className="mt-2 text-xs text-[#536172]">{cardDetails.join(' · ')}</p>
                                 )}
                               </div>
                             </div>
@@ -2801,9 +2770,9 @@ export default function App() {
                                 <a
                                   href={buildPropertyDeepLink(item.unitId)}
                                   onClick={(event) => event.stopPropagation()}
-                                  className="py-2.5 px-3 rounded-xl bg-white text-[#111827] border border-[#DAE0E6] text-xs sm:text-sm font-bold inline-flex items-center justify-center"
+                                  className="py-2.5 px-3 rounded-lg bg-[#0F233C] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center"
                                 >
-                                  View details
+                                  View property
                                 </a>
 
                                 <a
@@ -2811,7 +2780,7 @@ export default function App() {
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={(e) => e.stopPropagation()}
-                                  className="py-2.5 px-3 rounded-xl bg-[#12665C] hover:bg-[#0D5149] text-white text-xs sm:text-sm font-bold text-center shadow-xs transition inline-flex items-center justify-center gap-1"
+                                  className="py-2.5 px-3 rounded-lg bg-white border border-[#DAE0E6] text-[#12665C] hover:bg-[#E9F2F0] text-xs sm:text-sm font-bold text-center transition inline-flex items-center justify-center gap-1"
                                 >
                                   <span>Enquire on WhatsApp</span>
                                   <span aria-hidden="true">↗</span>
@@ -2873,6 +2842,7 @@ export default function App() {
             </div>
           </div>
 
+          <HomepageBuying onBrowse={browseInventory} />
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-2" aria-labelledby="property-help">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DAE0E6] bg-white px-4 py-4">
               <div>
@@ -2883,7 +2853,6 @@ export default function App() {
                 target="_blank" rel="noopener noreferrer" className="btn">Send requirement on WhatsApp</a>
             </div>
           </section>
-          <HomepageExplore assetTypes={assetTypes} onBrowse={browseInventory} whatsAppNumber={WHATSAPP_NUMBER} />
           <HomepageGuide whatsAppNumber={WHATSAPP_NUMBER} onlineListingAvailable={clientAuthConfigured()} />
         </main>
       ) : (
