@@ -1,4 +1,14 @@
 import type { Metadata } from "next";
+import { canonicalOrigin, homepageDescription, homepageTitle, productionIndexing } from "../lib/site-seo";
 import "./globals.css";
-export const metadata: Metadata = { title: "The Leasing Company | Pune Commercial & Residential Real Estate", description: "Find offices, shops, showrooms, pre-leased investments and homes in Pune with The Leasing Company.", robots: { index: false, follow: false } };
-export default function RootLayout({ children }: Readonly<{children: React.ReactNode}>) { return <html lang="en-IN"><body>{children}</body></html>; }
+
+export const metadata: Metadata = {
+  metadataBase: new URL(canonicalOrigin),
+  title: homepageTitle,
+  description: homepageDescription,
+  robots: { index: productionIndexing, follow: productionIndexing }
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <html lang="en-IN"><body>{children}</body></html>;
+}

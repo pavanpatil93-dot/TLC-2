@@ -279,3 +279,14 @@ body{font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;background:
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+.pune-landing { padding-bottom: 3rem; }
+.pune-landing h2 { color: var(--navy); }
+.pune-landing-grid h3 { margin: 0; color: var(--navy); }
+.pune-landing-grid h3 a:hover { color: var(--teal); text-decoration: underline; }
+.pune-landing-grid .link-more { display: inline-block; margin-top: .8rem; }
+.pune-landing-advice { margin-block: 1.5rem; }
+.pune-landing-advice h2 { margin-top: 0; }
+.pune-locality-links { display: flex; flex-wrap: wrap; gap: .5rem; }
+.pune-locality-links a { display: inline-flex; align-items: center; min-height: 44px; padding: .35rem .75rem; border: 1px solid var(--line); border-radius: .5rem; font-weight: 650; color: var(--teal); }
+.pune-locality-links a:hover { background: var(--selected); border-color: var(--teal); }

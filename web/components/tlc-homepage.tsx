@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { FormEvent } from "react";
+import { officeLandings } from "../lib/pune-landing-pages";
 import styles from "./tlc-homepage.module.css";
 
 const transactions = [
@@ -60,8 +61,8 @@ export function HomepageIntro({ assetTypes, onBrowse }: IntroProps) {
           fetchPriority="high"
         />
         <div className={styles.wrap + " " + styles.heroInner}>
-          <h1 id="homepage-title">Find property <em>in Pune</em></h1>
-          <p className={styles.heroDescription}>Explore verified offices, shops and investment properties.</p>
+          <h1 id="homepage-title">Commercial property leasing <em>in Pune</em></h1>
+          <p className={styles.heroDescription}>Compare verified offices, retail spaces and pre-leased investments. 14+ years of commercial real estate expertise.</p>
 
           <form className={styles.searchPanel} onSubmit={search} aria-label="Search commercial properties">
             <fieldset className={styles.dealOptions}>
@@ -118,7 +119,7 @@ export function HomepageExplore({ assetTypes, onBrowse, whatsAppNumber }: IntroP
     <>
       <section className={styles.wrap + " " + styles.categories} aria-labelledby="property-types-title">
         <div className={styles.sectionHeading}>
-          <h2 id="property-types-title">Explore by property type</h2>
+          <h2 id="property-types-title">Offices, retail shops and showrooms for lease in Pune</h2>
           <button className={styles.textLink} type="button" onClick={() => onBrowse({})}>View commercial listings</button>
         </div>
         <div className={styles.categoryGrid}>
@@ -138,11 +139,18 @@ export function HomepageExplore({ assetTypes, onBrowse, whatsAppNumber }: IntroP
       <section className={styles.localities} id="localities" aria-labelledby="localities-title">
         <div className={styles.wrap + " " + styles.localitiesInner}>
           <div>
-            <h2 id="localities-title">Explore East Pune</h2>
-            <p>Choose a locality to browse commercial properties there.</p>
+            <h2 id="localities-title">Office space for rent across Pune</h2>
+            <p>Compare offices by locality, or explore <Link className={styles.textLink} href="/retail-shops-showrooms-pune">shops and showrooms</Link> and <Link className={styles.textLink} href="/coworking-spaces-pune">managed offices and co-working in Pune</Link>.</p>
           </div>
           <nav className={styles.localityLinks} aria-label="Commercial property by locality">
-            {localities.map(({ label, query }) => (
+            {officeLandings.map(({ slug, label }) => (
+              <Link key={slug} href={"/" + slug}>
+                {slug === "commercial-office-kharadi" ? "Commercial property leasing in Kharadi" :
+                  slug === "commercial-office-viman-nagar" ? "Office space for rent in Viman Nagar" : label}
+              </Link>
+            ))}
+            <Link href="/coworking-spaces-viman-nagar">Co-working in Viman Nagar</Link>
+            {localities.filter(({ label, query }) => !officeLandings.some(page => page.label === (query || label))).map(({ label, query }) => (
               <button key={label} type="button" onClick={() => onBrowse({ query: query || label })}>{label}</button>
             ))}
           </nav>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { officeAddress } from "../lib/site-seo";
 
 export default function SiteFooter() {
   return (
@@ -27,6 +28,7 @@ export default function SiteFooter() {
             <h4>Contact TLC</h4>
             <p>
               Pawan S. Thorat Patil, Founder &amp; Director<br />
+              {officeAddress}<br />
               <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer">WhatsApp +91 97668 80099</a><br />
               <a href="mailto:pawan@theleasingcompany.in">pawan@theleasingcompany.in</a>
             </p>

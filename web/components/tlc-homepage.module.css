@@ -223,7 +223,9 @@
 }
 .localitiesInner p { margin: .85rem 0 0; color: var(--muted); }
 .localityLinks { display: flex; flex-wrap: wrap; gap: .55rem; }
-.localityLinks button {
+.localityLinks :is(button, a) {
+  display: inline-flex;
+  align-items: center;
   min-height: 2.85rem;
   padding: .45rem .8rem;
   border: 1px solid var(--line);
@@ -233,7 +235,7 @@
   font-size: .92rem;
   font-weight: 650;
 }
-.localityLinks button:hover { border-color: #79a89f; background: var(--selected); color: var(--teal); }
+.localityLinks :is(button, a):hover { border-color: #79a89f; background: var(--selected); color: var(--teal); }
 .projects { border-top: 1px solid var(--line); }
 .projectGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .project {
@@ -298,7 +300,7 @@
   .categoryCopy > span { font-size: .875rem; }
   .localitiesInner, .projectGrid { grid-template-columns: 1fr; }
   .localityLinks { gap: .45rem; }
-  .localityLinks button { padding-inline: .67rem; }
+  .localityLinks :is(button, a) { padding-inline: .67rem; }
   .listActions > .button { flex: 1 1 9rem; }
 }
 @media (max-width: 22rem) {

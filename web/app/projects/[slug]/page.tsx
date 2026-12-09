@@ -27,6 +27,7 @@ export async function generateMetadata({
   const locality = projectMeta?.location || matchingUnits[0]?.location || "Pune";
 
   return {
+    alternates: { canonical: "/projects/" + encodeURIComponent(slug) },
     title: `${titleName} (${locality}, Pune) — Project Specs, Lease & Sale Units | The Leasing Company`,
     description: `Explore building specifications, floor plates, and verified commercial properties for lease, sale, and pre-leased investment in ${titleName}, ${locality}, Pune.`
   };

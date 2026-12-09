@@ -1,19 +1,24 @@
 import Link from "next/link";
-import {notFound} from "next/navigation";
+import {notFound,permanentRedirect} from "next/navigation";
 import SiteHeader from "../../../components/site-header";
 import SiteFooter from "../../../components/site-footer";
 import PropertyGallery from "../../../components/property-gallery";
 import {sampleProperties} from "../../../components/property-card";
 import {readApprovedPublicListings} from "../../../lib/approved-sheets";
 import {amountLabel,valueLabel,propertyCategory,projectPath} from "../../../lib/property-display";
+import {publicPropertyPath} from "../../../lib/pune-landing-pages";
+import {productionIndexing} from "../../../lib/site-seo";
 export const dynamic="force-dynamic";
 type Props={params:Promise<{id:string}>};
 export default async function PropertyDetails({params}:Props){
  const {id}=await params;
  const demo=sampleProperties.find(p=>p.id===id);
+ if(demo&&productionIndexing)notFound();
  let listing=demo;
  if(!listing){let live;try{live=await readApprovedPublicListings()}catch{notFound()}listing=live.find(p=>p.id===id);}
  if(!listing)notFound();
+ const canonical=publicPropertyPath(listing);
+ if(!demo&&canonical)permanentRedirect(canonical);
  const p=listing;const project=p.projectName||p.title.split(" · ")[0];const isDemo=!!demo;
  const maps="https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(project+" "+p.location);
  const whatsapp="https://wa.me/?text="+encodeURIComponent((isDemo?"Example only, not a real listing: ":"")+"I'm interested in "+p.title+" in "+p.location+". Property code: "+p.id.split(":").at(-1));
