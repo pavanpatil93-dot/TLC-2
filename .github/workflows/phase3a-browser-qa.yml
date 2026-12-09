@@ -1,0 +1,51 @@
+name: Phase 3A+ isolated browser QA
+on:
+  push:
+    branches: [feat/phase-3a-property-intelligence]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase3a-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    if: github.ref == 'refs/heads/feat/phase-3a-property-intelligence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VERCEL_ENV: preview
+      TLC_PHASE3A_ENABLED: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea3d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install existing web dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build and financial/security regression tests
+        run: npm run build
+      - name: Install isolated browser runner
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Start synthetic preview and run responsive regression
+        run: |
+          npm run start -- --hostname 127.0.0.1 --port 4173 > /tmp/tlc-phase3a-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/internal/property-intelligence >/dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/phase3a-browser.mjs
+      - name: Save synthetic screenshots
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phase3a-responsive-synthetic
+          path: web/phase3a-browser/
+          retention-days: 7
