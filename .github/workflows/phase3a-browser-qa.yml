@@ -19,6 +19,7 @@ jobs:
     env:
       VERCEL_ENV: preview
       TLC_PHASE3A_ENABLED: 'true'
+      TLC_BROKER_LOCAL_QA: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - name: Fetch exact public commit
@@ -47,6 +48,7 @@ jobs:
             sleep 1
           done
           node scripts/phase3a-browser.mjs
+          node scripts/broker-browser.mjs
       - name: Confirm synthetic screenshot output
         if: success()
         run: ls -lh phase3a-browser/
