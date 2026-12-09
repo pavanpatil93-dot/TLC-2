@@ -1,6 +1,6 @@
 "use client";
-import { useMemo,useState } from "react";
-import { authenticatedFetch } from "../../../lib/auth-client";
+import { useEffect,useMemo,useState,type FormEvent } from "react";
+import { authClient } from "../../../lib/auth-client";
 import { type Draft,SAMPLE,validateDraft,yields,targetPrice,cashflow,acquisition,addMonths,date } from "../../../lib/phase3a-engine";
 import styles from "./workbench.module.css";
 const money=(n:number|null|undefined)=>n==null||!Number.isFinite(n)?"Pending":"₹"+n.toLocaleString("en-IN",{maximumFractionDigits:2});
@@ -10,6 +10,7 @@ const num=(s:string)=>s.trim()===""?null:Number(s);
 const displayDate=(s:string)=>date(s)?.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"})||"Pending";
 export default function Workbench({today}:{today:string}){
  const [p,setP]=useState<Draft>(SAMPLE),[actual,setActual]=useState(false),[status,setStatus]=useState(""),[busy,setBusy]=useState(false);
+ const [email,setEmail]=useState(""),[password,setPassword]=useState("");
  const [price,setPrice]=useState(SAMPLE.price),[target,setTarget]=useState(7),[asOf,setAsOf]=useState(today);
  const [charges,setCharges]=useState(["","","",""]),[loan,setLoan]=useState(["50","9.25","10"]);
  const initial=yields(p,p.price),scenario=yields(p,price);
@@ -18,11 +19,45 @@ export default function Workbench({today}:{today:string}){
  const lockDate=date(p.leaseStart);const lockEnd=lockDate?new Date(+addMonths(lockDate,p.lockInMonths)-86400000).toISOString().slice(0,10):"";
  const nextEsc=lockDate?addMonths(lockDate,p.escalationMonths).toISOString().slice(0,10):"";
  const reset=()=>{setPrice(p.price);setTarget(7);setAsOf(today);setCharges(["","","",""]);setLoan(["50","9.25","10"]);};
- const load=async()=>{setBusy(true);setStatus("");try{const res=await authenticatedFetch("/api/internal/phase3a");if(!res.ok){setStatus(res.status===403?"Your staff account does not have the preview role.":res.status===401?"Staff sign-in required.":"Private draft unavailable.");return;}const data=validateDraft(await res.json());if(!data){setStatus("Draft rejected by validation.");return;}setP(data);setActual(true);setPrice(data.price);setCharges(["","","",""]);setLoan(["50","9.25","10"]);setTarget(7);setAsOf(today);setStatus("Reviewed draft loaded. Not live or published.");}catch{setStatus("Sign in to your existing authorized TLC staff account to load the private draft.");}finally{setBusy(false);}};
  const hide=()=>{setP(SAMPLE);setActual(false);setPrice(SAMPLE.price);setTarget(7);setAsOf(today);setCharges(["","","",""]);setLoan(["50","9.25","10"]);setStatus("");};
+ useEffect(()=>{
+  const client=authClient();if(!client)return;
+  const {data:{subscription}}=client.auth.onAuthStateChange((event)=>{
+   if(event==="SIGNED_OUT"){setP(SAMPLE);setActual(false);setPrice(SAMPLE.price);setTarget(7);setAsOf(today);setCharges(["","","",""]);setLoan(["50","9.25","10"]);setPassword("");}
+  });
+  return ()=>subscription.unsubscribe();
+ },[today]);
+ const fetchDraft=async(token:string)=>{
+  const res=await fetch("/api/internal/phase3a",{headers:{"Authorization":"Bearer "+token,"Accept":"application/json"},credentials:"same-origin",cache:"no-store"});
+  if(!res.headers.get("content-type")?.includes("application/json")){
+   setStatus(res.status===401||res.status===403?"Vercel preview access expired or was denied. Reopen the protected preview and sign into Vercel.":"The preview returned an unexpected response. Please retry from the latest preview link.");
+   return;
+  }
+  if(!res.ok){setStatus(res.status===403?"This staging account does not have the Property Intelligence reviewer role.":res.status===401?"Your staging session is invalid or expired. Sign in below.":"Private draft unavailable. Please contact the TLC administrator.");return;}
+  const data=validateDraft(await res.json());if(!data){setStatus("Draft rejected by validation.");return;}
+  setP(data);setActual(true);setPrice(data.price);setCharges(["","","",""]);setLoan(["50","9.25","10"]);setTarget(7);setAsOf(today);setStatus("Reviewer access confirmed. Private draft loaded. Not published.");
+ };
+ const load=async()=>{
+  if(busy)return;setBusy(true);setStatus("");
+  try{const client=authClient();if(!client){setStatus("Staging identity provider is not configured.");return;}
+   const {data,error}=await client.auth.getSession();
+   if(error||!data.session?.access_token){setStatus("Sign in below using your authorized TLC Staging account.");return;}
+   await fetchDraft(data.session.access_token);
+  }catch{setStatus("Could not load the private draft. Try signing in below.");}finally{setBusy(false);}
+ };
+ const signIn=async(event:FormEvent<HTMLFormElement>)=>{
+  event.preventDefault();if(busy)return;setBusy(true);setStatus("");
+  try{const client=authClient();if(!client){setStatus("Staging identity provider is not configured.");return;}
+   const {data,error}=await client.auth.signInWithPassword({email:email.trim(),password});
+   if(error||!data.session?.access_token){setStatus("Staging sign-in failed. Check your email and password.");return;}
+   await fetchDraft(data.session.access_token);
+  }catch{setStatus("Reviewer sign-in or draft retrieval is temporarily unavailable.");}finally{setPassword("");setBusy(false);}
+ };
+ const signOut=async()=>{if(busy)return;setBusy(true);hide();setPassword("");try{const client=authClient();if(client){const {error}=await client.auth.signOut({scope:"local"});if(error){setStatus("Private draft cleared. Sign-out failed; close this tab or retry.");return;}}setStatus("Signed out of the staging reviewer session.");}catch{setStatus("Private draft cleared. Sign-out failed; close this tab or retry.");}finally{setBusy(false);}};
  const metric=(label:string,value:string,detail?:string)=><div className={styles.metric}><span>{label}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div>;
  return <main className={styles.root}><header className={styles.header}><div className={styles.wrap+" "+styles.headerRow}><div><strong className={styles.brand}>THE LEASING COMPANY</strong><small>PROPERTY INTELLIGENCE / PRIVATE REVIEW</small></div><span className={styles.tag}>Phase 3A</span></div></header><div className={styles.wrap}>
- <div className={styles.notice}><div><strong>{actual?"Reviewed WTC draft":"Synthetic preview — not an actual listing"}</strong><p>{actual?"Reported property terms; no publication or current availability approval.":"Illustrative data only. Load the actual WTC draft with an authorized staff account."}</p></div><button className={styles.button} disabled={busy} onClick={actual?hide:load}>{actual?"Return to sample":busy?"Checking access…":"Load private WTC draft"}</button><a href="/staff" className={styles.link}>Staff sign-in</a><p role="status">{status}</p></div>
+ <div className={styles.notice}><div><strong>{actual?"Reviewed WTC draft":"Synthetic preview — not an actual listing"}</strong><p>{actual?"Reported property terms; no publication or current availability approval.":"Illustrative data only. Load the actual WTC draft with an authorized staff account."}</p></div><button className={styles.button} disabled={busy} onClick={actual?hide:load}>{actual?"Return to sample":busy?"Checking access…":"Load private WTC draft"}</button><button type="button" className={styles.button} disabled={busy} onClick={signOut}>Sign out of reviewer session</button><p role="status" aria-live="polite">{status}</p></div>
+ {!actual&&<section className={styles.panel} aria-label="Property Intelligence reviewer sign-in"><small>STAGING ACCESS ONLY</small><h2>Reviewer sign-in</h2><p className={styles.note}>Use your authorized TLC Staging account here. The general Staff sign-in is not required for this review.</p><form onSubmit={signIn}><div className={styles.inputs}><label className={styles.field}>Staging email<input name="username" type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label className={styles.field}>Staging password<input name="password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label></div><button type="submit" className={styles.button} disabled={busy}>{busy?"Checking access…":"Sign in & load private WTC draft"}</button></form></section>}
  <div className={styles.title}><small>COMMERCIAL / PRE-LEASED INVESTMENT</small><h1>{p.name}</h1><p>{p.locality} · Internal review · Not published</p></div>
  <div className={styles.layout}><div className={styles.content}>
  <section className={styles.hero}><div aria-hidden="true" className={styles.buildings}><i/><i/><i/><i/></div><div><small>PROPERTY MEDIA</small><h2>Investment overview</h2><p>Illustrative architecture, not actual property photography.</p></div></section>
