@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/*.test.mjs"
+    "test": "node --test scripts/*.test.mjs",
+    "test:phase3a": "node --test scripts/phase3a-engine.test.mjs scripts/phase3a-plus.test.mjs",
+    "prebuild": "npm run test:phase3a"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
