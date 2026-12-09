@@ -1,0 +1,12 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import ts from "typescript";
+const src=readFileSync(new URL("../lib/phase3a-engine.ts",import.meta.url),"utf8");
+const js=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {SAMPLE,validateDraft,yields,targetPrice,cashflow,acquisition}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
+test("strict draft schema rejects private and malformed data",()=>{assert.ok(validateDraft(SAMPLE));assert.equal(validateDraft({...SAMPLE,ownerPhone:"CANARY"}),null);assert.equal(validateDraft({...SAMPLE,leaseStart:"2026-02-30"}),null);assert.equal(validateDraft({...SAMPLE,price:Infinity}),null);assert.equal(validateDraft({...SAMPLE,escalationMonths:0}),null);});
+test("yield and target-price calculations",()=>{assert.ok(Math.abs(yields(SAMPLE,SAMPLE.price).gross-7.2)<1e-9);assert.equal(yields(SAMPLE,0),null);assert.equal(yields({...SAMPLE,tax:null},SAMPLE.price).afterTax,null);assert.equal(targetPrice(SAMPLE,0),null);assert.equal(targetPrice(SAMPLE,8),90000000);});
+test("full and remaining cash flow",()=>{const f=cashflow(SAMPLE,"2026-01-01");assert.equal(f.total,37440000);assert.equal(f.remaining,f.total);assert.equal(f.years.length,5);assert.equal(cashflow(SAMPLE,"2031-01-01").remaining,0);assert.equal(cashflow(SAMPLE,"2026-02-30"),null);assert.equal(cashflow(SAMPLE,"2027-01-01").remaining,30240000);});
+test("unknown acquisition charges are not zero",()=>{assert.equal(acquisition(100000000,null,0,0,0,50,9,10).total,null);assert.equal(acquisition(100000000,0,0,0,0,0,0,10).total,100000000);assert.equal(acquisition(100000000,0,0,0,0,0,0,10).emi,0);});
+test("reject invalid charges and extreme loans; fixed registration fee",()=>{assert.equal(acquisition(100000000,-1,0,0,0,50,9,10).valid,false);assert.equal(acquisition(100000000,0,0,0,0,50,Infinity,10).valid,false);assert.equal(acquisition(100000000,0,0,0,0,50,9,999).valid,false);assert.equal(acquisition(100000000,5,30000,0,0,50,0,10).total,105030000);});
