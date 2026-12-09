@@ -127,6 +127,46 @@ export function slugifyProjectName(name: string): string {
   );
 }
 
+export function projectSlug(project: string, location: string): string {
+  return [project, location].join("--").normalize("NFKD").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 130);
+}
+
+export function canonicalProjectSlug(slug: string): string {
+  return slug === "gera-imperium-alpha-kharadi" || slug === "geras-imperium-alpha" || slug === "geras-imperium-alpha-kharadi"
+    ? "gera-imperium-alpha" : slug;
+}
+
+export function resolvePublicProject(slug: string, listings: PublicListing[], projects: PublicProject[]) {
+  const requested = canonicalProjectSlug(slug);
+  const project = projects.find(item => item.slug === requested)
+    ?? projects.find(item => projectSlug(item.projectName, item.location) === requested);
+  const named = listings.filter(unit => {
+    if (unit.type === "residential") return false;
+    const name = unit.projectName || unit.title;
+    return unit.projectId && unit.projectId === project?.projectId
+      || canonicalProjectSlug(unit.projectSlug || slugifyProjectName(name)) === requested
+      || projectSlug(name, unit.location) === requested;
+  });
+  const anchor = named.find(unit => unit.projectId && unit.projectId === project?.projectId)
+    ?? named.find(unit => projectSlug(unit.projectName || unit.title, unit.location) === requested)
+    ?? named.find(unit => requested === "gera-imperium-alpha" && norm(unit.location) === "kharadi")
+    ?? named[0];
+  if (!anchor && !project) return null;
+
+  const location = requested === "gera-imperium-alpha" ? "Kharadi"
+    : project?.location && norm(project.location) !== "pune" ? project.location
+    : anchor?.location || project?.location || "Pune";
+  const projectId = project?.projectId || anchor?.projectId;
+  const units = named.filter(unit => {
+    if (projectId && unit.projectId) return projectId === unit.projectId;
+    return norm(unit.location) === norm(location);
+  });
+  const spec = project ?? projects.find(item => item.projectId && item.projectId === projectId);
+
+  return { slug: requested, name: spec?.projectName || units[0]?.projectName || units[0]?.title || anchor?.title || "Commercial project", location, units, spec };
+}
+
 export function normalizePublicMediaUrl(rawUrl: string): string {
   const first = rawUrl.split(/[\n,]+/)[0]?.trim() ?? "";
   if (!first) return "";
@@ -459,21 +499,16 @@ export function toPublicProjects(values: string[][]): PublicProject[] {
       slug,
       projectId: safe(getAny(r, ["Project ID"])),
       projectName,
-      developer: safe(getAny(r, ["Developer / Builder", "Developer"])) || "Grade-A Commercial Developer",
+      developer: safe(getAny(r, ["Developer / Builder", "Developer"])),
       location: safe(getAny(r, ["Location", "Locality", "Micro-Market"])) || "Pune",
       zone: safe(getAny(r, ["Pune Zone / Region", "Zone"])) || "Pune",
-      buildingGrade: safe(getAny(r, ["Building Grade", "Grade"])) || "Grade-A Commercial",
-      totalFloors: safe(getAny(r, ["Total Floors", "Floors", "Storeys"])) || "Multi-Storey Commercial",
-      typicalFloorPlate: safe(getAny(r, ["Typical Floor Plate (Sq Ft)", "Floor Plate"])) || "Flexible Floor Plate",
-      configurations:
-        safe(getAny(r, ["Configurations", "Asset Types", "Unit Configurations"])) ||
-        "Office Spaces & High-Street Retail",
-      parkingRatio: safe(getAny(r, ["Parking Ratio", "Car Parking"])) || "1 Covered Parking per 1,000 sq.ft.",
-      amenities:
-        safe(getAny(r, ["Amenities", "Key Specifications", "Certifications"])) ||
-        "100% DG Backup, High-Speed Elevators, 24×7 Security, Fire NOC",
-      completionStatus:
-        safe(getAny(r, ["Completion Status", "Possession Status", "Status"])) || "Ready / Operational",
+      buildingGrade: safe(getAny(r, ["Building Grade", "Grade"])),
+      totalFloors: safe(getAny(r, ["Total Floors", "Floors", "Storeys"])),
+      typicalFloorPlate: safe(getAny(r, ["Typical Floor Plate (Sq Ft)", "Floor Plate"])),
+      configurations: safe(getAny(r, ["Configurations", "Asset Types", "Unit Configurations"])),
+      parkingRatio: safe(getAny(r, ["Parking Ratio", "Car Parking"])),
+      amenities: safe(getAny(r, ["Amenities", "Key Specifications", "Certifications"])),
+      completionStatus: safe(getAny(r, ["Completion Status", "Possession Status", "Status"])),
       reraNumber: safe(getAny(r, ["MahaRERA Number", "RERA Number", "RERA"])),
       brochureUrl: normalizePublicMediaUrl(getAny(r, ["Brochure URL", "Project Brochure"])),
       photoUrl: normalizePublicMediaUrl(getAny(r, ["Photo URL", "Project Photo", "Image URL"]))

@@ -4,7 +4,7 @@ import ts from "typescript";
 import {readFileSync} from "node:fs";
 const source=readFileSync(new URL("../lib/public-inventory.ts",import.meta.url),"utf8");
 const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const {toPublicListings,approvedPublicationKeys}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
+const {toPublicListings,toPublicProjects,resolvePublicProject,approvedPublicationKeys}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
 const specs=[
 ["Commercial Lease Inventory","Project / Building Name","Asset Type","Total Carpet Area (Sq Ft)","Asking Rent / Month (₹)","lease"],
 ["Commercial Resale Inventory","Project / Building Name","Asset Type","Total Carpet Area (Sq Ft)","Base / Agreement Value (₹)","sale"],
@@ -36,4 +36,43 @@ test("verified test records stay out of the public inventory",()=>{
  const h=["Unit ID",project,"Location",asset,area,price,"Inventory Status","Verification Status","Duplicate Check"];
  const r=["TEST-CL-001","Example Building","Kharadi","Office","500","45000","Available","Confirmed / Verified","Clear"];
  assert.deepEqual(toPublicListings(tab,[h,r],new Set([tab+":"+r[0]])),[]);
+});
+
+test("Gera Imperium Alpha aliases resolve to the same Kharadi inventory", () => {
+  const [alias, canonical] = toPublicProjects([
+    ["Project Name", "Project ID", "Location"],
+    ["Gera Imperium Alpha, Kharadi", "CP-0135", "Pune"],
+    ["Gera Imperium Alpha", "CP-0197", "Kharadi"]
+  ]);
+  const office = { projectName: "Gera Imperium Alpha", projectSlug: "gera-imperium-alpha", projectId: "CP-0197", location: "Kharadi", type: "lease" };
+  const listings = [
+    { ...office, id: "approved-lease" },
+    { ...office, id: "approved-resale", type: "resale" },
+    { ...office, id: "wrong-location", projectId: "CP-OTHER", location: "Viman Nagar" },
+    { ...office, id: "residential", type: "residential" }
+  ];
+  for (const slug of ["gera-imperium-alpha", alias.slug, "geras-imperium-alpha"]) {
+    const page = resolvePublicProject(slug, listings, [alias, canonical]);
+    assert.equal(page.slug, canonical.slug);
+    assert.equal(page.location, "Kharadi");
+    assert.deepEqual(page.units.map(unit => unit.id), ["approved-lease", "approved-resale"]);
+  }
+});
+
+test("a directory project URL uses the known location and does not infer missing building details", () => {
+  const [spec] = toPublicProjects([
+    ["Project Name", "Project ID", "Location"],
+    ["Sample Business Park", "CP-0111", "Baner"]
+  ]);
+  const listings = [
+    { id: "baner-office", projectName: spec.projectName, projectSlug: spec.slug, projectId: spec.projectId, location: "Baner", type: "lease" },
+    { id: "kharadi-office", projectName: spec.projectName, projectSlug: spec.slug, projectId: "CP-0222", location: "Kharadi", type: "lease" }
+  ];
+  const page = resolvePublicProject("sample-business-park-baner", listings, [spec]);
+  assert.deepEqual(page.units.map(unit => unit.id), ["baner-office"]);
+  assert.equal(page.spec.developer, "");
+  assert.equal(page.spec.parkingRatio, "");
+  assert.equal(page.spec.amenities, "");
+  assert.equal(page.spec.completionStatus, "");
+  assert.equal(resolvePublicProject("unknown-building", listings, [spec]), null);
 });
