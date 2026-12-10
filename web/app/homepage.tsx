@@ -1,6 +1,7 @@
 // @ts-nocheck
 "use client";
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { diversifyFeaturedListings } from '../lib/featured-listings';
 import {
   Search,
   MapPin,
@@ -2005,7 +2006,7 @@ export default function App() {
   }, [publicListings]);
 
   const filteredListings = useMemo(() => {
-    return publicListings
+    const matches = publicListings
       .filter((item) => {
         if (activeCategory !== 'all') {
           if (activeCategory === 'pre-leased') {
@@ -2080,8 +2081,10 @@ export default function App() {
         }
 
         return true;
-      })
-      .sort((a, b) => {
+      });
+
+    if (sortBy === 'featured') return diversifyFeaturedListings(matches);
+    return matches.sort((a, b) => {
         if (sortBy === 'price-asc') return (a.priceInr || 0) - (b.priceInr || 0);
         if (sortBy === 'price-desc') return (b.priceInr || 0) - (a.priceInr || 0);
         if (sortBy === 'area-desc') return (b.carpetArea || 0) - (a.carpetArea || 0);
