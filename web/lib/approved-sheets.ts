@@ -15,16 +15,28 @@ import { approvalAllows, type PublicationApproval } from "./publication-approval
 let reader: Pool | undefined;
 const SHEET_ID = process.env.TLC_MASTER_SHEET_ID;
 
+async function readBrokerPreviewFeed() {
+  const response = await fetch("https://www.theleasingcompany.in/api/public-properties", {
+    next: { revalidate: 60 },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error("PUBLIC_FEED_UNAVAILABLE");
+  const data = await response.json();
+  if (!Array.isArray(data.listings) || !Array.isArray(data.projects)) throw new Error("INVALID_PUBLIC_FEED");
+  return data as { listings: PublicListing[]; projects: PublicProject[] };
+}
 export async function readApprovedPublicCatalog(): Promise<{
   listings: PublicListing[];
   projects: PublicProject[];
 }> {
+  if (process.env.VERCEL_ENV === "preview") return readBrokerPreviewFeed();
   const listings = await readApprovedPublicListings();
   const projects = await readPublicProjects();
   return { listings, projects };
 }
 
 export async function readPublicProjects(): Promise<PublicProject[]> {
+  if (process.env.VERCEL_ENV === "preview") return (await readBrokerPreviewFeed()).projects;
   const email = process.env.TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const key = process.env.TLC_GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n");
   if (!email || !key || !SHEET_ID) return [];
@@ -50,6 +62,7 @@ export async function readPublicProjects(): Promise<PublicProject[]> {
 }
 
 export async function readApprovedPublicListings(): Promise<PublicListing[]> {
+  if (process.env.VERCEL_ENV === "preview") return (await readBrokerPreviewFeed()).listings;
   if (process.env.TLC_MASTER_PUBLICATION_MODE === "registry") {
     const url = process.env.TLC_PUBLICATION_READER_URL;
     if (!url) throw new Error("PUBLICATION_READER_NOT_CONFIGURED");

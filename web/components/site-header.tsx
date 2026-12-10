@@ -29,7 +29,7 @@ export default function SiteHeader({
           <Link href={onHomepage ? "#inventory-results" : "/properties"}>Properties</Link>
           <Link href={onHomepage ? "#localities" : "/#localities"}>Localities</Link>
           <Link href={onHomepage ? "#new-projects" : "/projects"}>Projects</Link>
-          {extraNavigation}
+          <Link href="/dashboard">Team workspace</Link>{extraNavigation}
           {account ?? <Link href="/login">Sign In</Link>}
         </nav>
         <div className={styles.actions}>

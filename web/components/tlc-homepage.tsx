@@ -52,16 +52,9 @@ export function HomepageIntro({ assetTypes, onBrowse }: IntroProps) {
 
   return (
     <section className={styles.hero} aria-labelledby="homepage-title">
-        <img
-          className={styles.heroPhoto}
-          src="/homepage/pune-business-district.webp"
-          width={1536}
-          height={1024}
-          alt=""
-          fetchPriority="high"
-        />
+
         <div className={styles.wrap + " " + styles.heroInner}>
-          <h1 id="homepage-title">Commercial property leasing <em>in Pune</em></h1>
+          <h1 id="homepage-title">Properties <em>in Pune</em></h1>
           <p className={styles.heroDescription}>Compare verified offices, retail spaces and pre-leased investments. 14+ years of commercial real estate expertise.</p>
 
           <form className={styles.searchPanel} onSubmit={search} aria-label="Search commercial properties">

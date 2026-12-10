@@ -309,3 +309,10 @@
 @media (prefers-reduced-motion: reduce) {
   .category, .button { transition: none; }
 }
+
+.hero { background: #f8f7f4; color: #222a2e; border-bottom: 1px solid #e6e3dd; }
+.hero::after { display: none; }
+.hero h1 { font: 750 clamp(2rem, 4vw, 3.6rem)/1.08 system-ui, sans-serif; }
+.hero h1 em { color: #a94720; font-style: normal; }
+.heroDescription { color: #485258; max-width: 44rem; }
+.searchPanel { border: 1px solid #dedad2; box-shadow: 0 2px 8px #24292c0d; }

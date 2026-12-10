@@ -88,3 +88,15 @@
   .brand strong { font-size: .67rem; }
   .navigation { column-gap: .65rem; }
 }
+
+/* AI Studio workspace navigation occupies a rail on larger screens. */
+@media (min-width: 76rem) {
+  .header { position: fixed; inset: 0 auto 0 0; width: 14rem; border-right: 1px solid #e6e3dd; }
+  :global(body):has(.header) { padding-left: 14rem; }
+  .inner { width: 100%; height: 100%; padding: 2rem 1rem; display: flex; flex-direction: column; align-items: stretch; }
+  .brand { flex-wrap: wrap; margin-bottom: 2rem; }
+  .navigation, .actions { flex-direction: column; align-items: stretch; gap: .4rem; }
+  .navigation > a, .navigation > button { padding: .5rem .75rem; border-radius: .5rem; }
+  .navigation > a:hover, .navigation > button:hover { background: #fff3ec; color: #963c12; }
+  .actions { margin-top: auto; }
+}
