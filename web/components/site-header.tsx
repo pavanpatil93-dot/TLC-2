@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { House, Search, Building2, SquarePlus, UserRound } from "lucide-react";
 import styles from "./site-header.module.css";
 
 type SiteHeaderProps = {
@@ -26,7 +27,7 @@ export default function SiteHeader({
           </span>
         </Link>
         <nav className={styles.navigation} aria-label="Main navigation">
-          <Link href={onHomepage ? "#inventory-results" : "/properties"}>Properties</Link>
+          <Link href={onHomepage ? "#inventory-results" : "/properties"}>Explore</Link>
           <Link href={onHomepage ? "#localities" : "/#localities"}>Localities</Link>
           <Link href={onHomepage ? "#new-projects" : "/projects"}>Projects</Link>
           {extraNavigation}
@@ -34,9 +35,16 @@ export default function SiteHeader({
         </nav>
         <div className={styles.actions}>
           {shortlist}
-          <Link href={onHomepage ? "#list-property" : "/#list-property"} className={styles.listButton}>List Your Property</Link>
+          <Link href="/post-property" className={styles.listButton}>List Your Property</Link>
         </div>
       </div>
+      <nav className={styles.mobileNavigation} aria-label="Quick navigation">
+        <Link href="/"><House size={20} aria-hidden="true" />Home</Link>
+        <Link href={onHomepage ? "#inventory-results" : "/properties"}><Search size={20} aria-hidden="true" />Explore</Link>
+        <Link href="/projects"><Building2 size={20} aria-hidden="true" />Projects</Link>
+        <Link href="/post-property"><SquarePlus size={20} aria-hidden="true" />Post</Link>
+        <Link href="/login"><UserRound size={20} aria-hidden="true" />Account</Link>
+      </nav>
     </header>
   );
 }
