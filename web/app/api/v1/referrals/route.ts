@@ -17,7 +17,9 @@ export async function POST(request: Request) {
   let listings;
   try { listings = await readApprovedPublicListings(); }
   catch { return reply({ error: "Live inventory could not be checked." }, 503); }
-  const listing = listings.find(item => item.id.split(":").at(-1) === code);
+  const matches = listings.filter(item => (item.unitId || item.id.split(":").at(-1))?.toLowerCase() === code.toLowerCase());
+  if (matches.length > 1) return reply({ error: "Property reference is ambiguous. Contact TLC before sharing." }, 409);
+  const listing = matches[0];
   if (!listing) return reply({ error: "This property is no longer available for sharing." }, 404);
   const brokerName = account.displayName.trim().slice(0, 120);
   if (!brokerName) return reply({ error: "Add a display name to your broker profile." }, 422);
@@ -40,7 +42,7 @@ export async function POST(request: Request) {
     listing.projectName || listing.title.split(" · ")[0], listing.location,
     listing.assetType || "", listing.transaction === "lease" ? "For lease" : "For sale",
     listing.furnishing && !listing.furnishingIsStandard ? listing.furnishing : "",
-    listing.areaSqFt ? `${listing.areaSqFt.toLocaleString("en-IN")} sq.ft. carpet` : "",
+    listing.areaSqFt ? `${listing.areaSqFt.toLocaleString("en-IN")} sq.ft. ${listing.carpetEstimated ? "estimated " : ""}carpet` : "",
     listing.priceInr ? `₹${listing.priceInr.toLocaleString("en-IN")}${listing.transaction === "lease" ? " per month" : ""}` : "",
     "", "View listing and similar properties:", shareUrl, "", "For details and site visits: " + brokerName, "Contact: " + phone
   ].filter(Boolean).join("\n");
