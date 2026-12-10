@@ -1,0 +1,74 @@
+name: TLC consolidated website release QA
+on:
+  push:
+    branches: [integration/tlc-broker-production-release]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tlc-release-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    if: github.ref == 'refs/heads/integration/tlc-broker-production-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VERCEL_ENV: preview
+      TLC_PHASE3A_ENABLED: 'true'
+      TLC_BROKER_LOCAL_QA: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Fetch exact public commit
+        working-directory: ${{ github.workspace }}
+        run: |
+          git init .
+          git remote add origin https://github.com/pavanpatil93-dot/TLC-2.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install existing web dependencies
+        run: npm install --no-audit --no-fund
+      - name: Full existing and new website regression suite
+        run: npm test
+      - name: Build and financial/security regression tests
+        run: npm run build
+      - name: Install isolated browser runner
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Start synthetic preview and run responsive regression
+        run: |
+          npm run start -- --hostname 127.0.0.1 --port 4173 > /tmp/tlc-phase3a-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/internal/property-intelligence >/dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/phase3a-browser.mjs
+          node scripts/broker-browser.mjs
+      - name: Confirm synthetic screenshot output
+        if: success()
+        run: ls -lh phase3a-browser/
+
+  branch-audit:
+    if: github.ref == 'refs/heads/integration/tlc-broker-production-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch website branch trees without file contents
+        run: |
+          git init .
+          git remote add origin https://github.com/pavanpatil93-dot/TLC-2.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --filter=blob:none --no-tags origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/feature/*:refs/remotes/origin/feature/*' '+refs/heads/fix/*:refs/remotes/origin/fix/*' '+refs/heads/feat/phase-3a-property-intelligence:refs/remotes/origin/feat/phase-3a-property-intelligence' "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Compare website file identities
+        run: node web/scripts/consolidation-audit.mjs

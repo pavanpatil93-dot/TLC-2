@@ -5,6 +5,7 @@ import Link from "next/link";
 import SiteHeader from "../../../components/site-header";
 import SiteFooter from "../../../components/site-footer";
 import { authenticatedFetch } from "../../../lib/auth-client";
+import {validatePhotoDraft} from "../../../lib/submission-photos";
 
 type Submission = {
   id: string;
@@ -12,6 +13,8 @@ type Submission = {
   created_at: string;
   proposed_values: Record<string, unknown>;
   published_key?: string;
+  photo_count?:number;
+  photo_draft?:unknown;
 };
 
 const stateLabels: Record<string, string> = {
@@ -108,6 +111,7 @@ export default function Submissions() {
     {!status && items.length === 0 && <p className="empty-note">No submissions to display.</p>}
     {actionMessage && <p className="form-status" role="status">{actionMessage}</p>}
     <div className="workspace-table">{items.map((item) => {
+      const photos=validatePhotoDraft(item.photo_draft);
       const itemIsResidential = residential.includes(String(item.proposed_values.assetType));
       const reviewable = ["submitted", "under_review", "returned"].includes(item.state);
       const publishable = canPublish && !item.published_key && (reviewable || item.state === "approved") && (!itemIsResidential || canPublishResidential);
@@ -121,6 +125,7 @@ export default function Submissions() {
             <dd>{typeof value === "boolean" ? value ? "Yes" : "No" : String(value)}</dd>
           </div>)}</dl>
         </details>
+        <div style={{margin:"14px 0"}}><strong>Property photos · private review</strong><p>{item.photo_count?item.photo_count+" private review thumbnails":"No property photographs attached"}</p>{photos?<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(180px,100%),1fr))",gap:12}}>{photos.photos.map((photo,i)=><figure key={photo.id} style={{margin:0,border:"1px solid #dce5e9",padding:8,borderRadius:8}}><img src={photo.data} alt={"Private photo "+(i+1)} style={{width:"100%",height:150,objectFit:"contain"}}/><figcaption>{photo.kind} {photo.cover?" · Proposed cover":""} · Private only</figcaption></figure>)}</div>:item.photo_count?<Link href={"/dashboard/submissions?submission="+encodeURIComponent(item.id)} onClick={()=>window.location.assign("/dashboard/submissions?submission="+encodeURIComponent(item.id))}>Open submission to review photos</Link>:null}<small>Photo review does not authorize public image publication. Full-resolution originals remain separate.</small></div>
         {item.published_key && <Link className="btn" href={publicLink(item.published_key)}>View live listing</Link>}
         {publisher === item.id ? <form className="account-card submission-publish" onSubmit={(event) => void publish(event, item.id)}>
           <label htmlFor={`proof-${item.id}`}>Owner’s permission reference (private)</label>

@@ -7,7 +7,11 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/*.test.mjs"
+    "test": "node --test scripts/*.test.mjs",
+    "test:phase3a": "node --test scripts/phase3a-engine.test.mjs scripts/phase3a-plus.test.mjs",
+    "prebuild": "npm run test:phase3a && npm run test:broker && npm run test:photos",
+    "test:broker": "node --test scripts/broker-catalog.test.mjs",
+    "test:photos": "node --test scripts/submission-photos.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

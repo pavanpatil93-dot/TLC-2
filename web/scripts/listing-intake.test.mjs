@@ -1,0 +1,13 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+import ts from "typescript";
+const module={exports:{}};
+const source=readFileSync(new URL("../lib/listing-intake.ts",import.meta.url),"utf8");
+runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports});
+const {parseListingAmount,rentPreview,furnishingOptions,validPossessionDate}=module.exports;
+test("listing intake accepts Indian and international rupee grouping",()=>{for(const [s,n] of [["₹ 1,50,000",150000],["1,23,45,678.90",12345678.9],["1,234,567",1234567],["150000",150000],["0",0]])assert.equal(parseListingAmount(s),n);});
+test("listing intake rejects ambiguous or unsafe amounts",()=>{for(const s of ["1.5 lakh","2e6","1,2,3","-1","1.234","100000000001","NaN",true,{}])assert.equal(parseListingAmount(s),null);assert.equal(rentPreview("150000"),"1.50 lakh per month");});
+test("listing options preserve property-specific fitout and valid calendar dates",()=>{assert.ok(furnishingOptions("office").includes("Managed Office"));assert.ok(furnishingOptions("shop").includes("Fitted Retail"));assert.equal(validPossessionDate("2026-02-29"),false);assert.equal(validPossessionDate("2028-02-29"),true);});
+test("consolidated form retains contact, permission and media draft controls",()=>{const s=readFileSync(new URL("../app/post-property/page.tsx",import.meta.url),"utf8");assert.ok(s.includes('permissions?.includes("submission:create")===true'));assert.ok(s.includes("!canSubmit"));assert.ok(s.includes('input("contactPhone"'));assert.ok(s.includes("SubmissionPhotoPicker"));assert.ok(s.includes("...normalized"));});
