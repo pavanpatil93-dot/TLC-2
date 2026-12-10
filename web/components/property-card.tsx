@@ -1,4 +1,5 @@
 import Link from "next/link";
+import {publicPropertyPath} from "../lib/pune-landing-pages";
 import type {PublicListing} from "../lib/public-inventory";
 import {amountLabel,propertyPath,propertyCategory,projectPath,valueLabel} from "../lib/property-display";
 export type DisplayProperty=PublicListing&{sample?:boolean;tag?:string;};
@@ -14,7 +15,8 @@ export default function PropertyCard({property}:{property:DisplayProperty;index?
  const price=amountLabel(property.priceInr,property.transaction);
  const area=valueLabel(property.areaSqFt);
  const message=(property.sample?"Design sample (not an actual listing): ":"")+"Property: "+project+" | "+property.location+" | "+category+" | "+price+" | Carpet: "+area+(property.carpetEstimated?" (estimated)":"");
- const shareUrl="https://wa.me/?text="+encodeURIComponent(message);
+ const link=property.sample?"":"https://theleasingcompany.in"+(publicPropertyPath(property)||propertyPath(property.id));
+ const shareUrl="https://wa.me/?text="+encodeURIComponent(message+(link?"\n\nView property details: "+link+"\n\nThe Leasing Company | +91 9766880099":""));
  return <article className="property-card refined-card">
   <div className="property-media image-surface" style={{background:"#e8edf0",display:"grid",placeItems:"center",minHeight:96}}>
    <span className="media-pill">{property.sample?"DESIGN SAMPLE":category.toUpperCase()}</span>
@@ -36,7 +38,7 @@ export default function PropertyCard({property}:{property:DisplayProperty;index?
     {property.isPreLeased&&property.yieldPct?<span>{property.yieldPct.toFixed(2)}% gross yield</span>:null}
    </div>
    <div className="property-project-link"><Link href={projectPath(project,property.location)}>View project →</Link></div>
-   <div className="property-actions"><Link href={propertyPath(property.id)}>View details</Link><a href={shareUrl} target="_blank" rel="noopener noreferrer" className="primary" aria-label={"Share "+project+" on WhatsApp"}>Share via WhatsApp ↗</a></div>
+   <div className="property-actions"><Link href={propertyPath(property.id)}>View details</Link><a href={shareUrl} target="_blank" rel="noopener noreferrer" className="primary" aria-label={"Share "+project+" on WhatsApp"} title="Share on WhatsApp"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 32 32"><path fill="#25D366" d="M16 2a14 14 0 0 0-12 21L2 30l7-2A14 14 0 1 0 16 2Z"/><path fill="white" d="M10 8c-2 0-3 3-2 5 2 6 7 10 13 11 3 0 4-3 3-4l-5-2-2 2c-3-1-5-3-6-6l2-2-2-4Z"/></svg></a></div>
   </div>
  </article>
 }
