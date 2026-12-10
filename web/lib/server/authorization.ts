@@ -12,7 +12,7 @@ const rolePermissions:Record<string,Permission[]>={
  inventory_manager:["property:read_private","property:create","property:edit","submission:create","submission:review"],
  sales_executive:["property:read_private","property:create","submission:create"],
  read_only:["property:read_private"],
- owner:["submission:create"],developer:["submission:create"],broker:["submission:create"],client:[]
+ owner:["submission:create"],developer:["submission:create"],broker:["submission:create"],client:["submission:create"]
 };
 export function staffSignInConfigured(): boolean {
  return process.env.TLC_STAFF_SIGN_IN === "enabled" && Boolean(

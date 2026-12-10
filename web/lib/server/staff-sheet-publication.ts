@@ -2,6 +2,7 @@ import "server-only";
 
 import { google, type sheets_v4 } from "googleapis";
 import { toPublicListings, type InventoryTab } from "../public-inventory";
+import { parseListingAmount } from "../listing-intake";
 import { residentialAssets } from "./validation";
 
 type SheetValue = string | number;
@@ -63,12 +64,43 @@ export function makeStaffListing(submissionId: string, draft: Record<string, unk
     "Verification Status": "Verified",
     "Duplicate Check": "Clear"
   };
-  if (num("builtupSqFt")) values["Total Built-Up Area (Sq Ft)"] = num("builtupSqFt");
-  if (str("floor")) values["Floor Number"] = str("floor");
+  const put = (columns: string[], value: SheetValue) => {
+    if (value !== "") for (const column of columns) values[column] = value;
+  };
+  const builtUp = num("builtupSqFt");
+  if (builtUp) put(["Total Built-Up Area (Sq Ft)", "Built-Up Area (Sq Ft)"], builtUp);
+  put(["Floor Number"], str("floor"));
+  put(["Pune Zone / Region", "Zone"], str("zone"));
+  put(["Target Possession Date", "Available From", "Possession Status", "Possession"], str("availability"));
+  const deposit = parseListingAmount(str("deposit"));
+  if (deposit !== null) put(["Total Security Deposit (₹)", "Security Deposit (₹)"], deposit);
+  const parking = str("parking");
+  if (/^\d+$/.test(parking)) put(["Reserved Car Parking", "Parking Bays Included", "Car Parking", "Parking"], Number(parking));
+  const maintenance = parseListingAmount(str("maintenance"));
+  if (maintenance !== null) put(["Maintenance / Month (₹)", "Monthly Maintenance (₹)"], maintenance);
+  const frontage = parseListingAmount(str("frontage"));
+  if (frontage !== null) put(["Frontage (Ft)", "Retail Frontage", "Frontage"], frontage);
+  put(["Workstations"], str("workstations"));
+  put(["Cabins"], str("cabins"));
+  put(["Meeting Rooms", "Conference Rooms"], str("conferenceRooms"));
+  put(["Power Backup"], str("powerBackup"));
+  const washrooms = str("washrooms");
+  if (/^\d+$/.test(washrooms)) {
+    put(["Washrooms"], Number(washrooms));
+  }
+  if (!lease) {
+    const rate = (size: number) => Math.round(price / size * 100) / 100;
+    put(["Rate / Sq Ft Carpet (₹)", "Sale Rate on Carpet (₹/Sq Ft)", "Rate on Carpet (₹/Sq Ft)", "Carpet Rate (₹/Sq Ft)"], rate(area));
+    if (builtUp) put(["Rate / Sq Ft Built-Up (₹)", "Sale Rate on Built-Up (₹/Sq Ft)", "Rate on Built-Up (₹/Sq Ft)", "Built-Up Rate (₹/Sq Ft)"], rate(builtUp));
+  }
   if (preLeased) {
     values["Pre-Leased Status"] = "Yes";
-    const rent = Number(str("tenantRent").replace(/[,₹\s]/g, ""));
-    if (Number.isFinite(rent) && rent > 0 && rent <= 100000000000) values["Current Monthly Rent (₹)"] = rent;
+    const rent = parseListingAmount(str("tenantRent"));
+    if (rent) values["Current Monthly Rent (₹)"] = rent;
+    put(["Lease Term", "Balance Lease Tenure"], str("leaseTerm"));
+    put(["Lock-in Period", "Lock-in"], str("lockIn"));
+    put(["Escalation"], str("escalation"));
+    put(["Tenant Profile (Private)", "Tenant Profile · Private"], str("tenantProfile"));
   }
   return { tab, code, key: `${tab}:${code}`, projectColumn, unitColumn, values };
 }
