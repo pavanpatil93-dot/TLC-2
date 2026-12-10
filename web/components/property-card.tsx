@@ -8,9 +8,35 @@ export const sampleProperties:DisplayProperty[]=[
  {id:"sample-investment-2",projectName:"Example Investment Tower",title:"Example Investment Tower · Office A",location:"Kalyani Nagar, Pune",type:"resale",assetType:"Office",floor:"8th floor",areaSqFt:1800,builtUpSqFt:2610,priceInr:50000000,currentRentInr:250000,isPreLeased:true,yieldPct:6,transaction:"sale",description:"Pre-leased commercial office · Illustrative terms",sample:true,tag:"Pre-Leased Investment"},
  {id:"sample-underconstruction",projectName:"Example Future Business Park",title:"Example Future Business Park · Office B",location:"Kharadi, Pune",type:"resale",assetType:"Office",areaSqFt:950,builtUpSqFt:1425,priceInr:15500000,transaction:"sale",description:"Under-construction commercial office · Example only",isUnderConstruction:true,constructionStatus:"Under Construction",targetPossessionDate:"Not confirmed",sample:true,tag:"Under Construction"}
 ];
-export default function PropertyCard({property,index=0}:{property:DisplayProperty;index?:number}){
- const theme=["a","b","c"][index%3],project=property.projectName||property.title.split(" · ")[0];
- const safeMessage=(property.sample?"Design sample (not an actual listing): ":"")+"Property: "+property.title+" | "+property.location+" | "+amountLabel(property.priceInr,property.transaction)+" | Carpet: "+valueLabel(property.areaSqFt);
- const shareUrl="https://wa.me/?text="+encodeURIComponent(safeMessage);
- return <article className="property-card refined-card"><div className="property-media image-surface"><div aria-hidden className={"facade "+theme+" photo-facade"}/><span className="media-pill">{property.sample?"DESIGN SAMPLE":propertyCategory(property).toUpperCase()}</span><span className="media-caption">Illustrative image · Not this property</span></div><div className="property-content"><div className="property-top"><span className="status">{property.sample?"Example · Not available":"Verified · Available"}</span><span className="code">{property.sample?"MOCKUP":property.id.split(":").at(-1)}</span></div><h3><Link href={propertyPath(property.id)}>{property.title}</Link></h3><div className="location">⌖ {property.location}{property.floor?" · "+property.floor:""}</div><div className="property-specs"><div><small>{property.transaction==="lease"?"MONTHLY RENT":"ASKING PRICE"}</small><strong>{amountLabel(property.priceInr,property.transaction)}</strong></div><div><small>CARPET AREA</small><strong>{valueLabel(property.areaSqFt)}</strong></div></div><div className="property-meta"><span>{propertyCategory(property)}</span>{property.builtUpSqFt?<span>{valueLabel(property.builtUpSqFt)} built-up</span>:null}{property.isUnderConstruction?<span>Under Construction{property.targetPossessionDate&&property.targetPossessionDate!=="Not confirmed"?" · Possession: "+property.targetPossessionDate:""}</span>:null}{property.isPreLeased&&property.yieldPct?<span>{property.yieldPct.toFixed(2)}% gross yield</span>:null}</div><div className="property-project-link"><Link href={projectPath(project,property.location)}>View project →</Link></div><div className="property-actions"><Link href={propertyPath(property.id)}>View details</Link><a href={shareUrl} target="_blank" rel="noopener noreferrer" className="primary" aria-label={"Share "+property.title+" on WhatsApp"}>Share via WhatsApp ↗</a></div></div></article>
+export default function PropertyCard({property}:{property:DisplayProperty;index?:number}){
+ const project=property.projectName||property.title.split(" · ")[0];
+ const category=propertyCategory(property);
+ const price=amountLabel(property.priceInr,property.transaction);
+ const area=valueLabel(property.areaSqFt);
+ const message=(property.sample?"Design sample (not an actual listing): ":"")+"Property: "+project+" | "+property.location+" | "+category+" | "+price+" | Carpet: "+area+(property.carpetEstimated?" (estimated)":"");
+ const shareUrl="https://wa.me/?text="+encodeURIComponent(message);
+ return <article className="property-card refined-card">
+  <div className="property-media image-surface" style={{background:"#e8edf0",display:"grid",placeItems:"center",minHeight:96}}>
+   <span className="media-pill">{property.sample?"DESIGN SAMPLE":category.toUpperCase()}</span>
+   <span style={{color:"#475569",fontSize:13}}>Property photo unavailable</span>
+  </div>
+  <div className="property-content">
+   <div className="property-top"><span className="status">{property.sample?"Example · Not available":"Confirm availability with TLC"}</span></div>
+   <h3><Link href={propertyPath(property.id)}>{project}</Link></h3>
+   <div className="location">{property.location}</div>
+   <div className="property-specs">
+    <div><small>{property.transaction==="lease"?"MONTHLY RENT":"ASKING PRICE"}</small><strong>{price}</strong></div>
+    <div><small>{property.carpetEstimated?"EST. CARPET AREA":"CARPET AREA"}</small><strong>{area}</strong></div>
+   </div>
+   <div className="property-meta">
+    <span>{property.assetType||category}</span>
+    {property.furnishing&&!property.furnishingIsStandard?<span>{property.furnishing}</span>:null}
+    {property.builtUpSqFt?<span>{valueLabel(property.builtUpSqFt)} {property.builtUpEstimated?"est. ":""}built-up</span>:null}
+    {property.isUnderConstruction?<span>Under Construction{property.targetPossessionDate&&property.targetPossessionDate!=="Not confirmed"?" · Possession: "+property.targetPossessionDate:""}</span>:null}
+    {property.isPreLeased&&property.yieldPct?<span>{property.yieldPct.toFixed(2)}% gross yield</span>:null}
+   </div>
+   <div className="property-project-link"><Link href={projectPath(project,property.location)}>View project →</Link></div>
+   <div className="property-actions"><Link href={propertyPath(property.id)}>View details</Link><a href={shareUrl} target="_blank" rel="noopener noreferrer" className="primary" aria-label={"Share "+project+" on WhatsApp"}>Share via WhatsApp ↗</a></div>
+  </div>
+ </article>
 }
