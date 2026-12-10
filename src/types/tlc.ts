@@ -1,0 +1,460 @@
+export enum InventoryTab {
+  OFFICE_LEASE = 'Off Lease',
+  OFFICE_OUTRIGHT = 'Off Out',
+  SHOP_LEASE = 'Shop Lease',
+  SHOP_OUTRIGHT = 'Shop Out',
+  PRE_LEASED = 'Pre - Leased',
+  RESIDENTIAL_RENT = 'Resi Rent',
+  RESIDENTIAL_RESALE = 'Resi Resale',
+  UNDER_CONSTRUCTION = 'Und Const',
+}
+
+export enum AvailabilityStatus {
+  AVAILABLE = 'Available',
+  NOT_CONFIRMED = 'Not Confirmed',
+  ON_HOLD = 'On Hold',
+  UNDER_NEGOTIATION = 'Under Negotiation',
+  TOKEN_RECEIVED = 'Token Received',
+  SOLD = 'Sold',
+  LEASED = 'Leased',
+  WITHDRAWN = 'Withdrawn',
+  NOT_AVAILABLE = 'Not Available',
+  VERIFICATION_PENDING = 'Verification Pending',
+}
+
+export enum VerificationStatus {
+  VERIFIED = 'Verified',
+  PENDING = 'Pending',
+}
+
+export enum ArchiveStatus {
+  ACTIVE = 'Active',
+  ARCHIVED = 'Archived',
+}
+
+export enum VerificationAgeState {
+  CURRENT = 'Current',
+  DUE = '60d Recheck Due',
+  PENDING = 'Pending Verification',
+}
+
+export enum FurnishingType {
+  BARE_SHELL = 'Bare Shell',
+  WARM_SHELL = 'Warm Shell',
+  SEMI_FURNISHED = 'Semi-Furnished',
+  FURNISHED = 'Furnished',
+  UNFURNISHED = 'Unfurnished',
+  PLUG_AND_PLAY = 'Plug & Play',
+}
+
+export enum AreaRateBasis {
+  CARPET = 'Carpet',
+  BUILT_UP = 'Built-up',
+}
+
+export enum StandardTransactionType {
+  LEASE = 'Lease',
+  SALE = 'Sale',
+  PRE_LEASED_SALE = 'Pre-Leased Sale',
+}
+
+export enum UserRole {
+  GUEST = 'Guest Visitor',
+  CLIENT = 'Registered Client',
+  OWNER = 'Property Owner',
+  BROKER = 'Broker',
+  DEVELOPER = 'Developer',
+  SALES_EXECUTIVE = 'Sales Executive',
+  INVENTORY_MANAGER = 'Inventory Manager',
+  COMMERCIAL_MANAGER = 'Commercial Manager',
+  RESIDENTIAL_MANAGER = 'Residential Manager',
+  ADMIN = 'Admin',
+  SUPER_ADMIN = 'Super Administrator',
+  READ_ONLY = 'Read-Only',
+}
+
+export type AccountStatus = 'Active' | 'Pending Approval' | 'Suspended';
+
+export type ApprovalStatus =
+  | 'Draft'
+  | 'Pending Review'
+  | 'Approved'
+  | 'Returned for Correction'
+  | 'Rejected';
+
+export type MediaCategory =
+  | 'Cover'
+  | 'Interior'
+  | 'Exterior'
+  | 'Building'
+  | 'Amenities'
+  | 'Floor Plan';
+
+export interface PropertyMediaItem {
+  id: string;
+  url: string;
+  category: MediaCategory;
+  approvedForPublic: boolean;
+  watermarked: boolean;
+  fileName?: string;
+  sizeBytes?: number;
+  addedAt: string;
+}
+
+export interface UserAccount {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  division: 'Commercial' | 'Residential' | 'All Businesses' | 'External Portal';
+  company?: string;
+  reraNumber?: string;
+  passwordOrPin: string;
+  status: AccountStatus;
+  authProvider: 'email' | 'otp' | 'google' | 'staff';
+  createdAt: string;
+  lastLoginAt?: string;
+}
+
+export interface PropertyItem {
+  id: string;
+  propertyCode: string;
+  dateAdded: string;
+  tab: InventoryTab;
+  portfolio: 'Commercial' | 'Residential';
+  transactionType: string;
+  projectName: string;
+  location: string;
+  unitNumber: string;
+  floor: string;
+  propertyType: string;
+  subType: string;
+  carpetAreaSqFt: number;
+  builtUpAreaSqFt: number | null;
+  priceOrRent: number;
+  priceSale: number | null;
+  rent: number | null;
+  deposit: number | null;
+  depositText?: string;
+  roiPercent: number | null;
+  possession: string;
+  furnishing: FurnishingType;
+  availabilityStatus: AvailabilityStatus;
+  verificationStatus: VerificationStatus;
+  archiveStatus: ArchiveStatus;
+  lastVerifiedDate: string;
+  verifiedBy: string;
+  ownerName: string;
+  ownerPhone: string;
+  source: string;
+  brokerName?: string;
+  brokerPhone?: string;
+  remarks: string;
+  bhk?: string;
+  parking?: string;
+  workstations?: number;
+  cabins?: number;
+  conferenceRooms?: number;
+  tenantName?: string;
+  lockInMonths?: number;
+  escalationText?: string;
+  maintenanceText?: string;
+  googleMapsUrl?: string;
+  images: string[];
+  mediaItems?: PropertyMediaItem[];
+  brochureName?: string;
+  videoUrl?: string;
+  projectId?: string;
+  developerName?: string;
+  buildingGrade?: 'Grade A+' | 'Grade A' | 'Grade B' | 'Boutique';
+  saleableAreaSqFt?: number | null;
+  frontageFt?: number | null;
+  roadWidthFt?: number | null;
+  powerLoadKw?: number | null;
+  ceilingHeightFt?: number | null;
+  leaseTenureMonths?: number | null;
+  noticePeriodMonths?: number | null;
+  rentFreeDays?: number | null;
+  agreementValue?: number | null;
+  stampDutyPercent?: number | null;
+  gstApplicable?: boolean;
+  bathrooms?: number | null;
+  balconies?: number | null;
+  facing?: string;
+  petFriendly?: boolean;
+  familyOrBachelor?: string;
+  landAreaGuntha?: number | null;
+  landAreaAcres?: number | null;
+  fsiPotential?: string;
+  zoningType?: string;
+  approvalStatus?: ApprovalStatus;
+  approvalNote?: string;
+  submittedById?: string;
+  submittedByName?: string;
+  submittedByRole?: UserRole;
+  lastUpdated: string;
+  isFavorite?: boolean;
+  isBuilderStock?: boolean;
+}
+
+export type CrmClientType = 'Direct Client' | 'Broker / CP' | 'Owner';
+
+export type CrmStage =
+  | 'New'
+  | 'Contacted'
+  | 'Exploring Market'
+  | 'Details Shared'
+  | 'Site Visit Pending'
+  | 'Site Visit Done'
+  | 'Negotiation'
+  | 'Closed Won'
+  | 'Closed Lost';
+
+export interface CrmActivity {
+  id: string;
+  timestamp: string;
+  type: 'Call' | 'WhatsApp' | 'Site Visit' | 'Note' | 'Stage Change' | 'Shortlist Shared';
+  summary: string;
+  actor: string;
+}
+
+export interface CrmLead {
+  id: string;
+  name: string;
+  phone: string;
+  clientType: CrmClientType;
+  segment: 'Commercial' | 'Residential';
+  requirement: string;
+  propertyType: string;
+  transaction: 'Lease' | 'Sale' | 'Pre-Leased';
+  location: string;
+  budget: string;
+  budgetNumeric?: number;
+  carpetSqFt?: number;
+  status: CrmStage;
+  nextFollowUp: string;
+  notes: string;
+  assignedTo: string;
+  source: string;
+  priority: 'High' | 'Medium' | 'Low';
+  verificationNote?: string;
+  createdAt: string;
+  shortlistedPropertyIds: string[];
+  activities: CrmActivity[];
+}
+
+export type CrmDealStage =
+  | 'LOI / Token'
+  | 'Draft Agreement'
+  | 'Registration'
+  | 'Brokerage Billed'
+  | 'Commission Collected';
+
+export interface CrmDealItem {
+  id: string;
+  leadId?: string;
+  clientName: string;
+  propertyId?: string;
+  propertyCode: string;
+  projectName: string;
+  location: string;
+  transaction: 'Lease' | 'Sale';
+  dealValue: number; // monthly rent or outright sale price
+  brokerageAmount: number;
+  gstIncluded: boolean;
+  stage: CrmDealStage;
+  expectedCloseDate: string;
+  ownerName: string;
+  assignedTo: string;
+  notes: string;
+  updatedAt: string;
+}
+
+export interface CrmCallRecord {
+  id: string;
+  callerName: string;
+  phone: string;
+  direction: 'Incoming' | 'Outgoing' | 'Missed';
+  timestamp: string;
+  durationSec: number;
+  status: 'Unlogged' | 'Logged' | 'Ignored';
+  linkedType?: 'Client Lead' | 'Property Owner' | 'Broker' | 'Tenant' | 'Developer POC' | 'Ops / Vendor';
+  linkedId?: string;
+  linkedLabel?: string;
+  notes: string;
+  followUpDate?: string;
+}
+
+export interface DirectoryProject {
+  id: string;
+  officialName: string;
+  alternateName?: string;
+  developerId: string;
+  developerName: string;
+  division: 'Commercial' | 'Residential';
+  category: string;
+  subcategory: string;
+  zone: string;
+  locality: string;
+  sublocality?: string;
+  reraNumber: string;
+  verificationStatus: 'Developer Verified' | 'Portal Listed' | 'Needs Review';
+  constructionStatus: 'Completed' | 'Ready to Move' | 'Under Construction' | 'New Launch';
+  expectedPossession: string;
+  totalFloors?: number;
+  totalUnits?: number;
+  areaRange: string;
+  priceRange: string;
+  configurationsSummary: string;
+  officialUrl?: string;
+  builderPocName?: string;
+  builderPocPhone?: string;
+}
+
+export interface DeveloperProfile {
+  id: string;
+  name: string;
+  group: string;
+  specialization: string;
+  hqCity: string;
+  address: string;
+  websiteUrl: string;
+  verificationStatus: string;
+}
+
+export interface PuneMicroMarket {
+  id: string;
+  name: string;
+  region: 'East' | 'West' | 'North' | 'South' | 'Central';
+  avgCommercialRentPsf: number;
+  avgCommercialSalePsf: number;
+  avgResidentialRentPsf: number;
+  avgResidentialSalePsf: number;
+  yieldRange: string;
+  keyHubs: string[];
+  growthDriver: string;
+}
+
+export interface MetroStation {
+  id: string;
+  name: string;
+  line: 'Line 1 (Purple)' | 'Line 2 (Aqua)' | 'Interchange (Line 1 & 2)';
+  status: 'Operational' | 'Under Construction';
+}
+
+export interface MoveInChecklist {
+  agreementSigned: boolean;
+  depositReceived: boolean;
+  policeVerification: boolean;
+  keysHandedOver: boolean;
+  electricityMeterNoted: boolean;
+}
+
+export interface TenantRecord {
+  id: string;
+  tenantName: string;
+  tenantPhone: string;
+  companyName?: string;
+  propertyCode: string;
+  projectName: string;
+  unitNumber: string;
+  location: string;
+  ownerName: string;
+  ownerPhone: string;
+  monthlyRent: number;
+  securityDeposit: number;
+  leaseStartDate: string;
+  leaseEndDate: string;
+  nextEscalationDate: string;
+  escalationPercent: number;
+  lockInEndDate: string;
+  checklist: MoveInChecklist;
+}
+
+export interface TenantIssueRecord {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  propertyCode: string;
+  projectName: string;
+  category: 'Agreement' | 'Maintenance' | 'Parking' | 'Electricity' | 'Owner Message';
+  priority: 'High' | 'Medium' | 'Low';
+  status: 'Open' | 'Waiting on Owner' | 'Resolved';
+  description: string;
+  createdAt: string;
+}
+
+export interface BrokerVendorRecord {
+  id: string;
+  name: string;
+  phone: string;
+  type: 'Channel Partner' | 'Maintenance Vendor' | 'Legal / Registration';
+  focusAreas: string[];
+  company: string;
+  notes: string;
+  dealsClosed: number;
+}
+
+export interface DailyReportRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  type: 'POA' | 'EOD';
+  employeeId: string;
+  employeeName: string;
+  role: UserRole;
+  submittedAtIst: string;
+  callsCount: number;
+  leadsContacted: number;
+  siteVisitsPlannedOrDone: number;
+  propertiesAddedOrVerified: number;
+  planOrSummary: string;
+  blockers?: string;
+  phoneLeakFlagged: boolean;
+}
+
+export interface EmployeeProfile {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  division: 'Commercial' | 'Residential' | 'All Businesses';
+  pin: string;
+  active: boolean;
+}
+
+export interface SmartFilterCriteria {
+  query: string;
+  portfolio: 'All' | 'Commercial' | 'Residential';
+  verificationFilter: 'All Active' | 'Verified' | 'Pending' | 'Archive';
+  tab: InventoryTab | 'All';
+  locations: string[];
+  includeNearby: boolean;
+  minAreaSqFt: number | null;
+  maxAreaSqFt: number | null;
+  minBudget: number | null;
+  maxBudget: number | null;
+  tolerancePercent: number; // 0, 5, 10, 15, 25, 50, 100
+  furnishing: FurnishingType | 'All';
+  availability: AvailabilityStatus | 'All';
+  areaBasis: AreaRateBasis;
+  sortBy: 'Newest' | 'PriceLowHigh' | 'PriceHighLow' | 'AreaHighLow' | 'Completeness';
+}
+
+export type AppRoute =
+  | 'dashboard'
+  | 'explore'
+  | 'upload'
+  | 'projects'
+  | 'calls'
+  | 'crm'
+  | 'pipeline'
+  | 'matcher'
+  | 'compare'
+  | 'saved'
+  | 'tenants'
+  | 'pune-intel'
+  | 'brokerage-calc'
+  | 'daily-ops'
+  | 'settings';

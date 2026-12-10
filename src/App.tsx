@@ -1,0 +1,157 @@
+import React, { useState } from 'react';
+import { PropertyItem } from './types/tlc';
+import { TlcProvider, useTlcStore } from './store/useTlcStore';
+import { AppShell } from './components/AppShell';
+import { PropertyDetailDrawer } from './components/PropertyDetailDrawer';
+import { AddEditPropertyModal } from './components/AddEditPropertyModal';
+import { AuthModal } from './components/AuthModal';
+import { WhatsAppShareModal } from './components/WhatsAppShareModal';
+import { DashboardScreen } from './screens/DashboardScreen';
+import { ExploreScreen } from './screens/ExploreScreen';
+import { PropertyUploadScreen } from './screens/PropertyUploadScreen';
+import { CompareScreen } from './screens/CompareScreen';
+import { ClientMatcherScreen } from './screens/ClientMatcherScreen';
+import { SavedScreen } from './screens/SavedScreen';
+import { ProjectDirectoryScreen } from './screens/ProjectDirectoryScreen';
+import { CrmWorkspaceScreen } from './screens/CrmWorkspaceScreen';
+import { DealPipelineScreen } from './screens/DealPipelineScreen';
+import { CallIntelligenceScreen } from './screens/CallIntelligenceScreen';
+import { TenantsLeasesScreen } from './screens/TenantsLeasesScreen';
+import { PuneIntelligenceScreen } from './screens/PuneIntelligenceScreen';
+import { BrokerageCalculatorScreen } from './screens/BrokerageCalculatorScreen';
+import { DailyOpsScreen } from './screens/DailyOpsScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
+
+const TlcWorkspaceRouter: React.FC = () => {
+  const { route, filter, properties, startUploadProperty, openAuthModal } = useTlcStore();
+
+  const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
+  const [addEditOpen, setAddEditOpen] = useState(false);
+  const [editingProperty, setEditingProperty] = useState<PropertyItem | null>(null);
+  const [shareProperties, setShareProperties] = useState<PropertyItem[]>([]);
+
+  const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
+
+  const openAddModal = () => {
+    openAuthModal('register');
+  };
+
+  const openEditModal = (p: PropertyItem) => {
+    setDetailPropertyId(null);
+    startUploadProperty(p);
+  };
+
+  const renderScreen = () => {
+    switch (route) {
+      case 'dashboard':
+        return (
+          <DashboardScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'explore':
+        return (
+          <ExploreScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'upload':
+        return <PropertyUploadScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
+      case 'projects':
+        return <ProjectDirectoryScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
+      case 'calls':
+        return <CallIntelligenceScreen />;
+      case 'crm':
+        return (
+          <CrmWorkspaceScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'pipeline':
+        return <DealPipelineScreen />;
+      case 'matcher':
+        return (
+          <ClientMatcherScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'compare':
+        return (
+          <CompareScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'saved':
+        return (
+          <SavedScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'tenants':
+        return <TenantsLeasesScreen />;
+      case 'pune-intel':
+        return <PuneIntelligenceScreen />;
+      case 'brokerage-calc':
+        return <BrokerageCalculatorScreen />;
+      case 'daily-ops':
+        return <DailyOpsScreen />;
+      case 'settings':
+        return <SettingsScreen />;
+      default:
+        return (
+          <DashboardScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+    }
+  };
+
+  return (
+    <AppShell onAddProperty={openAddModal}>
+      {renderScreen()}
+
+      <PropertyDetailDrawer
+        property={detailProperty}
+        areaBasis={filter.areaBasis}
+        onClose={() => setDetailPropertyId(null)}
+        onEdit={openEditModal}
+        onShareWhatsApp={(p) => setShareProperties([p])}
+      />
+
+      <AddEditPropertyModal
+        open={addEditOpen}
+        editing={editingProperty}
+        onClose={() => {
+          setAddEditOpen(false);
+          setEditingProperty(null);
+        }}
+      />
+
+      <WhatsAppShareModal
+        open={shareProperties.length > 0}
+        properties={shareProperties}
+        areaBasis={filter.areaBasis}
+        onClose={() => setShareProperties([])}
+      />
+
+      <AuthModal />
+    </AppShell>
+  );
+};
+
+export function App() {
+  return (
+    <TlcProvider>
+      <TlcWorkspaceRouter />
+    </TlcProvider>
+  );
+}
+
+export default App;

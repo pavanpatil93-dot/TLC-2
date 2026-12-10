@@ -1,0 +1,2187 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  CheckCircle2,
+  ClipboardPaste,
+  Copy,
+  Download,
+  FileSpreadsheet,
+  ImagePlus,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import {
+  ArchiveStatus,
+  AvailabilityStatus,
+  FurnishingType,
+  InventoryTab,
+  MediaCategory,
+  PropertyItem,
+  PropertyMediaItem,
+  UserRole,
+  VerificationStatus,
+} from '../types/tlc';
+import {
+  TAB_METADATA,
+  calculateGrossYield,
+  calculateLoadingPercentage,
+  computeDetailedCompleteness,
+  formatIndianCurrency,
+  generateNextPropertyCode,
+  isRentalTab,
+  minimumRequiredMissingFields,
+} from '../utils/calculations';
+import { CANONICAL_PUNE_LOCATIONS } from '../utils/matching';
+import { canApprovePublish } from '../utils/permissions';
+import {
+  BulkCsvRowPreview,
+  SAMPLE_UPLOAD_CSV,
+  compressImageFileToDataUrl,
+  findPotentialDuplicates,
+  parseBulkPropertyCsv,
+  parseWhatsAppPropertyText,
+} from '../utils/propertyIntake';
+import { useTlcStore } from '../store/useTlcStore';
+
+type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue';
+
+interface PropertyUploadScreenProps {
+  onOpenProperty: (p: PropertyItem) => void;
+}
+
+export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
+  onOpenProperty,
+}) => {
+  const {
+    properties,
+    projects,
+    upsertProperty,
+    bulkUpsertProperties,
+    upsertProject,
+    reviewPropertySubmission,
+    activeAccount,
+    editingUploadProperty,
+    clearEditingUploadProperty,
+    notify,
+    setRoute,
+  } = useTlcStore();
+
+  const [mode, setMode] = useState<UploadStudioMode>('single');
+  const [queueFilter, setQueueFilter] = useState<'review' | 'no-photos'>('review');
+
+  // Single Property Form State
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [tab, setTab] = useState<InventoryTab>(InventoryTab.OFFICE_LEASE);
+  const [propertyCode, setPropertyCode] = useState(() =>
+    generateNextPropertyCode(InventoryTab.OFFICE_LEASE, properties)
+  );
+  const [projectSearch, setProjectSearch] = useState('');
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [projectName, setProjectName] = useState('');
+  const [developerName, setDeveloperName] = useState('');
+  const [location, setLocation] = useState('Kharadi');
+  const [unitNumber, setUnitNumber] = useState('');
+  const [floor, setFloor] = useState('');
+  const [propertyType, setPropertyType] = useState('Office');
+  const [buildingGrade, setBuildingGrade] = useState<'Grade A+' | 'Grade A' | 'Grade B' | 'Boutique'>('Grade A');
+  const [carpetArea, setCarpetArea] = useState('');
+  const [builtUpArea, setBuiltUpArea] = useState('');
+  const [saleableArea, setSaleableArea] = useState('');
+  const [amountStr, setAmountStr] = useState('');
+  const [depositText, setDepositText] = useState('6 Months Rent');
+  const [maintenanceText, setMaintenanceText] = useState('');
+  const [leaseTenureMonths, setLeaseTenureMonths] = useState('36');
+  const [lockInMonths, setLockInMonths] = useState('12');
+  const [rentFreeDays, setRentFreeDays] = useState('30');
+  const [escalationText, setEscalationText] = useState('5% p.a.');
+  const [roiStr, setRoiStr] = useState('');
+  const [tenantName, setTenantName] = useState('');
+  const [possession, setPossession] = useState('Immediate');
+  const [furnishing, setFurnishing] = useState<FurnishingType>(FurnishingType.BARE_SHELL);
+  const [availability, setAvailability] = useState<AvailabilityStatus>(
+    AvailabilityStatus.AVAILABLE
+  );
+  const [workstations, setWorkstations] = useState('');
+  const [cabins, setCabins] = useState('');
+  const [conferenceRooms, setConferenceRooms] = useState('');
+  const [parking, setParking] = useState('');
+  const [frontageFt, setFrontageFt] = useState('');
+  const [roadWidthFt, setRoadWidthFt] = useState('');
+  const [powerLoadKw, setPowerLoadKw] = useState('');
+  const [ceilingHeightFt, setCeilingHeightFt] = useState('');
+  const [bhk, setBhk] = useState('');
+  const [bathrooms, setBathrooms] = useState('');
+  const [balconies, setBalconies] = useState('');
+  const [facing, setFacing] = useState('East');
+  const [familyOrBachelor, setFamilyOrBachelor] = useState('Family');
+  const [petFriendly, setPetFriendly] = useState(true);
+  const [stampDutyPct, setStampDutyPct] = useState('7');
+  const [gstApplicable, setGstApplicable] = useState(false);
+
+  const [ownerName, setOwnerName] = useState('');
+  const [ownerPhone, setOwnerPhone] = useState('');
+  const [source, setSource] = useState(() =>
+    activeAccount.role === UserRole.BROKER
+      ? `Broker (${activeAccount.company || activeAccount.name})`
+      : activeAccount.role === UserRole.OWNER
+        ? 'Direct Owner'
+        : activeAccount.role === UserRole.DEVELOPER
+          ? `Developer (${activeAccount.company || activeAccount.name})`
+          : 'Direct Owner'
+  );
+  const [googleMapsUrl, setGoogleMapsUrl] = useState('');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [brochureName, setBrochureName] = useState('');
+  const [remarks, setRemarks] = useState('');
+
+  // Inline New Project Modal/Panel
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [newProjRera, setNewProjRera] = useState('');
+
+  // Media Studio State
+  const [mediaItems, setMediaItems] = useState<PropertyMediaItem[]>([]);
+  const [defaultMediaCategory, setDefaultMediaCategory] = useState<MediaCategory>('Interior');
+  const [watermarkEnabled, setWatermarkEnabled] = useState(true);
+  const [photoUrlInput, setPhotoUrlInput] = useState('');
+  const [dragActive, setDragActive] = useState(false);
+  const [mediaUploading, setMediaUploading] = useState(false);
+  const filePhotoRef = useRef<HTMLInputElement | null>(null);
+
+  // Bulk CSV State
+  const [csvText, setCsvText] = useState('');
+  const [csvPreviews, setCsvPreviews] = useState<BulkCsvRowPreview[]>([]);
+  const csvFileRef = useRef<HTMLInputElement | null>(null);
+
+  // WhatsApp Intake State
+  const [waText, setWaText] = useState('');
+  const [waHighlights, setWaHighlights] = useState<string[]>([]);
+
+  // Queue Rejection Note State
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+
+  const loadPropertyIntoForm = (item: PropertyItem) => {
+    setMode('single');
+    setEditingId(item.id);
+    setTab(item.tab);
+    setPropertyCode(item.propertyCode);
+    setSelectedProjectId(item.projectId || '');
+    setProjectName(item.projectName);
+    setProjectSearch(item.projectName);
+    setDeveloperName(item.developerName || '');
+    setLocation(item.location || 'Kharadi');
+    setUnitNumber(item.unitNumber || '');
+    setFloor(item.floor || '');
+    setPropertyType(item.propertyType || 'Office');
+    setBuildingGrade(item.buildingGrade || 'Grade A');
+    setCarpetArea(item.carpetAreaSqFt ? String(item.carpetAreaSqFt) : '');
+    setBuiltUpArea(item.builtUpAreaSqFt ? String(item.builtUpAreaSqFt) : '');
+    setSaleableArea(item.saleableAreaSqFt ? String(item.saleableAreaSqFt) : '');
+    const amt = isRentalTab(item.tab)
+      ? item.rent ?? item.priceOrRent
+      : item.priceSale ?? item.priceOrRent;
+    setAmountStr(amt ? String(amt) : '');
+    setDepositText(item.depositText || '6 Months Rent');
+    setMaintenanceText(item.maintenanceText || '');
+    setLeaseTenureMonths(item.leaseTenureMonths ? String(item.leaseTenureMonths) : '36');
+    setLockInMonths(item.lockInMonths ? String(item.lockInMonths) : '12');
+    setRentFreeDays(item.rentFreeDays ? String(item.rentFreeDays) : '30');
+    setEscalationText(item.escalationText || '5% p.a.');
+    setRoiStr(item.roiPercent ? String(item.roiPercent) : '');
+    setTenantName(item.tenantName || '');
+    setPossession(item.possession || 'Immediate');
+    setFurnishing(item.furnishing);
+    setAvailability(item.availabilityStatus);
+    setWorkstations(item.workstations ? String(item.workstations) : '');
+    setCabins(item.cabins ? String(item.cabins) : '');
+    setConferenceRooms(item.conferenceRooms ? String(item.conferenceRooms) : '');
+    setParking(item.parking || '');
+    setFrontageFt(item.frontageFt ? String(item.frontageFt) : '');
+    setRoadWidthFt(item.roadWidthFt ? String(item.roadWidthFt) : '');
+    setPowerLoadKw(item.powerLoadKw ? String(item.powerLoadKw) : '');
+    setCeilingHeightFt(item.ceilingHeightFt ? String(item.ceilingHeightFt) : '');
+    setBhk(item.bhk || '');
+    setBathrooms(item.bathrooms ? String(item.bathrooms) : '');
+    setBalconies(item.balconies ? String(item.balconies) : '');
+    setFacing(item.facing || 'East');
+    setFamilyOrBachelor(item.familyOrBachelor || 'Family');
+    setPetFriendly(item.petFriendly ?? true);
+    setStampDutyPct(item.stampDutyPercent ? String(item.stampDutyPercent) : '7');
+    setGstApplicable(item.gstApplicable ?? false);
+    setOwnerName(item.ownerName || '');
+    setOwnerPhone(item.ownerPhone || '');
+    setSource(item.source || 'Direct Owner');
+    setGoogleMapsUrl(item.googleMapsUrl || '');
+    setVideoUrl(item.videoUrl || '');
+    setBrochureName(item.brochureName || '');
+    setRemarks(item.remarks || '');
+
+    if (item.mediaItems && item.mediaItems.length > 0) {
+      setMediaItems(item.mediaItems);
+    } else if (item.images && item.images.length > 0) {
+      setMediaItems(
+        item.images.map((url, idx) => ({
+          id: `media-${idx}-${Date.now()}`,
+          url,
+          category: idx === 0 ? 'Cover' : 'Interior',
+          approvedForPublic: true,
+          watermarked: true,
+          addedAt: item.lastUpdated || new Date().toISOString().slice(0, 10),
+        }))
+      );
+    } else {
+      setMediaItems([]);
+    }
+  };
+
+  useEffect(() => {
+    if (editingUploadProperty) {
+      loadPropertyIntoForm(editingUploadProperty);
+      clearEditingUploadProperty();
+    }
+  }, [editingUploadProperty]);
+
+  const resetForm = (nextTab: InventoryTab = InventoryTab.OFFICE_LEASE) => {
+    setEditingId(null);
+    setTab(nextTab);
+    setPropertyCode(generateNextPropertyCode(nextTab, properties));
+    setProjectSearch('');
+    setSelectedProjectId('');
+    setProjectName('');
+    setDeveloperName('');
+    setUnitNumber('');
+    setFloor('');
+    setCarpetArea('');
+    setBuiltUpArea('');
+    setSaleableArea('');
+    setAmountStr('');
+    setRoiStr('');
+    setTenantName('');
+    setWorkstations('');
+    setCabins('');
+    setConferenceRooms('');
+    setParking('');
+    setFrontageFt('');
+    setRoadWidthFt('');
+    setPowerLoadKw('');
+    setCeilingHeightFt('');
+    setBhk('');
+    setBathrooms('');
+    setBalconies('');
+    setOwnerName(
+      activeAccount.role === UserRole.OWNER || activeAccount.role === UserRole.BROKER
+        ? activeAccount.name
+        : ''
+    );
+    setOwnerPhone(
+      activeAccount.role === UserRole.OWNER || activeAccount.role === UserRole.BROKER
+        ? activeAccount.phone
+        : ''
+    );
+    setGoogleMapsUrl('');
+    setVideoUrl('');
+    setBrochureName('');
+    setRemarks('');
+    setMediaItems([]);
+  };
+
+  const isRental = isRentalTab(tab);
+  const meta = TAB_METADATA[tab];
+  const isShop = tab === InventoryTab.SHOP_LEASE || tab === InventoryTab.SHOP_OUTRIGHT;
+  const isResi = meta.portfolio === 'Residential';
+  const canApprove = canApprovePublish(activeAccount.role);
+
+  const carpetNum = Number(carpetArea) || 0;
+  const buaNum = builtUpArea ? Number(builtUpArea) || null : null;
+  const amountNum = Number(amountStr) || 0;
+  const loadingPct = calculateLoadingPercentage(carpetNum, buaNum);
+  const rateCarpet = carpetNum > 0 && amountNum > 0 ? amountNum / carpetNum : null;
+  const rateBua = buaNum && buaNum > 0 && amountNum > 0 ? amountNum / buaNum : null;
+  const autoYield =
+    tab === InventoryTab.PRE_LEASED && roiStr
+      ? Number(roiStr) || null
+      : null;
+
+  const projectSuggestions = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    if (!q || q.length < 2) return [];
+    return projects
+      .filter(
+        (pr) =>
+          pr.officialName.toLowerCase().includes(q) ||
+          pr.locality.toLowerCase().includes(q) ||
+          pr.developerName.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [projects, projectSearch]);
+
+  const duplicateMatches = useMemo(
+    () =>
+      findPotentialDuplicates(
+        {
+          id: editingId ?? undefined,
+          propertyCode,
+          projectName,
+          unitNumber,
+          floor,
+          carpetAreaSqFt: carpetNum,
+          tab,
+        },
+        properties
+      ),
+    [editingId, propertyCode, projectName, unitNumber, floor, carpetNum, tab, properties]
+  );
+
+  const exactCodeConflict = duplicateMatches.some(
+    (d) => d.reason === 'Exact Property Code'
+  );
+
+  const draftCandidate = useMemo<PropertyItem>(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      id: editingId ?? 'draft-preview',
+      propertyCode: propertyCode.trim().toUpperCase(),
+      dateAdded: today,
+      tab,
+      portfolio: meta.portfolio,
+      transactionType:
+        tab === InventoryTab.PRE_LEASED
+          ? 'Pre-Leased Sale'
+          : isRental
+            ? 'Lease'
+            : 'Sale',
+      projectName: projectName.trim(),
+      location: location.trim(),
+      unitNumber: unitNumber.trim(),
+      floor: floor.trim(),
+      propertyType: propertyType.trim(),
+      subType: tab,
+      bhk: isResi ? bhk.trim() : undefined,
+      carpetAreaSqFt: carpetNum,
+      builtUpAreaSqFt: buaNum,
+      saleableAreaSqFt: saleableArea ? Number(saleableArea) || null : null,
+      priceOrRent: amountNum,
+      priceSale: isRental ? null : amountNum,
+      rent: isRental ? amountNum : null,
+      deposit: isRental && amountNum > 0 ? amountNum * 3 : null,
+      depositText: depositText.trim() || undefined,
+      maintenanceText: maintenanceText.trim() || undefined,
+      roiPercent: autoYield,
+      tenantName: tenantName.trim() || undefined,
+      possession: possession.trim() || 'Immediate',
+      furnishing,
+      availabilityStatus: availability,
+      verificationStatus: VerificationStatus.PENDING,
+      archiveStatus: ArchiveStatus.ACTIVE,
+      lastVerifiedDate: '',
+      verifiedBy: activeAccount.name,
+      ownerName: ownerName.trim(),
+      ownerPhone: ownerPhone.trim(),
+      source: source.trim(),
+      parking: parking.trim() || undefined,
+      workstations: workstations ? Number(workstations) || undefined : undefined,
+      cabins: cabins ? Number(cabins) || undefined : undefined,
+      conferenceRooms: conferenceRooms ? Number(conferenceRooms) || undefined : undefined,
+      frontageFt: frontageFt ? Number(frontageFt) || null : null,
+      roadWidthFt: roadWidthFt ? Number(roadWidthFt) || null : null,
+      powerLoadKw: powerLoadKw ? Number(powerLoadKw) || null : null,
+      ceilingHeightFt: ceilingHeightFt ? Number(ceilingHeightFt) || null : null,
+      leaseTenureMonths: leaseTenureMonths ? Number(leaseTenureMonths) || null : null,
+      lockInMonths: lockInMonths ? Number(lockInMonths) || undefined : undefined,
+      rentFreeDays: rentFreeDays ? Number(rentFreeDays) || null : null,
+      escalationText: escalationText.trim() || undefined,
+      stampDutyPercent: stampDutyPct ? Number(stampDutyPct) || null : null,
+      gstApplicable,
+      bathrooms: bathrooms ? Number(bathrooms) || null : null,
+      balconies: balconies ? Number(balconies) || null : null,
+      facing: isResi ? facing : undefined,
+      familyOrBachelor: isResi ? familyOrBachelor : undefined,
+      petFriendly: isResi ? petFriendly : undefined,
+      projectId: selectedProjectId || undefined,
+      developerName: developerName.trim() || undefined,
+      buildingGrade: !isResi ? buildingGrade : undefined,
+      googleMapsUrl: googleMapsUrl.trim() || undefined,
+      videoUrl: videoUrl.trim() || undefined,
+      brochureName: brochureName.trim() || undefined,
+      images: mediaItems.map((m) => m.url),
+      mediaItems,
+      remarks: remarks.trim(),
+      submittedById: activeAccount.id,
+      submittedByName: activeAccount.name,
+      submittedByRole: activeAccount.role,
+      lastUpdated: today,
+    };
+  }, [
+    editingId,
+    propertyCode,
+    tab,
+    meta.portfolio,
+    isRental,
+    projectName,
+    location,
+    unitNumber,
+    floor,
+    propertyType,
+    isResi,
+    bhk,
+    carpetNum,
+    buaNum,
+    saleableArea,
+    amountNum,
+    depositText,
+    maintenanceText,
+    autoYield,
+    tenantName,
+    possession,
+    furnishing,
+    availability,
+    activeAccount.id,
+    activeAccount.name,
+    activeAccount.role,
+    ownerName,
+    ownerPhone,
+    source,
+    parking,
+    workstations,
+    cabins,
+    conferenceRooms,
+    frontageFt,
+    roadWidthFt,
+    powerLoadKw,
+    ceilingHeightFt,
+    leaseTenureMonths,
+    lockInMonths,
+    rentFreeDays,
+    escalationText,
+    stampDutyPct,
+    gstApplicable,
+    bathrooms,
+    balconies,
+    facing,
+    familyOrBachelor,
+    petFriendly,
+    selectedProjectId,
+    developerName,
+    buildingGrade,
+    googleMapsUrl,
+    videoUrl,
+    brochureName,
+    mediaItems,
+    remarks,
+  ]);
+
+  const completeness = computeDetailedCompleteness(draftCandidate);
+  const missingForLive = minimumRequiredMissingFields(draftCandidate);
+
+  const handleTabChange = (nextTab: InventoryTab) => {
+    setTab(nextTab);
+    if (!editingId) {
+      setPropertyCode(generateNextPropertyCode(nextTab, properties));
+    }
+    if (nextTab === InventoryTab.SHOP_LEASE || nextTab === InventoryTab.SHOP_OUTRIGHT) {
+      setPropertyType('Showroom / Retail Shop');
+    } else if (TAB_METADATA[nextTab].portfolio === 'Residential') {
+      setPropertyType('Apartment');
+    } else {
+      setPropertyType('Office');
+    }
+  };
+
+  const handlePickProject = (prId: string) => {
+    const found = projects.find((p) => p.id === prId);
+    if (!found) return;
+    setSelectedProjectId(found.id);
+    setProjectName(found.officialName);
+    setProjectSearch(found.officialName);
+    setDeveloperName(found.developerName);
+    if ((CANONICAL_PUNE_LOCATIONS as readonly string[]).includes(found.locality)) {
+      setLocation(found.locality);
+    }
+    notify(`Linked project ${found.officialName} (${found.reraNumber || 'Directory'})`, 'info');
+  };
+
+  const handleCreateInlineProject = () => {
+    if (!projectName.trim()) {
+      notify('Enter a project or building name first.', 'warning');
+      return;
+    }
+    const newId = `PRJ-${Date.now().toString().slice(-5)}`;
+    upsertProject({
+      id: newId,
+      officialName: projectName.trim(),
+      developerId: `DEV-${Date.now().toString().slice(-4)}`,
+      developerName: developerName.trim() || 'Independent Developer',
+      division: meta.portfolio,
+      category: propertyType,
+      subcategory: tab,
+      zone: 'Pune',
+      locality: location,
+      reraNumber: newProjRera.trim() || 'Pending RERA',
+      verificationStatus: 'Needs Review',
+      constructionStatus: tab === InventoryTab.UNDER_CONSTRUCTION ? 'Under Construction' : 'Completed',
+      expectedPossession: possession || 'Immediate',
+      areaRange: carpetArea ? `${carpetArea} sq.ft.` : 'Custom',
+      priceRange: amountNum ? formatIndianCurrency(amountNum, isRental) : 'On Request',
+      configurationsSummary: `${propertyType} · ${location}`,
+    });
+    setSelectedProjectId(newId);
+    setShowNewProject(false);
+    setNewProjRera('');
+  };
+
+  const handleProcessPhotoFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setMediaUploading(true);
+    const today = new Date().toISOString().slice(0, 10);
+    const added: PropertyMediaItem[] = [];
+
+    for (const file of arr) {
+      const dupName = mediaItems.some(
+        (m) => m.fileName && m.fileName.toLowerCase() === file.name.toLowerCase()
+      );
+      if (dupName) {
+        notify(`Skipped duplicate photo: ${file.name}`, 'warning');
+        continue;
+      }
+      try {
+        const { url, sizeBytes } = await compressImageFileToDataUrl(file);
+        added.push({
+          id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          url,
+          category: mediaItems.length === 0 && added.length === 0 ? 'Cover' : defaultMediaCategory,
+          approvedForPublic: true,
+          watermarked: watermarkEnabled,
+          fileName: file.name,
+          sizeBytes,
+          addedAt: today,
+        });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : `Could not process ${file.name}`, 'warning');
+      }
+    }
+
+    if (added.length > 0) {
+      setMediaItems((prev) => [...prev, ...added]);
+      notify(`Compressed & added ${added.length} photo(s)`, 'success');
+    }
+    setMediaUploading(false);
+  };
+
+  const handleAddPhotoUrl = () => {
+    const clean = photoUrlInput.trim();
+    if (!clean) return;
+    if (mediaItems.some((m) => m.url === clean)) {
+      notify('This image URL is already in the gallery.', 'warning');
+      return;
+    }
+    setMediaItems((prev) => [
+      ...prev,
+      {
+        id: `media-${Date.now()}`,
+        url: clean,
+        category: prev.length === 0 ? 'Cover' : defaultMediaCategory,
+        approvedForPublic: true,
+        watermarked: watermarkEnabled,
+        addedAt: new Date().toISOString().slice(0, 10),
+      },
+    ]);
+    setPhotoUrlInput('');
+  };
+
+  const moveMedia = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= mediaItems.length) return;
+    setMediaItems((prev) => {
+      const copy = [...prev];
+      const [picked] = copy.splice(idx, 1);
+      copy.splice(target, 0, picked);
+      return copy;
+    });
+  };
+
+  const setAsCover = (idx: number) => {
+    if (idx === 0) return;
+    setMediaItems((prev) => {
+      const copy = [...prev];
+      const [picked] = copy.splice(idx, 1);
+      picked.category = 'Cover';
+      return [picked, ...copy];
+    });
+  };
+
+  const saveListing = (intent: 'draft' | 'review' | 'publish') => {
+    if (!projectName.trim() || !propertyCode.trim() || exactCodeConflict) {
+      notify('Project Name and a unique Property Code are required.', 'warning');
+      return;
+    }
+    if (intent === 'publish') {
+      if (!canApprove) {
+        notify('Only Managers or Admins can publish directly. Submitting for review instead.', 'warning');
+        intent = 'review';
+      } else if (missingForLive.length > 0) {
+        notify(
+          `Cannot publish live yet — missing: ${missingForLive.slice(0, 3).join(', ')}`,
+          'warning'
+        );
+        return;
+      }
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const finalItem: PropertyItem = {
+      ...draftCandidate,
+      id: editingId ?? `prop-${Date.now()}`,
+      approvalStatus:
+        intent === 'publish'
+          ? 'Approved'
+          : intent === 'review'
+            ? 'Pending Review'
+            : 'Draft',
+      verificationStatus:
+        intent === 'publish' ? VerificationStatus.VERIFIED : VerificationStatus.PENDING,
+      lastVerifiedDate: intent === 'publish' ? today : '',
+      verifiedBy: activeAccount.name,
+      lastUpdated: today,
+    };
+
+    upsertProperty(finalItem);
+    if (intent === 'publish') {
+      notify(`${finalItem.propertyCode} published Verified & Live!`, 'success');
+    } else if (intent === 'review') {
+      notify(`${finalItem.propertyCode} submitted to TLC Review Queue`, 'success');
+    } else {
+      notify(`${finalItem.propertyCode} saved as Draft`, 'info');
+    }
+    if (!editingId) {
+      resetForm(tab);
+    }
+  };
+
+  // Bulk CSV Handlers
+  const handleParseCsv = (raw: string) => {
+    setCsvText(raw);
+    const rows = parseBulkPropertyCsv(raw, properties, {
+      id: activeAccount.id,
+      name: activeAccount.name,
+      role: activeAccount.role,
+    });
+    setCsvPreviews(rows);
+  };
+
+  const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        handleParseCsv(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const blob = new Blob([SAMPLE_UPLOAD_CSV], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tlc-property-upload-template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportValidCsv = () => {
+    const validItems = csvPreviews
+      .filter((r) => r.isValidForImport && !r.duplicates.some((d) => d.reason === 'Exact Property Code'))
+      .map((r) => r.property);
+    if (validItems.length === 0) {
+      notify('No valid unique rows found to import.', 'warning');
+      return;
+    }
+    bulkUpsertProperties(validItems);
+    setCsvText('');
+    setCsvPreviews([]);
+    setMode('queue');
+  };
+
+  // WhatsApp Extractor Handler
+  const handleExtractWhatsApp = () => {
+    if (!waText.trim()) return;
+    const parsed = parseWhatsAppPropertyText(waText);
+    setWaHighlights(parsed.detectedHighlights);
+    setTab(parsed.tab);
+    setPropertyCode(generateNextPropertyCode(parsed.tab, properties));
+    if (parsed.projectName) {
+      setProjectName(parsed.projectName);
+      setProjectSearch(parsed.projectName);
+    }
+    setLocation(parsed.location);
+    setUnitNumber(parsed.unitNumber);
+    setFloor(parsed.floor);
+    setCarpetArea(parsed.carpetAreaSqFt);
+    setBuiltUpArea(parsed.builtUpAreaSqFt);
+    setAmountStr(parsed.amountStr);
+    setFurnishing(parsed.furnishing);
+    setWorkstations(parsed.workstations);
+    setCabins(parsed.cabins);
+    setParking(parsed.parking);
+    setBhk(parsed.bhk);
+    setOwnerName(parsed.ownerName);
+    setOwnerPhone(parsed.ownerPhone);
+    setSource(parsed.source);
+    setRemarks(parsed.remarks);
+    notify('Extracted fields from message — review and complete before saving', 'success');
+    setMode('single');
+  };
+
+  // Queue Data
+  const submissionQueue = useMemo(
+    () =>
+      properties.filter(
+        (p) =>
+          p.archiveStatus === ArchiveStatus.ACTIVE &&
+          (p.verificationStatus === VerificationStatus.PENDING ||
+            p.approvalStatus === 'Pending Review' ||
+            p.approvalStatus === 'Draft' ||
+            p.approvalStatus === 'Returned for Correction')
+      ),
+    [properties]
+  );
+
+  const missingPhotosList = useMemo(
+    () =>
+      properties.filter(
+        (p) => p.archiveStatus === ArchiveStatus.ACTIVE && p.images.length === 0
+      ),
+    [properties]
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Studio Mode Bar */}
+      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+            Submitting as <strong className="text-[#202629] dark:text-[#F5F5F2]">{activeAccount.name}</strong> ({activeAccount.role})
+          </div>
+          <h2 className="text-base font-bold mt-0.5">
+            Property Upload &amp; Media Studio
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['single', 'Single Property Form', ImagePlus],
+              ['whatsapp', 'WhatsApp / Smart Intake', Sparkles],
+              ['bulk', 'Bulk CSV / Excel', FileSpreadsheet],
+              ['queue', `Review & Photo Audit (${submissionQueue.length})`, ShieldCheck],
+            ] as [UploadStudioMode, string, React.ComponentType<{ className?: string }>][]
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMode(id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors ${
+                mode === id
+                  ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                  : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* MODE 1: SINGLE PROPERTY FORM + MEDIA STUDIO */}
+      {mode === 'single' && (
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+          {/* Left 2 Columns: Dynamic Form */}
+          <div className="xl:col-span-2 space-y-5">
+            {/* Category & Reference */}
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
+                <div>
+                  <h3 className="text-sm font-bold">
+                    {editingId ? `Editing ${propertyCode}` : '1. Category & Project Identity'}
+                  </h3>
+                  <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                    Form adapts automatically for Office, Retail/Shop, Pre-Leased &amp; Residential listings
+                  </p>
+                </div>
+                {editingId && (
+                  <button
+                    type="button"
+                    onClick={() => resetForm()}
+                    className="px-2.5 py-1 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+                  >
+                    + Switch to New Upload
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {Object.values(InventoryTab).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => handleTabChange(t)}
+                    className={`px-3 py-1.5 rounded-md font-medium border transition-colors ${
+                      tab === t
+                        ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                        : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4]'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+
+              {/* Duplicate Warning Banner */}
+              {duplicateMatches.length > 0 && (
+                <div className="rounded-lg border border-[#F59E0B]/50 bg-[#FFFBEB] dark:bg-[#282112] p-3 space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#B45309] dark:text-[#FCD34D]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Potential Duplicate Detected ({duplicateMatches.length})</span>
+                  </div>
+                  {duplicateMatches.map((d) => (
+                    <div
+                      key={d.property.id}
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span>
+                        <strong>{d.property.propertyCode}</strong> · {d.property.projectName}{' '}
+                        {d.property.unitNumber ? `Unit ${d.property.unitNumber}` : ''} ({d.reason})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenProperty(d.property)}
+                        className="text-[#E96932] font-semibold hover:underline shrink-0"
+                      >
+                        Inspect
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Property Reference Code *</label>
+                  <input
+                    type="text"
+                    value={propertyCode}
+                    onChange={(e) => setPropertyCode(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">Pune Micro-Market *</label>
+                  <select
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  >
+                    {CANONICAL_PUNE_LOCATIONS.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {loc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Project Directory Search & Link */}
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-medium">
+                      Project / Building Name *{' '}
+                      {selectedProjectId && (
+                        <span className="text-[#16A34A] font-mono-num ml-1">
+                          ({selectedProjectId})
+                        </span>
+                      )}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewProject((v) => !v)}
+                      className="text-[11px] font-semibold text-[#E96932] hover:underline"
+                    >
+                      {showNewProject ? 'Hide New Project Form' : '+ Submit New Project to Directory'}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      placeholder="Type to search existing projects (e.g. World Trade Centre, Panchshil)..."
+                      value={projectName}
+                      onChange={(e) => {
+                        setProjectName(e.target.value);
+                        setProjectSearch(e.target.value);
+                        setSelectedProjectId('');
+                      }}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-2"
+                    />
+                  </div>
+                  {projectSuggestions.length > 0 && !selectedProjectId && (
+                    <div className="mt-1 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                      {projectSuggestions.map((pr) => (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() => handlePickProject(pr.id)}
+                          className="w-full text-left px-3 py-2 hover:bg-white dark:hover:bg-[#1C2226] flex items-center justify-between gap-2"
+                        >
+                          <span>
+                            <strong>{pr.officialName}</strong> · {pr.locality}
+                          </span>
+                          <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                            {pr.developerName}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {showNewProject && (
+                  <div className="sm:col-span-2 rounded-lg border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#211A17] p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                    <div>
+                      <label className="block font-medium mb-1">Developer Name</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Panchshil Realty"
+                        value={developerName}
+                        onChange={(e) => setDeveloperName(e.target.value)}
+                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">MahaRERA No.</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. P521000..."
+                        value={newProjRera}
+                        onChange={(e) => setNewProjRera(e.target.value)}
+                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 py-1.5 font-mono-num"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCreateInlineProject}
+                      className="px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+                    >
+                      Save &amp; Link Project
+                    </button>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-medium mb-1">Unit / Office / Flat No. (Confidential)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. T2-402"
+                    value={unitNumber}
+                    onChange={(e) => setUnitNumber(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">Floor</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 4th"
+                    value={floor}
+                    onChange={(e) => setFloor(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Area, Pricing & Category Parameters */}
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
+              <div className="pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
+                <h3 className="text-sm font-bold">2. Area, Pricing &amp; Category Specifications</h3>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Carpet Area (Sq.Ft) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={carpetArea}
+                    onChange={(e) => setCarpetArea(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Built-up Area (Sq.Ft)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={builtUpArea}
+                    onChange={(e) => setBuiltUpArea(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Saleable Area (Sq.Ft)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={saleableArea}
+                    onChange={(e) => setSaleableArea(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">
+                    {isRental ? 'Monthly Rent (INR) *' : 'Asking Price (INR) *'}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={amountStr}
+                    onChange={(e) => setAmountStr(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                  {amountNum > 0 && (
+                    <div className="mt-1 text-[#E96932] font-semibold font-mono-num">
+                      {formatIndianCurrency(amountNum, isRental)}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">Furnishing / Fit-out</label>
+                  <select
+                    value={furnishing}
+                    onChange={(e) => setFurnishing(e.target.value as FurnishingType)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  >
+                    {Object.values(FurnishingType).map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">Availability</label>
+                  <select
+                    value={availability}
+                    onChange={(e) => setAvailability(e.target.value as AvailabilityStatus)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  >
+                    {Object.values(AvailabilityStatus).map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">Possession</label>
+                  <input
+                    type="text"
+                    value={possession}
+                    onChange={(e) => setPossession(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">Parking</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 2 Covered Car Parks"
+                    value={parking}
+                    onChange={(e) => setParking(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium mb-1">Maintenance Charges</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ₹8/sq.ft. CAM"
+                    value={maintenanceText}
+                    onChange={(e) => setMaintenanceText(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              {/* Dynamic Lease Terms */}
+              {isRental && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">Security Deposit</label>
+                    <input
+                      type="text"
+                      value={depositText}
+                      onChange={(e) => setDepositText(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Tenure (Months)</label>
+                    <input
+                      type="number"
+                      value={leaseTenureMonths}
+                      onChange={(e) => setLeaseTenureMonths(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Lock-in (Months)</label>
+                    <input
+                      type="number"
+                      value={lockInMonths}
+                      onChange={(e) => setLockInMonths(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Rent-Free (Days)</label>
+                    <input
+                      type="number"
+                      value={rentFreeDays}
+                      onChange={(e) => setRentFreeDays(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Dynamic Commercial Office Specs */}
+              {!isResi && !isShop && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">Building Grade</label>
+                    <select
+                      value={buildingGrade}
+                      onChange={(e) => setBuildingGrade(e.target.value as typeof buildingGrade)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    >
+                      <option value="Grade A+">Grade A+</option>
+                      <option value="Grade A">Grade A</option>
+                      <option value="Grade B">Grade B</option>
+                      <option value="Boutique">Boutique</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Workstations</label>
+                    <input
+                      type="number"
+                      value={workstations}
+                      onChange={(e) => setWorkstations(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Cabins</label>
+                    <input
+                      type="number"
+                      value={cabins}
+                      onChange={(e) => setCabins(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Conference Rooms</label>
+                    <input
+                      type="number"
+                      value={conferenceRooms}
+                      onChange={(e) => setConferenceRooms(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Dynamic Retail / Showroom / F&B Specs */}
+              {isShop && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">Frontage Width (Ft)</label>
+                    <input
+                      type="number"
+                      value={frontageFt}
+                      onChange={(e) => setFrontageFt(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Road Width (Ft)</label>
+                    <input
+                      type="number"
+                      value={roadWidthFt}
+                      onChange={(e) => setRoadWidthFt(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Ceiling Height (Ft)</label>
+                    <input
+                      type="number"
+                      value={ceilingHeightFt}
+                      onChange={(e) => setCeilingHeightFt(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Power Load (kW)</label>
+                    <input
+                      type="number"
+                      value={powerLoadKw}
+                      onChange={(e) => setPowerLoadKw(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Dynamic Pre-Leased Specs */}
+              {tab === InventoryTab.PRE_LEASED && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">Gross Rental Yield %</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={roiStr}
+                      onChange={(e) => setRoiStr(e.target.value)}
+                      placeholder="e.g. 7.8"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Sitting Tenant (Confidential)</label>
+                    <input
+                      type="text"
+                      value={tenantName}
+                      onChange={(e) => setTenantName(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Escalation Terms</label>
+                    <input
+                      type="text"
+                      value={escalationText}
+                      onChange={(e) => setEscalationText(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Dynamic Residential Specs */}
+              {isResi && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">BHK</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 3 BHK"
+                      value={bhk}
+                      onChange={(e) => setBhk(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Bathrooms</label>
+                    <input
+                      type="number"
+                      value={bathrooms}
+                      onChange={(e) => setBathrooms(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Balconies</label>
+                    <input
+                      type="number"
+                      value={balconies}
+                      onChange={(e) => setBalconies(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Facing</label>
+                    <select
+                      value={facing}
+                      onChange={(e) => setFacing(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    >
+                      <option>East</option>
+                      <option>North</option>
+                      <option>West</option>
+                      <option>South</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Preference</label>
+                    <select
+                      value={familyOrBachelor}
+                      onChange={(e) => setFamilyOrBachelor(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    >
+                      <option>Family</option>
+                      <option>Family / Bachelor</option>
+                      <option>Company Guest House</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Sale Stamp Duty & GST */}
+              {!isRental && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center gap-4">
+                  <div>
+                    <label className="block font-medium mb-1">Est. Stamp Duty %</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={stampDutyPct}
+                      onChange={(e) => setStampDutyPct(e.target.value)}
+                      className="w-28 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5 font-mono-num"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 pt-4 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={gstApplicable}
+                      onChange={(e) => setGstApplicable(e.target.checked)}
+                      className="accent-[#E96932]"
+                    />
+                    <span className="font-medium">GST Applicable (Under-Construction / Commercial)</span>
+                  </label>
+                </div>
+              )}
+            </section>
+
+            {/* Section 3: Photography & Media Studio */}
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
+                <div>
+                  <h3 className="text-sm font-bold">3. Photography &amp; Media Upload</h3>
+                  <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                    Drag &amp; drop multiple photos (auto-compressed JPG/PNG/WebP), assign categories, and set cover image
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={watermarkEnabled}
+                    onChange={(e) => setWatermarkEnabled(e.target.checked)}
+                    className="accent-[#E96932]"
+                  />
+                  <span className="font-medium">Apply TLC Watermark</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Default Photo Category</label>
+                  <select
+                    value={defaultMediaCategory}
+                    onChange={(e) => setDefaultMediaCategory(e.target.value as MediaCategory)}
+                    className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  >
+                    {(['Cover', 'Interior', 'Exterior', 'Building', 'Amenities', 'Floor Plan'] as MediaCategory[]).map(
+                      (c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div className="flex-1 min-w-[220px]">
+                  <label className="block font-medium mb-1">Or Add Hosted Photo URL</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      placeholder="https://..."
+                      value={photoUrlInput}
+                      onChange={(e) => setPhotoUrlInput(e.target.value)}
+                      className="flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddPhotoUrl}
+                      className="px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                    >
+                      Add URL
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Dropzone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragActive(false);
+                  if (e.dataTransfer.files) {
+                    handleProcessPhotoFiles(e.dataTransfer.files);
+                  }
+                }}
+                onClick={() => filePhotoRef.current?.click()}
+                className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
+                  dragActive
+                    ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932]'
+                }`}
+              >
+                <Camera className="w-6 h-6 mx-auto text-[#E96932] mb-1.5" />
+                <div className="font-semibold">
+                  {mediaUploading
+                    ? 'Optimizing & compressing images...'
+                    : 'Drop property photos here or click to browse'}
+                </div>
+                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
+                  Supports JPG, PNG, WebP · Duplicate filenames auto-skipped · First image is Cover Photo
+                </div>
+                <input
+                  ref={filePhotoRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  onChange={(e) => {
+                    if (e.target.files) handleProcessPhotoFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </div>
+
+              {/* Photo Gallery Grid */}
+              {mediaItems.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {mediaItems.map((m, idx) => (
+                    <div
+                      key={m.id}
+                      className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] overflow-hidden bg-[#F8F7F4] dark:bg-[#121619]"
+                    >
+                      <div className="relative h-36 bg-[#ECE9E3] dark:bg-[#20272C]">
+                        <img
+                          src={m.url}
+                          alt={`${projectName || 'Property'} ${m.category}`}
+                          className="w-full h-full object-cover"
+                        />
+                        {idx === 0 && (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#E96932] text-[#121619] text-[10px] font-bold">
+                            COVER
+                          </span>
+                        )}
+                        {m.watermarked && (
+                          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px]">
+                            TLC Watermark
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-2.5 space-y-2">
+                        <div className="flex items-center justify-between gap-1">
+                          <select
+                            value={m.category}
+                            onChange={(e) =>
+                              setMediaItems((prev) =>
+                                prev.map((x) =>
+                                  x.id === m.id
+                                    ? { ...x, category: e.target.value as MediaCategory }
+                                    : x
+                                )
+                              )
+                            }
+                            className="rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-1.5 py-1 text-[11px]"
+                          >
+                            {(['Cover', 'Interior', 'Exterior', 'Building', 'Amenities', 'Floor Plan'] as MediaCategory[]).map(
+                              (c) => (
+                                <option key={c} value={c}>
+                                  {c}
+                                </option>
+                              )
+                            )}
+                          </select>
+                          <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={m.approvedForPublic}
+                              onChange={(e) =>
+                                setMediaItems((prev) =>
+                                  prev.map((x) =>
+                                    x.id === m.id
+                                      ? { ...x, approvedForPublic: e.target.checked }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="accent-[#16A34A]"
+                            />
+                            <span>Public</span>
+                          </label>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#E6E3DD] dark:border-[#272E34]">
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => moveMedia(idx, -1)}
+                              disabled={idx === 0}
+                              aria-label="Move photo left"
+                              className="p-1 rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
+                            >
+                              <ArrowLeft className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveMedia(idx, 1)}
+                              disabled={idx === mediaItems.length - 1}
+                              aria-label="Move photo right"
+                              className="p-1 rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
+                            >
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setAsCover(idx)}
+                                className="px-1.5 py-0.5 rounded text-[10px] font-medium text-[#E96932] hover:underline"
+                              >
+                                Make Cover
+                              </button>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMediaItems((prev) => prev.filter((x) => x.id !== m.id))
+                            }
+                            aria-label="Remove photo"
+                            className="p-1 rounded text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#2F1515]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                <div>
+                  <label className="block font-medium mb-1">Google Maps Link</label>
+                  <input
+                    type="url"
+                    placeholder="https://maps.google.com/..."
+                    value={googleMapsUrl}
+                    onChange={(e) => setGoogleMapsUrl(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Walkthrough Video URL</label>
+                  <input
+                    type="url"
+                    placeholder="YouTube / Drive link"
+                    value={videoUrl}
+                    onChange={(e) => setVideoUrl(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">PDF Brochure Reference</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. WTC-Brochure-2026.pdf"
+                    value={brochureName}
+                    onChange={(e) => setBrochureName(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Section 4: Confidential Source & Remarks */}
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs">
+              <div className="pb-2 border-b border-[#F0EDE7] dark:border-[#232A30]">
+                <h3 className="text-sm font-bold">
+                  4. Owner / Source Verification (Private — Excluded from Public &amp; WhatsApp Shares)
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Owner / Broker Contact Name *</label>
+                  <input
+                    type="text"
+                    value={ownerName}
+                    onChange={(e) => setOwnerName(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">10-Digit Mobile *</label>
+                  <input
+                    type="tel"
+                    value={ownerPhone}
+                    onChange={(e) => setOwnerPhone(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Listing Source</label>
+                  <input
+                    type="text"
+                    value={source}
+                    onChange={(e) => setSource(e.target.value)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Internal Verification &amp; Brokerage Remarks</label>
+                <textarea
+                  rows={2}
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                />
+              </div>
+            </section>
+          </div>
+
+          {/* Right Column: Live Calculations, Quality Gate & Submission Controls */}
+          <div className="space-y-4">
+            <div className="sticky top-20 space-y-4">
+              {/* Auto Calculations Summary */}
+              <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs">
+                <h3 className="text-sm font-bold">Auto-Calculated Metrics</h3>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      {isRental ? 'Rent / Carpet Sq.Ft' : 'Price / Carpet Sq.Ft'}
+                    </div>
+                    <div className="text-sm font-bold font-mono-num mt-0.5">
+                      {rateCarpet ? `₹${Math.round(rateCarpet).toLocaleString('en-IN')}` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      Rate / Built-up Sq.Ft
+                    </div>
+                    <div className="text-sm font-bold font-mono-num mt-0.5">
+                      {rateBua ? `₹${Math.round(rateBua).toLocaleString('en-IN')}` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      Loading %
+                    </div>
+                    <div className="text-sm font-bold font-mono-num mt-0.5">
+                      {loadingPct !== null ? `${loadingPct.toFixed(1)}%` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      Completeness
+                    </div>
+                    <div className="text-sm font-bold font-mono-num mt-0.5">
+                      {completeness.percent}%
+                    </div>
+                  </div>
+                </div>
+
+                {!isRental && amountNum > 0 && (
+                  <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] p-2.5 space-y-1 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-[#646D72]">Est. Stamp Duty ({stampDutyPct}%):</span>
+                      <span className="font-mono-num font-semibold">
+                        {formatIndianCurrency((amountNum * (Number(stampDutyPct) || 0)) / 100)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#646D72]">Est. Total Acquisition:</span>
+                      <span className="font-mono-num font-semibold">
+                        {formatIndianCurrency(
+                          amountNum * (1 + (Number(stampDutyPct) || 0) / 100 + (gstApplicable ? 0.05 : 0))
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {tab === InventoryTab.PRE_LEASED && amountNum > 0 && autoYield && (
+                  <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] p-2.5 text-[11px] flex justify-between">
+                    <span className="text-[#646D72]">Implied Annual Rent:</span>
+                    <span className="font-mono-num font-semibold">
+                      {formatIndianCurrency((amountNum * autoYield) / 100)}/yr
+                    </span>
+                  </div>
+                )}
+              </section>
+
+              {/* Verification Gate */}
+              <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold">Publication Gate</h3>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                      missingForLive.length === 0
+                        ? 'bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC]'
+                        : 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2D2412] dark:text-[#FCD34D]'
+                    }`}
+                  >
+                    {missingForLive.length === 0 ? 'Ready for Live' : `${missingForLive.length} Missing`}
+                  </span>
+                </div>
+
+                {missingForLive.length > 0 ? (
+                  <ul className="space-y-1 text-[11px] text-[#B45309] dark:text-[#FCD34D]">
+                    {missingForLive.map((m) => (
+                      <li key={m}>• {m}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="text-[11px] text-[#16A34A] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>All mandatory verification fields satisfied.</span>
+                  </div>
+                )}
+
+                <div className="space-y-2 pt-2">
+                  {canApprove && (
+                    <button
+                      type="button"
+                      disabled={exactCodeConflict || missingForLive.length > 0}
+                      onClick={() => saveListing('publish')}
+                      className="w-full py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
+                    >
+                      Approve &amp; Publish Verified Live
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={exactCodeConflict}
+                    onClick={() => saveListing('review')}
+                    className={`w-full py-2.5 rounded-lg font-semibold disabled:opacity-50 ${
+                      canApprove
+                        ? 'border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]'
+                        : 'bg-[#E96932] hover:bg-[#D85A24] text-[#121619]'
+                    }`}
+                  >
+                    Submit for Approval Review
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exactCodeConflict}
+                    onClick={() => saveListing('draft')}
+                    className="w-full py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+                  >
+                    Save as Draft
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODE 2: WHATSAPP / SMART TEXT EXTRACTOR */}
+      {mode === 'whatsapp' && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4 text-xs max-w-4xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
+            <div>
+              <h3 className="text-base font-bold">WhatsApp &amp; Message Property Extractor</h3>
+              <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                Paste any broker/owner forward — extracts project, location, area, rate/rent, furnishing &amp; contact for human verification before saving
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setWaText(
+                  'Available furnished office in World Trade Centre Kharadi, 5th floor, 2800 sq.ft carpet, 45 workstations, 2 cabins, 2 car parks, rent 92 rs/sqft, call Sunil Mishra 7057925425'
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>Load Sample Message</span>
+            </button>
+          </div>
+
+          <textarea
+            rows={7}
+            placeholder="Paste WhatsApp message or listing pitch here..."
+            value={waText}
+            onChange={(e) => setWaText(e.target.value)}
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] p-3 leading-relaxed"
+          />
+
+          {waHighlights.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {waHighlights.map((h) => (
+                <span
+                  key={h}
+                  className="px-2.5 py-1 rounded bg-[#F4F2EE] dark:bg-[#20272C] text-[11px] font-medium"
+                >
+                  {h}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleExtractWhatsApp}
+              disabled={!waText.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Extract &amp; Open in Upload Form</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* MODE 3: BULK CSV / EXCEL UPLOAD */}
+      {mode === 'bulk' && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
+            <div>
+              <h3 className="text-base font-bold">Bulk CSV / Excel Sheet Upload</h3>
+              <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                Upload .csv / .tsv or paste Excel rows with automatic duplicate checks, reference code generation, and row validation
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadSampleCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Template CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleParseCsv(SAMPLE_UPLOAD_CSV)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Preview Sample 3 Rows</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => csvFileRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Select CSV File</span>
+              </button>
+              <input
+                ref={csvFileRef}
+                type="file"
+                accept=".csv,.tsv,text/csv"
+                onChange={handleCsvFileUpload}
+                className="hidden"
+              />
+            </div>
+          </div>
+
+          <textarea
+            rows={5}
+            placeholder="Or paste CSV / Excel tab-separated rows (header row required)..."
+            value={csvText}
+            onChange={(e) => handleParseCsv(e.target.value)}
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] p-3 font-mono text-[11px]"
+          />
+
+          {csvPreviews.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  Parsed {csvPreviews.length} rows ·{' '}
+                  {csvPreviews.filter((r) => r.isValidForImport).length} ready to import
+                </span>
+                <button
+                  type="button"
+                  onClick={handleImportValidCsv}
+                  className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+                >
+                  Import Valid Rows to Review Queue
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8]">
+                    <tr>
+                      <th className="p-2.5">Row</th>
+                      <th className="p-2.5">Code</th>
+                      <th className="p-2.5">Category</th>
+                      <th className="p-2.5">Project &amp; Location</th>
+                      <th className="p-2.5">Carpet Sq.Ft</th>
+                      <th className="p-2.5">Amount</th>
+                      <th className="p-2.5">Validation &amp; Duplicates</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                    {csvPreviews.map((r) => (
+                      <tr key={r.rowIndex}>
+                        <td className="p-2.5 font-mono-num">#{r.rowIndex}</td>
+                        <td className="p-2.5 font-mono-num font-semibold">
+                          {r.property.propertyCode}
+                        </td>
+                        <td className="p-2.5">{r.property.tab}</td>
+                        <td className="p-2.5">
+                          <div className="font-medium">{r.property.projectName || 'Missing Project'}</div>
+                          <div className="text-[#646D72]">{r.property.location}</div>
+                        </td>
+                        <td className="p-2.5 font-mono-num">{r.property.carpetAreaSqFt}</td>
+                        <td className="p-2.5 font-mono-num">
+                          {formatIndianCurrency(
+                            r.property.priceOrRent,
+                            isRentalTab(r.property.tab)
+                          )}
+                        </td>
+                        <td className="p-2.5">
+                          {r.duplicates.length > 0 && (
+                            <div className="text-[#B45309] dark:text-[#FCD34D]">
+                              Dup: {r.duplicates[0].property.propertyCode} ({r.duplicates[0].reason})
+                            </div>
+                          )}
+                          {r.missingFields.length > 0 ? (
+                            <div className="text-[#646D72]">
+                              Missing for Live: {r.missingFields.slice(0, 2).join(', ')}
+                            </div>
+                          ) : (
+                            <span className="text-[#16A34A] font-semibold">Verified Gate Ready</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* MODE 4: SUBMISSION REVIEW QUEUE & MISSING PHOTOS REPORT */}
+      {mode === 'queue' && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setQueueFilter('review')}
+                className={`px-3 py-1.5 rounded-lg font-semibold ${
+                  queueFilter === 'review'
+                    ? 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                    : 'text-[#646D72]'
+                }`}
+              >
+                Pending Review / Drafts ({submissionQueue.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setQueueFilter('no-photos')}
+                className={`px-3 py-1.5 rounded-lg font-semibold ${
+                  queueFilter === 'no-photos'
+                    ? 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                    : 'text-[#646D72]'
+                }`}
+              >
+                Missing Photographs ({missingPhotosList.length})
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRoute('explore')}
+              className="text-[#E96932] font-semibold hover:underline"
+            >
+              Open Full Inventory Explorer →
+            </button>
+          </div>
+
+          {queueFilter === 'review' ? (
+            submissionQueue.length === 0 ? (
+              <div className="py-10 text-center text-[#646D72]">
+                All submitted listings have been reviewed and approved.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
+                {submissionQueue.slice(0, 40).map((item) => {
+                  const missing = minimumRequiredMissingFields(item);
+                  return (
+                    <div
+                      key={item.id}
+                      className="py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-num font-bold text-sm">
+                            {item.propertyCode}
+                          </span>
+                          <span className="font-semibold text-sm">{item.projectName}</span>
+                          <span className="px-2 py-0.5 rounded bg-[#F4F2EE] dark:bg-[#20272C] text-[11px]">
+                            {item.approvalStatus || item.verificationStatus}
+                          </span>
+                          {item.submittedByName && (
+                            <span className="text-[11px] text-[#646D72]">
+                              by {item.submittedByName} ({item.submittedByRole || 'Staff'})
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                          {item.tab} · {item.location} · {item.carpetAreaSqFt} sq.ft ·{' '}
+                          {formatIndianCurrency(
+                            item.priceOrRent,
+                            isRentalTab(item.tab)
+                          )}
+                        </div>
+                        {missing.length > 0 && (
+                          <div className="text-[11px] text-[#B45309] dark:text-[#FCD34D]">
+                            Missing for Live: {missing.join(', ')}
+                          </div>
+                        )}
+                        {item.approvalNote && (
+                          <div className="text-[11px] text-[#DC2626]">
+                            Review Note: {item.approvalNote}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => loadPropertyIntoForm(item)}
+                          className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+                        >
+                          Edit / Add Photos
+                        </button>
+                        {canApprove && (
+                          <>
+                            <input
+                              type="text"
+                              placeholder="Return/reject note..."
+                              value={reviewNotes[item.id] || ''}
+                              onChange={(e) =>
+                                setReviewNotes((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.value,
+                                }))
+                              }
+                              className="w-40 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              disabled={missing.length > 0}
+                              onClick={() => reviewPropertySubmission(item.id, 'Approved')}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] text-white font-semibold disabled:opacity-45"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Approve &amp; Publish</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                reviewPropertySubmission(
+                                  item.id,
+                                  'Returned for Correction',
+                                  reviewNotes[item.id]
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#F59E0B] text-[#B45309] font-medium"
+                            >
+                              Return
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                reviewPropertySubmission(
+                                  item.id,
+                                  'Rejected',
+                                  reviewNotes[item.id]
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#FCA5A5] text-[#DC2626] font-medium"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>Reject</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
+              {missingPhotosList.slice(0, 35).map((item) => (
+                <div
+                  key={item.id}
+                  className="py-3 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <div className="font-semibold">
+                      <span className="font-mono-num mr-2">{item.propertyCode}</span>
+                      {item.projectName}
+                    </div>
+                    <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                      {item.tab} · {item.location} · {item.carpetAreaSqFt} sq.ft
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadPropertyIntoForm(item)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Upload Photos</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+};

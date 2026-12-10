@@ -1,0 +1,388 @@
+import { CrmLead, InventoryTab, PropertyItem } from '../types/tlc';
+import { isClosedOrArchived, parseCurrencyInput, primaryAmountForProperty } from './calculations';
+
+export type LocationMatchType = 'EXACT' | 'NEARBY' | 'OTHER' | 'MISSING';
+
+export const CANONICAL_PUNE_LOCATIONS = [
+  'Kharadi',
+  'Viman Nagar',
+  'Kalyani Nagar',
+  'Koregaon Park',
+  'Koregaon Park Annexe',
+  'Mundhwa',
+  'Keshav Nagar',
+  'Magarpatta',
+  'Hadapsar',
+  'Amanora',
+  'Wagholi',
+  'Yerawada',
+  'Baner',
+  'Balewadi',
+  'Wakad',
+  'Hinjewadi',
+  'Aundh',
+  'Shivajinagar',
+  'Kothrud',
+  'Camp',
+  'Wadgaon Sheri',
+  'PCMC',
+  'Bundgarden',
+  'Wakadewadi',
+  'NIBM',
+] as const;
+
+const LOCATION_ALIASES: Record<string, string> = {
+  kharadi: 'Kharadi',
+  'eon it park': 'Kharadi',
+  'upper kharadi': 'Kharadi',
+  'kharadi bypass': 'Kharadi',
+  'viman nagar': 'Viman Nagar',
+  vimannagar: 'Viman Nagar',
+  'kalyani nagar': 'Kalyani Nagar',
+  kalyaninagar: 'Kalyani Nagar',
+  'koregaon park': 'Koregaon Park',
+  koreagaon: 'Koregaon Park',
+  'koreagaon park': 'Koregaon Park',
+  kp: 'Koregaon Park',
+  'koregaon park annexe': 'Koregaon Park Annexe',
+  'kp annexe': 'Koregaon Park Annexe',
+  mundhwa: 'Mundhwa',
+  'keshav nagar': 'Keshav Nagar',
+  magarpatta: 'Magarpatta',
+  'magarpatta city': 'Magarpatta',
+  hadapsar: 'Hadapsar',
+  amanora: 'Amanora',
+  wagholi: 'Wagholi',
+  yerawada: 'Yerawada',
+  yerwada: 'Yerawada',
+  baner: 'Baner',
+  balewadi: 'Balewadi',
+  wakad: 'Wakad',
+  hinjewadi: 'Hinjewadi',
+  aundh: 'Aundh',
+  shivajinagar: 'Shivajinagar',
+  'shivaji nagar': 'Shivajinagar',
+  kothrud: 'Kothrud',
+  camp: 'Camp',
+  'mg road': 'Camp',
+  'wadgaon sheri': 'Wadgaon Sheri',
+  pcmc: 'PCMC',
+  pimpri: 'PCMC',
+  chinchwad: 'PCMC',
+  bundgarden: 'Bundgarden',
+  'bund garden': 'Bundgarden',
+  wakadewadi: 'Wakadewadi',
+  nibm: 'NIBM',
+};
+
+const ADJACENCY_MAP: Record<string, string[]> = {
+  Kharadi: ['Viman Nagar', 'Wagholi', 'Wadgaon Sheri', 'Mundhwa', 'Kalyani Nagar', 'Magarpatta'],
+  'Viman Nagar': ['Kharadi', 'Kalyani Nagar', 'Yerawada', 'Wadgaon Sheri'],
+  'Kalyani Nagar': ['Viman Nagar', 'Koregaon Park', 'Yerawada', 'Kharadi', 'Mundhwa'],
+  'Koregaon Park': ['Koregaon Park Annexe', 'Kalyani Nagar', 'Mundhwa', 'Camp', 'Bundgarden'],
+  'Koregaon Park Annexe': ['Koregaon Park', 'Mundhwa', 'Kalyani Nagar', 'Kharadi'],
+  Mundhwa: ['Koregaon Park', 'Koregaon Park Annexe', 'Kharadi', 'Keshav Nagar', 'Magarpatta'],
+  'Keshav Nagar': ['Mundhwa', 'Kharadi', 'Magarpatta', 'Hadapsar'],
+  Magarpatta: ['Hadapsar', 'Amanora', 'Mundhwa', 'Kharadi', 'Keshav Nagar'],
+  Hadapsar: ['Magarpatta', 'Amanora', 'Keshav Nagar', 'NIBM'],
+  Amanora: ['Magarpatta', 'Hadapsar', 'Kharadi'],
+  Wagholi: ['Kharadi', 'Viman Nagar', 'Wadgaon Sheri'],
+  Yerawada: ['Kalyani Nagar', 'Viman Nagar', 'Bundgarden', 'Camp'],
+  'Wadgaon Sheri': ['Kharadi', 'Viman Nagar', 'Kalyani Nagar', 'Wagholi'],
+  Baner: ['Balewadi', 'Aundh', 'Wakad'],
+  Balewadi: ['Baner', 'Wakad', 'Hinjewadi'],
+  Wakad: ['Balewadi', 'Hinjewadi', 'Baner', 'PCMC'],
+  Hinjewadi: ['Wakad', 'Balewadi', 'Baner'],
+  Aundh: ['Baner', 'Shivajinagar', 'Wakadewadi'],
+  Shivajinagar: ['Aundh', 'Wakadewadi', 'Camp', 'Kothrud', 'Bundgarden'],
+  Kothrud: ['Shivajinagar', 'Aundh', 'Baner'],
+  Camp: ['Koregaon Park', 'Bundgarden', 'Shivajinagar', 'Yerawada'],
+  Bundgarden: ['Koregaon Park', 'Camp', 'Yerawada', 'Shivajinagar'],
+  Wakadewadi: ['Shivajinagar', 'Aundh', 'PCMC'],
+  PCMC: ['Wakad', 'Hinjewadi', 'Wakadewadi'],
+  NIBM: ['Hadapsar', 'Camp', 'Magarpatta'],
+};
+
+export function canonicalizeLocation(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (LOCATION_ALIASES[lower]) return LOCATION_ALIASES[lower];
+  for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
+    if (lower.includes(alias)) return canonical;
+  }
+  return trimmed;
+}
+
+export function getNearbyLocations(location: string): string[] {
+  const canonical = canonicalizeLocation(location);
+  return ADJACENCY_MAP[canonical] ?? [];
+}
+
+export function classifyLocationMatch(
+  propertyLocation: string,
+  targetLocations: string[],
+  includeNearby = true
+): LocationMatchType {
+  if (!targetLocations.length) return 'EXACT';
+  const propLoc = canonicalizeLocation(propertyLocation);
+  if (!propLoc) return 'MISSING';
+
+  const canonicalTargets = targetLocations.map(canonicalizeLocation).filter(Boolean);
+  if (canonicalTargets.some((t) => t.toLowerCase() === propLoc.toLowerCase())) {
+    return 'EXACT';
+  }
+  if (includeNearby) {
+    const nearbySet = new Set(canonicalTargets.flatMap((t) => getNearbyLocations(t)));
+    if (nearbySet.has(propLoc)) {
+      return 'NEARBY';
+    }
+  }
+  return 'OTHER';
+}
+
+export interface MatchBreakdown {
+  property: PropertyItem;
+  score: number; // 0 - 100
+  locationMatch: LocationMatchType;
+  reasons: string[];
+  mismatchNotes: string[];
+}
+
+export interface ParsedRequirement {
+  rawText: string;
+  transaction: 'Lease' | 'Sale' | 'Any';
+  portfolio: 'Commercial' | 'Residential' | 'Any';
+  locations: string[];
+  targetAreaSqFt: number | null;
+  targetBudget: number | null;
+  furnishingHint: string | null;
+}
+
+export function parseClientRequirementText(text: string): ParsedRequirement {
+  const lower = (text || '').toLowerCase();
+
+  let transaction: 'Lease' | 'Sale' | 'Any' = 'Any';
+  if (/\b(lease|rent|rental|on rent)\b/.test(lower)) transaction = 'Lease';
+  else if (/\b(buy|sale|purchase|outright|resale|pre-leased|invest)\b/.test(lower)) transaction = 'Sale';
+
+  let portfolio: 'Commercial' | 'Residential' | 'Any' = 'Any';
+  if (/\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park)\b/.test(lower)) {
+    portfolio = 'Commercial';
+  } else if (/\b(bhk|flat|apartment|villa|bungalow|residential|penthouse)\b/.test(lower)) {
+    portfolio = 'Residential';
+  }
+
+  const locationsSet = new Set<string>();
+  for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
+    if (lower.includes(alias)) {
+      locationsSet.add(canonical);
+    }
+  }
+
+  // Extract area (e.g., 1500 sq ft, 2500 sqft, 40 workstations -> ~40*50=2000 sq ft)
+  let targetAreaSqFt: number | null = null;
+  const areaMatch = lower.match(/(\d[\d,]*)\s*(?:sq\.?\s*ft|sqft|sft)/);
+  if (areaMatch) {
+    targetAreaSqFt = Number(areaMatch[1].replace(/,/g, ''));
+  } else {
+    const seatMatch = lower.match(/(\d+)\s*(?:seating|seats|workstations|pax)/);
+    if (seatMatch) {
+      targetAreaSqFt = Number(seatMatch[1]) * 55;
+    }
+  }
+
+  // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000)
+  let targetBudget: number | null = null;
+  const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k)\b/);
+  if (budgetMatch) {
+    targetBudget = parseCurrencyInput(`${budgetMatch[1]} ${budgetMatch[2]}`);
+  } else {
+    const rawNumMatch = lower.match(/(?:budget|under|upto|up to|max)\s*(?:rs\.?|inr|₹)?\s*(\d{5,9})/);
+    if (rawNumMatch) {
+      targetBudget = Number(rawNumMatch[1]);
+    }
+  }
+
+  let furnishingHint: string | null = null;
+  if (lower.includes('furnished') && !lower.includes('unfurnished')) furnishingHint = 'Furnished';
+  else if (lower.includes('bare shell')) furnishingHint = 'Bare Shell';
+  else if (lower.includes('warm shell')) furnishingHint = 'Warm Shell';
+
+  return {
+    rawText: text,
+    transaction,
+    portfolio,
+    locations: Array.from(locationsSet),
+    targetAreaSqFt,
+    targetBudget,
+    furnishingHint,
+  };
+}
+
+export function matchPropertiesForRequirement(
+  properties: PropertyItem[],
+  req: ParsedRequirement,
+  tolerancePercent = 20,
+  includeNearby = true
+): MatchBreakdown[] {
+  const results: MatchBreakdown[] = [];
+
+  for (const prop of properties) {
+    if (isClosedOrArchived(prop)) continue;
+
+    // Portfolio filter if explicitly known
+    if (req.portfolio !== 'Any' && prop.portfolio !== req.portfolio) continue;
+
+    // Transaction filter if explicitly known
+    const isPropLease =
+      prop.tab === InventoryTab.OFFICE_LEASE ||
+      prop.tab === InventoryTab.SHOP_LEASE ||
+      prop.tab === InventoryTab.RESIDENTIAL_RENT;
+    if (req.transaction === 'Lease' && !isPropLease) continue;
+    if (req.transaction === 'Sale' && isPropLease) continue;
+
+    let score = 0;
+    const reasons: string[] = [];
+    const mismatchNotes: string[] = [];
+
+    // 1. Price / Budget weight: 30
+    const amount = primaryAmountForProperty(prop);
+    if (req.targetBudget && req.targetBudget > 0 && amount > 0) {
+      const ratio = amount / req.targetBudget;
+      const maxAllowed = 1 + tolerancePercent / 100;
+      if (ratio <= 1.0) {
+        score += 30;
+        reasons.push('Within target budget');
+      } else if (ratio <= maxAllowed) {
+        score += 20;
+        reasons.push(`Within +${tolerancePercent}% flexibility`);
+      } else if (ratio <= 1.4) {
+        score += 8;
+        mismatchNotes.push('Slightly above budget');
+      } else {
+        mismatchNotes.push('Over budget');
+      }
+    } else if (amount > 0) {
+      score += 18;
+    }
+
+    // 2. Area / Size weight: 25
+    if (req.targetAreaSqFt && req.targetAreaSqFt > 0 && prop.carpetAreaSqFt > 0) {
+      const diffPct = Math.abs(prop.carpetAreaSqFt - req.targetAreaSqFt) / req.targetAreaSqFt;
+      if (diffPct <= 0.15) {
+        score += 25;
+        reasons.push('Ideal carpet area match');
+      } else if (diffPct <= Math.max(0.25, tolerancePercent / 100)) {
+        score += 17;
+        reasons.push('Close area match');
+      } else if (diffPct <= 0.5) {
+        score += 8;
+        mismatchNotes.push('Area variance');
+      } else {
+        mismatchNotes.push('Area mismatch');
+      }
+    } else if (prop.carpetAreaSqFt > 0) {
+      score += 15;
+    }
+
+    // 3. Location weight: 25
+    const locMatch = classifyLocationMatch(prop.location, req.locations, includeNearby);
+    if (req.locations.length === 0) {
+      score += 20;
+    } else if (locMatch === 'EXACT') {
+      score += 25;
+      reasons.push(`Exact micro-market: ${prop.location}`);
+    } else if (locMatch === 'NEARBY') {
+      score += 16;
+      reasons.push(`Nearby belt: ${prop.location}`);
+    } else {
+      mismatchNotes.push(`Outside target belt (${prop.location})`);
+    }
+
+    // 4. Possession weight: 10
+    if (prop.possession.toLowerCase().includes('immediate') || prop.possession.toLowerCase().includes('ready')) {
+      score += 10;
+      reasons.push('Ready / Immediate possession');
+    } else {
+      score += 5;
+    }
+
+    // 5. Furnishing & Parking weight: 10
+    if (req.furnishingHint) {
+      if (prop.furnishing.toLowerCase().includes(req.furnishingHint.toLowerCase())) {
+        score += 10;
+        reasons.push(`Matches ${req.furnishingHint}`);
+      } else {
+        score += 3;
+      }
+    } else {
+      score += 8;
+    }
+
+    results.push({
+      property: prop,
+      score: Math.min(100, Math.round(score)),
+      locationMatch: locMatch,
+      reasons,
+      mismatchNotes,
+    });
+  }
+
+  return results.sort((a, b) => b.score - a.score);
+}
+
+export function matchPropertiesForLead(properties: PropertyItem[], lead: CrmLead): MatchBreakdown[] {
+  const parsed = parseClientRequirementText(
+    `${lead.requirement} ${lead.propertyType} ${lead.location} ${lead.budget} ${lead.notes}`
+  );
+  if (lead.budgetNumeric && lead.budgetNumeric > 0) {
+    parsed.targetBudget = lead.budgetNumeric;
+  }
+  if (lead.carpetSqFt && lead.carpetSqFt > 0) {
+    parsed.targetAreaSqFt = lead.carpetSqFt;
+  }
+  parsed.portfolio = lead.segment;
+  if (lead.transaction === 'Lease') parsed.transaction = 'Lease';
+  else parsed.transaction = 'Sale';
+
+  const leadLocs = lead.location
+    .split(/[;,]/)
+    .map((s) => canonicalizeLocation(s))
+    .filter(Boolean);
+  if (leadLocs.length > 0) {
+    parsed.locations = leadLocs;
+  }
+
+  return matchPropertiesForRequirement(properties, parsed, 25, true);
+}
+
+export const LEASE_BUDGET_PRESETS = [
+  { label: 'Any', value: null },
+  { label: '₹25k', value: 25_000 },
+  { label: '₹50k', value: 50_000 },
+  { label: '₹75k', value: 75_000 },
+  { label: '₹1 Lac', value: 100_000 },
+  { label: '₹1.5 Lac', value: 150_000 },
+  { label: '₹2.5 Lac', value: 250_000 },
+  { label: '₹5 Lac', value: 500_000 },
+  { label: '₹10 Lac', value: 1_000_000 },
+];
+
+export const SALE_BUDGET_PRESETS = [
+  { label: 'Any', value: null },
+  { label: '₹75 Lac', value: 7_500_000 },
+  { label: '₹1.5 Cr', value: 15_000_000 },
+  { label: '₹3 Cr', value: 30_000_000 },
+  { label: '₹5 Cr', value: 50_000_000 },
+  { label: '₹10 Cr', value: 100_000_000 },
+  { label: '₹20 Cr', value: 200_000_000 },
+];
+
+export const AREA_PRESETS = [
+  { label: 'Any', min: null, max: null },
+  { label: '< 500 sq.ft', min: null, max: 500 },
+  { label: '500–1,500', min: 500, max: 1500 },
+  { label: '1,500–5,000', min: 1500, max: 5000 },
+  { label: '5,000+ sq.ft', min: 5000, max: null },
+];

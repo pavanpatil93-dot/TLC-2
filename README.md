@@ -1,22 +1,30 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# The Leasing Company (TLC) — Real Estate & Commercial Operations Platform
 
-# Run and deploy your AI Studio app
+A React + TypeScript + Vite web application for commercial and residential real estate brokerage operations across Pune micro-markets.
 
-This contains everything you need to run your app locally.
+## Core Modules
 
-View your app in AI Studio: https://ai.studio/apps/aee7d7fd-92c0-40eb-8783-a63ac42b2a7a
+- **Operations Overview**: Executive KPIs, verification status breakdown, live-to-market coverage, and quick workspace navigation.
+- **Inventory Explorer**: Multi-category property database (`Off Lease`, `Off Out`, `Shop Lease`, `Shop Out`, `Pre-Leased`, `Resi Rent`, `Resi Resale`, `Und Const`) with smart filters, area/budget search, CSV export, and CRUD editor.
+- **Verification & Compliance Gate**: Enforces mandatory minimum fields before marking listings Verified & Live, tracks 60-day re-verification age, and enforces role-based phone masking.
+- **Compare Matrix**: Side-by-side comparison for up to 3 shortlisted properties with carpet/built-up rate normalization, loading %, gross yield, and net ROI math.
+- **Client Requirement Matcher**: Natural-language requirement parser + Pune micro-market adjacency engine (`PuneLocationAdjacency`) with scored exact/adjacent property matching.
+- **Project Directory & Pune Intelligence**: Master directory of Pune commercial/residential developments, developers, micro-market benchmarks, and metro station proximity intelligence.
+- **CRM & Pipeline**: Lead stages (`New` -> `Contacted` -> `Shortlisted` -> `Visit Scheduled` -> `Negotiation` -> `Closed Won/Lost`), activity timelines, deal pipeline tracker, and call triage queue.
+- **Tenants, Leases & Brokers**: Active tenant ledger, compliance checklists, issue tracker, and broker/vendor directory.
+- **Brokerage & Yield Calculator**: Commercial/residential brokerage fee splits, GST math, escalation projections, and ROI modeling.
+- **Daily Operations (POA/EOD) & Settings**: Daily field reports, role/employee switcher, light/dark theme toggle, and JSON workspace backup/restore.
 
-## Run Locally
+## Local Development
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+```bash
+npm install
+npm run dev
+```
 
+Runs on `http://0.0.0.0:3000`.
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+```bash
+npm run lint
+npm run build
+```

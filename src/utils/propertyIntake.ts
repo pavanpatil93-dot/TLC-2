@@ -1,0 +1,459 @@
+import {
+  ArchiveStatus,
+  AvailabilityStatus,
+  FurnishingType,
+  InventoryTab,
+  PropertyItem,
+  UserRole,
+  VerificationStatus,
+} from '../types/tlc';
+import {
+  TAB_METADATA,
+  generateNextPropertyCode,
+  isRentalTab,
+  minimumRequiredMissingFields,
+  parseCurrencyInput,
+} from './calculations';
+import { CANONICAL_PUNE_LOCATIONS } from './matching';
+
+export interface DuplicateMatch {
+  property: PropertyItem;
+  reason: 'Exact Property Code' | 'Same Project, Unit & Category' | 'Similar Floor & Carpet Area';
+}
+
+export function findPotentialDuplicates(
+  candidate: {
+    id?: string;
+    propertyCode: string;
+    projectName: string;
+    unitNumber: string;
+    floor: string;
+    carpetAreaSqFt: number;
+    tab: InventoryTab;
+  },
+  existing: PropertyItem[]
+): DuplicateMatch[] {
+  const codeLower = candidate.propertyCode.trim().toLowerCase();
+  const projectLower = candidate.projectName.trim().toLowerCase();
+  const unitLower = candidate.unitNumber.trim().toLowerCase();
+  const floorLower = candidate.floor.trim().toLowerCase();
+  const matches: DuplicateMatch[] = [];
+
+  for (const item of existing) {
+    if (candidate.id && item.id === candidate.id) continue;
+
+    if (codeLower && item.propertyCode.trim().toLowerCase() === codeLower) {
+      matches.push({ property: item, reason: 'Exact Property Code' });
+      continue;
+    }
+
+    if (!projectLower) continue;
+    const itemProj = item.projectName.trim().toLowerCase();
+    const sameProject =
+      itemProj === projectLower ||
+      (projectLower.length >= 5 &&
+        (itemProj.includes(projectLower) || projectLower.includes(itemProj)));
+
+    if (!sameProject || item.tab !== candidate.tab) continue;
+
+    if (
+      unitLower &&
+      unitLower !== '-' &&
+      item.unitNumber.trim().toLowerCase() === unitLower
+    ) {
+      matches.push({ property: item, reason: 'Same Project, Unit & Category' });
+      continue;
+    }
+
+    if (
+      candidate.carpetAreaSqFt > 0 &&
+      item.carpetAreaSqFt > 0 &&
+      Math.abs(item.carpetAreaSqFt - candidate.carpetAreaSqFt) / candidate.carpetAreaSqFt <= 0.05 &&
+      (!floorLower || !item.floor.trim() || item.floor.trim().toLowerCase() === floorLower)
+    ) {
+      matches.push({ property: item, reason: 'Similar Floor & Carpet Area' });
+    }
+  }
+
+  return matches.slice(0, 5);
+}
+
+export interface ParsedWhatsAppDraft {
+  tab: InventoryTab;
+  projectName: string;
+  location: string;
+  unitNumber: string;
+  floor: string;
+  carpetAreaSqFt: string;
+  builtUpAreaSqFt: string;
+  amountStr: string;
+  furnishing: FurnishingType;
+  workstations: string;
+  cabins: string;
+  parking: string;
+  bhk: string;
+  ownerName: string;
+  ownerPhone: string;
+  source: string;
+  remarks: string;
+  detectedHighlights: string[];
+}
+
+export function parseWhatsAppPropertyText(rawText: string): ParsedWhatsAppDraft {
+  const text = rawText.trim();
+  const lower = text.toLowerCase();
+  const highlights: string[] = [];
+
+  // Category detection
+  let tab = InventoryTab.OFFICE_LEASE;
+  if (/\bpre[-\s]?leased\b|\broi\b|\btenant\b/i.test(text)) {
+    tab = InventoryTab.PRE_LEASED;
+  } else if (/\bunder\s*construction\b|\bnew\s*launch\b|\brera\b/i.test(text)) {
+    tab = InventoryTab.UNDER_CONSTRUCTION;
+  } else if (/\bbhk\b|\bflat\b|\bapartment\b|\bvilla\b|\bbungalow\b/i.test(text)) {
+    tab = /\bsale\b|\bresale\b|\bcr\b/i.test(text) && !/\brent\b|\blease\b/i.test(text)
+      ? InventoryTab.RESIDENTIAL_RESALE
+      : InventoryTab.RESIDENTIAL_RENT;
+  } else if (/\bshop\b|\bshowroom\b|\bretail\b|\brestaurant\b|\bcafe\b/i.test(text)) {
+    tab = /\bsale\b|\boutright\b|\bbuy\b/i.test(text) && !/\brent\b|\blease\b/i.test(text)
+      ? InventoryTab.SHOP_OUTRIGHT
+      : InventoryTab.SHOP_LEASE;
+  } else if (/\bsale\b|\boutright\b/i.test(text) && !/\brent\b|\blease\b/i.test(text)) {
+    tab = InventoryTab.OFFICE_OUTRIGHT;
+  }
+  highlights.push(`Category: ${tab}`);
+
+  // Location detection
+  let location = 'Kharadi';
+  for (const loc of CANONICAL_PUNE_LOCATIONS) {
+    if (lower.includes(loc.toLowerCase())) {
+      location = loc;
+      highlights.push(`Location: ${loc}`);
+      break;
+    }
+  }
+  if (location === 'Kharadi' && /\bwtc\b|\beon\b/i.test(text)) {
+    location = 'Kharadi';
+    highlights.push('Location: Kharadi (WTC/EON)');
+  }
+
+  // Carpet / Built-up Area
+  const carpetMatch = text.match(/(\d{3,6})\s*(?:sq\.?\s*ft\.?|sqft|sft)\s*(?:carpet|ca)?/i);
+  const builtUpMatch = text.match(/(\d{3,6})\s*(?:sq\.?\s*ft\.?|sqft|sft)\s*(?:built[-\s]?up|bua|saleable)/i);
+  const carpetAreaNum = carpetMatch ? Number(carpetMatch[1]) : 0;
+  if (carpetAreaNum > 0) highlights.push(`Area: ${carpetAreaNum} sq.ft.`);
+
+  // Floor & Unit
+  const floorMatch = text.match(/(?:(\d{1,2}(?:st|nd|rd|th)?)\s*floor|\bfloor\s*(\d{1,2})\b)/i);
+  const floor = floorMatch ? (floorMatch[1] || floorMatch[2] || '') : '';
+  const unitMatch = text.match(/(?:unit|office|flat|shop)\s*(?:no\.?|#|:)?\s*([a-z0-9-]{2,10})/i);
+  const unitNumber = unitMatch ? unitMatch[1] : '';
+
+  // BHK
+  const bhkMatch = text.match(/(\d(?:\.\d)?\s*bhk)/i);
+  const bhk = bhkMatch ? bhkMatch[1].toUpperCase() : '';
+
+  // Furnishing
+  let furnishing = FurnishingType.BARE_SHELL;
+  if (/plug\s*(?:&|and)\s*play/i.test(text)) furnishing = FurnishingType.PLUG_AND_PLAY;
+  else if (/fully\s*furnished|\bfurnished\b/i.test(text)) furnishing = FurnishingType.FURNISHED;
+  else if (/semi[-\s]?furnished/i.test(text)) furnishing = FurnishingType.SEMI_FURNISHED;
+  else if (/warm\s*shell/i.test(text)) furnishing = FurnishingType.WARM_SHELL;
+  else if (/unfurnished/i.test(text)) furnishing = FurnishingType.UNFURNISHED;
+
+  // Workstations, Cabins, Parking
+  const wsMatch = text.match(/(\d{1,4})\s*(?:ws|workstations?|seats?)/i);
+  const cabinMatch = text.match(/(\d{1,2})\s*(?:cabins?|boss\s*cabins?)/i);
+  const parkMatch = text.match(/(\d{1,2}\s*(?:covered\s*)?(?:car\s*)?parkings?|\d{1,2}\s*car\s*parks?)/i);
+
+  // Price / Rent (including per sq.ft rate)
+  let amountStr = '';
+  const ratePsfMatch = text.match(/(?:rs\.?|₹|inr|@)?\s*(\d{2,5})\s*(?:\/?\s*(?:sq\.?\s*ft\.?|sqft|sft)|per\s*sq\.?\s*ft)/i);
+  const totalBudgetMatch = text.match(/(?:rent|price|asking|budget|quote)[:\s-]*(?:rs\.?|₹|inr)?\s*([\d,.]+\s*(?:cr|crore|lac|lakh|l|k)?)/i);
+  if (totalBudgetMatch) {
+    const parsed = parseCurrencyInput(totalBudgetMatch[1]);
+    if (parsed && parsed > 500) {
+      amountStr = String(Math.round(parsed));
+      highlights.push(`Amount: ₹${Math.round(parsed).toLocaleString('en-IN')}`);
+    }
+  }
+  if (!amountStr && ratePsfMatch && carpetAreaNum > 0) {
+    const rate = Number(ratePsfMatch[1]);
+    if (rate > 15) {
+      amountStr = String(Math.round(rate * carpetAreaNum));
+      highlights.push(`Rate ₹${rate}/sq.ft. -> ₹${(rate * carpetAreaNum).toLocaleString('en-IN')}`);
+    }
+  }
+
+  // Phone & Contact
+  const phoneMatch = text.match(/(?:\+91[\s-]?)?([6-9]\d{9})\b/);
+  const ownerPhone = phoneMatch ? phoneMatch[1] : '';
+  const nameMatch = text.match(/(?:call|contact|owner|broker|mr\.?|ms\.?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);
+  const ownerName = nameMatch ? nameMatch[1].trim() : '';
+
+  // Project name heuristic (phrases like "in WTC Kharadi" / "at Panchshil")
+  let projectName = '';
+  const projMatch = text.match(/(?:\bin\b|\bat\b)\s+([A-Za-z0-9][A-Za-z0-9\s&.-]{2,36}?)(?=,|\n|\.|$|\bfloor\b|\bkharadi\b|\bviman\b|\bbaner\b)/i);
+  if (projMatch) {
+    projectName = projMatch[1].trim();
+  }
+
+  const isBrokerHint = /\bbroker\b|\bcp\b|\bs2s\b|\bchannel\b/i.test(text);
+
+  return {
+    tab,
+    projectName,
+    location,
+    unitNumber,
+    floor,
+    carpetAreaSqFt: carpetAreaNum ? String(carpetAreaNum) : '',
+    builtUpAreaSqFt: builtUpMatch ? builtUpMatch[1] : '',
+    amountStr,
+    furnishing,
+    workstations: wsMatch ? wsMatch[1] : '',
+    cabins: cabinMatch ? cabinMatch[1] : '',
+    parking: parkMatch ? parkMatch[1] : '',
+    bhk,
+    ownerName,
+    ownerPhone,
+    source: isBrokerHint ? 'Broker Intake' : 'WhatsApp Intake',
+    remarks: text.slice(0, 320),
+    detectedHighlights: highlights,
+  };
+}
+
+export interface BulkCsvRowPreview {
+  rowIndex: number;
+  property: PropertyItem;
+  missingFields: string[];
+  duplicates: DuplicateMatch[];
+  isValidForImport: boolean;
+}
+
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+function resolveTabFromString(raw: string): InventoryTab {
+  const v = raw.trim().toLowerCase();
+  if (v.includes('pre')) return InventoryTab.PRE_LEASED;
+  if (v.includes('off') && (v.includes('out') || v.includes('sale'))) return InventoryTab.OFFICE_OUTRIGHT;
+  if (v.includes('shop') && (v.includes('out') || v.includes('sale'))) return InventoryTab.SHOP_OUTRIGHT;
+  if (v.includes('shop') || v.includes('showroom') || v.includes('retail')) return InventoryTab.SHOP_LEASE;
+  if (v.includes('resi') && (v.includes('sale') || v.includes('resale'))) return InventoryTab.RESIDENTIAL_RESALE;
+  if (v.includes('resi') || v.includes('rent') && v.includes('flat')) return InventoryTab.RESIDENTIAL_RENT;
+  if (v.includes('und') || v.includes('const')) return InventoryTab.UNDER_CONSTRUCTION;
+  return InventoryTab.OFFICE_LEASE;
+}
+
+function resolveFurnishingFromString(raw: string): FurnishingType {
+  const v = raw.trim().toLowerCase();
+  if (v.includes('plug')) return FurnishingType.PLUG_AND_PLAY;
+  if (v.includes('warm')) return FurnishingType.WARM_SHELL;
+  if (v.includes('semi')) return FurnishingType.SEMI_FURNISHED;
+  if (v.includes('furnished') && !v.includes('un')) return FurnishingType.FURNISHED;
+  if (v.includes('unfurnished')) return FurnishingType.UNFURNISHED;
+  return FurnishingType.BARE_SHELL;
+}
+
+export function parseBulkPropertyCsv(
+  rawCsv: string,
+  existing: PropertyItem[],
+  submitter: { id: string; name: string; role: UserRole }
+): BulkCsvRowPreview[] {
+  const lines = rawCsv
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+
+  const delimiter = lines[0].includes('\t') ? '\t' : ',';
+  const headers = splitCsvLine(lines[0], delimiter).map((h) => h.toLowerCase().trim());
+
+  const idxOf = (...keys: string[]) =>
+    headers.findIndex((h) => keys.some((k) => h.includes(k)));
+
+  const iCode = idxOf('code', 'ref');
+  const iTab = idxOf('category', 'tab', 'type');
+  const iProject = idxOf('project', 'building', 'society');
+  const iLocation = idxOf('location', 'micro');
+  const iUnit = idxOf('unit', 'office', 'flat');
+  const iFloor = idxOf('floor');
+  const iCarpet = idxOf('carpet');
+  const iBuiltUp = idxOf('built', 'saleable');
+  const iAmount = idxOf('rent', 'price', 'amount', 'asking');
+  const iFurnishing = idxOf('furnish');
+  const iPossession = idxOf('possession');
+  const iOwner = idxOf('owner', 'contact');
+  const iPhone = idxOf('phone', 'mobile');
+  const iSource = idxOf('source');
+  const iRemarks = idxOf('remark', 'note');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const workingPool = [...existing];
+  const previews: BulkCsvRowPreview[] = [];
+
+  for (let r = 1; r < lines.length; r += 1) {
+    const cols = splitCsvLine(lines[r], delimiter);
+    const get = (i: number) => (i >= 0 && i < cols.length ? cols[i].trim() : '');
+
+    const tab = resolveTabFromString(get(iTab));
+    const meta = TAB_METADATA[tab];
+    const isRental = isRentalTab(tab);
+    const rawCode = get(iCode);
+    const propertyCode = rawCode || generateNextPropertyCode(tab, workingPool);
+    const projectName = get(iProject);
+    const location = get(iLocation) || 'Kharadi';
+    const carpetAreaSqFt = Number(get(iCarpet).replace(/[^\d.]/g, '')) || 0;
+    const builtUpNum = Number(get(iBuiltUp).replace(/[^\d.]/g, ''));
+    const builtUpAreaSqFt = builtUpNum > 0 ? builtUpNum : null;
+    const amountParsed = parseCurrencyInput(get(iAmount)) ?? (Number(get(iAmount).replace(/[^\d.]/g, '')) || 0);
+
+    const property: PropertyItem = {
+      id: `bulk-${Date.now()}-${r}`,
+      propertyCode: propertyCode.toUpperCase(),
+      dateAdded: today,
+      tab,
+      portfolio: meta.portfolio,
+      transactionType:
+        tab === InventoryTab.PRE_LEASED
+          ? 'Pre-Leased Sale'
+          : isRental
+            ? 'Lease'
+            : 'Sale',
+      projectName,
+      location,
+      unitNumber: get(iUnit),
+      floor: get(iFloor),
+      propertyType:
+        meta.portfolio === 'Residential'
+          ? 'Apartment'
+          : tab === InventoryTab.SHOP_LEASE || tab === InventoryTab.SHOP_OUTRIGHT
+            ? 'Showroom / Retail Shop'
+            : 'Office',
+      subType: tab,
+      carpetAreaSqFt,
+      builtUpAreaSqFt,
+      priceOrRent: amountParsed,
+      priceSale: isRental ? null : amountParsed,
+      rent: isRental ? amountParsed : null,
+      deposit: isRental && amountParsed > 0 ? amountParsed * 3 : null,
+      roiPercent: null,
+      possession: get(iPossession) || 'Immediate',
+      furnishing: resolveFurnishingFromString(get(iFurnishing)),
+      availabilityStatus: AvailabilityStatus.AVAILABLE,
+      verificationStatus: VerificationStatus.PENDING,
+      archiveStatus: ArchiveStatus.ACTIVE,
+      lastVerifiedDate: '',
+      verifiedBy: submitter.name,
+      ownerName: get(iOwner),
+      ownerPhone: get(iPhone),
+      source: get(iSource) || 'Bulk CSV Import',
+      remarks: get(iRemarks),
+      images: [],
+      approvalStatus: 'Pending Review',
+      submittedById: submitter.id,
+      submittedByName: submitter.name,
+      submittedByRole: submitter.role,
+      lastUpdated: today,
+    };
+
+    const missingFields = minimumRequiredMissingFields(property);
+    const duplicates = findPotentialDuplicates(property, workingPool);
+    workingPool.push(property);
+
+    previews.push({
+      rowIndex: r + 1,
+      property,
+      missingFields,
+      duplicates,
+      isValidForImport: Boolean(projectName.trim() && carpetAreaSqFt > 0),
+    });
+  }
+
+  return previews;
+}
+
+export const SAMPLE_UPLOAD_CSV = [
+  'Category,Project Name,Location,Unit,Floor,Carpet SqFt,Built-up SqFt,Monthly Rent or Price,Furnishing,Possession,Owner Name,Owner Phone,Source,Remarks',
+  'Off Lease,World Trade Centre,Kharadi,T3-504,5th,2400,3200,228000,Furnished,Immediate,Rajesh Deshmukh,9822104455,Direct Owner,48 workstations 2 cabins 2 car parks',
+  'Shop Lease,Nyati Empress,Viman Nagar,G-12,Ground,1150,1550,185000,Warm Shell,Immediate,Meera Kulkarni,9823019988,Broker,High frontage showroom suitable for cafe/clinic',
+  'Resi Rent,Panchshil Towers,Kharadi,B-1402,14th,1650,2150,95000,Semi-Furnished,01-Jan-2027,Amit Joshi,9850011223,Direct Owner,3 BHK family preferred 2 covered parking',
+].join('\n');
+
+export async function compressImageFileToDataUrl(
+  file: File,
+  maxDimension = 1200,
+  quality = 0.78
+): Promise<{ url: string; sizeBytes: number }> {
+  const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!validTypes.includes(file.type)) {
+    throw new Error(`Unsupported file type (${file.type || 'unknown'}). Use JPG, PNG, or WebP.`);
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error(`${file.name} exceeds 15 MB limit.`);
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read image file.'));
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Corrupted or unreadable image file.'));
+    el.src = rawDataUrl;
+  });
+
+  let width = img.width;
+  let height = img.height;
+  if (width > maxDimension || height > maxDimension) {
+    if (width >= height) {
+      height = Math.round((height * maxDimension) / width);
+      width = maxDimension;
+    } else {
+      width = Math.round((width * maxDimension) / height);
+      height = maxDimension;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { url: rawDataUrl, sizeBytes: file.size };
+  }
+  ctx.drawImage(img, 0, 0, width, height);
+  const compressed = canvas.toDataURL('image/jpeg', quality);
+  return {
+    url: compressed,
+    sizeBytes: Math.round((compressed.length * 3) / 4),
+  };
+}

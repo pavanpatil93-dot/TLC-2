@@ -1,0 +1,1229 @@
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  AccountStatus,
+  AppRoute,
+  ApprovalStatus,
+  ArchiveStatus,
+  AreaRateBasis,
+  AvailabilityStatus,
+  BrokerVendorRecord,
+  CrmActivity,
+  CrmCallRecord,
+  CrmDealItem,
+  CrmDealStage,
+  CrmLead,
+  CrmStage,
+  DailyReportRecord,
+  DeveloperProfile,
+  DirectoryProject,
+  EmployeeProfile,
+  PropertyItem,
+  SmartFilterCriteria,
+  TenantIssueRecord,
+  TenantRecord,
+  UserAccount,
+  UserRole,
+  VerificationStatus,
+} from '../types/tlc';
+import { buildSeedInventory } from '../data/seedInventory';
+import { SEED_CALLS, SEED_CRM_LEADS, SEED_DEALS } from '../data/seedCrm';
+import {
+  SEED_DEVELOPERS,
+  SEED_METRO_STATIONS,
+  SEED_MICRO_MARKETS,
+  SEED_PROJECTS,
+} from '../data/seedPuneIntelligence';
+import {
+  GUEST_ACCOUNT,
+  SEED_BROKERS_VENDORS,
+  SEED_DAILY_REPORTS,
+  SEED_EMPLOYEES,
+  SEED_TENANTS,
+  SEED_TENANT_ISSUES,
+  SEED_USER_ACCOUNTS,
+} from '../data/seedWorkspace';
+import { minimumRequiredMissingFields } from '../utils/calculations';
+import {
+  canAccessRoute,
+  canApprovePublish,
+  canRevealConfidentialPhones,
+  isInternalStaffRole,
+} from '../utils/permissions';
+
+const STORAGE_KEY = 'tlc_web_workspace_v2';
+
+export interface TlcWorkspaceSettings {
+  companyNameCommercial: string;
+  companyNameResidential: string;
+  verificationValidityDays: number;
+  revealConfidentialPhones: boolean;
+}
+
+export interface ToastMessage {
+  id: string;
+  title: string;
+  tone: 'info' | 'success' | 'warning';
+}
+
+interface PersistedWorkspace {
+  theme: 'light' | 'dark';
+  properties: PropertyItem[];
+  leads: CrmLead[];
+  deals: CrmDealItem[];
+  calls: CrmCallRecord[];
+  projects: DirectoryProject[];
+  tenants: TenantRecord[];
+  tenantIssues: TenantIssueRecord[];
+  brokersVendors: BrokerVendorRecord[];
+  dailyReports: DailyReportRecord[];
+  employees: EmployeeProfile[];
+  currentEmployeeId: string;
+  accounts: UserAccount[];
+  activeAccountId: string;
+  compareIds: string[];
+  shortlistIds: string[];
+  settings: TlcWorkspaceSettings;
+}
+
+const DEFAULT_FILTER: SmartFilterCriteria = {
+  query: '',
+  portfolio: 'All',
+  verificationFilter: 'All Active',
+  tab: 'All',
+  locations: [],
+  includeNearby: true,
+  minAreaSqFt: null,
+  maxAreaSqFt: null,
+  minBudget: null,
+  maxBudget: null,
+  tolerancePercent: 15,
+  furnishing: 'All',
+  availability: 'All',
+  areaBasis: AreaRateBasis.CARPET,
+  sortBy: 'Newest',
+};
+
+function createInitialState(): PersistedWorkspace {
+  return {
+    theme: 'light',
+    properties: buildSeedInventory(),
+    leads: SEED_CRM_LEADS,
+    deals: SEED_DEALS,
+    calls: SEED_CALLS,
+    projects: SEED_PROJECTS,
+    tenants: SEED_TENANTS,
+    tenantIssues: SEED_TENANT_ISSUES,
+    brokersVendors: SEED_BROKERS_VENDORS,
+    dailyReports: SEED_DAILY_REPORTS,
+    employees: SEED_EMPLOYEES,
+    currentEmployeeId: SEED_EMPLOYEES[0].id,
+    accounts: SEED_USER_ACCOUNTS,
+    activeAccountId: 'GUEST',
+    compareIds: ['prop-oo-1050', 'prop-lo-028'],
+    shortlistIds: ['prop-oo-1050', 'prop-pl-1017'],
+    settings: {
+      companyNameCommercial: 'The Leasing Company — Commercial',
+      companyNameResidential: 'The Leasing Company — Residential',
+      verificationValidityDays: 60,
+      revealConfidentialPhones: true,
+    },
+  };
+}
+
+function loadState(): PersistedWorkspace {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialState();
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
+    const base = createInitialState();
+    return {
+      ...base,
+      ...parsed,
+      accounts:
+        Array.isArray(parsed.accounts) && parsed.accounts.length > 0
+          ? parsed.accounts
+          : base.accounts,
+      activeAccountId: parsed.activeAccountId || base.activeAccountId,
+      settings: { ...base.settings, ...(parsed.settings ?? {}) },
+    };
+  } catch {
+    return createInitialState();
+  }
+}
+
+interface TlcContextValue {
+  route: AppRoute;
+  setRoute: (route: AppRoute) => void;
+  theme: 'light' | 'dark';
+  toggleTheme: () => void;
+  filter: SmartFilterCriteria;
+  setFilter: React.Dispatch<React.SetStateAction<SmartFilterCriteria>>;
+  resetFilter: () => void;
+  properties: PropertyItem[];
+  leads: CrmLead[];
+  deals: CrmDealItem[];
+  calls: CrmCallRecord[];
+  projects: DirectoryProject[];
+  developers: DeveloperProfile[];
+  microMarkets: typeof SEED_MICRO_MARKETS;
+  metroStations: typeof SEED_METRO_STATIONS;
+  tenants: TenantRecord[];
+  tenantIssues: TenantIssueRecord[];
+  brokersVendors: BrokerVendorRecord[];
+  dailyReports: DailyReportRecord[];
+  employees: EmployeeProfile[];
+  currentEmployee: EmployeeProfile;
+  setCurrentEmployeeId: (id: string) => void;
+  accounts: UserAccount[];
+  activeAccount: UserAccount;
+  isAuthenticated: boolean;
+  isStaffSession: boolean;
+  portalView: 'public' | 'admin';
+  setPortalView: (view: 'public' | 'admin') => void;
+  authModalOpen: boolean;
+  authModalTab: 'signin' | 'register' | 'otp' | 'reset' | 'team';
+  openAuthModal: (tab?: 'signin' | 'register' | 'otp' | 'reset' | 'team') => void;
+  closeAuthModal: () => void;
+  signInWithEmail: (email: string, passwordOrPin: string, requireStaff?: boolean) => { ok: boolean; message: string };
+  sendMobileOtp: (phone: string) => { ok: boolean; demoCode?: string; message: string };
+  verifyMobileOtp: (phone: string, otp: string) => { ok: boolean; message: string };
+  signInWithGoogleDemo: (email?: string, name?: string) => void;
+  registerAccount: (payload: {
+    name: string;
+    email: string;
+    phone: string;
+    role: UserRole;
+    company?: string;
+    reraNumber?: string;
+    passwordOrPin: string;
+  }) => { ok: boolean; message: string };
+  resetPassword: (identifier: string, newPassword: string) => { ok: boolean; message: string };
+  switchAccount: (accountId: string) => void;
+  updateAccountStatus: (accountId: string, status: AccountStatus) => void;
+  updateAccountRole: (accountId: string, role: UserRole) => void;
+  signOut: () => void;
+  editingUploadProperty: PropertyItem | null;
+  startUploadProperty: (prefill?: PropertyItem | null) => void;
+  clearEditingUploadProperty: () => void;
+  compareIds: string[];
+  toggleCompare: (id: string) => void;
+  clearCompare: () => void;
+  shortlistIds: string[];
+  toggleShortlist: (id: string) => void;
+  clearShortlist: () => void;
+  toggleFavorite: (id: string) => void;
+  upsertProperty: (item: PropertyItem) => void;
+  bulkUpsertProperties: (items: PropertyItem[]) => void;
+  verifyProperty: (id: string) => { ok: boolean; missing: string[] };
+  reviewPropertySubmission: (
+    id: string,
+    decision: Extract<ApprovalStatus, 'Approved' | 'Returned for Correction' | 'Rejected'>,
+    note?: string
+  ) => { ok: boolean; missing?: string[] };
+  updatePropertyAvailability: (id: string, status: AvailabilityStatus) => void;
+  archiveProperty: (id: string) => void;
+  upsertLead: (lead: CrmLead) => void;
+  updateLeadStage: (id: string, stage: CrmStage) => void;
+  addLeadActivity: (leadId: string, activity: Omit<CrmActivity, 'id' | 'timestamp'>) => void;
+  upsertDeal: (deal: CrmDealItem) => void;
+  updateDealStage: (id: string, stage: CrmDealStage) => void;
+  triageCall: (
+    callId: string,
+    payload: {
+      status: 'Logged' | 'Ignored';
+      linkedType?: CrmCallRecord['linkedType'];
+      linkedId?: string;
+      linkedLabel?: string;
+      notes?: string;
+      followUpDate?: string;
+    }
+  ) => void;
+  addCallRecord: (call: Omit<CrmCallRecord, 'id'>) => void;
+  upsertTenant: (tenant: TenantRecord) => void;
+  updateTenantChecklist: (tenantId: string, key: keyof TenantRecord['checklist']) => void;
+  upsertTenantIssue: (issue: TenantIssueRecord) => void;
+  updateTenantIssueStatus: (issueId: string, status: TenantIssueRecord['status']) => void;
+  upsertBrokerVendor: (bv: BrokerVendorRecord) => void;
+  submitDailyReport: (report: Omit<DailyReportRecord, 'id' | 'submittedAtIst'>) => void;
+  upsertProject: (project: DirectoryProject) => void;
+  settings: TlcWorkspaceSettings;
+  updateSettings: (patch: Partial<TlcWorkspaceSettings>) => void;
+  exportInventoryCsv: () => void;
+  exportWorkspaceJson: () => void;
+  importWorkspaceJson: (jsonText: string) => boolean;
+  resetToStarterData: () => void;
+  toasts: ToastMessage[];
+  notify: (title: string, tone?: ToastMessage['tone']) => void;
+  dismissToast: (id: string) => void;
+  canRevealPhones: boolean;
+}
+
+const TlcContext = createContext<TlcContextValue | null>(null);
+
+export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<PersistedWorkspace>(() => loadState());
+  const [route, setRouteRaw] = useState<AppRoute>('dashboard');
+  const [filter, setFilter] = useState<SmartFilterCriteria>(DEFAULT_FILTER);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'signin' | 'register' | 'otp' | 'reset' | 'team'>('signin');
+  const [pendingOtp, setPendingOtp] = useState<{ phone: string; code: string; expiresAt: number } | null>(null);
+  const [editingUploadProperty, setEditingUploadProperty] = useState<PropertyItem | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [state]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (state.theme === 'dark') root.classList.add('dark');
+    else root.classList.remove('dark');
+  }, [state.theme]);
+
+  const notify = (title: string, tone: ToastMessage['tone'] = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, title, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3500);
+  };
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const activeAccount = useMemo(() => {
+    if (state.activeAccountId === 'GUEST') return GUEST_ACCOUNT;
+    return (
+      state.accounts.find((a) => a.id === state.activeAccountId) ??
+      state.accounts[0] ??
+      GUEST_ACCOUNT
+    );
+  }, [state.accounts, state.activeAccountId]);
+
+  const isAuthenticated = activeAccount.role !== UserRole.GUEST;
+  const isStaffSession = isInternalStaffRole(activeAccount.role);
+
+  const setPortalView = (view: 'public' | 'admin') => {
+    if (view === 'admin' && !isStaffSession) {
+      openAuthModal('team');
+      return;
+    }
+    setPortalViewRaw(view);
+    if (view === 'public' && !canAccessRoute(UserRole.GUEST, route) && route !== 'upload') {
+      setRouteRaw('dashboard');
+    }
+  };
+
+  const setRoute = (nextRoute: AppRoute) => {
+    if (!canAccessRoute(activeAccount.role, nextRoute)) {
+      notify('Please sign in to access this section.', 'warning');
+      setAuthModalTab(nextRoute === 'upload' ? 'register' : 'team');
+      setAuthModalOpen(true);
+      return;
+    }
+    setRouteRaw(nextRoute);
+  };
+
+  const currentEmployee = useMemo<EmployeeProfile>(() => {
+    const matched = state.employees.find((e) => e.id === state.currentEmployeeId);
+    if (isInternalStaffRole(activeAccount.role)) {
+      return {
+        id: activeAccount.id,
+        name: activeAccount.name,
+        email: activeAccount.email,
+        phone: activeAccount.phone,
+        role: activeAccount.role,
+        division:
+          activeAccount.division === 'External Portal'
+            ? 'All Businesses'
+            : activeAccount.division,
+        pin: activeAccount.passwordOrPin,
+        active: activeAccount.status === 'Active',
+      };
+    }
+    if (activeAccount.role === UserRole.GUEST) {
+      return {
+        id: 'GUEST',
+        name: 'Guest Visitor',
+        email: 'guest@theleasingcompany.in',
+        phone: '',
+        role: UserRole.GUEST,
+        division: 'All Businesses',
+        pin: '',
+        active: true,
+      };
+    }
+    return matched ?? {
+      id: activeAccount.id,
+      name: activeAccount.name,
+      email: activeAccount.email,
+      phone: activeAccount.phone,
+      role: activeAccount.role,
+      division: 'All Businesses',
+      pin: activeAccount.passwordOrPin,
+      active: activeAccount.status === 'Active',
+    };
+  }, [activeAccount, state.employees, state.currentEmployeeId]);
+
+  const canRevealPhones = useMemo(
+    () =>
+      portalView === 'admin' &&
+      canRevealConfidentialPhones(activeAccount.role, state.settings.revealConfidentialPhones),
+    [portalView, activeAccount.role, state.settings.revealConfidentialPhones]
+  );
+
+  const openAuthModal = (tab: 'signin' | 'register' | 'otp' | 'reset' | 'team' = 'signin') => {
+    setAuthModalTab(tab);
+    setAuthModalOpen(true);
+  };
+
+  const closeAuthModal = () => setAuthModalOpen(false);
+
+  const signInWithEmail = (email: string, passwordOrPin: string, requireStaff = false) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const acc = state.accounts.find((a) => a.email.trim().toLowerCase() === cleanEmail);
+    if (!acc) {
+      return { ok: false, message: 'No account found for that email address.' };
+    }
+    if (requireStaff && !isInternalStaffRole(acc.role)) {
+      return { ok: false, message: 'This portal is restricted to authorized TLC team & admins.' };
+    }
+    if (acc.status === 'Suspended') {
+      return { ok: false, message: 'This account is suspended. Contact TLC Admin.' };
+    }
+    if (acc.passwordOrPin !== passwordOrPin.trim()) {
+      return { ok: false, message: requireStaff ? 'Incorrect team PIN or password.' : 'Incorrect password.' };
+    }
+    const nowIso = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      activeAccountId: acc.id,
+      currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : s.currentEmployeeId,
+      accounts: s.accounts.map((a) => (a.id === acc.id ? { ...a, lastLoginAt: nowIso } : a)),
+    }));
+    setPortalViewRaw(isInternalStaffRole(acc.role) ? 'admin' : 'public');
+    setAuthModalOpen(false);
+    notify(`Signed in as ${acc.name}`, 'success');
+    return { ok: true, message: 'Signed in successfully.' };
+  };
+
+  const sendMobileOtp = (phone: string) => {
+    const digits = phone.replace(/\D/g, '').slice(-10);
+    if (digits.length !== 10) {
+      return { ok: false, message: 'Enter a valid 10-digit Indian mobile number.' };
+    }
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    setPendingOtp({ phone: digits, code, expiresAt: Date.now() + 5 * 60 * 1000 });
+    notify(`OTP sent to +91 ${digits} (Test Code: ${code})`, 'info');
+    return { ok: true, demoCode: code, message: `OTP sent to +91 ${digits}` };
+  };
+
+  const verifyMobileOtp = (phone: string, otp: string) => {
+    const digits = phone.replace(/\D/g, '').slice(-10);
+    if (!pendingOtp || pendingOtp.phone !== digits) {
+      return { ok: false, message: 'Please request an OTP for this mobile number first.' };
+    }
+    if (Date.now() > pendingOtp.expiresAt) {
+      return { ok: false, message: 'OTP expired. Request a fresh OTP.' };
+    }
+    if (pendingOtp.code !== otp.trim()) {
+      return { ok: false, message: 'Invalid 6-digit OTP code.' };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const existing = state.accounts.find((a) => a.phone.replace(/\D/g, '').slice(-10) === digits);
+    if (existing) {
+      if (existing.status === 'Suspended') {
+        return { ok: false, message: 'This account is suspended. Contact TLC Admin.' };
+      }
+      setState((s) => ({
+        ...s,
+        activeAccountId: existing.id,
+        currentEmployeeId: isInternalStaffRole(existing.role) ? existing.id : s.currentEmployeeId,
+        accounts: s.accounts.map((a) => (a.id === existing.id ? { ...a, lastLoginAt: today } : a)),
+      }));
+      setPortalViewRaw(isInternalStaffRole(existing.role) ? 'admin' : 'public');
+      setPendingOtp(null);
+      setAuthModalOpen(false);
+      notify(`Signed in via OTP as ${existing.name}`, 'success');
+      return { ok: true, message: 'Signed in via OTP.' };
+    }
+
+    const newAcc: UserAccount = {
+      id: `USR-${Date.now().toString().slice(-6)}`,
+      name: `Client ${digits.slice(-4)}`,
+      email: `user.${digits.slice(-4)}@theleasingcompany.in`,
+      phone: digits,
+      role: UserRole.CLIENT,
+      division: 'External Portal',
+      passwordOrPin: otp.trim(),
+      status: 'Active',
+      authProvider: 'otp',
+      createdAt: today,
+      lastLoginAt: today,
+    };
+    setState((s) => ({
+      ...s,
+      accounts: [newAcc, ...s.accounts],
+      activeAccountId: newAcc.id,
+    }));
+    setPortalViewRaw('public');
+    setPendingOtp(null);
+    setAuthModalOpen(false);
+    notify(`Verified +91 ${digits} & signed in`, 'success');
+    return { ok: true, message: 'Account verified and signed in.' };
+  };
+
+  const signInWithGoogleDemo = (email = 'ananya.mehta@fintech.in', name = 'Ananya Mehta') => {
+    const cleanEmail = email.trim().toLowerCase();
+    const today = new Date().toISOString().slice(0, 10);
+    const matched = state.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
+
+    if (matched) {
+      setState((s) => ({
+        ...s,
+        activeAccountId: matched.id,
+        currentEmployeeId: isInternalStaffRole(matched.role) ? matched.id : s.currentEmployeeId,
+        accounts: s.accounts.map((a) => (a.id === matched.id ? { ...a, lastLoginAt: today } : a)),
+      }));
+      setPortalViewRaw(isInternalStaffRole(matched.role) ? 'admin' : 'public');
+      setAuthModalOpen(false);
+      notify(`Signed in with Google as ${matched.name}`, 'success');
+      return;
+    }
+
+    const created: UserAccount = {
+      id: `USR-G-${Date.now().toString().slice(-5)}`,
+      name: name.trim() || 'Google User',
+      email: cleanEmail,
+      phone: '',
+      role: UserRole.CLIENT,
+      division: 'External Portal',
+      passwordOrPin: 'google-sso',
+      status: 'Active',
+      authProvider: 'google',
+      createdAt: today,
+      lastLoginAt: today,
+    };
+    setState((s) => ({
+      ...s,
+      accounts: [created, ...s.accounts],
+      activeAccountId: created.id,
+    }));
+    setAuthModalOpen(false);
+    notify(`Signed in with Google as ${created.name}`, 'success');
+  };
+
+  const registerAccount: TlcContextValue['registerAccount'] = (payload) => {
+    const cleanEmail = payload.email.trim().toLowerCase();
+    const cleanPhone = payload.phone.replace(/\D/g, '').slice(-10);
+    if (!payload.name.trim() || !cleanEmail || cleanPhone.length !== 10 || !payload.passwordOrPin.trim()) {
+      return { ok: false, message: 'Name, valid email, 10-digit mobile, and password are required.' };
+    }
+    if (state.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
+      return { ok: false, message: 'An account with this email already exists. Try signing in.' };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const needsApproval =
+      payload.role === UserRole.BROKER ||
+      payload.role === UserRole.OWNER ||
+      payload.role === UserRole.DEVELOPER;
+    const newAccount: UserAccount = {
+      id: `USR-${Date.now().toString().slice(-6)}`,
+      name: payload.name.trim(),
+      email: cleanEmail,
+      phone: cleanPhone,
+      role: payload.role,
+      division: isInternalStaffRole(payload.role) ? 'All Businesses' : 'External Portal',
+      company: payload.company?.trim() || undefined,
+      reraNumber: payload.reraNumber?.trim() || undefined,
+      passwordOrPin: payload.passwordOrPin.trim(),
+      status: needsApproval ? 'Pending Approval' : 'Active',
+      authProvider: 'email',
+      createdAt: today,
+      lastLoginAt: today,
+    };
+    setState((s) => ({
+      ...s,
+      accounts: [newAccount, ...s.accounts],
+      activeAccountId: newAccount.id,
+    }));
+    setAuthModalOpen(false);
+    notify(
+      needsApproval
+        ? `Registered as ${payload.role} (Pending Admin Approval — submissions enter Review Queue)`
+        : `Welcome ${newAccount.name}! Account created.`,
+      'success'
+    );
+    return { ok: true, message: 'Account created.' };
+  };
+
+  const resetPassword = (identifier: string, newPassword: string) => {
+    const q = identifier.trim().toLowerCase();
+    const digits = identifier.replace(/\D/g, '').slice(-10);
+    const target = state.accounts.find(
+      (a) =>
+        a.email.toLowerCase() === q ||
+        (digits.length === 10 && a.phone.replace(/\D/g, '').slice(-10) === digits)
+    );
+    if (!target) {
+      return { ok: false, message: 'No matching account found for that email or mobile.' };
+    }
+    if (newPassword.trim().length < 4) {
+      return { ok: false, message: 'New password or PIN must be at least 4 characters.' };
+    }
+    setState((s) => ({
+      ...s,
+      accounts: s.accounts.map((a) =>
+        a.id === target.id ? { ...a, passwordOrPin: newPassword.trim() } : a
+      ),
+    }));
+    notify(`Password updated for ${target.email}`, 'success');
+    return { ok: true, message: 'Password updated. You can now sign in.' };
+  };
+
+  const switchAccount = (accountId: string) => {
+    if (accountId === 'GUEST') {
+      signOut();
+      return;
+    }
+    const target = state.accounts.find((a) => a.id === accountId);
+    if (!target) return;
+    setState((s) => ({
+      ...s,
+      activeAccountId: target.id,
+      currentEmployeeId: isInternalStaffRole(target.role) ? target.id : s.currentEmployeeId,
+    }));
+    setPortalViewRaw(isInternalStaffRole(target.role) ? 'admin' : 'public');
+    if (!canAccessRoute(target.role, route)) {
+      setRouteRaw('dashboard');
+    }
+    notify(`Switched session to ${target.name} (${target.role})`, 'info');
+  };
+
+  const updateAccountStatus = (accountId: string, status: AccountStatus) => {
+    setState((s) => ({
+      ...s,
+      accounts: s.accounts.map((a) => (a.id === accountId ? { ...a, status } : a)),
+    }));
+    notify(`Account status set to ${status}`, 'success');
+  };
+
+  const updateAccountRole = (accountId: string, role: UserRole) => {
+    setState((s) => ({
+      ...s,
+      accounts: s.accounts.map((a) =>
+        a.id === accountId
+          ? {
+              ...a,
+              role,
+              division: isInternalStaffRole(role) ? 'All Businesses' : 'External Portal',
+            }
+          : a
+      ),
+    }));
+    notify(`Account role updated to ${role}`, 'success');
+  };
+
+  const signOut = () => {
+    setState((s) => ({ ...s, activeAccountId: 'GUEST' }));
+    setPortalViewRaw('public');
+    if (!canAccessRoute(UserRole.GUEST, route)) {
+      setRouteRaw('dashboard');
+    }
+    notify('Signed out', 'info');
+  };
+
+  const startUploadProperty = (prefill: PropertyItem | null = null) => {
+    if (!canAccessRoute(activeAccount.role, 'upload')) {
+      notify('Please sign in or register as an Owner, Broker, Developer, or Staff to upload.', 'warning');
+      openAuthModal('register');
+      return;
+    }
+    setEditingUploadProperty(prefill);
+    setRouteRaw('upload');
+  };
+
+  const clearEditingUploadProperty = () => setEditingUploadProperty(null);
+
+  const toggleTheme = () => {
+    setState((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }));
+  };
+
+  const resetFilter = () => setFilter(DEFAULT_FILTER);
+
+  const toggleFavorite = (id: string) => {
+    setState((s) => ({
+      ...s,
+      properties: s.properties.map((p) =>
+        p.id === id ? { ...p, isFavorite: !p.isFavorite } : p
+      ),
+    }));
+  };
+
+  const toggleCompare = (id: string) => {
+    setState((s) => {
+      if (s.compareIds.includes(id)) {
+        return { ...s, compareIds: s.compareIds.filter((x) => x !== id) };
+      }
+      if (s.compareIds.length >= 4) {
+        notify('Comparison supports up to 4 properties at once.', 'warning');
+        return s;
+      }
+      return { ...s, compareIds: [...s.compareIds, id] };
+    });
+  };
+
+  const clearCompare = () => setState((s) => ({ ...s, compareIds: [] }));
+
+  const toggleShortlist = (id: string) => {
+    setState((s) => ({
+      ...s,
+      shortlistIds: s.shortlistIds.includes(id)
+        ? s.shortlistIds.filter((x) => x !== id)
+        : [...s.shortlistIds, id],
+    }));
+  };
+
+  const clearShortlist = () => setState((s) => ({ ...s, shortlistIds: [] }));
+
+  const upsertProperty = (item: PropertyItem) => {
+    const nowDate = new Date().toISOString().slice(0, 10);
+    setState((s) => {
+      const exists = s.properties.some((p) => p.id === item.id);
+      const nextList = exists
+        ? s.properties.map((p) => (p.id === item.id ? { ...item, lastUpdated: nowDate } : p))
+        : [{ ...item, dateAdded: item.dateAdded || nowDate, lastUpdated: nowDate }, ...s.properties];
+      return { ...s, properties: nextList };
+    });
+    notify(`Saved ${item.propertyCode} (${item.projectName})`, 'success');
+  };
+
+  const bulkUpsertProperties = (items: PropertyItem[]) => {
+    if (items.length === 0) return;
+    const nowDate = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      properties: [
+        ...items.map((item) => ({
+          ...item,
+          dateAdded: item.dateAdded || nowDate,
+          lastUpdated: nowDate,
+        })),
+        ...s.properties,
+      ],
+    }));
+    notify(`Imported ${items.length} properties into Review Queue`, 'success');
+  };
+
+  const verifyProperty = (id: string) => {
+    const target = state.properties.find((p) => p.id === id);
+    if (!target) return { ok: false, missing: ['Property not found'] };
+    const missing = minimumRequiredMissingFields(target);
+    if (missing.length > 0) {
+      notify(`Cannot verify ${target.propertyCode}: ${missing.length} required fields missing.`, 'warning');
+      return { ok: false, missing };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      properties: s.properties.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              verificationStatus: VerificationStatus.VERIFIED,
+              approvalStatus: 'Approved',
+              lastVerifiedDate: today,
+              verifiedBy: activeAccount.name,
+              lastUpdated: today,
+            }
+          : p
+      ),
+    }));
+    notify(`${target.propertyCode} marked Verified & Live`, 'success');
+    return { ok: true, missing: [] };
+  };
+
+  const reviewPropertySubmission = (
+    id: string,
+    decision: Extract<ApprovalStatus, 'Approved' | 'Returned for Correction' | 'Rejected'>,
+    note?: string
+  ) => {
+    if (!canApprovePublish(activeAccount.role)) {
+      notify('Only Managers or Admins can approve/reject submissions.', 'warning');
+      return { ok: false };
+    }
+    const target = state.properties.find((p) => p.id === id);
+    if (!target) return { ok: false };
+
+    if (decision === 'Approved') {
+      const missing = minimumRequiredMissingFields(target);
+      if (missing.length > 0) {
+        notify(
+          `Cannot approve ${target.propertyCode}: missing ${missing.slice(0, 3).join(', ')}`,
+          'warning'
+        );
+        return { ok: false, missing };
+      }
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      properties: s.properties.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              approvalStatus: decision,
+              approvalNote: note?.trim() || undefined,
+              verificationStatus:
+                decision === 'Approved'
+                  ? VerificationStatus.VERIFIED
+                  : VerificationStatus.PENDING,
+              lastVerifiedDate: decision === 'Approved' ? today : p.lastVerifiedDate,
+              verifiedBy: decision === 'Approved' ? activeAccount.name : p.verifiedBy,
+              lastUpdated: today,
+            }
+          : p
+      ),
+    }));
+    notify(
+      `${target.propertyCode} ${decision === 'Approved' ? 'approved & published live' : decision.toLowerCase()}`,
+      decision === 'Approved' ? 'success' : 'info'
+    );
+    return { ok: true };
+  };
+
+  const updatePropertyAvailability = (id: string, status: AvailabilityStatus) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      properties: s.properties.map((p) =>
+        p.id === id ? { ...p, availabilityStatus: status, lastUpdated: today } : p
+      ),
+    }));
+    notify(`Availability updated to ${status}`, 'success');
+  };
+
+  const archiveProperty = (id: string) => {
+    setState((s) => ({
+      ...s,
+      properties: s.properties.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              archiveStatus:
+                p.archiveStatus === ArchiveStatus.ARCHIVED
+                  ? ArchiveStatus.ACTIVE
+                  : ArchiveStatus.ARCHIVED,
+            }
+          : p
+      ),
+    }));
+    notify('Property archive status updated', 'info');
+  };
+
+  const upsertLead = (lead: CrmLead) => {
+    setState((s) => {
+      const exists = s.leads.some((l) => l.id === lead.id);
+      return {
+        ...s,
+        leads: exists ? s.leads.map((l) => (l.id === lead.id ? lead : l)) : [lead, ...s.leads],
+      };
+    });
+    notify(`Lead ${lead.name} saved`, 'success');
+  };
+
+  const updateLeadStage = (id: string, stage: CrmStage) => {
+    const timestamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    setState((s) => ({
+      ...s,
+      leads: s.leads.map((l) =>
+        l.id === id
+          ? {
+              ...l,
+              status: stage,
+              activities: [
+                {
+                  id: `act-${Date.now()}`,
+                  timestamp,
+                  type: 'Stage Change',
+                  summary: `Moved to ${stage}`,
+                  actor: currentEmployee.name,
+                },
+                ...l.activities,
+              ],
+            }
+          : l
+      ),
+    }));
+    notify(`Lead stage updated to ${stage}`, 'success');
+  };
+
+  const addLeadActivity = (leadId: string, activity: Omit<CrmActivity, 'id' | 'timestamp'>) => {
+    const timestamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    setState((s) => ({
+      ...s,
+      leads: s.leads.map((l) =>
+        l.id === leadId
+          ? {
+              ...l,
+              activities: [
+                { ...activity, id: `act-${Date.now()}`, timestamp },
+                ...l.activities,
+              ],
+            }
+          : l
+      ),
+    }));
+    notify('Activity logged', 'success');
+  };
+
+  const upsertDeal = (deal: CrmDealItem) => {
+    setState((s) => {
+      const exists = s.deals.some((d) => d.id === deal.id);
+      return {
+        ...s,
+        deals: exists ? s.deals.map((d) => (d.id === deal.id ? deal : d)) : [deal, ...s.deals],
+      };
+    });
+    notify(`Deal for ${deal.clientName} saved`, 'success');
+  };
+
+  const updateDealStage = (id: string, stage: CrmDealStage) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      deals: s.deals.map((d) => (d.id === id ? { ...d, stage, updatedAt: today } : d)),
+    }));
+    notify(`Deal moved to ${stage}`, 'success');
+  };
+
+  const triageCall = (
+    callId: string,
+    payload: {
+      status: 'Logged' | 'Ignored';
+      linkedType?: CrmCallRecord['linkedType'];
+      linkedId?: string;
+      linkedLabel?: string;
+      notes?: string;
+      followUpDate?: string;
+    }
+  ) => {
+    setState((s) => ({
+      ...s,
+      calls: s.calls.map((c) =>
+        c.id === callId
+          ? {
+              ...c,
+              status: payload.status,
+              linkedType: payload.linkedType ?? c.linkedType,
+              linkedId: payload.linkedId ?? c.linkedId,
+              linkedLabel: payload.linkedLabel ?? c.linkedLabel,
+              notes: payload.notes ?? c.notes,
+              followUpDate: payload.followUpDate ?? c.followUpDate,
+            }
+          : c
+      ),
+    }));
+    notify(payload.status === 'Ignored' ? 'Call marked ignored' : 'Call logged & linked', 'success');
+  };
+
+  const addCallRecord = (call: Omit<CrmCallRecord, 'id'>) => {
+    setState((s) => ({
+      ...s,
+      calls: [{ ...call, id: `CALL-${Date.now().toString().slice(-5)}` }, ...s.calls],
+    }));
+    notify('Call entry added', 'success');
+  };
+
+  const upsertTenant = (tenant: TenantRecord) => {
+    setState((s) => {
+      const exists = s.tenants.some((t) => t.id === tenant.id);
+      return {
+        ...s,
+        tenants: exists
+          ? s.tenants.map((t) => (t.id === tenant.id ? tenant : t))
+          : [tenant, ...s.tenants],
+      };
+    });
+    notify(`Tenant ${tenant.tenantName} saved`, 'success');
+  };
+
+  const updateTenantChecklist = (tenantId: string, key: keyof TenantRecord['checklist']) => {
+    setState((s) => ({
+      ...s,
+      tenants: s.tenants.map((t) =>
+        t.id === tenantId
+          ? { ...t, checklist: { ...t.checklist, [key]: !t.checklist[key] } }
+          : t
+      ),
+    }));
+  };
+
+  const upsertTenantIssue = (issue: TenantIssueRecord) => {
+    setState((s) => {
+      const exists = s.tenantIssues.some((i) => i.id === issue.id);
+      return {
+        ...s,
+        tenantIssues: exists
+          ? s.tenantIssues.map((i) => (i.id === issue.id ? issue : i))
+          : [issue, ...s.tenantIssues],
+      };
+    });
+    notify('Tenant issue saved', 'success');
+  };
+
+  const updateTenantIssueStatus = (issueId: string, status: TenantIssueRecord['status']) => {
+    setState((s) => ({
+      ...s,
+      tenantIssues: s.tenantIssues.map((i) => (i.id === issueId ? { ...i, status } : i)),
+    }));
+    notify(`Issue marked ${status}`, 'success');
+  };
+
+  const upsertBrokerVendor = (bv: BrokerVendorRecord) => {
+    setState((s) => {
+      const exists = s.brokersVendors.some((b) => b.id === bv.id);
+      return {
+        ...s,
+        brokersVendors: exists
+          ? s.brokersVendors.map((b) => (b.id === bv.id ? bv : b))
+          : [bv, ...s.brokersVendors],
+      };
+    });
+    notify(`${bv.name} saved`, 'success');
+  };
+
+  const submitDailyReport = (report: Omit<DailyReportRecord, 'id' | 'submittedAtIst'>) => {
+    const istTime = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date());
+
+    setState((s) => ({
+      ...s,
+      dailyReports: [
+        {
+          ...report,
+          id: `REP-${Date.now().toString().slice(-5)}`,
+          submittedAtIst: `${istTime} IST`,
+        },
+        ...s.dailyReports,
+      ],
+    }));
+    notify(`${report.type} daily report submitted`, 'success');
+  };
+
+  const upsertProject = (project: DirectoryProject) => {
+    setState((s) => {
+      const exists = s.projects.some((p) => p.id === project.id);
+      return {
+        ...s,
+        projects: exists
+          ? s.projects.map((p) => (p.id === project.id ? project : p))
+          : [project, ...s.projects],
+      };
+    });
+    notify(`Project ${project.officialName} saved`, 'success');
+  };
+
+  const updateSettings = (patch: Partial<TlcWorkspaceSettings>) => {
+    setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
+    notify('Workspace settings updated', 'success');
+  };
+
+  const exportInventoryCsv = () => {
+    const headers = [
+      'Property Code',
+      'Portfolio',
+      'Category',
+      'Project / Building',
+      'Location',
+      'Unit No',
+      'Carpet Area (Sq.Ft)',
+      'Built-up Area (Sq.Ft)',
+      'Monthly Rent',
+      'Sale Price',
+      'Furnishing',
+      'Availability',
+      'Verification',
+      'Last Verified',
+      'Archive Status',
+    ];
+    const esc = (v: string | number | null | undefined) =>
+      `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+    const lines = [
+      headers.map(esc).join(','),
+      ...state.properties.map((p) =>
+        [
+          p.propertyCode,
+          p.portfolio,
+          p.tab,
+          p.projectName,
+          p.location,
+          p.unitNumber,
+          p.carpetAreaSqFt,
+          p.builtUpAreaSqFt ?? '',
+          p.rent ?? '',
+          p.priceSale ?? '',
+          p.furnishing,
+          p.availabilityStatus,
+          p.verificationStatus,
+          p.lastVerifiedDate,
+          p.archiveStatus,
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ];
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tlc-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(`Exported ${state.properties.length} properties to CSV`, 'success');
+  };
+
+  const exportWorkspaceJson = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tlc-workspace-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('Workspace JSON backup downloaded', 'success');
+  };
+
+  const importWorkspaceJson = (jsonText: string) => {
+    try {
+      const parsed = JSON.parse(jsonText) as Partial<PersistedWorkspace>;
+      if (!Array.isArray(parsed.properties)) {
+        notify('Invalid backup file: missing properties array.', 'warning');
+        return false;
+      }
+      const base = createInitialState();
+      setState({ ...base, ...parsed, settings: { ...base.settings, ...(parsed.settings ?? {}) } });
+      notify('Workspace restored from backup', 'success');
+      return true;
+    } catch {
+      notify('Failed to parse JSON backup file.', 'warning');
+      return false;
+    }
+  };
+
+  const resetToStarterData = () => {
+    setState(createInitialState());
+    setFilter(DEFAULT_FILTER);
+    notify('Workspace reset to starter dataset', 'info');
+  };
+
+  return React.createElement(
+    TlcContext.Provider,
+    {
+      value: {
+        route,
+        setRoute,
+        theme: state.theme,
+        toggleTheme,
+        filter,
+        setFilter,
+        resetFilter,
+        properties: state.properties,
+        leads: state.leads,
+        deals: state.deals,
+        calls: state.calls,
+        projects: state.projects,
+        developers: SEED_DEVELOPERS,
+        microMarkets: SEED_MICRO_MARKETS,
+        metroStations: SEED_METRO_STATIONS,
+        tenants: state.tenants,
+        tenantIssues: state.tenantIssues,
+        brokersVendors: state.brokersVendors,
+        dailyReports: state.dailyReports,
+        employees: state.employees,
+        currentEmployee,
+        setCurrentEmployeeId: (id) => switchAccount(id),
+        accounts: state.accounts,
+        activeAccount,
+        isAuthenticated,
+        isStaffSession,
+        portalView,
+        setPortalView,
+        authModalOpen,
+        authModalTab,
+        openAuthModal,
+        closeAuthModal,
+        signInWithEmail,
+        sendMobileOtp,
+        verifyMobileOtp,
+        signInWithGoogleDemo,
+        registerAccount,
+        resetPassword,
+        switchAccount,
+        updateAccountStatus,
+        updateAccountRole,
+        signOut,
+        editingUploadProperty,
+        startUploadProperty,
+        clearEditingUploadProperty,
+        compareIds: state.compareIds,
+        toggleCompare,
+        clearCompare,
+        shortlistIds: state.shortlistIds,
+        toggleShortlist,
+        clearShortlist,
+        toggleFavorite,
+        upsertProperty,
+        bulkUpsertProperties,
+        verifyProperty,
+        reviewPropertySubmission,
+        updatePropertyAvailability,
+        archiveProperty,
+        upsertLead,
+        updateLeadStage,
+        addLeadActivity,
+        upsertDeal,
+        updateDealStage,
+        triageCall,
+        addCallRecord,
+        upsertTenant,
+        updateTenantChecklist,
+        upsertTenantIssue,
+        updateTenantIssueStatus,
+        upsertBrokerVendor,
+        submitDailyReport,
+        upsertProject,
+        settings: state.settings,
+        updateSettings,
+        exportInventoryCsv,
+        exportWorkspaceJson,
+        importWorkspaceJson,
+        resetToStarterData,
+        toasts,
+        notify,
+        dismissToast,
+        canRevealPhones,
+      },
+    },
+    children
+  );
+};
+
+export function useTlcStore(): TlcContextValue {
+  const ctx = useContext(TlcContext);
+  if (!ctx) throw new Error('useTlcStore must be used inside TlcProvider');
+  return ctx;
+}
