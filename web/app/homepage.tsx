@@ -73,8 +73,7 @@ import { HomepageIntro, HomepageExplore, HomepageGuide, type InventorySearch } f
 import { AdminPhotoPicker } from '../components/admin-photo-picker';
 
 // Default Google Apps Script endpoint
-const DEFAULT_FEED_URL =
-  'https://script.googleusercontent.com/macros/echo?user_content_key=AUkAhnR-qnslqOkuiGIVB4FrESMjXIxRbHqAsEI7c3qAFeYIcG_3wyQ954pMU7f_VNtjS4u1ZxhLuyV6D1fwxFFsh1WGrs2onDoPipE90_0SsD1tP-x09PgdSV1a0ztIgkYmWJYFxRcaPRKOKW3KsOAXcui3qmXMzcPa4YwI8IyxuPfNnugng_XA80-06ozaYh5Ee8P9hC7A1QF9uC23rmsLypY1LBWdFyjCfUln4C6Pfrnj4WGhnLktC9jzEn5I-jGpTe5DHSkvcB8nr4i_z3ShF0WRh9Of20K4DKULE0tH&lib=MivvmRey8rtJxZVsFg5NSrTQpKUrsqyHt';
+const DEFAULT_FEED_URL = '/api/public-properties';
 
 const DRIVE_MEDIA_FOLDER_ID = '1OQl0JShcCAwAFtzto6zrPGVP9ssifl5U';
 const MASTER_SPREADSHEET_ID = '1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
@@ -90,7 +89,7 @@ const STORAGE_ADMIN_KEY_KEY = 'tlc_admin_api_key_v2';
 const STORAGE_GOOGLE_CLIENT_ID_KEY = 'tlc_google_client_id_v3';
 const STORAGE_AUTH_USER_KEY = 'tlc_auth_user_v3';
 const STORAGE_ALLOWED_ADMINS_KEY = 'tlc_allowed_admin_emails_v3';
-const DEFAULT_ADMIN_PIN = '2026';
+const DEFAULT_ADMIN_PIN = '';
 const DEFAULT_ALLOWED_ADMINS = ['pawan@theleasingcompany.in', 'admin@theleasingcompany.in'];
 const HOMEPAGE_PAGE_SIZE = 16;
 
@@ -794,25 +793,11 @@ export default function App() {
     }
   }, []);
 
-  const [feedUrl, setFeedUrl] = useState(() => {
-    try {
-      return localStorage.getItem(STORAGE_URL_KEY) || DEFAULT_FEED_URL;
-    } catch {
-      return DEFAULT_FEED_URL;
-    }
-  });
+  const [feedUrl, setFeedUrl] = useState(DEFAULT_FEED_URL);
   const [urlInput, setUrlInput] = useState(feedUrl);
 
   // Zero dummy properties: initializes clean and loads strictly from TLC Master Sheet or Admin additions
-  const [allRecords, setAllRecords] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_ADMIN_INVENTORY_KEY) || 'null');
-      if (Array.isArray(saved) && saved.length > 0) {
-        return saved.map((item) => enrichListingFields(item)).filter((i) => !isDummyOrTestRecord(i));
-      }
-    } catch {}
-    return [];
-  });
+  const [allRecords, setAllRecords] = useState([]);
 
   const [mediaRegistry, setMediaRegistry] = useState(() => {
     try {
@@ -899,7 +884,7 @@ export default function App() {
     }
   });
 
-  const isPrivilegedAdmin = Boolean(isAdminUnlocked || currentUser?.role === 'Admin');
+  const isPrivilegedAdmin = staffCanEdit === true;
 
   // Progressive Lead-Capture Gate Modal State
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -1032,8 +1017,8 @@ export default function App() {
     setFeedStatus('loading');
     setStatusNote('Syncing live TLC Master Sheet...');
     try {
-      const useWebsiteFeed = targetUrl === DEFAULT_FEED_URL;
-      const res = await fetch(useWebsiteFeed ? '/api/public-properties' : targetUrl);
+      const useWebsiteFeed = true;
+      const res = await fetch('/api/public-properties', { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const rawItems = Array.isArray(data)
@@ -1085,7 +1070,7 @@ export default function App() {
       }
     } catch {
       setFeedStatus('offline');
-      if (targetUrl === DEFAULT_FEED_URL) setAllRecords([]);
+      setAllRecords([]);
       setStatusNote('Inventory refresh is temporarily unavailable.');
     }
   }, []);
@@ -1195,11 +1180,7 @@ export default function App() {
     [feedUrl, adminApiKey, currentUser]
   );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_ADMIN_INVENTORY_KEY, JSON.stringify(allRecords));
-    } catch {}
-  }, [allRecords]);
+
 
   useEffect(() => {
     try {
@@ -1748,12 +1729,8 @@ export default function App() {
 
   const handleSaveFeedUrl = (e) => {
     e.preventDefault();
-    const cleaned = urlInput.trim();
-    if (!cleaned) return;
-    setFeedUrl(cleaned);
-    try {
-      localStorage.setItem(STORAGE_URL_KEY, cleaned);
-    } catch {}
+    setUrlInput(DEFAULT_FEED_URL);
+    setFeedUrl(DEFAULT_FEED_URL);
     setIsSettingsOpen(false);
   };
 
