@@ -88,3 +88,12 @@
   .brand strong { font-size: .67rem; }
   .navigation { column-gap: .65rem; }
 }
+
+.mobileNavigation { display: none; }
+@media (max-width: 55rem) {
+  .mobileNavigation { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-top: 1px solid var(--line); background: #fff; padding: .2rem .35rem; }
+  .mobileNavigation a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-height: 3rem; color: var(--navy); font-size: .72rem; font-weight: 650; }
+  .mobileNavigation a:hover { color: var(--teal); background: var(--soft); }
+  .navigation { gap: .2rem .65rem; }
+  .navigation > a, .navigation > button { min-height: 2.5rem; }
+}
