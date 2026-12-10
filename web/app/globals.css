@@ -290,3 +290,8 @@ body{font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;background:
 .pune-locality-links { display: flex; flex-wrap: wrap; gap: .5rem; }
 .pune-locality-links a { display: inline-flex; align-items: center; min-height: 44px; padding: .35rem .75rem; border: 1px solid var(--line); border-radius: .5rem; font-weight: 650; color: var(--teal); }
 .pune-locality-links a:hover { background: var(--selected); border-color: var(--teal); }
+.review-table { overflow-x: auto; border: 1px solid #e6e3dd; border-radius: .75rem; background: white; }
+.review-table table { border-collapse: collapse; width: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+.review-table th, .review-table td { padding: .8rem; border-bottom: 1px solid #e6e3dd; }
+.review-table th { background: #f8f7f4; }
+.review-table a { color: #964519; text-decoration: underline; }

@@ -993,6 +993,7 @@ export default function App() {
   const [maxAreaInput, setMaxAreaInput] = useState('');
   const [freshnessFilter, setFreshnessFilter] = useState('all');
   const [sortBy, setSortBy] = useState('featured');
+  const [inventoryView, setInventoryView] = useState('cards');
 
   // Public UI Drawers & Lightbox Modals
   const [selectedProperty, setSelectedProperty] = useState(null);
@@ -2604,6 +2605,11 @@ export default function App() {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <select aria-label="Inventory view" value={inventoryView}
+                      onChange={(event) => setInventoryView(event.target.value)}>
+                      <option value="cards">Cards</option>
+                      <option value="table">Table</option>
+                    </select>
                     <select
                       aria-label="Sort properties"
                       value={sortBy}
@@ -2684,6 +2690,15 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
+                  inventoryView === 'table' ? <div className="review-table">
+                    <table aria-label="Matching properties"><thead><tr>
+                      <th>Property</th><th>Locality</th><th>Carpet area</th><th>Rent / price</th>
+                    </tr></thead><tbody>{displayedListings.map(item => <tr key={item.id}>
+                      <td><a href={'/property/' + encodeURIComponent(item.unitId)}>{item.projectName}</a></td>
+                      <td>{item.location}</td><td>{item.carpetArea ? item.carpetArea.toLocaleString('en-IN') + ' sq.ft.' : 'On request'}</td>
+                      <td>{formatInrCompact(item.priceInr, item.isLease)}</td>
+                    </tr>)}</tbody></table>
+                  </div> :
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                     {displayedListings.map((item) => {
                       const isShortlisted = shortlistIds.includes(item.id);
