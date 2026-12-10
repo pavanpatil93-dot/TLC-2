@@ -51,20 +51,10 @@ export function HomepageIntro({ assetTypes, onBrowse }: IntroProps) {
   }
 
   return (
-    <section className={styles.hero} aria-labelledby="homepage-title">
-        <img
-          className={styles.heroPhoto}
-          src="/homepage/pune-business-district.webp"
-          width={1536}
-          height={1024}
-          alt=""
-          fetchPriority="high"
-        />
-        <div className={styles.wrap + " " + styles.heroInner}>
-          <h1 id="homepage-title">Commercial property leasing <em>in Pune</em></h1>
-          <p className={styles.heroDescription}>Compare verified offices, retail spaces and pre-leased investments. 14+ years of commercial real estate expertise.</p>
-
-          <form className={styles.searchPanel} onSubmit={search} aria-label="Search commercial properties">
+    <section className={styles.wrap} aria-labelledby="homepage-title">
+        <div style={{ paddingBlock: "0.75rem" }}>
+          <h1 id="homepage-title" style={{ fontSize: "1.35rem", fontWeight: 700, margin: 0 }}>Find commercial property in Pune</h1>
+          <form className={styles.searchPanel} style={{ width: "100%", marginTop: "0.5rem", boxShadow: "none", border: "1px solid var(--line)" }} onSubmit={search} aria-label="Search commercial properties">
             <fieldset className={styles.dealOptions}>
               <legend className={styles.visuallyHidden}>Transaction type</legend>
               <label className={styles.dealOption}>
