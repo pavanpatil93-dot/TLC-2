@@ -6,7 +6,6 @@ import BrokerShare from "../../../components/broker-share";
 import { PropertyEnquiryButton } from "../../../components/property-enquiry";
 import SiteHeader from "../../../components/site-header";
 import SiteFooter from "../../../components/site-footer";
-import { readPublicProjects } from "../../../lib/approved-sheets";
 import { amountLabel, propertyCategory, valueLabel } from "../../../lib/property-display";
 import { slugifyProjectName } from "../../../lib/public-inventory";
 import { readLandingInventory } from "../../../lib/pune-landing-inventory";
@@ -31,23 +30,24 @@ const readProperty = cache(async (unitId: string) => {
   const reference = unit.unitId || unit.id.split(":").at(-1) || unitId;
   const name = unit.projectName || unit.title;
   const projectSlug = unit.projectSlug || slugifyProjectName(name);
-  const buildingPhoto = unit.photoUrl ? "" : (await readPublicProjects()).find(project => project.slug === projectSlug)?.photoUrl;
-  const photo = unit.photoUrl || buildingPhoto;
+  // Use only listing media supplied by the approved public inventory reader.
+  // Do not substitute project imagery in the share preview without separate approval.
+  const photo = status === "live" && unit.photoUrl && /^https:\/\//i.test(unit.photoUrl) ? unit.photoUrl : undefined;
   return {
     unit, reference, name, photo, projectSlug, status,
     path: "/property/" + encodeURIComponent(reference),
-    photoLabel: unit.photoUrl ? "Approved listing photo" : "Building photo"
+    photoLabel: "Listing photograph"
   };
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { unit, name, path, photo } = await readProperty((await params).unitId);
-  const title = [name, unit.assetType, unit.location].filter(Boolean).join(" · ") + " | The Leasing Company Pune";
+  const title = [name, unit.assetType, propertyCategory(unit), unit.location].filter(Boolean).join(" · ") + " | The Leasing Company Pune";
   const description = [
     propertyCategory(unit),
     amountLabel(unit.priceInr, unit.transaction),
     unit.areaSqFt ? valueLabel(unit.areaSqFt) + " carpet" : "",
-    unit.furnishing
+    unit.furnishingIsStandard ? "" : unit.furnishing
   ].filter(Boolean).join(" · ") + ". Request details or arrange a visit with TLC.";
 
   return {
@@ -55,8 +55,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     alternates: { canonical: path },
     openGraph: {
       title, description, type: "website", url: canonicalOrigin + path,
-      images: photo ? [{ url: photo, alt: name }] : [{ url: "/property-share-cover", width: 1200, height: 630, alt: "The Leasing Company Pune" }]
-    }
+      images: photo ? [{ url: photo, alt: name }] : [{ url: canonicalOrigin + "/property-share-cover", width: 1200, height: 630, alt: "The Leasing Company Pune" }]
+    },
+    twitter: { card: "summary_large_image", title, description, images: [photo || canonicalOrigin + "/property-share-cover"] }
   };
 }
 
