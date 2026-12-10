@@ -6,6 +6,7 @@ import SiteHeader from "../../components/site-header";
 import SiteFooter from "../../components/site-footer";
 import SubmissionPhotoPicker from "../../components/submission-photo-picker";
 import type {PhotoDraft} from "../../lib/submission-photos";
+import { floors, furnishingOptions, rentPreview, parseListingAmount } from "../../lib/listing-intake";
 import { authenticatedFetch, authClient, clientAuthConfigured } from "../../lib/auth-client";
 
 const initialForm = {
@@ -20,6 +21,9 @@ export default function PostProperty() {
   const [role, setRole] = useState<"broker" | "owner">("broker");
   const [signedIn, setSignedIn] = useState(false);
   const [staff, setStaff] = useState(false);
+  const [profileChecked,setProfileChecked]=useState(false);
+  const [canSubmit,setCanSubmit]=useState(false);
+  const [profileName,setProfileName]=useState("");
   const [canReview, setCanReview] = useState(false);
   const [segment, setSegment] = useState<"commercial" | "residential">("commercial");
   const [form, setForm] = useState(initialForm);
@@ -39,42 +43,51 @@ export default function PostProperty() {
     if (!client) return;
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
       setSignedIn(Boolean(session));
-      if(!session){setPhotoDraft(null);setPhotoBusy(false);setReference("");setPhotoCount(0);requestId.current="";setStaff(false);setCanReview(false);setForm(initialForm);setConsent(false);}
+      if(!session){setPhotoDraft(null);setPhotoBusy(false);setReference("");setPhotoCount(0);requestId.current="";setStaff(false);setCanReview(false);setCanSubmit(false);setProfileChecked(false);setProfileName("");setForm(initialForm);setConsent(false);}
     });
     return () => subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
     let active = true;
+    setCanSubmit(false);setProfileChecked(false);setProfileName("");
     if (signedIn) void authenticatedFetch("/api/v1/auth/me").then(async (response) => {
       if (!response.ok || !active) return;
       const profile = await response.json();
       if (!active) return;
       setStaff(profile.account?.kind === "employee");
+      setCanSubmit(profile.permissions?.includes("submission:create")===true);
+      setProfileName(typeof profile.account?.displayName==="string"?profile.account.displayName:"");
       setCanReview(profile.permissions?.includes("submission:review") === true);
-    }).catch(() => {});
+    }).catch(() => {}).finally(()=>{if(active)setProfileChecked(true);});
     return () => { active = false; };
   }, [signedIn]);
 
   function input(key: keyof typeof initialForm, label: string, required = false, inputMode?: "decimal" | "tel") {
     return <div className="field" key={key}>
       <label htmlFor={key}>{label}{required ? " *" : ""}</label>
-      <input id={key} required={required} value={form[key]} inputMode={inputMode}
+      <input id={key} required={required} value={form[key]} inputMode={inputMode} list={key==="floor"?"tlc-floor-choices":key==="furnishing"?"tlc-fitout-choices":undefined}
         onChange={(event) => setForm({ ...form, [key]: event.target.value })} />
+      {key==="askingRentInr"&&<small aria-live="polite">{rentPreview(form.askingRentInr)||"Enter monthly rent in rupees."}</small>}
+      {key==="askingPriceInr"&&<small aria-live="polite">{parseListingAmount(form.askingPriceInr)!==null?"₹"+parseListingAmount(form.askingPriceInr)!.toLocaleString("en-IN"):"Enter sale price in rupees."}</small>}
     </div>;
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || reference || photoBusy) return;
+    if (saving || reference || photoBusy || !canSubmit) return;
+    const normalized:Record<string,number|null>={};
+    for(const key of ["carpetSqFt","builtupSqFt",lease?"askingRentInr":"askingPriceInr"] as const){const value=form[key].trim();const n=parseListingAmount(value);if(value&&n===null){setMessage("Enter valid area and price amounts, without shorthand.");return;}normalized[key]=n;}
+    if(!(normalized.carpetSqFt&&normalized.carpetSqFt>0)&&!(normalized.builtupSqFt&&normalized.builtupSqFt>0)){setMessage("Enter at least one confirmed area greater than zero.");return;}
+    if(!(normalized[lease?"askingRentInr":"askingPriceInr"]!>0)){setMessage("Enter a positive asking amount.");return;}
     requestId.current ||= crypto.randomUUID();
     setSaving(true);
     setMessage("");
     try {
       const response = await authenticatedFetch("/api/v1/submissions", {
         method: "POST",
-        body: JSON.stringify({ ...form, requestId: requestId.current, askingRentInr: lease ? form.askingRentInr : null,
-          askingPriceInr: lease ? null : form.askingPriceInr, ownerContactConsent: consent, ...(photoDraft?{photoDraft}:{}) })
+        body: JSON.stringify({ ...form, ...normalized, requestId: requestId.current, askingRentInr: lease ? normalized.askingRentInr : null,
+          askingPriceInr: lease ? null : normalized.askingPriceInr, ownerContactConsent: consent, ...(photoDraft?{photoDraft}:{}) })
       });
       const data = await response.json();
       if (!response.ok) {
@@ -105,7 +118,9 @@ export default function PostProperty() {
         <p>{clientAuthConfigured() ? "Sign in with your verified account to submit a property." : "Online submissions are currently unavailable."}</p>
         <Link className="btn" href={clientAuthConfigured() ? "/login?next=post-property" : "/"}>{clientAuthConfigured() ? "Sign in to post a property" : "Explore Inventory"}</Link>
         {clientAuthConfigured() && <p><Link href="/staff">TLC staff sign-in</Link></p>}
-      </> : <form className="property-editor" onSubmit={submit}>
+      </> : !profileChecked ? <p role="status">Checking your TLC profile…</p> : !canSubmit ? <p role="status">This account cannot submit properties. Contact TLC to check your access.</p> : <form className="property-editor" onSubmit={submit}>
+        <p className="section-lede">Submitting for private review as {profileName||"verified TLC account"}.</p>
+        <datalist id="tlc-floor-choices">{floors.map(v=><option key={v} value={v}/>)}</datalist><datalist id="tlc-fitout-choices">{furnishingOptions(form.assetType).map(v=><option key={v} value={v}/>)}</datalist>
         <div className="editor-fields">
           {staff && <div className="field"><label htmlFor="segment">Property category</label><select id="segment" value={segment} onChange={(event) => {
             const next = event.target.value === "residential" ? "residential" : "commercial";
