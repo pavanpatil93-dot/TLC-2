@@ -1,4 +1,4 @@
-import { AccountStatus, AppRoute, UserRole } from '../types/tlc';
+import { AccountStatus, AppRoute, PrimaryRoleCategory, UserRole } from '../types/tlc';
 
 const INTERNAL_STAFF_ROLES = new Set<UserRole>([
   UserRole.SUPER_ADMIN,
@@ -41,16 +41,49 @@ const PUBLIC_SAFE_ROUTES = new Set<AppRoute>([
   'brokerage-calc',
 ]);
 
+export function getPrimaryRoleCategory(role: UserRole): PrimaryRoleCategory {
+  if (INTERNAL_STAFF_ROLES.has(role)) return 'admin';
+  if (role === UserRole.BROKER) return 'broker';
+  if (role === UserRole.OWNER || role === UserRole.DEVELOPER) return 'owner';
+  if (role === UserRole.CLIENT) return 'client';
+  return 'guest';
+}
+
+export function getDefaultRouteForRole(role: UserRole): AppRoute {
+  return getPrimaryRoleCategory(role) === 'guest' ? 'dashboard' : 'role-dashboard';
+}
+
 export function isInternalStaffRole(role: UserRole): boolean {
   return INTERNAL_STAFF_ROLES.has(role);
 }
 
 export function canAccessRoute(role: UserRole, route: AppRoute): boolean {
+  const category = getPrimaryRoleCategory(role);
+
   if (PUBLIC_SAFE_ROUTES.has(route)) return true;
-  if (route === 'upload') {
+
+  if (route === 'role-dashboard') {
+    return category !== 'guest';
+  }
+
+  if (route === 'enquiries') {
+    return category !== 'guest';
+  }
+
+  if (route === 'upload' || route === 'my-listings') {
     return UPLOAD_ROLES.has(role);
   }
+
+  if (route === 'tlc-connect' || route === 'reverification') {
+    return category === 'broker' || category === 'admin';
+  }
+
   return INTERNAL_STAFF_ROLES.has(role);
+}
+
+export function canAccessReverificationInventory(role: UserRole): boolean {
+  const category = getPrimaryRoleCategory(role);
+  return category === 'broker' || category === 'admin';
 }
 
 export function canRevealConfidentialPhones(role: UserRole, settingEnabled: boolean): boolean {
@@ -78,29 +111,29 @@ export function rolePermissionsList(role: UserRole): string[] {
     case UserRole.SUPER_ADMIN:
     case UserRole.ADMIN:
       return [
-        'Full Inventory & CRM',
-        'Approve & Publish Listings',
-        'Manage User Accounts',
+        'Manage Inventory & Projects',
+        'Verify & Publish Listings',
+        'Manage Users & Enquiries',
         'View Confidential Contacts',
       ];
     case UserRole.COMMERCIAL_MANAGER:
     case UserRole.RESIDENTIAL_MANAGER:
     case UserRole.INVENTORY_MANAGER:
       return [
-        'Manage Inventory & CRM',
-        'Approve & Publish Listings',
-        'View Confidential Contacts',
+        'Manage Inventory & Projects',
+        'Verify & Publish Listings',
+        'Manage Enquiries',
       ];
     case UserRole.SALES_EXECUTIVE:
-      return ['Upload Drafts & Leads', 'CRM & Site Visits', 'View Approved Contacts'];
+      return ['Manage Inventory & Enquiries', 'Schedule Site Visits', 'View Approved Contacts'];
     case UserRole.BROKER:
-      return ['Submit Broker Listings', 'Upload Property Media', 'Public Catalog & Compare'];
+      return ['Explore & Share Inventory', 'Post Properties', 'TLC Connect & Enquiries'];
     case UserRole.OWNER:
-      return ['Submit Owner Property', 'Upload Photos & Price', 'Track Review Status'];
+      return ['Post Properties', 'Manage My Listings', 'Receive Property Enquiries'];
     case UserRole.DEVELOPER:
-      return ['Submit Project Inventory', 'Upload Media & Units', 'Track Review Status'];
+      return ['Post Project Inventory', 'Manage Listings', 'Receive Enquiries'];
     case UserRole.CLIENT:
-      return ['Save Client Shortlists', 'Compare & Match', 'Public Catalog Access'];
+      return ['Explore Properties & Projects', 'Shortlist Properties', 'Enquiries & Site Visits'];
     case UserRole.READ_ONLY:
       return ['Read-Only Workspace', 'Contacts Masked'];
     case UserRole.GUEST:

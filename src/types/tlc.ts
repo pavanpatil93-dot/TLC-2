@@ -82,7 +82,39 @@ export type ApprovalStatus =
   | 'Returned for Correction'
   | 'Rejected';
 
-export type MediaCategory =
+export type MediaScope = 'PROJECT' | 'TOWER' | 'UNIT';
+
+export type ProjectMediaCategory =
+  | 'Building Elevation'
+  | 'Building Exterior'
+  | 'Elevation'
+  | 'Common Entrance'
+  | 'Reception Lobby'
+  | 'Lifts'
+  | 'Common Areas'
+  | 'Common Campus Areas'
+  | 'Common Amenities'
+  | 'Parking';
+
+export type TowerMediaCategory =
+  | 'Tower Exterior'
+  | 'Tower Entrance'
+  | 'Tower Lobby'
+  | 'Common Floor Lobby'
+  | 'Tower-Specific Amenities';
+
+export type UnitMediaCategory =
+  | 'Actual Office Interiors'
+  | 'Workstations'
+  | "Director's Cabin"
+  | 'Conference Room'
+  | 'Pantry'
+  | 'Private Washroom'
+  | 'Frontage'
+  | 'Actual Unit Floor Plan'
+  | 'Private Balcony or View';
+
+export type LegacyMediaCategory =
   | 'Cover'
   | 'Interior'
   | 'Exterior'
@@ -90,15 +122,47 @@ export type MediaCategory =
   | 'Amenities'
   | 'Floor Plan';
 
+export type MediaCategory =
+  | ProjectMediaCategory
+  | TowerMediaCategory
+  | UnitMediaCategory
+  | LegacyMediaCategory;
+
+export type MediaApprovalStatus = 'Pending Review' | 'Approved' | 'Rejected';
+
+export type MediaUsageRights =
+  | 'TLC Field Team Verified'
+  | 'Owner Authorized'
+  | 'Developer Official Asset'
+  | 'Broker Submitted (Restricted)';
+
 export interface PropertyMediaItem {
   id: string;
   url: string;
   category: MediaCategory;
+  caption?: string;
+  displayOrder?: number;
+  scope?: MediaScope;
+  projectId?: string;
+  projectName?: string;
+  towerName?: string;
+  propertyId?: string;
+  propertyCode?: string;
+  isCover?: boolean;
+  isProjectCover?: boolean;
   approvedForPublic: boolean;
+  approvalStatus?: MediaApprovalStatus;
   watermarked: boolean;
   fileName?: string;
   sizeBytes?: number;
+  checksum?: string;
+  uploadedBy?: string;
+  uploadedByRole?: UserRole;
+  sourceAttribution?: string;
+  usageRights?: MediaUsageRights;
   addedAt: string;
+  approvedAt?: string;
+  approvedBy?: string;
 }
 
 export interface UserAccount {
@@ -166,6 +230,7 @@ export interface PropertyItem {
   brochureName?: string;
   videoUrl?: string;
   projectId?: string;
+  towerName?: string;
   developerName?: string;
   buildingGrade?: 'Grade A+' | 'Grade A' | 'Grade B' | 'Boutique';
   saleableAreaSqFt?: number | null;
@@ -310,6 +375,8 @@ export interface DirectoryProject {
   officialUrl?: string;
   builderPocName?: string;
   builderPocPhone?: string;
+  towers?: string[];
+  coverImageUrl?: string;
 }
 
 export interface DeveloperProfile {
@@ -442,10 +509,58 @@ export interface SmartFilterCriteria {
   sortBy: 'Newest' | 'PriceLowHigh' | 'PriceHighLow' | 'AreaHighLow' | 'Completeness';
 }
 
+export type PrimaryRoleCategory = 'guest' | 'client' | 'broker' | 'owner' | 'admin';
+
+export type EnquiryKind = 'Property Enquiry' | 'Site Visit' | 'Co-Brokerage';
+
+export type EnquiryStatus = 'New' | 'Site Visit Scheduled' | 'In Progress' | 'Closed';
+
+export interface PropertyEnquiry {
+  id: string;
+  kind: EnquiryKind;
+  propertyId?: string;
+  propertyCode?: string;
+  projectName: string;
+  location: string;
+  requesterId: string;
+  requesterName: string;
+  requesterRole: UserRole;
+  requesterCompany?: string;
+  ownerAccountId?: string;
+  preferredDate?: string;
+  preferredTime?: string;
+  message: string;
+  status: EnquiryStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReverificationRequest {
+  id: string;
+  propertyId: string;
+  propertyCode: string;
+  projectName: string;
+  location: string;
+  requestedById: string;
+  requestedByName: string;
+  requestedByRole: UserRole;
+  requestedByCompany?: string;
+  note?: string;
+  status: 'Requested' | 'Completed';
+  requestedAt: string;
+  completedAt?: string;
+  completedBy?: string;
+}
+
 export type AppRoute =
+  | 'role-dashboard'
   | 'dashboard'
   | 'explore'
+  | 'reverification'
   | 'upload'
+  | 'my-listings'
+  | 'tlc-connect'
+  | 'enquiries'
   | 'projects'
   | 'calls'
   | 'crm'

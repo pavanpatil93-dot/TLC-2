@@ -15,17 +15,44 @@ import {
  * - Exact Unit / Shop / Office Number
  * - Internal Remarks / Source
  */
+export interface ShareSenderIdentity {
+  accountId?: string;
+  name?: string;
+  phone?: string;
+  company?: string;
+  reraNumber?: string;
+  role?: string;
+}
+
+export function getCanonicalPropertyUrl(property: PropertyItem, refAccountId?: string): string {
+  const slug = encodeURIComponent(property.propertyCode.toLowerCase());
+  const base = `https://theleasingcompany.in/properties/${slug}`;
+  if (refAccountId && refAccountId !== 'GUEST') {
+    return `${base}?ref=${encodeURIComponent(refAccountId)}`;
+  }
+  return base;
+}
+
 export function formatPropertyForWhatsApp(
   property: PropertyItem,
   options: {
     areaBasis?: AreaRateBasis;
     includeCompanyFooter?: boolean;
     customIntro?: string;
+    sender?: ShareSenderIdentity;
   } = {}
 ): string {
-  const { areaBasis = AreaRateBasis.CARPET, includeCompanyFooter = true, customIntro } = options;
+  const {
+    areaBasis = AreaRateBasis.CARPET,
+    includeCompanyFooter = true,
+    customIntro,
+    sender,
+  } = options;
   const isRental = isRentalTab(property.tab);
   const amount = primaryAmountForProperty(property);
+  // Commercial rent/sq.ft. MUST always use Carpet Area
+  const effectiveBasis =
+    property.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : areaBasis;
   const lines: string[] = [];
 
   if (customIntro?.trim()) {
@@ -61,7 +88,7 @@ export function formatPropertyForWhatsApp(
     lines.push(`*${label}:* ${formatIndianCurrency(amount, isRental)}`);
   }
 
-  const rateText = formatRateForBasis(property, areaBasis, true);
+  const rateText = formatRateForBasis(property, effectiveBasis, true);
   if (rateText !== 'Not Available') {
     lines.push(`*Indicative Rate:* ${rateText}`);
   }
@@ -96,6 +123,18 @@ export function formatPropertyForWhatsApp(
     lines.push(`*Parking:* ${property.parking}`);
   }
 
+  lines.push(`*Listing Link:* ${getCanonicalPropertyUrl(property, sender?.accountId)}`);
+
+  if (sender && sender.accountId && sender.accountId !== 'GUEST' && sender.name) {
+    lines.push('');
+    const orgLine = sender.company ? ` (${sender.company})` : '';
+    const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
+    lines.push(`*Shared by:* ${sender.name}${orgLine}${reraLine}`);
+    if (sender.phone) {
+      lines.push(`*Contact:* +91 ${sender.phone.replace(/\D/g, '').slice(-10)}`);
+    }
+  }
+
   if (includeCompanyFooter) {
     lines.push('');
     lines.push('_Shared via The Leasing Company (TLC) — Pune Real Estate Advisory_');
@@ -106,28 +145,39 @@ export function formatPropertyForWhatsApp(
 
 export function formatShortlistForWhatsApp(
   properties: PropertyItem[],
-  areaBasis: AreaRateBasis = AreaRateBasis.CARPET
+  areaBasis: AreaRateBasis = AreaRateBasis.CARPET,
+  sender?: ShareSenderIdentity
 ): string {
   if (!properties.length) return '';
   const intro = `*Curated Shortlist (${properties.length} ${properties.length === 1 ? 'Option' : 'Options'}) — The Leasing Company*`;
   const blocks = properties.map((p, idx) => {
     const isRental = isRentalTab(p.tab);
     const amount = primaryAmountForProperty(p);
-    const rate = formatRateForBasis(p, areaBasis, false);
+    const effectiveBasis =
+      p.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : areaBasis;
+    const rate = formatRateForBasis(p, effectiveBasis, false);
     const parts = [
       `*${idx + 1}. ${p.projectName || p.propertyType}* (${p.location}) · Ref: ${p.propertyCode}`,
       `   Area: ${formatNumber(p.carpetAreaSqFt)} sq.ft. Carpet${p.builtUpAreaSqFt ? ` / ${formatNumber(p.builtUpAreaSqFt)} sq.ft. BUA` : ''}`,
-      `   ${isRental ? 'Rent' : 'Price'}: ${formatIndianCurrency(amount, isRental)}${rate !== 'Not Available' ? ` (${rate}/sq.ft.)` : ''}`,
+      `   ${isRental ? 'Rent' : 'Price'}: ${formatIndianCurrency(amount, isRental)}${rate !== 'Not Available' ? ` (${rate}/sq.ft. ${effectiveBasis})` : ''}`,
       `   Condition: ${p.furnishing} · Possession: ${p.possession || 'Immediate'}`,
+      `   Link: ${getCanonicalPropertyUrl(p, sender?.accountId)}`,
     ];
     return parts.join('\n');
   });
+
+  const footerLines: string[] = [];
+  if (sender && sender.accountId && sender.accountId !== 'GUEST' && sender.name) {
+    const orgLine = sender.company ? ` (${sender.company})` : '';
+    footerLines.push(`*Shared by:* ${sender.name}${orgLine}${sender.phone ? ` · +91 ${sender.phone}` : ''}`);
+  }
+  footerLines.push('_Reply with the Ref Code(s) to schedule a guided site visit._');
 
   return [
     intro,
     '',
     ...blocks.flatMap((b) => [b, '']),
-    '_Reply with the Ref Code(s) to schedule a guided site visit._',
+    ...footerLines,
   ].join('\n');
 }
 

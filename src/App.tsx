@@ -7,6 +7,11 @@ import { AddEditPropertyModal } from './components/AddEditPropertyModal';
 import { AuthModal } from './components/AuthModal';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { DashboardScreen } from './screens/DashboardScreen';
+import { RoleDashboardScreen } from './screens/RoleDashboardScreen';
+import { RoleEnquiriesScreen } from './screens/RoleEnquiriesScreen';
+import { MyListingsScreen } from './screens/MyListingsScreen';
+import { TlcConnectScreen } from './screens/TlcConnectScreen';
+import { ReverificationRequiredScreen } from './screens/ReverificationRequiredScreen';
 import { ExploreScreen } from './screens/ExploreScreen';
 import { PropertyUploadScreen } from './screens/PropertyUploadScreen';
 import { CompareScreen } from './screens/CompareScreen';
@@ -43,6 +48,13 @@ const TlcWorkspaceRouter: React.FC = () => {
 
   const renderScreen = () => {
     switch (route) {
+      case 'role-dashboard':
+        return (
+          <RoleDashboardScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
       case 'dashboard':
         return (
           <DashboardScreen
@@ -57,8 +69,30 @@ const TlcWorkspaceRouter: React.FC = () => {
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
+      case 'reverification':
+        return (
+          <ReverificationRequiredScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+          />
+        );
       case 'upload':
         return <PropertyUploadScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
+      case 'my-listings':
+        return (
+          <MyListingsScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'tlc-connect':
+        return (
+          <TlcConnectScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProperties={(list) => setShareProperties(list)}
+          />
+        );
+      case 'enquiries':
+        return <RoleEnquiriesScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
       case 'projects':
         return <ProjectDirectoryScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
       case 'calls':

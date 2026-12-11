@@ -193,6 +193,71 @@ function parseStarterLeaseRows(): PropertyItem[] {
       remarks,
       parking: carpet >= 2500 ? '4 Covered Car Parks' : '1 Car Park',
       images: [],
+      mediaItems:
+        code === 'LO-028'
+          ? [
+              {
+                id: 'media-lo028-unit-01',
+                url: `data:image/svg+xml;utf8,${encodeURIComponent(
+                  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#1B2228"/><rect x="80" y="90" width="640" height="310" rx="8" fill="#232D35" stroke="#16A34A" stroke-width="2"/><line x1="80" y1="260" x2="720" y2="260" stroke="#364450" stroke-width="2"/><rect x="130" y="140" width="160" height="90" rx="4" fill="#2B3742"/><rect x="320" y="140" width="160" height="90" rx="4" fill="#2B3742"/><rect x="510" y="140" width="160" height="90" rx="4" fill="#2B3742"/><rect x="40" y="34" width="260" height="28" rx="4" fill="#16A34A"/><text x="54" y="53" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#FFFFFF">ACTUAL UNIT PHOTO · LO-028</text><text x="40" y="446" font-family="Inter, sans-serif" font-size="20" font-weight="700" fill="#F5F5F2">World Trade Centre · Unit T.2-103 Interior</text><text x="40" y="472" font-family="Inter, sans-serif" font-size="13" fill="#9AA3A8">1,018 sq.ft. Carpet · Workstations &amp; Executive Cabin</text></svg>`
+                )}`,
+                category: 'Actual Office Interiors',
+                scope: 'UNIT',
+                propertyId: 'prop-lo-028',
+                propertyCode: 'LO-028',
+                projectName: 'World Trade Center Pune',
+                towerName: 'Tower 2',
+                isCover: true,
+                approvedForPublic: true,
+                approvalStatus: 'Approved',
+                watermarked: true,
+                fileName: 'wtc-lo028-actual-office-interior.svg',
+                uploadedBy: 'Pavan Patil',
+                usageRights: 'TLC Field Team Verified',
+                addedAt: '2026-11-28',
+              },
+              {
+                id: 'media-lo028-legacy-ext-02',
+                url: `data:image/svg+xml;utf8,${encodeURIComponent(
+                  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#192127"/><rect x="220" y="80" width="360" height="320" rx="6" fill="#232E36" stroke="#E96932" stroke-width="2.5"/><rect x="40" y="34" width="320" height="28" rx="4" fill="#E96932"/><text x="54" y="53" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#121619">TOWER 2 EXTERIOR · WTC KHARADI</text><text x="40" y="446" font-family="Inter, sans-serif" font-size="20" font-weight="700" fill="#F5F5F2">World Trade Centre · Tower 2 Glass Facade</text><text x="40" y="472" font-family="Inter, sans-serif" font-size="13" fill="#9AA3A8">Uploaded on LO-028 · Eligible for Tower 2 Library Recovery</text></svg>`
+                )}`,
+                category: 'Tower Exterior',
+                scope: 'UNIT',
+                propertyId: 'prop-lo-028',
+                propertyCode: 'LO-028',
+                projectName: 'World Trade Center Pune',
+                towerName: 'Tower 2',
+                approvedForPublic: true,
+                approvalStatus: 'Approved',
+                watermarked: true,
+                fileName: 'wtc-tower2-exterior-uploaded-on-lo028.svg',
+                uploadedBy: 'Sunil Mishra',
+                usageRights: 'TLC Field Team Verified',
+                addedAt: '2026-11-28',
+              },
+            ]
+          : code === 'LO-047'
+            ? [
+                {
+                  id: 'media-lo047-legacy-ext-01',
+                  url: `data:image/svg+xml;utf8,${encodeURIComponent(
+                    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#1A2228"/><rect x="240" y="90" width="320" height="310" rx="6" fill="#253038" stroke="#38BDF8" stroke-width="2.5"/><rect x="40" y="34" width="300" height="28" rx="4" fill="#38BDF8"/><text x="54" y="53" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#121619">BUILDING EXTERIOR · GSV VERTICA</text><text x="40" y="446" font-family="Inter, sans-serif" font-size="20" font-weight="700" fill="#F5F5F2">GSV Vertica · Kharadi Bypass Frontage</text><text x="40" y="472" font-family="Inter, sans-serif" font-size="13" fill="#9AA3A8">Uploaded on LO-047 · Eligible for Project Library Recovery</text></svg>`
+                  )}`,
+                  category: 'Building Exterior',
+                  scope: 'UNIT',
+                  propertyId: 'prop-lo-047',
+                  propertyCode: 'LO-047',
+                  projectName: 'GSV Vertica',
+                  approvedForPublic: true,
+                  approvalStatus: 'Approved',
+                  watermarked: true,
+                  fileName: 'gsv-vertica-exterior-uploaded-on-lo047.svg',
+                  uploadedBy: 'Pavan Patil',
+                  usageRights: 'TLC Field Team Verified',
+                  addedAt: '2026-11-26',
+                },
+              ]
+            : undefined,
       lastUpdated: '2026-11-28',
       isFavorite: index === 0 || index === 13 || index === 25,
     };

@@ -17,7 +17,12 @@ import {
   DeveloperProfile,
   DirectoryProject,
   EmployeeProfile,
+  EnquiryStatus,
+  MediaCategory,
+  PropertyEnquiry,
   PropertyItem,
+  PropertyMediaItem,
+  ReverificationRequest,
   SmartFilterCriteria,
   TenantIssueRecord,
   TenantRecord,
@@ -26,6 +31,12 @@ import {
   VerificationStatus,
 } from '../types/tlc';
 import { buildSeedInventory } from '../data/seedInventory';
+import {
+  buildInitialCentralMediaLibrary,
+  matchProjectForProperty,
+  normalizeProjectKey,
+  suggestScopeForCategory,
+} from '../utils/projectMedia';
 import { SEED_CALLS, SEED_CRM_LEADS, SEED_DEALS } from '../data/seedCrm';
 import {
   SEED_DEVELOPERS,
@@ -38,15 +49,22 @@ import {
   SEED_BROKERS_VENDORS,
   SEED_DAILY_REPORTS,
   SEED_EMPLOYEES,
+  SEED_ENQUIRIES,
   SEED_TENANTS,
   SEED_TENANT_ISSUES,
   SEED_USER_ACCOUNTS,
 } from '../data/seedWorkspace';
 import { minimumRequiredMissingFields } from '../utils/calculations';
 import {
+  deduplicateIncomingProperties,
+  findDuplicateProperty,
+} from '../utils/masterSheetSync';
+import {
+  canAccessReverificationInventory,
   canAccessRoute,
   canApprovePublish,
   canRevealConfidentialPhones,
+  getDefaultRouteForRole,
   isInternalStaffRole,
 } from '../utils/permissions';
 
@@ -68,6 +86,7 @@ export interface ToastMessage {
 interface PersistedWorkspace {
   theme: 'light' | 'dark';
   properties: PropertyItem[];
+  centralMediaLibrary: PropertyMediaItem[];
   leads: CrmLead[];
   deals: CrmDealItem[];
   calls: CrmCallRecord[];
@@ -76,6 +95,8 @@ interface PersistedWorkspace {
   tenantIssues: TenantIssueRecord[];
   brokersVendors: BrokerVendorRecord[];
   dailyReports: DailyReportRecord[];
+  enquiries: PropertyEnquiry[];
+  reverificationRequests: ReverificationRequest[];
   employees: EmployeeProfile[];
   currentEmployeeId: string;
   accounts: UserAccount[];
@@ -107,6 +128,7 @@ function createInitialState(): PersistedWorkspace {
   return {
     theme: 'light',
     properties: buildSeedInventory(),
+    centralMediaLibrary: buildInitialCentralMediaLibrary(),
     leads: SEED_CRM_LEADS,
     deals: SEED_DEALS,
     calls: SEED_CALLS,
@@ -115,6 +137,8 @@ function createInitialState(): PersistedWorkspace {
     tenantIssues: SEED_TENANT_ISSUES,
     brokersVendors: SEED_BROKERS_VENDORS,
     dailyReports: SEED_DAILY_REPORTS,
+    enquiries: SEED_ENQUIRIES,
+    reverificationRequests: [],
     employees: SEED_EMPLOYEES,
     currentEmployeeId: SEED_EMPLOYEES[0].id,
     accounts: SEED_USER_ACCOUNTS,
@@ -139,6 +163,17 @@ function loadState(): PersistedWorkspace {
     return {
       ...base,
       ...parsed,
+      centralMediaLibrary:
+        Array.isArray(parsed.centralMediaLibrary) && parsed.centralMediaLibrary.length > 0
+          ? parsed.centralMediaLibrary
+          : base.centralMediaLibrary,
+      enquiries:
+        Array.isArray(parsed.enquiries) && parsed.enquiries.length > 0
+          ? parsed.enquiries
+          : base.enquiries,
+      reverificationRequests: Array.isArray(parsed.reverificationRequests)
+        ? parsed.reverificationRequests
+        : [],
       accounts:
         Array.isArray(parsed.accounts) && parsed.accounts.length > 0
           ? parsed.accounts
@@ -160,6 +195,20 @@ interface TlcContextValue {
   setFilter: React.Dispatch<React.SetStateAction<SmartFilterCriteria>>;
   resetFilter: () => void;
   properties: PropertyItem[];
+  centralMediaLibrary: PropertyMediaItem[];
+  upsertCentralMedia: (item: PropertyMediaItem) => void;
+  deleteCentralMedia: (mediaId: string) => void;
+  reorderCentralMedia: (draggedId: string, targetId: string) => void;
+  approveOrRejectMedia: (mediaId: string, decision: 'Approved' | 'Rejected') => void;
+  reclassifyCentralMedia: (mediaId: string, patch: Partial<PropertyMediaItem>) => void;
+  setProjectCoverMedia: (mediaId: string, projectNameOrId: string) => void;
+  recoverUnitExteriorToCentralLibrary: (
+    mediaItem: PropertyMediaItem,
+    sourceProperty: PropertyItem,
+    targetScope: 'PROJECT' | 'TOWER',
+    targetCategory: MediaCategory,
+    towerName?: string
+  ) => void;
   leads: CrmLead[];
   deals: CrmDealItem[];
   calls: CrmCallRecord[];
@@ -171,6 +220,12 @@ interface TlcContextValue {
   tenantIssues: TenantIssueRecord[];
   brokersVendors: BrokerVendorRecord[];
   dailyReports: DailyReportRecord[];
+  enquiries: PropertyEnquiry[];
+  addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => void;
+  updateEnquiryStatus: (id: string, status: EnquiryStatus) => void;
+  reverificationRequests: ReverificationRequest[];
+  requestPropertyReverification: (property: PropertyItem, note?: string) => { ok: boolean; request?: ReverificationRequest };
+  approveReverificationAndPublish: (id: string, availability?: AvailabilityStatus) => { ok: boolean; missing?: string[] };
   employees: EmployeeProfile[];
   currentEmployee: EmployeeProfile;
   setCurrentEmployeeId: (id: string) => void;
@@ -315,15 +370,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     setPortalViewRaw(view);
-    if (view === 'public' && !canAccessRoute(UserRole.GUEST, route) && route !== 'upload') {
+    if (view === 'public') {
       setRouteRaw('dashboard');
+    } else {
+      setRouteRaw('role-dashboard');
     }
   };
 
   const setRoute = (nextRoute: AppRoute) => {
     if (!canAccessRoute(activeAccount.role, nextRoute)) {
-      notify('Please sign in to access this section.', 'warning');
-      setAuthModalTab(nextRoute === 'upload' ? 'register' : 'team');
+      notify('Please sign in with an authorized role to access this section.', 'warning');
+      setAuthModalTab(
+        nextRoute === 'upload' || nextRoute === 'my-listings'
+          ? 'register'
+          : nextRoute === 'settings'
+            ? 'team'
+            : 'signin'
+      );
       setAuthModalOpen(true);
       return;
     }
@@ -408,8 +471,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       accounts: s.accounts.map((a) => (a.id === acc.id ? { ...a, lastLoginAt: nowIso } : a)),
     }));
     setPortalViewRaw(isInternalStaffRole(acc.role) ? 'admin' : 'public');
+    setRouteRaw(getDefaultRouteForRole(acc.role));
     setAuthModalOpen(false);
-    notify(`Signed in as ${acc.name}`, 'success');
+    notify(`Signed in as ${acc.name} (${acc.role})`, 'success');
     return { ok: true, message: 'Signed in successfully.' };
   };
 
@@ -448,6 +512,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         accounts: s.accounts.map((a) => (a.id === existing.id ? { ...a, lastLoginAt: today } : a)),
       }));
       setPortalViewRaw(isInternalStaffRole(existing.role) ? 'admin' : 'public');
+      setRouteRaw(getDefaultRouteForRole(existing.role));
       setPendingOtp(null);
       setAuthModalOpen(false);
       notify(`Signed in via OTP as ${existing.name}`, 'success');
@@ -473,6 +538,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeAccountId: newAcc.id,
     }));
     setPortalViewRaw('public');
+    setRouteRaw('role-dashboard');
     setPendingOtp(null);
     setAuthModalOpen(false);
     notify(`Verified +91 ${digits} & signed in`, 'success');
@@ -492,6 +558,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         accounts: s.accounts.map((a) => (a.id === matched.id ? { ...a, lastLoginAt: today } : a)),
       }));
       setPortalViewRaw(isInternalStaffRole(matched.role) ? 'admin' : 'public');
+      setRouteRaw(getDefaultRouteForRole(matched.role));
       setAuthModalOpen(false);
       notify(`Signed in with Google as ${matched.name}`, 'success');
       return;
@@ -515,6 +582,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       accounts: [created, ...s.accounts],
       activeAccountId: created.id,
     }));
+    setPortalViewRaw('public');
+    setRouteRaw('role-dashboard');
     setAuthModalOpen(false);
     notify(`Signed in with Google as ${created.name}`, 'success');
   };
@@ -553,6 +622,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       accounts: [newAccount, ...s.accounts],
       activeAccountId: newAccount.id,
     }));
+    setPortalViewRaw(isInternalStaffRole(newAccount.role) ? 'admin' : 'public');
+    setRouteRaw(getDefaultRouteForRole(newAccount.role));
     setAuthModalOpen(false);
     notify(
       needsApproval
@@ -592,6 +663,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signOut();
       return;
     }
+    if (!import.meta.env.DEV) {
+      notify('Quick account switching is disabled in production. Please sign in with credentials.', 'warning');
+      return;
+    }
     const target = state.accounts.find((a) => a.id === accountId);
     if (!target) return;
     setState((s) => ({
@@ -600,9 +675,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentEmployeeId: isInternalStaffRole(target.role) ? target.id : s.currentEmployeeId,
     }));
     setPortalViewRaw(isInternalStaffRole(target.role) ? 'admin' : 'public');
-    if (!canAccessRoute(target.role, route)) {
-      setRouteRaw('dashboard');
-    }
+    setRouteRaw(getDefaultRouteForRole(target.role));
     notify(`Switched session to ${target.name} (${target.role})`, 'info');
   };
 
@@ -633,9 +706,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOut = () => {
     setState((s) => ({ ...s, activeAccountId: 'GUEST' }));
     setPortalViewRaw('public');
-    if (!canAccessRoute(UserRole.GUEST, route)) {
-      setRouteRaw('dashboard');
-    }
+    setRouteRaw('dashboard');
     notify('Signed out', 'info');
   };
 
@@ -694,23 +765,280 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const upsertProperty = (item: PropertyItem) => {
     const nowDate = new Date().toISOString().slice(0, 10);
+    const exists = state.properties.some((p) => p.id === item.id);
+    if (!exists) {
+      const dup = findDuplicateProperty(item, state.properties);
+      if (dup) {
+        notify(
+          `Duplicate blocked: ${item.propertyCode} matches existing listing ${dup.propertyCode} (${dup.projectName}).`,
+          'warning'
+        );
+        return;
+      }
+    }
     setState((s) => {
-      const exists = s.properties.some((p) => p.id === item.id);
-      const nextList = exists
+      const hasExisting = s.properties.some((p) => p.id === item.id);
+      const nextList = hasExisting
         ? s.properties.map((p) => (p.id === item.id ? { ...item, lastUpdated: nowDate } : p))
         : [{ ...item, dateAdded: item.dateAdded || nowDate, lastUpdated: nowDate }, ...s.properties];
-      return { ...s, properties: nextList };
+
+      // Sync any PROJECT or TOWER scoped media items from this property into centralMediaLibrary
+      const sharedFromProp = (item.mediaItems || []).filter((m) => {
+        const sc = m.scope || suggestScopeForCategory(m.category);
+        return sc === 'PROJECT' || sc === 'TOWER';
+      });
+
+      let nextCentral = [...s.centralMediaLibrary];
+      const matchedProj = matchProjectForProperty(item, s.projects);
+
+      for (const sm of sharedFromProp) {
+        const enriched: PropertyMediaItem = {
+          ...sm,
+          scope: sm.scope || suggestScopeForCategory(sm.category),
+          projectId: sm.projectId || matchedProj?.id || item.projectId,
+          projectName: sm.projectName || matchedProj?.officialName || item.projectName,
+          towerName: sm.towerName || item.towerName,
+          propertyId: item.id,
+          propertyCode: item.propertyCode,
+          uploadedBy: sm.uploadedBy || activeAccount.name,
+          uploadedByRole: sm.uploadedByRole || activeAccount.role,
+        };
+        const idx = nextCentral.findIndex((c) => c.id === enriched.id || c.url === enriched.url);
+        if (idx >= 0) {
+          nextCentral[idx] = { ...nextCentral[idx], ...enriched };
+        } else {
+          nextCentral = [enriched, ...nextCentral];
+        }
+      }
+
+      return { ...s, properties: nextList, centralMediaLibrary: nextCentral };
     });
     notify(`Saved ${item.propertyCode} (${item.projectName})`, 'success');
+  };
+
+  const upsertCentralMedia = (media: PropertyMediaItem) => {
+    setState((s) => {
+      const exists = s.centralMediaLibrary.some(
+        (m) =>
+          m.id === media.id ||
+          m.url === media.url ||
+          (media.checksum && m.checksum && m.checksum === media.checksum)
+      );
+      const next = exists
+        ? s.centralMediaLibrary.map((m) =>
+            m.id === media.id ||
+            m.url === media.url ||
+            (media.checksum && m.checksum && m.checksum === media.checksum)
+              ? { ...m, ...media }
+              : m
+          )
+        : [{ ...media, displayOrder: media.displayOrder ?? 0 }, ...s.centralMediaLibrary];
+      return { ...s, centralMediaLibrary: next };
+    });
+    notify(`Media saved to Centralized Project Library (${media.scope || 'PROJECT'})`, 'success');
+  };
+
+  const deleteCentralMedia = (mediaId: string) => {
+    if (!canApprovePublish(activeAccount.role)) {
+      notify('Only Managers or Admins can delete centralized project media.', 'warning');
+      return;
+    }
+    setState((s) => ({
+      ...s,
+      centralMediaLibrary: s.centralMediaLibrary.filter((m) => m.id !== mediaId),
+      properties: s.properties.map((p) =>
+        p.mediaItems
+          ? {
+              ...p,
+              mediaItems: p.mediaItems.filter((m) => m.id !== mediaId),
+            }
+          : p
+      ),
+    }));
+    notify('Removed photograph from Centralized Library & synced all linked listings', 'info');
+  };
+
+  const reorderCentralMedia = (draggedId: string, targetId: string) => {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    setState((s) => {
+      const list = [...s.centralMediaLibrary];
+      const fromIdx = list.findIndex((m) => m.id === draggedId);
+      const toIdx = list.findIndex((m) => m.id === targetId);
+      if (fromIdx < 0 || toIdx < 0) return s;
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      const normalized = list.map((item, idx) => ({ ...item, displayOrder: idx }));
+      return { ...s, centralMediaLibrary: normalized };
+    });
+    notify('Reordered project gallery — updated order synced across all linked listings', 'success');
+  };
+
+  const approveOrRejectMedia = (mediaId: string, decision: 'Approved' | 'Rejected') => {
+    if (!canApprovePublish(activeAccount.role)) {
+      notify('Only Managers or Admins can approve/reject media.', 'warning');
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      centralMediaLibrary: s.centralMediaLibrary.map((m) =>
+        m.id === mediaId
+          ? {
+              ...m,
+              approvalStatus: decision,
+              approvedForPublic: decision === 'Approved',
+              approvedAt: decision === 'Approved' ? today : undefined,
+              approvedBy: decision === 'Approved' ? activeAccount.name : undefined,
+            }
+          : m
+      ),
+      properties: s.properties.map((p) =>
+        p.mediaItems
+          ? {
+              ...p,
+              mediaItems: p.mediaItems.map((m) =>
+                m.id === mediaId
+                  ? {
+                      ...m,
+                      approvalStatus: decision,
+                      approvedForPublic: decision === 'Approved',
+                      approvedAt: decision === 'Approved' ? today : undefined,
+                      approvedBy: decision === 'Approved' ? activeAccount.name : undefined,
+                    }
+                  : m
+              ),
+            }
+          : p
+      ),
+    }));
+    notify(
+      decision === 'Approved'
+        ? 'Photograph approved — now live across eligible listings & project gallery'
+        : 'Photograph rejected and hidden from public views',
+      decision === 'Approved' ? 'success' : 'info'
+    );
+  };
+
+  const reclassifyCentralMedia = (mediaId: string, patch: Partial<PropertyMediaItem>) => {
+    setState((s) => ({
+      ...s,
+      centralMediaLibrary: s.centralMediaLibrary.map((m) =>
+        m.id === mediaId ? { ...m, ...patch } : m
+      ),
+      properties: s.properties.map((p) =>
+        p.mediaItems
+          ? {
+              ...p,
+              mediaItems: p.mediaItems.map((m) =>
+                m.id === mediaId ? { ...m, ...patch } : m
+              ),
+            }
+          : p
+      ),
+    }));
+    notify('Media scope & category updated', 'success');
+  };
+
+  const setProjectCoverMedia = (mediaId: string, projectNameOrId: string) => {
+    const targetKey = normalizeProjectKey(projectNameOrId);
+    setState((s) => ({
+      ...s,
+      centralMediaLibrary: s.centralMediaLibrary.map((m) => {
+        const sameProject =
+          m.projectId === projectNameOrId ||
+          normalizeProjectKey(m.projectName) === targetKey;
+        if (!sameProject) return m;
+        return {
+          ...m,
+          isProjectCover: m.id === mediaId,
+        };
+      }),
+    }));
+    notify('Updated canonical Project Cover Photograph', 'success');
+  };
+
+  const recoverUnitExteriorToCentralLibrary = (
+    mediaItem: PropertyMediaItem,
+    sourceProperty: PropertyItem,
+    targetScope: 'PROJECT' | 'TOWER',
+    targetCategory: MediaCategory,
+    towerName?: string
+  ) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => {
+      const matchedProj = matchProjectForProperty(sourceProperty, s.projects);
+      const recovered: PropertyMediaItem = {
+        ...mediaItem,
+        id: `RECOVERED-${mediaItem.id}`,
+        scope: targetScope,
+        category: targetCategory,
+        projectId: matchedProj?.id || sourceProperty.projectId,
+        projectName: matchedProj?.officialName || sourceProperty.projectName,
+        towerName: targetScope === 'TOWER' ? towerName || mediaItem.towerName || 'Tower 2' : undefined,
+        propertyId: sourceProperty.id,
+        propertyCode: sourceProperty.propertyCode,
+        approvedForPublic: true,
+        approvalStatus: 'Approved',
+        approvedAt: today,
+        approvedBy: activeAccount.name,
+        sourceAttribution: `Recovered from ${sourceProperty.propertyCode} (${sourceProperty.projectName})`,
+      };
+
+      const exists = s.centralMediaLibrary.some((c) => c.url === recovered.url);
+      const nextCentral = exists
+        ? s.centralMediaLibrary.map((c) => (c.url === recovered.url ? recovered : c))
+        : [recovered, ...s.centralMediaLibrary];
+
+      const nextProperties = s.properties.map((p) =>
+        p.id === sourceProperty.id && p.mediaItems
+          ? {
+              ...p,
+              mediaItems: p.mediaItems.map((m) =>
+                m.id === mediaItem.id
+                  ? {
+                      ...m,
+                      scope: targetScope,
+                      category: targetCategory,
+                      projectId: recovered.projectId,
+                      projectName: recovered.projectName,
+                      towerName: recovered.towerName,
+                    }
+                  : m
+              ),
+            }
+          : p
+      );
+
+      return {
+        ...s,
+        centralMediaLibrary: nextCentral,
+        properties: nextProperties,
+      };
+    });
+    notify(
+      `Recovered ${targetCategory} from ${sourceProperty.propertyCode} into ${sourceProperty.projectName} ${targetScope} Library!`,
+      'success'
+    );
   };
 
   const bulkUpsertProperties = (items: PropertyItem[]) => {
     if (items.length === 0) return;
     const nowDate = new Date().toISOString().slice(0, 10);
+    const { uniqueItems, duplicateCodes, closedExcludedCount } = deduplicateIncomingProperties(
+      items,
+      state.properties
+    );
+    if (uniqueItems.length === 0) {
+      notify(
+        `Import skipped: ${duplicateCodes.length} duplicate(s) and ${closedExcludedCount} closed/unavailable unit(s) filtered out.`,
+        'warning'
+      );
+      return;
+    }
     setState((s) => ({
       ...s,
       properties: [
-        ...items.map((item) => ({
+        ...uniqueItems.map((item) => ({
           ...item,
           dateAdded: item.dateAdded || nowDate,
           lastUpdated: nowDate,
@@ -718,7 +1046,87 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...s.properties,
       ],
     }));
-    notify(`Imported ${items.length} properties into Review Queue`, 'success');
+    const skippedInfo =
+      duplicateCodes.length > 0 || closedExcludedCount > 0
+        ? ` (${duplicateCodes.length} duplicates, ${closedExcludedCount} closed excluded)`
+        : '';
+    notify(`Imported ${uniqueItems.length} listings into Reverification Required${skippedInfo}`, 'success');
+  };
+
+  const requestPropertyReverification: TlcContextValue['requestPropertyReverification'] = (
+    property,
+    note
+  ) => {
+    if (!canAccessReverificationInventory(activeAccount.role)) {
+      notify('Only registered Brokers and Admins can request property reverification.', 'warning');
+      return { ok: false };
+    }
+    const nowIso = new Date().toISOString().slice(0, 10);
+    const req: ReverificationRequest = {
+      id: `REV-${Date.now().toString().slice(-6)}`,
+      propertyId: property.id,
+      propertyCode: property.propertyCode,
+      projectName: property.projectName,
+      location: property.location,
+      requestedById: activeAccount.id,
+      requestedByName: activeAccount.name,
+      requestedByRole: activeAccount.role,
+      requestedByCompany: activeAccount.company,
+      note: note?.trim() || undefined,
+      status: 'Requested',
+      requestedAt: nowIso,
+    };
+    setState((s) => ({
+      ...s,
+      reverificationRequests: [req, ...s.reverificationRequests],
+    }));
+    notify(`Reverification requested for ${property.propertyCode} — TLC notified`, 'success');
+    return { ok: true, request: req };
+  };
+
+  const approveReverificationAndPublish = (
+    id: string,
+    availability: AvailabilityStatus = AvailabilityStatus.AVAILABLE
+  ) => {
+    if (!canApprovePublish(activeAccount.role)) {
+      notify('Only authorized TLC Admins or Managers can verify and publish properties.', 'warning');
+      return { ok: false };
+    }
+    const target = state.properties.find((p) => p.id === id);
+    if (!target) return { ok: false };
+
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      properties: s.properties.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              availabilityStatus: availability,
+              verificationStatus: VerificationStatus.VERIFIED,
+              approvalStatus: 'Approved',
+              lastVerifiedDate: today,
+              verifiedBy: activeAccount.name,
+              lastUpdated: today,
+            }
+          : p
+      ),
+      reverificationRequests: s.reverificationRequests.map((r) =>
+        r.propertyId === id && r.status === 'Requested'
+          ? {
+              ...r,
+              status: 'Completed',
+              completedAt: today,
+              completedBy: activeAccount.name,
+            }
+          : r
+      ),
+    }));
+    notify(
+      `${target.propertyCode} verified, approved & moved to Confirmed Inventory`,
+      'success'
+    );
+    return { ok: true };
   };
 
   const verifyProperty = (id: string) => {
@@ -1022,6 +1430,40 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`${report.type} daily report submitted`, 'success');
   };
 
+  const addEnquiry: TlcContextValue['addEnquiry'] = (payload) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const next: PropertyEnquiry = {
+      ...payload,
+      id: `ENQ-${Date.now().toString().slice(-5)}`,
+      status:
+        payload.status ??
+        (payload.kind === 'Site Visit' ? 'Site Visit Scheduled' : 'New'),
+      createdAt: today,
+      updatedAt: today,
+    };
+    setState((s) => ({
+      ...s,
+      enquiries: [next, ...s.enquiries],
+    }));
+    notify(
+      payload.kind === 'Site Visit'
+        ? `Site visit request submitted for ${payload.projectName}`
+        : `Enquiry submitted for ${payload.projectName}`,
+      'success'
+    );
+  };
+
+  const updateEnquiryStatus = (id: string, status: EnquiryStatus) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      enquiries: s.enquiries.map((e) =>
+        e.id === id ? { ...e, status, updatedAt: today } : e
+      ),
+    }));
+    notify(`Enquiry status updated to ${status}`, 'success');
+  };
+
   const upsertProject = (project: DirectoryProject) => {
     setState((s) => {
       const exists = s.projects.some((p) => p.id === project.id);
@@ -1142,6 +1584,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setFilter,
         resetFilter,
         properties: state.properties,
+        centralMediaLibrary: state.centralMediaLibrary,
+        upsertCentralMedia,
+        deleteCentralMedia,
+        reorderCentralMedia,
+        approveOrRejectMedia,
+        reclassifyCentralMedia,
+        setProjectCoverMedia,
+        recoverUnitExteriorToCentralLibrary,
         leads: state.leads,
         deals: state.deals,
         calls: state.calls,
@@ -1153,6 +1603,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         tenantIssues: state.tenantIssues,
         brokersVendors: state.brokersVendors,
         dailyReports: state.dailyReports,
+        enquiries: state.enquiries,
+        addEnquiry,
+        updateEnquiryStatus,
+        reverificationRequests: state.reverificationRequests,
+        requestPropertyReverification,
+        approveReverificationAndPublish,
         employees: state.employees,
         currentEmployee,
         setCurrentEmployeeId: (id) => switchAccount(id),

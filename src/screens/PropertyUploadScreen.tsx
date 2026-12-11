@@ -9,7 +9,9 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  GripVertical,
   ImagePlus,
+  Layers,
   Search,
   ShieldCheck,
   Sparkles,
@@ -23,6 +25,7 @@ import {
   FurnishingType,
   InventoryTab,
   MediaCategory,
+  MediaScope,
   PropertyItem,
   PropertyMediaItem,
   UserRole,
@@ -48,9 +51,19 @@ import {
   parseBulkPropertyCsv,
   parseWhatsAppPropertyText,
 } from '../utils/propertyIntake';
+import {
+  ALL_CANONICAL_MEDIA_CATEGORIES,
+  PROJECT_MEDIA_CATEGORIES,
+  TOWER_MEDIA_CATEGORIES,
+  UNIT_MEDIA_CATEGORIES,
+  extractTowerFromUnitOrProperty,
+  normalizeProjectKey,
+  suggestScopeForCategory,
+} from '../utils/projectMedia';
+import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminPanel';
 import { useTlcStore } from '../store/useTlcStore';
 
-type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue';
+type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
 
 interface PropertyUploadScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -62,6 +75,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const {
     properties,
     projects,
+    centralMediaLibrary,
     upsertProperty,
     bulkUpsertProperties,
     upsertProject,
@@ -85,6 +99,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [projectSearch, setProjectSearch] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [towerName, setTowerName] = useState('');
   const [developerName, setDeveloperName] = useState('');
   const [location, setLocation] = useState('Kharadi');
   const [unitNumber, setUnitNumber] = useState('');
@@ -147,12 +162,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   // Media Studio State
   const [mediaItems, setMediaItems] = useState<PropertyMediaItem[]>([]);
-  const [defaultMediaCategory, setDefaultMediaCategory] = useState<MediaCategory>('Interior');
+  const [defaultMediaCategory, setDefaultMediaCategory] =
+    useState<MediaCategory>('Actual Office Interiors');
+  const [defaultMediaScope, setDefaultMediaScope] = useState<MediaScope>('UNIT');
   const [watermarkEnabled, setWatermarkEnabled] = useState(true);
   const [photoUrlInput, setPhotoUrlInput] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [mediaUploading, setMediaUploading] = useState(false);
+  const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
   const filePhotoRef = useRef<HTMLInputElement | null>(null);
+  const cameraPhotoRef = useRef<HTMLInputElement | null>(null);
 
   // Bulk CSV State
   const [csvText, setCsvText] = useState('');
@@ -173,6 +192,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setPropertyCode(item.propertyCode);
     setSelectedProjectId(item.projectId || '');
     setProjectName(item.projectName);
+    setTowerName(item.towerName || extractTowerFromUnitOrProperty(item));
     setProjectSearch(item.projectName);
     setDeveloperName(item.developerName || '');
     setLocation(item.location || 'Kharadi');
@@ -358,6 +378,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             : 'Sale',
       projectName: projectName.trim(),
       location: location.trim(),
+      towerName: towerName.trim() || undefined,
       unitNumber: unitNumber.trim(),
       floor: floor.trim(),
       propertyType: propertyType.trim(),
@@ -425,6 +446,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     isRental,
     projectName,
     location,
+    towerName,
     unitNumber,
     floor,
     propertyType,
@@ -535,41 +557,128 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setNewProjRera('');
   };
 
+  // Reusable approved Project & Tower photographs for the currently selected project
+  const reusableProjectPhotos = useMemo(() => {
+    const key = normalizeProjectKey(projectName);
+    if (!key) return [];
+    return centralMediaLibrary.filter((m) => {
+      if (!m.approvedForPublic && m.approvalStatus !== 'Approved') return false;
+      const sc = m.scope || suggestScopeForCategory(m.category);
+      if (sc === 'UNIT') return false;
+      const mKey = normalizeProjectKey(m.projectName);
+      return (
+        (selectedProjectId && m.projectId === selectedProjectId) ||
+        (mKey && (mKey === key || mKey.includes(key) || key.includes(mKey)))
+      );
+    });
+  }, [centralMediaLibrary, projectName, selectedProjectId]);
+
+  const handleDefaultCategoryChange = (nextCategory: MediaCategory) => {
+    setDefaultMediaCategory(nextCategory);
+    const suggested = suggestScopeForCategory(nextCategory);
+    setDefaultMediaScope(suggested);
+  };
+
+  const [draggedPhotoIdx, setDraggedPhotoIdx] = useState<number | null>(null);
+  const [dragOverPhotoIdx, setDragOverPhotoIdx] = useState<number | null>(null);
+
+  const reorderMediaByIndex = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
+    setMediaItems((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      if (!moved) return prev;
+      next.splice(toIdx, 0, moved);
+      return next.map((item, idx) => ({
+        ...item,
+        isCover: idx === 0,
+        displayOrder: idx,
+      }));
+    });
+  };
+
   const handleProcessPhotoFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0) return;
     setMediaUploading(true);
+    setMediaUploadError(null);
     const today = new Date().toISOString().slice(0, 10);
     const added: PropertyMediaItem[] = [];
+    let totalSavedKb = 0;
 
     for (const file of arr) {
-      const dupName = mediaItems.some(
+      const dupInUnit = mediaItems.some(
         (m) => m.fileName && m.fileName.toLowerCase() === file.name.toLowerCase()
       );
-      if (dupName) {
-        notify(`Skipped duplicate photo: ${file.name}`, 'warning');
+      const dupInCentral = centralMediaLibrary.some(
+        (m) => m.fileName && m.fileName.toLowerCase() === file.name.toLowerCase()
+      );
+      if (dupInUnit || dupInCentral) {
+        notify(
+          `Duplicate photo warning: "${file.name}" already exists in ${dupInCentral ? 'Centralized Project Library' : 'this listing'} — skipped.`,
+          'warning'
+        );
         continue;
       }
       try {
-        const { url, sizeBytes } = await compressImageFileToDataUrl(file);
+        const compressed = await compressImageFileToDataUrl(file, 1280, 0.78);
+        const dupByChecksum =
+          mediaItems.some((m) => m.checksum && m.checksum === compressed.checksum) ||
+          added.some((m) => m.checksum && m.checksum === compressed.checksum) ||
+          centralMediaLibrary.some((m) => m.checksum && m.checksum === compressed.checksum);
+        if (dupByChecksum) {
+          notify(`Duplicate image content detected for "${file.name}" — skipped automatically.`, 'warning');
+          continue;
+        }
+        totalSavedKb += Math.max(
+          0,
+          Math.round((compressed.originalSizeBytes - compressed.sizeBytes) / 1024)
+        );
         added.push({
           id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          url,
-          category: mediaItems.length === 0 && added.length === 0 ? 'Cover' : defaultMediaCategory,
-          approvedForPublic: true,
+          url: compressed.url,
+          category: defaultMediaCategory,
+          caption: '',
+          displayOrder: mediaItems.length + added.length,
+          scope: defaultMediaScope,
+          projectId: selectedProjectId || undefined,
+          projectName: projectName.trim() || undefined,
+          towerName: defaultMediaScope === 'TOWER' ? towerName.trim() || 'Tower 1' : undefined,
+          propertyId: editingId || undefined,
+          propertyCode: propertyCode.trim().toUpperCase(),
+          isCover: mediaItems.length === 0 && added.length === 0,
+          // Never publish photographs automatically without approval
+          approvedForPublic: false,
+          approvalStatus: 'Pending Review',
           watermarked: watermarkEnabled,
           fileName: file.name,
-          sizeBytes,
+          sizeBytes: compressed.sizeBytes,
+          checksum: compressed.checksum,
+          uploadedBy: activeAccount.name,
+          uploadedByRole: activeAccount.role,
+          usageRights:
+            activeAccount.role === UserRole.OWNER
+              ? 'Owner Authorized'
+              : activeAccount.role === UserRole.DEVELOPER
+                ? 'Developer Official Asset'
+                : activeAccount.role === UserRole.BROKER
+                  ? 'Broker Submitted (Restricted)'
+                  : 'TLC Field Team Verified',
           addedAt: today,
         });
       } catch (err) {
-        notify(err instanceof Error ? err.message : `Could not process ${file.name}`, 'warning');
+        const msg = err instanceof Error ? err.message : `Could not process ${file.name}`;
+        setMediaUploadError(msg);
+        notify(msg, 'warning');
       }
     }
 
     if (added.length > 0) {
       setMediaItems((prev) => [...prev, ...added]);
-      notify(`Compressed & added ${added.length} photo(s)`, 'success');
+      notify(
+        `Uploaded ${added.length} optimized photo(s) as ${defaultMediaScope} scope${totalSavedKb > 0 ? ` (saved ${totalSavedKb} KB)` : ''} — Queued for Approval Review`,
+        'success'
+      );
     }
     setMediaUploading(false);
   };
@@ -577,8 +686,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const handleAddPhotoUrl = () => {
     const clean = photoUrlInput.trim();
     if (!clean) return;
-    if (mediaItems.some((m) => m.url === clean)) {
-      notify('This image URL is already in the gallery.', 'warning');
+    if (
+      mediaItems.some((m) => m.url === clean) ||
+      centralMediaLibrary.some((m) => m.url === clean)
+    ) {
+      notify('Duplicate warning: This image URL is already in the gallery or central library.', 'warning');
       return;
     }
     setMediaItems((prev) => [
@@ -586,9 +698,18 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       {
         id: `media-${Date.now()}`,
         url: clean,
-        category: prev.length === 0 ? 'Cover' : defaultMediaCategory,
-        approvedForPublic: true,
+        category: defaultMediaCategory,
+        scope: defaultMediaScope,
+        projectId: selectedProjectId || undefined,
+        projectName: projectName.trim() || undefined,
+        towerName: defaultMediaScope === 'TOWER' ? towerName.trim() || 'Tower 1' : undefined,
+        propertyCode: propertyCode.trim().toUpperCase(),
+        isCover: prev.length === 0,
+        approvedForPublic: false,
+        approvalStatus: 'Pending Review',
         watermarked: watermarkEnabled,
+        uploadedBy: activeAccount.name,
+        uploadedByRole: activeAccount.role,
         addedAt: new Date().toISOString().slice(0, 10),
       },
     ]);
@@ -602,7 +723,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       const copy = [...prev];
       const [picked] = copy.splice(idx, 1);
       copy.splice(target, 0, picked);
-      return copy;
+      return copy.map((item, i) => ({ ...item, isCover: i === 0 }));
     });
   };
 
@@ -611,8 +732,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setMediaItems((prev) => {
       const copy = [...prev];
       const [picked] = copy.splice(idx, 1);
-      picked.category = 'Cover';
-      return [picked, ...copy];
+      return [picked, ...copy].map((item, i) => ({ ...item, isCover: i === 0 }));
     });
   };
 
@@ -781,6 +901,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           {(
             [
               ['single', 'Single Property Form', ImagePlus],
+              ['central-media', 'Centralized Media Library & Recovery', Layers],
               ['whatsapp', 'WhatsApp / Smart Intake', Sparkles],
               ['bulk', 'Bulk CSV / Excel', FileSpreadsheet],
               ['queue', `Review & Photo Audit (${submissionQueue.length})`, ShieldCheck],
@@ -987,26 +1108,39 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                 )}
 
-                <div>
-                  <label className="block font-medium mb-1">Unit / Office / Flat No. (Confidential)</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. T2-402"
-                    value={unitNumber}
-                    onChange={(e) => setUnitNumber(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                  />
-                </div>
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">Tower / Wing (For Tower Media Library)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Tower 1, Tower 2"
+                      value={towerName}
+                      onChange={(e) => setTowerName(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                  </div>
 
-                <div>
-                  <label className="block font-medium mb-1">Floor</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 4th"
-                    value={floor}
-                    onChange={(e) => setFloor(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                  />
+                  <div>
+                    <label className="block font-medium mb-1">Unit / Office / Flat No. (Confidential)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. T.2-103 or T1-402"
+                      value={unitNumber}
+                      onChange={(e) => setUnitNumber(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium mb-1">Floor</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 4th"
+                      value={floor}
+                      onChange={(e) => setFloor(e.target.value)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    />
+                  </div>
                 </div>
               </div>
             </section>
@@ -1404,24 +1538,52 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-medium mb-1">Default Photo Category</label>
+                  <label className="block font-medium mb-1">Photo Category (Auto-Suggests Scope)</label>
                   <select
                     value={defaultMediaCategory}
-                    onChange={(e) => setDefaultMediaCategory(e.target.value as MediaCategory)}
-                    className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    onChange={(e) => handleDefaultCategoryChange(e.target.value as MediaCategory)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                   >
-                    {(['Cover', 'Interior', 'Exterior', 'Building', 'Amenities', 'Floor Plan'] as MediaCategory[]).map(
-                      (c) => (
+                    <optgroup label="A. Project-Level Common Media (Reusable Across Project)">
+                      {PROJECT_MEDIA_CATEGORIES.map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
-                      )
-                    )}
+                      ))}
+                    </optgroup>
+                    <optgroup label="B. Tower-Level Media (Reusable Across Same Tower)">
+                      {TOWER_MEDIA_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="C. Individual Property Media (Exclusive to This Unit)">
+                      {UNIT_MEDIA_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
-                <div className="flex-1 min-w-[220px]">
+
+                <div>
+                  <label className="block font-medium mb-1">Media Scope Assignment</label>
+                  <select
+                    value={defaultMediaScope}
+                    onChange={(e) => setDefaultMediaScope(e.target.value as MediaScope)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-semibold"
+                  >
+                    <option value="UNIT">C. Exclusive Unit Media (Never Inherited)</option>
+                    <option value="TOWER">B. Tower-Level Media (Shared Across Same Tower)</option>
+                    <option value="PROJECT">A. Project-Level Media (Shared Across Project)</option>
+                  </select>
+                </div>
+
+                <div>
                   <label className="block font-medium mb-1">Or Add Hosted Photo URL</label>
                   <div className="flex gap-2">
                     <input
@@ -1442,114 +1604,316 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
               </div>
 
-              {/* Dropzone */}
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragActive(true);
-                }}
-                onDragLeave={() => setDragActive(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragActive(false);
-                  if (e.dataTransfer.files) {
-                    handleProcessPhotoFiles(e.dataTransfer.files);
-                  }
-                }}
-                onClick={() => filePhotoRef.current?.click()}
-                className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
-                  dragActive
-                    ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
-                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932]'
-                }`}
-              >
-                <Camera className="w-6 h-6 mx-auto text-[#E96932] mb-1.5" />
-                <div className="font-semibold">
-                  {mediaUploading
-                    ? 'Optimizing & compressing images...'
-                    : 'Drop property photos here or click to browse'}
+              {/* Intelligent Scope Suggestion Banner */}
+              <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2C343A] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                    Auto-Scope Active:{' '}
+                  </span>
+                  {defaultMediaScope === 'PROJECT' && (
+                    <span className="text-[#B84514] dark:text-[#F48A5D]">
+                      <strong>{defaultMediaCategory}</strong> is tagged as <strong>Project-Level Media</strong>. Once approved by Admin, all listings in{' '}
+                      <strong>{projectName || 'this project'}</strong> without unit photos will inherit it with the label &ldquo;Project Photograph — Not Actual Unit&rdquo;.
+                    </span>
+                  )}
+                  {defaultMediaScope === 'TOWER' && (
+                    <span className="text-[#1D4ED8] dark:text-[#60A5FA]">
+                      <strong>{defaultMediaCategory}</strong> is tagged as <strong>Tower-Level Media</strong> ({towerName || extractTowerFromUnitOrProperty({ unitNumber, projectName, towerName }) || 'specify Tower above'}). Once approved, units in the same tower will inherit it.
+                    </span>
+                  )}
+                  {defaultMediaScope === 'UNIT' && (
+                    <span className="text-[#15803D] dark:text-[#4ADE80]">
+                      <strong>{defaultMediaCategory}</strong> is tagged as <strong>Exclusive Unit Media</strong>. It belongs strictly to this unit and will never be inherited by other listings.
+                    </span>
+                  )}
                 </div>
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
-                  Supports JPG, PNG, WebP · Duplicate filenames auto-skipped · First image is Cover Photo
-                </div>
-                <input
-                  ref={filePhotoRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  multiple
-                  onChange={(e) => {
-                    if (e.target.files) handleProcessPhotoFiles(e.target.files);
-                    e.target.value = '';
-                  }}
-                  className="hidden"
-                />
+                <span className="px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] dark:bg-[#2E2310] dark:text-[#FCD34D] font-semibold shrink-0">
+                  Private Review Queue · Never Auto-Published
+                </span>
               </div>
 
-              {/* Photo Gallery Grid */}
+              {/* Existing Approved Project & Tower Photographs Available for Reuse */}
+              {projectName.trim() && reusableProjectPhotos.length > 0 && (
+                <div className="rounded-lg border border-[#16A34A]/30 bg-[#F0FDF4]/60 dark:bg-[#11241A]/50 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                      Existing Approved Centralized Photographs for {projectName} ({reusableProjectPhotos.length} available for automatic inheritance)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMode('central-media')}
+                      className="text-[11px] font-semibold text-[#E96932] hover:underline"
+                    >
+                      Open Centralized Project Library &rarr;
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {reusableProjectPhotos.map((rp) => (
+                      <div
+                        key={rp.id}
+                        className="relative w-28 h-20 rounded-md overflow-hidden border border-[#DCD8D0] dark:border-[#2C343A] shrink-0 bg-[#121619]"
+                      >
+                        <img src={rp.url} alt={rp.category} className="w-full h-full object-cover" />
+                        <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-white text-[9px] font-semibold">
+                          {rp.scope === 'TOWER' ? rp.towerName || 'TOWER' : 'PROJECT'}
+                        </span>
+                        <span className="absolute bottom-0 inset-x-0 bg-black/75 text-white text-[9px] px-1.5 py-0.5 truncate">
+                          {rp.category}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Dropzone + Mobile Camera Capture */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragActive(true);
+                  }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragActive(false);
+                    if (e.dataTransfer.files) {
+                      handleProcessPhotoFiles(e.dataTransfer.files);
+                    }
+                  }}
+                  onClick={() => filePhotoRef.current?.click()}
+                  className={`sm:col-span-2 cursor-pointer rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
+                    dragActive
+                      ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932]'
+                  }`}
+                >
+                  <Camera className="w-6 h-6 mx-auto text-[#E96932] mb-1.5" />
+                  <div className="font-semibold">
+                    {mediaUploading
+                      ? 'Optimizing & compressing images...'
+                      : 'Drop property photos here or click to browse gallery'}
+                  </div>
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
+                    Multi-photo selection · Duplicate filenames &amp; URLs blocked · Staged in Private Review
+                  </div>
+                  <input
+                    ref={filePhotoRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    multiple
+                    onChange={(e) => {
+                      if (e.target.files) handleProcessPhotoFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => cameraPhotoRef.current?.click()}
+                  className="rounded-xl border-2 border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932] p-5 flex flex-col items-center justify-center text-center transition-colors"
+                >
+                  <ImagePlus className="w-6 h-6 text-[#E96932] mb-1.5" />
+                  <span className="font-semibold">Mobile Camera Capture</span>
+                  <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
+                    Take live site visit photo directly from phone camera
+                  </span>
+                  <input
+                    ref={cameraPhotoRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => {
+                      if (e.target.files) handleProcessPhotoFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </button>
+              </div>
+
+              {/* Photo Gallery Grid (Drag-and-Drop Reordering + Cover Selection + Caption Editing) */}
               {mediaItems.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="space-y-2">
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                    Drag any photo card to reorder · First card is the primary listing cover photo
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {mediaItems.map((m, idx) => (
                     <div
                       key={m.id}
-                      className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] overflow-hidden bg-[#F8F7F4] dark:bg-[#121619]"
+                      draggable
+                      onDragStart={() => setDraggedPhotoIdx(idx)}
+                      onDragOver={(e) => {
+                        if (draggedPhotoIdx == null || draggedPhotoIdx === idx) return;
+                        e.preventDefault();
+                        setDragOverPhotoIdx(idx);
+                      }}
+                      onDragLeave={() => setDragOverPhotoIdx((cur) => (cur === idx ? null : cur))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (draggedPhotoIdx != null && draggedPhotoIdx !== idx) {
+                          reorderMediaByIndex(draggedPhotoIdx, idx);
+                        }
+                        setDraggedPhotoIdx(null);
+                        setDragOverPhotoIdx(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedPhotoIdx(null);
+                        setDragOverPhotoIdx(null);
+                      }}
+                      className={`rounded-lg border overflow-hidden bg-[#F8F7F4] dark:bg-[#121619] transition-all ${
+                        dragOverPhotoIdx === idx
+                          ? 'border-[#E96932] ring-2 ring-[#E96932]/40'
+                          : 'border-[#E6E3DD] dark:border-[#272E34]'
+                      }`}
                     >
                       <div className="relative h-36 bg-[#ECE9E3] dark:bg-[#20272C]">
                         <img
                           src={m.url}
-                          alt={`${projectName || 'Property'} ${m.category}`}
+                          alt={m.caption || `${projectName || 'Property'} ${m.category}`}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
-                        {idx === 0 && (
-                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#E96932] text-[#121619] text-[10px] font-bold">
-                            COVER
+                        <div className="absolute top-2 left-2 flex items-center gap-1">
+                          <span
+                            title="Drag to reorder"
+                            className="p-0.5 rounded bg-black/70 text-white cursor-grab active:cursor-grabbing"
+                          >
+                            <GripVertical className="w-3 h-3" />
                           </span>
-                        )}
-                        {m.watermarked && (
-                          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px]">
-                            TLC Watermark
+                          {idx === 0 && (
+                            <span className="px-2 py-0.5 rounded bg-[#E96932] text-[#121619] text-[10px] font-bold">
+                              COVER
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`absolute top-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            m.scope === 'PROJECT'
+                              ? 'bg-[#B84514] text-white'
+                              : m.scope === 'TOWER'
+                                ? 'bg-[#1D4ED8] text-white'
+                                : 'bg-[#15803D] text-white'
+                          }`}
+                        >
+                          {m.scope || 'UNIT'}
+                        </span>
+                        <span
+                          className={`absolute bottom-2 left-2 px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                            m.approvedForPublic
+                              ? 'bg-[#16A34A]/90 text-white'
+                              : 'bg-black/75 text-[#FCD34D]'
+                          }`}
+                        >
+                          {m.approvedForPublic ? 'Approved' : 'Pending Review'}
+                        </span>
+                        {m.sizeBytes && (
+                          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-mono-num">
+                            {Math.max(1, Math.round(m.sizeBytes / 1024))} KB
                           </span>
                         )}
                       </div>
                       <div className="p-2.5 space-y-2">
-                        <div className="flex items-center justify-between gap-1">
+                        <input
+                          type="text"
+                          value={m.caption || ''}
+                          placeholder="Add photo caption (optional)..."
+                          onChange={(e) =>
+                            setMediaItems((prev) =>
+                              prev.map((x) =>
+                                x.id === m.id ? { ...x, caption: e.target.value } : x
+                              )
+                            )
+                          }
+                          className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px]"
+                        />
+                        <div className="grid grid-cols-2 gap-1.5">
                           <select
                             value={m.category}
+                            onChange={(e) => {
+                              const nextCat = e.target.value as MediaCategory;
+                              const nextScope = suggestScopeForCategory(nextCat);
+                              setMediaItems((prev) =>
+                                prev.map((x) =>
+                                  x.id === m.id
+                                    ? { ...x, category: nextCat, scope: nextScope }
+                                    : x
+                                )
+                              );
+                            }}
+                            className="rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-1.5 py-1 text-[11px]"
+                          >
+                            {ALL_CANONICAL_MEDIA_CATEGORIES.map((grp) => (
+                              <optgroup key={grp.scope} label={grp.scopeLabel}>
+                                {grp.categories.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+
+                          <select
+                            value={m.scope || 'UNIT'}
                             onChange={(e) =>
                               setMediaItems((prev) =>
                                 prev.map((x) =>
                                   x.id === m.id
-                                    ? { ...x, category: e.target.value as MediaCategory }
+                                    ? { ...x, scope: e.target.value as MediaScope }
                                     : x
                                 )
                               )
                             }
-                            className="rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-1.5 py-1 text-[11px]"
+                            className="rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-1.5 py-1 text-[11px] font-semibold"
                           >
-                            {(['Cover', 'Interior', 'Exterior', 'Building', 'Amenities', 'Floor Plan'] as MediaCategory[]).map(
-                              (c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              )
-                            )}
+                            <option value="UNIT">Unit Only</option>
+                            <option value="TOWER">Tower Shared</option>
+                            <option value="PROJECT">Project Shared</option>
                           </select>
-                          <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={m.approvedForPublic}
-                              onChange={(e) =>
-                                setMediaItems((prev) =>
-                                  prev.map((x) =>
-                                    x.id === m.id
-                                      ? { ...x, approvedForPublic: e.target.checked }
-                                      : x
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="text-[#646D72] dark:text-[#9AA3A8] truncate">
+                            {m.scope === 'TOWER'
+                              ? `Tower: ${m.towerName || towerName || 'Tower 1'}`
+                              : m.scope === 'PROJECT'
+                                ? `Project: ${projectName || 'Shared'}`
+                                : `Unit: ${unitNumber || 'Exclusive'}`}
+                          </span>
+                          {canApprovePublish(activeAccount.role) ? (
+                            <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer shrink-0">
+                              <input
+                                type="checkbox"
+                                checked={m.approvedForPublic}
+                                onChange={(e) =>
+                                  setMediaItems((prev) =>
+                                    prev.map((x) =>
+                                      x.id === m.id
+                                        ? {
+                                            ...x,
+                                            approvedForPublic: e.target.checked,
+                                            approvalStatus: e.target.checked
+                                              ? 'Approved'
+                                              : 'Pending Review',
+                                          }
+                                        : x
+                                    )
                                   )
-                                )
-                              }
-                              className="accent-[#16A34A]"
-                            />
-                            <span>Public</span>
-                          </label>
+                                }
+                                className="accent-[#16A34A]"
+                              />
+                              <span>Approve</span>
+                            </label>
+                          ) : (
+                            <span className="text-[10px] text-[#B45309] dark:text-[#FCD34D] shrink-0">
+                              Admin Approval Req.
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#E6E3DD] dark:border-[#272E34]">
@@ -1596,6 +1960,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       </div>
                     </div>
                   ))}
+                  </div>
                 </div>
               )}
 
@@ -2181,6 +2546,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </div>
           )}
         </section>
+      )}
+
+      {/* MODE 5: CENTRALIZED PROJECT MEDIA LIBRARY & HISTORICAL EXTERIOR PHOTO RECOVERY */}
+      {mode === 'central-media' && (
+        <CentralizedMediaAdminPanel onOpenProperty={onOpenProperty} />
       )}
     </div>
   );

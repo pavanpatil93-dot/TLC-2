@@ -401,11 +401,41 @@ export const SAMPLE_UPLOAD_CSV = [
   'Resi Rent,Panchshil Towers,Kharadi,B-1402,14th,1650,2150,95000,Semi-Furnished,01-Jan-2027,Amit Joshi,9850011223,Direct Owner,3 BHK family preferred 2 covered parking',
 ].join('\n');
 
+async function computeDataChecksum(input: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const encoded = new TextEncoder().encode(input);
+      const digest = await crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .slice(0, 12)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fall back to deterministic FNV-1a hash when subtle crypto is unavailable
+  }
+  let hash = 2166136261;
+  const step = Math.max(1, Math.floor(input.length / 2048));
+  for (let i = 0; i < input.length; i += step) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv-${(hash >>> 0).toString(16)}-${input.length}`;
+}
+
 export async function compressImageFileToDataUrl(
   file: File,
-  maxDimension = 1200,
+  maxDimension = 1280,
   quality = 0.78
-): Promise<{ url: string; sizeBytes: number }> {
+): Promise<{
+  url: string;
+  sizeBytes: number;
+  originalSizeBytes: number;
+  width: number;
+  height: number;
+  checksum: string;
+  format: 'webp' | 'jpeg';
+}> {
   const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
   if (!validTypes.includes(file.type)) {
     throw new Error(`Unsupported file type (${file.type || 'unknown'}). Use JPG, PNG, or WebP.`);
@@ -448,12 +478,32 @@ export async function compressImageFileToDataUrl(
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return { url: rawDataUrl, sizeBytes: file.size };
+    const checksum = await computeDataChecksum(rawDataUrl);
+    return {
+      url: rawDataUrl,
+      sizeBytes: file.size,
+      originalSizeBytes: file.size,
+      width,
+      height,
+      checksum,
+      format: 'jpeg',
+    };
   }
   ctx.drawImage(img, 0, 0, width, height);
-  const compressed = canvas.toDataURL('image/jpeg', quality);
+
+  // Prefer WebP for smaller payloads & faster mobile loading; fallback to JPEG automatically
+  const webpAttempt = canvas.toDataURL('image/webp', quality);
+  const useWebp = webpAttempt.startsWith('data:image/webp');
+  const compressed = useWebp ? webpAttempt : canvas.toDataURL('image/jpeg', quality);
+  const checksum = await computeDataChecksum(compressed);
+
   return {
     url: compressed,
     sizeBytes: Math.round((compressed.length * 3) / 4),
+    originalSizeBytes: file.size,
+    width,
+    height,
+    checksum,
+    format: useWebp ? 'webp' : 'jpeg',
   };
 }
