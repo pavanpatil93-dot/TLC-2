@@ -118,10 +118,60 @@ function isValidHttpUrl(value: string): boolean {
   return normalizeExactOrigin(value) !== null;
 }
 
+function unwrapPgEnvInput(raw: string | undefined, keyNames: string[]): string {
+  let cleaned = cleanEnvValue(raw, keyNames);
+  if (!cleaned) return '';
+  if (/^psql\s+/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^psql\s+/i, '').trim().replace(/^["']|["']$/g, '').trim();
+  }
+  return cleaned;
+}
+
+function normalizePostgresUri(rawValue: string): string {
+  if (!rawValue) return '';
+  if (!/^postgres(?:ql)?:\/\//i.test(rawValue)) return '';
+  try {
+    const u = new URL(rawValue);
+    if ((u.protocol === 'postgres:' || u.protocol === 'postgresql:') && u.hostname && !u.hash) {
+      return rawValue;
+    }
+  } catch {
+    // Fall through to resilient URI split when password contains unencoded special chars (e.g. /, @, #, ?, :)
+  }
+
+  const m = rawValue.match(
+    /^(postgres(?:ql)?):\/\/([^:\/?#]+):(.+)@([a-zA-Z0-9.-]+)(?::(\d+))?(?:\/([^?#]*))?(?:\?([^#]*))?$/i
+  );
+  if (!m) return '';
+  const [, scheme, rawUser, rawPassword, host, port, dbName, query] = m;
+  let decodedUser = rawUser;
+  let decodedPassword = rawPassword;
+  try {
+    decodedUser = decodeURIComponent(rawUser);
+  } catch {
+    // keep raw
+  }
+  try {
+    // Only decode if it doesn't contain unescaped '%' sequences
+    if (/%[0-9A-Fa-f]{2}/.test(rawPassword) && !/%(?![0-9A-Fa-f]{2})/.test(rawPassword)) {
+      decodedPassword = decodeURIComponent(rawPassword);
+    }
+  } catch {
+    decodedPassword = rawPassword;
+  }
+  const normalizedPort = port ? `:${port}` : ':5432';
+  const normalizedDb = dbName !== undefined ? `/${dbName}` : '/postgres';
+  const normalizedQuery = query ? `?${query}` : '';
+  return `${scheme.toLowerCase()}://${encodeURIComponent(decodedUser)}:${encodeURIComponent(
+    decodedPassword
+  )}@${host}${normalizedPort}${normalizedDb}${normalizedQuery}`;
+}
+
 function isValidPostgresUrl(value: string): boolean {
+  if (!value) return false;
   try {
     const u = new URL(value);
-    return u.protocol === 'postgres:' || u.protocol === 'postgresql:';
+    return (u.protocol === 'postgres:' || u.protocol === 'postgresql:') && Boolean(u.hostname);
   } catch {
     return false;
   }
@@ -163,17 +213,26 @@ export function loadServerConfig(): ServerRuntimeConfig {
     ]);
 
   // Explicit pooler override lets a newly injected secret supersede a stale legacy URI.
-  // If supplied but invalid, fail closed rather than silently using the legacy connection.
-  const poolerOverride = process.env.TLC_DATABASE_POOLER_URL;
-  const rawDbUrl = poolerOverride !== undefined
-    ? cleanEnvValue(poolerOverride, ['TLC_DATABASE_POOLER_URL'])
-    : cleanEnvValue(process.env.TLC_DATABASE_URL, ['TLC_DATABASE_URL']);
-  const poolerStatus = classifyDatabaseUrlSafe(rawDbUrl);
-  const validOverride = poolerOverride === undefined || (
-    (poolerStatus.hostType === 'session-pooler' || poolerStatus.hostType === 'transaction-pooler') &&
-    poolerStatus.poolerUserScoped
-  );
-  const databaseUrl = validOverride && isValidPostgresUrl(rawDbUrl) ? rawDbUrl : '';
+  // If supplied (non-empty) but invalid, fail closed rather than silently using the legacy connection.
+  const rawPoolerEnv = unwrapPgEnvInput(process.env.TLC_DATABASE_POOLER_URL, [
+    'TLC_DATABASE_POOLER_URL',
+    'TLC_DATABASE_URL',
+    'DATABASE_URL',
+  ]);
+  const rawPrimaryDbEnv = unwrapPgEnvInput(process.env.TLC_DATABASE_URL, [
+    'TLC_DATABASE_URL',
+    'TLC_DATABASE_POOLER_URL',
+    'DATABASE_URL',
+  ]);
+  const hasPoolerOverride = rawPoolerEnv.length > 0;
+  const candidateRawDb = hasPoolerOverride ? rawPoolerEnv : rawPrimaryDbEnv;
+  const normalizedDbUrl = normalizePostgresUri(candidateRawDb);
+  const poolerStatus = classifyDatabaseUrlSafe(normalizedDbUrl);
+  const validOverride =
+    !hasPoolerOverride ||
+    ((poolerStatus.hostType === 'session-pooler' || poolerStatus.hostType === 'transaction-pooler') &&
+      poolerStatus.poolerUserScoped);
+  const databaseUrl = validOverride && isValidPostgresUrl(normalizedDbUrl) ? normalizedDbUrl : '';
 
   const configuredSheetId = extractGoogleSheetId(
     process.env.TLC_MASTER_SHEET_ID || process.env.TLC_GOOGLE_MASTER_SHEET_ID,
@@ -289,19 +348,48 @@ export function inspectDatabaseEnvDiagnosticsSafe() {
     .filter((k) => /DATABASE|POSTGRES|DIRECT_URL|POOLER|PGHOST|PGPORT/i.test(k))
     .sort()
     .map((key) => {
-      const cleaned = cleanEnvValue(process.env[key], [key.trim()]);
-      const validPg = isValidPostgresUrl(cleaned);
+      const unwrapped = unwrapPgEnvInput(process.env[key], [
+        key.trim(),
+        'TLC_DATABASE_URL',
+        'TLC_DATABASE_POOLER_URL',
+        'DATABASE_URL',
+      ]);
+      const normalized = normalizePostgresUri(unwrapped);
+      const validPg = isValidPostgresUrl(normalized);
       const classified = validPg
-        ? classifyDatabaseUrlSafe(cleaned)
+        ? classifyDatabaseUrlSafe(normalized)
         : { hostType: 'none' as SafeDatabaseHostType, port: null, poolerUserScoped: false };
+      let passwordPresent = false;
+      let hasBracketPlaceholder = false;
+      let hasUnencodedSpecialCharHint = false;
+      let normalizedFromRaw = Boolean(normalized && normalized !== unwrapped);
+      if (validPg) {
+        try {
+          const u = new URL(normalized);
+          const decodedPass = decodeURIComponent(u.password || '');
+          passwordPresent = decodedPass.length > 0;
+          hasBracketPlaceholder =
+            /^\[.*\]$/.test(decodedPass) ||
+            /\[YOUR[-_]?PASSWORD\]/i.test(decodedPass) ||
+            /YOUR[-_]?PASSWORD/i.test(decodedPass);
+          hasUnencodedSpecialCharHint = Boolean(u.hash);
+        } catch {
+          // ignore
+        }
+      }
       return {
         key,
         hasWhitespaceInKey: key !== key.trim(),
-        hasValue: Boolean(cleaned),
+        hasValue: Boolean(unwrapped),
+        startsWithPostgresScheme: /^postgres(?:ql)?:\/\//i.test(unwrapped),
+        normalizedFromRaw,
         isValidPostgresUrl: validPg,
         hostType: classified.hostType,
         port: classified.port,
         poolerUserScoped: classified.poolerUserScoped,
+        passwordPresent,
+        hasBracketPlaceholder,
+        hasUnencodedSpecialCharHint,
       };
     });
 

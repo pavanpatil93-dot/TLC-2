@@ -43,6 +43,137 @@ export interface ConfidentialVaultPayload {
   accessedAt: string;
 }
 
+export interface MasterSheetDryRunTabBreakdown {
+  sheetTitle: string;
+  portfolio: 'Commercial' | 'Residential';
+  defaultTab: string;
+  totalRows: number;
+  eligible: number;
+  duplicate: number;
+  incomplete: number;
+  verified: number;
+  unverified: number;
+  closed: number;
+  detectedHeaders: string[];
+}
+
+export interface IncompleteInventoryRecord {
+  tempId: string;
+  sheetTitle: string;
+  rowIndex: number;
+  sourceRef: string;
+  propertyCode: string;
+  projectName: string;
+  location: string;
+  portfolio: 'Commercial' | 'Residential';
+  tab: string;
+  missingFields: string[];
+  candidateProperty: PropertyItem;
+}
+
+export interface DuplicateLogRecord {
+  sheetTitle: string;
+  rowIndex: number;
+  sourceRef: string;
+  propertyCode: string;
+  projectName: string;
+  reason: 'Duplicate';
+  details: string;
+}
+
+export interface BrokerTabBreakdown {
+  sheetTitle: string;
+  directorySheet: string;
+  detectedHeaders: string[];
+  totalRows: number;
+  uniqueInTab: number;
+  duplicateInTab: number;
+  withPhoneCount: number;
+}
+
+export interface MasterSheetDryRunPreview {
+  sheetIdSuffix: string;
+  previewedAt: string;
+  tabsScanned: string[];
+  projectsSummary: {
+    total: number;
+    commercial: number;
+    residential: number;
+  };
+  brokersCount: number;
+  brokersRawCount?: number;
+  brokersDeduplicatedCount?: number;
+  brokerTabBreakdown?: BrokerTabBreakdown[];
+  summary: {
+    totalScannedRows: number;
+    eligibleCount: number;
+    newEligibleCount?: number;
+    matchedExistingCount?: number;
+    duplicateCount: number;
+    intraSheetDuplicateCount: number;
+    alreadyInDbDuplicateCount: number;
+    incompleteCount: number;
+    verifiedEligibleCount: number;
+    reverificationRequiredCount: number;
+    closedExcludedCount: number;
+  };
+  tabBreakdown: MasterSheetDryRunTabBreakdown[];
+  sampleIssues: Array<{
+    sheetTitle: string;
+    propertyCode: string;
+    projectName: string;
+    reason: 'Duplicate' | 'Incomplete' | 'Closed';
+    details: string;
+  }>;
+}
+
+export interface AdminDashboardSummaryPayload {
+  stats: {
+    propertiesTotal: number;
+    propertiesPublished: number;
+    propertiesVerifiedUnpublished: number;
+    propertiesConfirmedAvailable: number;
+    propertiesReverification: number;
+    propertiesClosedOrArchived: number;
+    incompleteInventoryCount: number;
+    projectsTotal: number;
+    projectsCommercial: number;
+    projectsResidential: number;
+    brokersDirectoryTotal: number;
+    registeredBrokersCount: number;
+    registeredOwnersCount: number;
+    registeredClientsCount: number;
+    accountsTotal: number;
+    accountsActive: number;
+    accountsPendingApproval: number;
+    accountsSuspended: number;
+    enquiriesTotal: number;
+    enquiriesOpen: number;
+    reverificationRequestsOpen: number;
+  };
+  projectsSource: 'supabase-postgres' | 'tlc-master-sheet-live';
+  masterSheetSync: {
+    lastSyncAt: string | null;
+    lastSyncStatus: string;
+    lastSyncActor: string | null;
+    lastSyncSummary: Record<string, unknown> | null;
+    lastDryRunAt: string | null;
+    lastDryRunSummary: Record<string, unknown> | null;
+  };
+}
+
+export interface AdminManagedUserRecord {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  status: AccountStatus;
+  company?: string;
+  reraNumber?: string;
+  division: 'All Businesses' | 'Commercial' | 'Residential' | 'External Portal';
+}
+
 export interface ApiResponse<T = Record<string, unknown>> {
   ok: boolean;
   status: number;
@@ -206,6 +337,16 @@ export const tlcApi = {
     });
   },
 
+  async updateProperty(id: string, patch: Partial<PropertyItem>) {
+    return apiRequest<{ ok: boolean; item: PropertyItem }>(
+      `/api/properties/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+  },
+
   async getReverificationRequests() {
     return apiRequest<{ ok: boolean; items: ReverificationRequest[] }>(
       '/api/reverification-requests'
@@ -237,12 +378,18 @@ export const tlcApi = {
     });
   },
 
-  async getProjects() {
+  async getProjects(forceRefresh = false) {
+    const query = forceRefresh ? '?refresh=true' : '';
     return apiRequest<{
       ok: boolean;
+      source?: string;
+      count?: number;
+      commercialCount?: number;
+      residentialCount?: number;
+      fetchedAt?: string;
       projects: DirectoryProject[];
       centralMediaLibrary: PropertyMediaItem[];
-    }>('/api/projects');
+    }>(`/api/projects${query}`);
   },
 
   async getBrokers() {
@@ -254,6 +401,80 @@ export const tlcApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  async claimBroker(
+    id: string,
+    payload: {
+      company?: string;
+      phone?: string;
+      reraNumber?: string;
+      email?: string;
+      contactSharingEnabled?: boolean;
+      note?: string;
+    }
+  ) {
+    return apiRequest<{ ok: boolean; profile: BrokerProfile }>(
+      `/api/brokers/${encodeURIComponent(id)}/claim`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async updateBroker(id: string, patch: Partial<BrokerProfile>) {
+    return apiRequest<{ ok: boolean; profile: BrokerProfile }>(
+      `/api/brokers/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+  },
+
+  async reviewBrokerClaim(id: string, decision: 'Approved' | 'Rejected', reason?: string) {
+    return apiRequest<{ ok: boolean; profile: BrokerProfile }>(
+      `/api/admin/brokers/${encodeURIComponent(id)}/claim`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ decision, reason }),
+      }
+    );
+  },
+
+  async updateBrokerGovernance(
+    id: string,
+    patch: {
+      verificationStatus?: BrokerProfile['verificationStatus'];
+      accessStatus?: BrokerProfile['accessStatus'];
+      contactSharingEnabled?: boolean;
+    }
+  ) {
+    return apiRequest<{ ok: boolean; profile: BrokerProfile }>(
+      `/api/admin/brokers/${encodeURIComponent(id)}/governance`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+  },
+
+  async mergeBrokers(primaryId: string, duplicateId: string) {
+    return apiRequest<{ ok: boolean; profile: BrokerProfile; removedId: string }>(
+      '/api/admin/brokers/merge',
+      {
+        method: 'POST',
+        body: JSON.stringify({ primaryId, duplicateId }),
+      }
+    );
+  },
+
+  async deleteBroker(id: string) {
+    return apiRequest<{ ok: boolean; deletedId: string }>(
+      `/api/admin/brokers/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
   },
 
   async getBrokerRequirements() {
@@ -268,6 +489,19 @@ export const tlcApi = {
       {
         method: 'POST',
         body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async updateBrokerRequirementStatus(
+    id: string,
+    status: BrokerRequirement['status']
+  ) {
+    return apiRequest<{ ok: boolean; requirement: BrokerRequirement }>(
+      `/api/broker-requirements/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
       }
     );
   },
@@ -293,18 +527,102 @@ export const tlcApi = {
     );
   },
 
+  async getAdminDashboardSummary() {
+    return apiRequest<{ ok: boolean } & AdminDashboardSummaryPayload>(
+      '/api/admin/dashboard-summary'
+    );
+  },
+
+  async getAdminUsers() {
+    return apiRequest<{ ok: boolean; count: number; users: AdminManagedUserRecord[] }>(
+      '/api/admin/users'
+    );
+  },
+
+  async updateAdminUser(
+    userId: string,
+    patch: { role?: UserRole; status?: AccountStatus }
+  ) {
+    return apiRequest<{ ok: boolean; user: AdminManagedUserRecord }>(
+      `/api/admin/users/${encodeURIComponent(userId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+  },
+
+  async getIncompleteInventory() {
+    return apiRequest<{
+      ok: boolean;
+      syncedAt: string | null;
+      resolvedCount: number;
+      incompleteCount: number;
+      duplicateCount: number;
+      incompleteRecords: IncompleteInventoryRecord[];
+      duplicateRecords: DuplicateLogRecord[];
+    }>('/api/admin/incomplete-inventory');
+  },
+
+  async completeIncompleteProperty(
+    tempId: string,
+    property: Partial<PropertyItem>,
+    mode: 'save_reverification' | 'verify_and_publish' = 'save_reverification'
+  ) {
+    return apiRequest<{ ok: boolean; item: PropertyItem; resolvedTempId: string }>(
+      `/api/admin/incomplete-inventory/${encodeURIComponent(tempId)}/complete`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ property, mode }),
+      }
+    );
+  },
+
+  async dismissIncompleteProperty(tempId: string, reason?: string) {
+    return apiRequest<{ ok: boolean; dismissedTempId: string }>(
+      `/api/admin/incomplete-inventory/${encodeURIComponent(tempId)}/dismiss`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    );
+  },
+
+  async dryRunMasterSheetSync() {
+    return apiRequest<{
+      ok: boolean;
+      dryRun: true;
+      preview: MasterSheetDryRunPreview;
+    }>('/api/admin/sync/master-sheet/dry-run', {
+      method: 'POST',
+    });
+  },
+
   async syncMasterSheet() {
     return apiRequest<{
       ok: boolean;
       syncedAt: string;
       tabsScanned: string[];
       stats: {
+        totalScannedRows: number;
         totalProperties: number;
+        eligibleCount: number;
+        createdCount?: number;
+        updatedCount?: number;
+        duplicateCount: number;
+        incompleteCount: number;
         verifiedProperties: number;
         reverificationProperties: number;
         excludedClosedProperties: number;
         projectsCount: number;
+        commercialProjectsCount: number;
+        residentialProjectsCount: number;
         brokersCount: number;
+        brokersRawCount?: number;
+        brokersDeduplicatedCount?: number;
+        propertiesUpserted?: number;
+        projectsUpserted?: number;
+        brokersUpserted?: number;
       };
     }>('/api/admin/sync/master-sheet', {
       method: 'POST',

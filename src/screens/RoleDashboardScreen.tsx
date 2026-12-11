@@ -1,25 +1,34 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Bookmark,
   Building2,
   Calendar,
   CheckCircle2,
   Compass,
+  Database,
   Edit3,
+  Eye,
+  FileWarning,
   MessageSquare,
   Plus,
+  RefreshCw,
   Share2,
   ShieldCheck,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import {
   ArchiveStatus,
   AvailabilityStatus,
+  FurnishingType,
   PropertyItem,
+  UserRole,
   VerificationStatus,
 } from '../types/tlc';
+import { IncompleteInventoryRecord } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
 import {
   canApprovePublish,
@@ -64,15 +73,94 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     activeAccount,
     properties,
     projects,
+    projectStats,
     accounts,
+    brokerProfiles,
     enquiries,
     shortlistIds,
+    adminSummary,
+    incompleteInventory,
+    duplicateExclusions,
+    incompleteResolvedCount,
+    completeIncompleteProperty,
+    dismissIncompleteProperty,
+    dryRunPreview,
+    runMasterSheetDryRun,
+    syncMasterSheetFromServer,
     setRoute,
     startUploadProperty,
     reviewPropertySubmission,
     updatePropertyAvailability,
     toggleShortlist,
   } = useTlcStore();
+
+  const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [confirmCommitOpen, setConfirmCommitOpen] = useState(false);
+  const [editingIncomplete, setEditingIncomplete] = useState<IncompleteInventoryRecord | null>(null);
+  const [incompleteSaving, setIncompleteSaving] = useState(false);
+  const [showDuplicatesLog, setShowDuplicatesLog] = useState(false);
+  const [incompleteForm, setIncompleteForm] = useState({
+    propertyCode: '',
+    projectName: '',
+    location: '',
+    carpetAreaSqFt: '',
+    builtUpAreaSqFt: '',
+    priceOrRent: '',
+    furnishing: FurnishingType.WARM_SHELL,
+    availabilityStatus: AvailabilityStatus.AVAILABLE,
+  });
+
+  const openIncompleteEditor = (rec: IncompleteInventoryRecord) => {
+    const c = rec.candidateProperty;
+    setEditingIncomplete(rec);
+    setIncompleteForm({
+      propertyCode: c.propertyCode || rec.propertyCode || '',
+      projectName: c.projectName || rec.projectName || '',
+      location: c.location || rec.location || '',
+      carpetAreaSqFt: c.carpetAreaSqFt > 0 ? String(c.carpetAreaSqFt) : '',
+      builtUpAreaSqFt: c.builtUpAreaSqFt && c.builtUpAreaSqFt > 0 ? String(c.builtUpAreaSqFt) : '',
+      priceOrRent: c.priceOrRent > 0 ? String(c.priceOrRent) : '',
+      furnishing: c.furnishing || FurnishingType.WARM_SHELL,
+      availabilityStatus:
+        c.availabilityStatus && c.availabilityStatus !== AvailabilityStatus.NOT_CONFIRMED
+          ? c.availabilityStatus
+          : AvailabilityStatus.AVAILABLE,
+    });
+  };
+
+  const handleSaveIncomplete = async (mode: 'save_reverification' | 'verify_and_publish') => {
+    if (!editingIncomplete) return;
+    setIncompleteSaving(true);
+    const areaNum = Number(incompleteForm.carpetAreaSqFt) || 0;
+    const builtNum = Number(incompleteForm.builtUpAreaSqFt) || 0;
+    const priceNum = Number(incompleteForm.priceOrRent) || 0;
+    const isRent = isRentalTab(editingIncomplete.candidateProperty.tab);
+
+    const res = await completeIncompleteProperty(
+      editingIncomplete.tempId,
+      {
+        propertyCode: incompleteForm.propertyCode.trim(),
+        projectName: incompleteForm.projectName.trim(),
+        location: incompleteForm.location.trim(),
+        carpetAreaSqFt: areaNum,
+        builtUpAreaSqFt: builtNum > 0 ? builtNum : null,
+        priceOrRent: priceNum,
+        rent: isRent ? priceNum : editingIncomplete.candidateProperty.rent,
+        priceSale: !isRent ? priceNum : editingIncomplete.candidateProperty.priceSale,
+        furnishing: incompleteForm.furnishing,
+        availabilityStatus:
+          mode === 'verify_and_publish'
+            ? incompleteForm.availabilityStatus
+            : AvailabilityStatus.NOT_CONFIRMED,
+      },
+      mode
+    );
+    setIncompleteSaving(false);
+    if (res.ok) {
+      setEditingIncomplete(null);
+    }
+  };
 
   const roleCategory = getPrimaryRoleCategory(activeAccount.role);
 
@@ -692,9 +780,62 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     );
   }
 
-  // ADMIN DASHBOARD
-  const openEnquiries = enquiries.filter((e) => e.status !== 'Closed');
+  // ADMIN DASHBOARD — 13 Live Operational Metrics
+  const openEnquiriesCount =
+    adminSummary?.stats.enquiriesOpen ?? enquiries.filter((e) => e.status !== 'Closed').length;
+  const totalInventoryCount = adminSummary?.stats.propertiesTotal ?? properties.length;
+  const publishedPropertiesCount =
+    adminSummary?.stats.propertiesPublished ?? verifiedInventory.length;
+  const verifiedUnpublishedCount =
+    adminSummary?.stats.propertiesVerifiedUnpublished ?? 0;
+  const reverificationCount =
+    adminSummary?.stats.propertiesReverification ?? reverificationRequiredList.length;
+  const incompleteInventoryCount =
+    adminSummary?.stats.incompleteInventoryCount ?? incompleteInventory.length;
+  const commercialProjectsCount =
+    adminSummary?.stats.projectsCommercial ??
+    (projectStats.commercial || projects.filter((p) => p.division === 'Commercial').length);
+  const residentialProjectsCount =
+    adminSummary?.stats.projectsResidential ??
+    (projectStats.residential || projects.filter((p) => p.division === 'Residential').length);
+  const totalProjectsCount =
+    adminSummary?.stats.projectsTotal ??
+    (projectStats.total || commercialProjectsCount + residentialProjectsCount);
+  const brokerDirectoryRecordsCount =
+    adminSummary?.stats.brokersDirectoryTotal ?? brokerProfiles.length;
+  const registeredBrokersCount =
+    adminSummary?.stats.registeredBrokersCount ??
+    accounts.filter((a) => a.role === UserRole.BROKER).length;
+  const registeredOwnersCount =
+    adminSummary?.stats.registeredOwnersCount ??
+    accounts.filter((a) => a.role === UserRole.OWNER || a.role === UserRole.DEVELOPER).length;
+  const registeredClientsCount =
+    adminSummary?.stats.registeredClientsCount ??
+    accounts.filter((a) => a.role === UserRole.CLIENT).length;
+
   const canApprove = canApprovePublish(activeAccount.role);
+  const lastSyncMeta = adminSummary?.masterSheetSync;
+  const lastSyncSummary = (lastSyncMeta?.lastSyncSummary || null) as Record<string, unknown> | null;
+  const lastSuccessfulSyncDisplay = lastSyncMeta?.lastSyncAt
+    ? new Date(lastSyncMeta.lastSyncAt).toLocaleString('en-IN', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    : 'Not Yet Synced';
+
+  const handleRunDryRun = async () => {
+    setDryRunLoading(true);
+    setConfirmCommitOpen(false);
+    await runMasterSheetDryRun();
+    setDryRunLoading(false);
+  };
+
+  const handleCommitSync = async () => {
+    setSyncLoading(true);
+    setConfirmCommitOpen(false);
+    await syncMasterSheetFromServer();
+    setSyncLoading(false);
+  };
 
   return (
     <div className="space-y-6">
@@ -727,17 +868,84 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </div>
       </div>
 
-      {/* 4-column Admin KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Live 13-Metric Operational KPI Grid (Inventory, Projects, Directory, Accounts, Sync) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {[
-          { label: 'Confirmed Inventory', value: verifiedInventory.length, action: () => setRoute('explore') },
+          {
+            label: 'Total Inventory',
+            value: totalInventoryCount,
+            sub: `${totalProjectsCount} total projects`,
+            action: () => setRoute('explore'),
+          },
+          {
+            label: 'Published Properties',
+            value: publishedPropertiesCount,
+            sub: 'Confirmed & publicly live',
+            action: () => setRoute('explore'),
+          },
+          {
+            label: 'Verified Unpublished',
+            value: verifiedUnpublishedCount,
+            sub: 'Verified · hold / not public',
+            action: () => setRoute('upload'),
+          },
           {
             label: 'Reverification Required',
-            value: reverificationRequiredList.length,
+            value: reverificationCount,
+            sub: 'Hidden until reconfirmed',
             action: () => setRoute('reverification'),
           },
-          { label: 'Projects / Accounts', value: `${projects.length} / ${accounts.length}`, action: () => setRoute('projects') },
-          { label: 'Open Enquiries', value: openEnquiries.length, action: () => setRoute('enquiries') },
+          {
+            label: 'Incomplete Inventory',
+            value: incompleteInventoryCount,
+            sub: `${duplicateExclusions.length} duplicate(s) logged`,
+            action: () => {
+              const el = document.getElementById('incomplete-inventory-recovery');
+              el?.scrollIntoView({ behavior: 'smooth' });
+            },
+          },
+          {
+            label: 'Commercial Projects',
+            value: commercialProjectsCount,
+            sub: 'Authorized Master Sheet',
+            action: () => setRoute('projects'),
+          },
+          {
+            label: 'Residential Projects',
+            value: residentialProjectsCount,
+            sub: 'Authorized Master Sheet',
+            action: () => setRoute('projects'),
+          },
+          {
+            label: 'Broker Directory Records',
+            value: brokerDirectoryRecordsCount,
+            sub: 'TLC CONNECT master directory',
+            action: () => setRoute('tlc-connect'),
+          },
+          {
+            label: 'Registered Brokers',
+            value: registeredBrokersCount,
+            sub: 'Website broker accounts',
+            action: () => setRoute('settings'),
+          },
+          {
+            label: 'Registered Owners',
+            value: registeredOwnersCount,
+            sub: 'Owners & Developers',
+            action: () => setRoute('settings'),
+          },
+          {
+            label: 'Registered Clients',
+            value: registeredClientsCount,
+            sub: 'Website client accounts',
+            action: () => setRoute('settings'),
+          },
+          {
+            label: 'Open Enquiries',
+            value: openEnquiriesCount,
+            sub: `${adminSummary?.stats.enquiriesTotal ?? enquiries.length} total recorded`,
+            action: () => setRoute('enquiries'),
+          },
         ].map((stat) => (
           <button
             key={stat.label}
@@ -749,9 +957,485 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <div className="mt-1.5 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
               {stat.value}
             </div>
+            <div className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+              {stat.sub}
+            </div>
           </button>
         ))}
+
+        {/* Card 13: Last Successful Sync */}
+        <div className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:col-span-3 lg:col-span-3 flex flex-col justify-between">
+          <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Last Successful Sync</div>
+          <div className="mt-1.5 text-sm sm:text-base font-bold text-[#202629] dark:text-[#F5F5F2] truncate">
+            {lastSuccessfulSyncDisplay}
+          </div>
+          <div className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+            {lastSyncMeta?.lastSyncStatus || 'Ready'}
+            {lastSyncMeta?.lastSyncActor ? ` · ${lastSyncMeta.lastSyncActor}` : ''}
+          </div>
+        </div>
       </div>
+
+      {/* Master Sheet Synchronization & Dry-Run Preview Control */}
+      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Database className="w-4 h-4 text-[#E96932]" />
+              <h3 className="text-sm font-semibold">
+                Authorized TLC Master Sheet Synchronization (HE5-0)
+              </h3>
+            </div>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              Last Sync:{' '}
+              <strong className="text-[#202629] dark:text-[#F5F5F2]">
+                {lastSyncMeta?.lastSyncAt
+                  ? new Date(lastSyncMeta.lastSyncAt).toLocaleString('en-IN', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })
+                  : 'Inventory not yet committed'}
+              </strong>{' '}
+              · Status:{' '}
+              <strong className="text-[#202629] dark:text-[#F5F5F2]">
+                {lastSyncMeta?.lastSyncStatus || 'Ready for Dry-Run'}
+              </strong>
+              {lastSyncMeta?.lastSyncActor ? ` · By ${lastSyncMeta.lastSyncActor}` : ''}
+            </p>
+            {lastSyncSummary && (
+              <p className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                Last Import Summary: {String(lastSyncSummary.propertiesUpserted ?? 0)} properties (
+                {String(lastSyncSummary.verifiedProperties ?? 0)} verified ·{' '}
+                {String(lastSyncSummary.reverificationProperties ?? 0)} reverification) ·{' '}
+                {String(lastSyncSummary.projectsUpserted ?? 0)} projects ·{' '}
+                {String(lastSyncSummary.brokersUpserted ?? 0)} brokers
+              </p>
+            )}
+          </div>
+
+          {canApprove && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={dryRunLoading || syncLoading}
+                onClick={() => void handleRunDryRun()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:bg-[#EFECE6] dark:hover:bg-[#20272C] text-xs font-semibold disabled:opacity-60"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#E96932]" />
+                <span>{dryRunLoading ? 'Scanning Sheet...' : 'Dry-Run Preview'}</span>
+              </button>
+
+              {!confirmCommitOpen ? (
+                <button
+                  type="button"
+                  disabled={dryRunLoading || syncLoading}
+                  onClick={() => setConfirmCommitOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
+                  <span>{syncLoading ? 'Syncing...' : 'Sync Master Sheet'}</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={syncLoading}
+                    onClick={() => void handleCommitSync()}
+                    className="px-3.5 py-2 rounded-lg bg-[#16A34A] text-white text-xs font-semibold hover:opacity-95"
+                  >
+                    Confirm Commit Sync
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCommitOpen(false)}
+                    className="px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {dryRunPreview && (
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              <span>
+                Dry-Run Snapshot (No DB changes committed) · Previewed{' '}
+                {new Date(dryRunPreview.previewedAt).toLocaleString('en-IN')}
+              </span>
+              <span className="font-mono-num">
+                Projects: {dryRunPreview.projectsSummary.total} (
+                {dryRunPreview.projectsSummary.commercial} Commercial ·{' '}
+                {dryRunPreview.projectsSummary.residential} Residential) · Brokers:{' '}
+                {dryRunPreview.brokersCount}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {[
+                ['Eligible to Import', dryRunPreview.summary.eligibleCount, 'text-[#202629] dark:text-[#F5F5F2]'],
+                ['Verified Eligible', dryRunPreview.summary.verifiedEligibleCount, 'text-[#15803D] dark:text-[#4ADE80]'],
+                ['Reverification Req.', dryRunPreview.summary.reverificationRequiredCount, 'text-[#B45309] dark:text-[#FBBF24]'],
+                ['Duplicates Skipped', dryRunPreview.summary.duplicateCount, 'text-[#646D72] dark:text-[#9AA3A8]'],
+                ['Incomplete Flagged', dryRunPreview.summary.incompleteCount, 'text-[#DC2626] dark:text-[#F87171]'],
+                ['Closed Excluded', dryRunPreview.summary.closedExcludedCount, 'text-[#646D72] dark:text-[#9AA3A8]'],
+              ].map(([label, val, cls]) => (
+                <div
+                  key={label as string}
+                  className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-3"
+                >
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{label}</div>
+                  <div className={`mt-1 text-lg font-bold font-mono-num ${cls as string}`}>{val}</div>
+                </div>
+              ))}
+            </div>
+
+            {dryRunPreview.tabBreakdown.length > 0 && (
+              <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8]">
+                    <tr>
+                      <th className="py-2 px-3 font-semibold">Sheet Tab</th>
+                      <th className="py-2 px-2 font-semibold">Portfolio</th>
+                      <th className="py-2 px-2 font-semibold text-right">Rows</th>
+                      <th className="py-2 px-2 font-semibold text-right">Eligible</th>
+                      <th className="py-2 px-2 font-semibold text-right">Verified</th>
+                      <th className="py-2 px-2 font-semibold text-right">Reverify</th>
+                      <th className="py-2 px-2 font-semibold text-right">Dup</th>
+                      <th className="py-2 px-2 font-semibold text-right">Incomp.</th>
+                      <th className="py-2 px-3 font-semibold text-right">Closed</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] font-mono-num">
+                    {dryRunPreview.tabBreakdown.map((t) => (
+                      <tr key={t.sheetTitle}>
+                        <td className="py-2 px-3 font-sans font-medium">{t.sheetTitle}</td>
+                        <td className="py-2 px-2 font-sans">{t.portfolio}</td>
+                        <td className="py-2 px-2 text-right">{t.totalRows}</td>
+                        <td className="py-2 px-2 text-right font-semibold">{t.eligible}</td>
+                        <td className="py-2 px-2 text-right text-[#15803D] dark:text-[#4ADE80]">
+                          {t.verified}
+                        </td>
+                        <td className="py-2 px-2 text-right text-[#B45309] dark:text-[#FBBF24]">
+                          {t.unverified}
+                        </td>
+                        <td className="py-2 px-2 text-right">{t.duplicate}</td>
+                        <td className="py-2 px-2 text-right text-[#DC2626] dark:text-[#F87171]">
+                          {t.incomplete}
+                        </td>
+                        <td className="py-2 px-3 text-right">{t.closed}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Incomplete Inventory Recovery Queue & Duplicate Exclusion Log (Admin Only) */}
+      {canApprove && (
+        <section
+          id="incomplete-inventory-recovery"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <FileWarning className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24]" />
+                <h3 className="text-sm font-semibold">
+                  Incomplete Inventory Recovery Queue ({incompleteInventory.length})
+                </h3>
+              </div>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                Master Sheet property rows missing mandatory specifications are held here instead of entering live or reverification inventory. Complete missing fields to revalidate or dismiss.
+                {incompleteResolvedCount > 0 ? ` · ${incompleteResolvedCount} resolved.` : ''}
+              </p>
+            </div>
+
+            {duplicateExclusions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowDuplicatesLog((v) => !v)}
+                className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                {showDuplicatesLog
+                  ? 'Hide Duplicate Log'
+                  : `View Duplicate Exclusions (${duplicateExclusions.length})`}
+              </button>
+            )}
+          </div>
+
+          {showDuplicatesLog && duplicateExclusions.length > 0 && (
+            <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-3.5 space-y-2 text-xs">
+              <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Excluded Duplicate Master Sheet Rows ({duplicateExclusions.length})
+              </div>
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {duplicateExclusions.map((dup) => (
+                  <div key={`${dup.sheetTitle}-${dup.rowIndex}`} className="py-2 flex flex-wrap justify-between gap-2">
+                    <div>
+                      <span className="font-mono-num font-semibold">{dup.propertyCode}</span> ·{' '}
+                      <span>{dup.projectName}</span>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                        {dup.sourceRef} · {dup.details}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {incompleteInventory.length === 0 ? (
+            <div className="py-5 text-center text-xs text-[#15803D] dark:text-[#4ADE80]">
+              All Master Sheet inventory records meet minimum field completeness requirements.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8] border-b border-[#ECE9E3] dark:border-[#252C32]">
+                  <tr>
+                    <th className="py-2 px-3 font-semibold">Code &amp; Source</th>
+                    <th className="py-2 px-3 font-semibold">Sheet Tab / Row</th>
+                    <th className="py-2 px-3 font-semibold">Project &amp; Location</th>
+                    <th className="py-2 px-3 font-semibold">Missing Parameters</th>
+                    <th className="py-2 px-3 font-semibold text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                  {incompleteInventory.map((rec) => (
+                    <tr key={rec.tempId} className="hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]">
+                      <td className="py-2.5 px-3">
+                        <div className="font-mono-num font-semibold">{rec.propertyCode}</div>
+                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.tab}</div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div>{rec.sheetTitle}</div>
+                        <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                          {rec.sourceRef}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-medium">{rec.projectName || '— Missing Project —'}</div>
+                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                          {rec.location || '— Missing Location —'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-[#B91C1C] dark:text-[#FCA5A5] font-medium">
+                        {rec.missingFields.join(', ')}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openIncompleteEditor(rec)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                          >
+                            Complete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void dismissIncompleteProperty(rec.tempId)}
+                            className="px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Modal: Complete & Revalidate Incomplete Inventory Record */}
+      {editingIncomplete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
+          <div
+            className="fixed inset-0 bg-black/50"
+            onClick={() => setEditingIncomplete(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
+              <div>
+                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                  {editingIncomplete.sourceRef}
+                </div>
+                <h3 className="text-base font-bold">
+                  Complete Incomplete Record · {editingIncomplete.propertyCode}
+                </h3>
+                <p className="text-xs text-[#B91C1C] dark:text-[#FCA5A5] mt-0.5">
+                  Missing: {editingIncomplete.missingFields.join(', ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingIncomplete(null)}
+                aria-label="Close incomplete editor"
+                className="p-1.5 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Property Code *</label>
+                  <input
+                    type="text"
+                    value={incompleteForm.propertyCode}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({ ...f, propertyCode: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Project Name *</label>
+                  <input
+                    type="text"
+                    value={incompleteForm.projectName}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({ ...f, projectName: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Pune Location *</label>
+                  <input
+                    type="text"
+                    value={incompleteForm.location}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({ ...f, location: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Carpet Area (Sq.Ft) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={incompleteForm.carpetAreaSqFt}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({ ...f, carpetAreaSqFt: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Built-up Area (Sq.Ft)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={incompleteForm.builtUpAreaSqFt}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({ ...f, builtUpAreaSqFt: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">
+                    {isRentalTab(editingIncomplete.candidateProperty.tab)
+                      ? 'Monthly Rent (₹) *'
+                      : 'Asking Price (₹) *'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={incompleteForm.priceOrRent}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({ ...f, priceOrRent: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Furnishing</label>
+                  <select
+                    value={incompleteForm.furnishing}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({
+                        ...f,
+                        furnishing: e.target.value as FurnishingType,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  >
+                    {Object.values(FurnishingType).map((ft) => (
+                      <option key={ft} value={ft}>
+                        {ft}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Availability (for Live Publish)</label>
+                  <select
+                    value={incompleteForm.availabilityStatus}
+                    onChange={(e) =>
+                      setIncompleteForm((f) => ({
+                        ...f,
+                        availabilityStatus: e.target.value as AvailabilityStatus,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  >
+                    <option value={AvailabilityStatus.AVAILABLE}>Available</option>
+                    <option value={AvailabilityStatus.UNDER_NEGOTIATION}>Under Negotiation</option>
+                    <option value={AvailabilityStatus.ON_HOLD}>On Hold</option>
+                    <option value={AvailabilityStatus.NOT_CONFIRMED}>Not Confirmed</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32]">
+              <button
+                type="button"
+                disabled={incompleteSaving}
+                onClick={() => setEditingIncomplete(null)}
+                className="px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={incompleteSaving}
+                onClick={() => void handleSaveIncomplete('save_reverification')}
+                className="px-3.5 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold disabled:opacity-60"
+              >
+                Save to Reverification Queue
+              </button>
+              <button
+                type="button"
+                disabled={incompleteSaving}
+                onClick={() => void handleSaveIncomplete('verify_and_publish')}
+                className="px-3.5 py-2 rounded-lg bg-[#16A34A] text-white text-xs font-semibold disabled:opacity-60"
+              >
+                Verify &amp; Publish Live
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Two Actionable Admin Panels */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -766,7 +1450,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setRoute('upload')}
+              onClick={() => setRoute('reverification')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline whitespace-nowrap shrink-0"
             >
               <span>Open Queue</span>
@@ -774,14 +1458,24 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </button>
           </div>
 
-          {pendingVerificationList.length === 0 ? (
+          {properties.length === 0 ? (
+            <div className="p-6 text-center space-y-1.5">
+              <AlertTriangle className="w-5 h-5 text-[#B45309] dark:text-[#FBBF24] mx-auto" />
+              <p className="text-sm font-medium text-[#202629] dark:text-[#F5F5F2]">
+                No property inventory imported yet
+              </p>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                Run Dry-Run Preview above to review Master Sheet inventory before importing records.
+              </p>
+            </div>
+          ) : pendingVerificationList.length === 0 ? (
             <div className="p-6 text-center space-y-1.5">
               <CheckCircle2 className="w-5 h-5 text-[#16A34A] mx-auto" />
               <p className="text-sm font-medium text-[#202629] dark:text-[#F5F5F2]">
-                All active listings are verified
+                All {activeInventory.length} active listings are verified
               </p>
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                New broker and owner submissions will appear here for publication approval.
+                New broker, owner, or unverified Master Sheet listings will appear here for approval.
               </p>
             </div>
           ) : (
@@ -846,27 +1540,39 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </button>
           </div>
 
-          <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-            {enquiries.slice(0, 6).map((enq) => (
-              <div key={enq.id} className="px-5 py-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
-                    {enq.requesterName} · {enq.projectName}
-                  </span>
-                  <span className="text-xs font-medium text-[#B84514] dark:text-[#F48A5D] whitespace-nowrap shrink-0">
-                    {enq.status}
-                  </span>
+          {enquiries.length === 0 ? (
+            <div className="p-6 text-center space-y-1.5">
+              <MessageSquare className="w-5 h-5 text-[#646D72] dark:text-[#9AA3A8] mx-auto" />
+              <p className="text-sm font-medium text-[#202629] dark:text-[#F5F5F2]">
+                No enquiries logged yet
+              </p>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                Client site visits and broker co-brokerage enquiries will appear here once submitted.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+              {enquiries.slice(0, 6).map((enq) => (
+                <div key={enq.id} className="px-5 py-3.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
+                      {enq.requesterName} · {enq.projectName}
+                    </span>
+                    <span className="text-xs font-medium text-[#B84514] dark:text-[#F48A5D] whitespace-nowrap shrink-0">
+                      {enq.status}
+                    </span>
+                  </div>
+                  <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                    {enq.requesterRole} · {enq.kind} · {enq.location}
+                    {enq.preferredDate ? ` · ${enq.preferredDate}` : ''}
+                  </div>
+                  <p className="text-xs text-[#444D52] dark:text-[#B4BDC2] line-clamp-1">
+                    {enq.message}
+                  </p>
                 </div>
-                <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  {enq.requesterRole} · {enq.kind} · {enq.location}
-                  {enq.preferredDate ? ` · ${enq.preferredDate}` : ''}
-                </div>
-                <p className="text-xs text-[#444D52] dark:text-[#B4BDC2] line-clamp-1">
-                  {enq.message}
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
 

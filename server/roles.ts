@@ -58,7 +58,14 @@ const VALID_ROLES_BY_LOWER = new Map<string, UserRole>(
 export function normalizeRole(raw: unknown): UserRole {
   if (typeof raw !== 'string') return UserRole.CLIENT;
   const cleaned = raw.trim().toLowerCase();
-  if (cleaned === 'super_admin' || cleaned === 'superadmin') return UserRole.SUPER_ADMIN;
+  if (
+    cleaned === 'super_admin' ||
+    cleaned === 'superadmin' ||
+    cleaned === 'super admin' ||
+    cleaned === 'super-admin'
+  ) {
+    return UserRole.SUPER_ADMIN;
+  }
   if (cleaned === 'admin') return UserRole.ADMIN;
   if (cleaned === 'commercial_manager') return UserRole.COMMERCIAL_MANAGER;
   if (cleaned === 'residential_manager') return UserRole.RESIDENTIAL_MANAGER;

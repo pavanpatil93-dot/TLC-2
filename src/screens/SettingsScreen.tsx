@@ -212,9 +212,9 @@ export const SettingsScreen: React.FC = () => {
       {/* Export, Backup & Reset */}
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
         <div className="pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
-          <h2 className="text-base font-semibold">Data Portability &amp; Local Backup</h2>
+          <h2 className="text-base font-semibold">Data Portability &amp; Export</h2>
           <p className="text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
-            {properties.length} properties · {leads.length} CRM leads stored locally in browser
+            {properties.length} properties · {leads.length} workspace leads · synced with TLC Supabase Postgres
           </p>
         </div>
 

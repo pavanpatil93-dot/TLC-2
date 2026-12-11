@@ -98,13 +98,16 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
 
   const [activeTab, setActiveTab] = useState<ConnectTab>('directory');
 
-  // Broker Directory filters
+  // Broker Directory filters & pagination
   const [brokerQuery, setBrokerQuery] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<'All' | BrokerSegment>('All');
   const [directoryFilter, setDirectoryFilter] = useState<'All' | BrokerDirectorySheet>('All');
   const [locationFilter, setLocationFilter] = useState('All');
   const [projectFilter, setProjectFilter] = useState('All');
   const [specFilter, setSpecFilter] = useState('All');
+  const [directoryPage, setDirectoryPage] = useState(1);
+  const [adminPage, setAdminPage] = useState(1);
+  const PAGE_SIZE = 50;
 
   // Available Properties filters
   const [propQuery, setPropQuery] = useState('');
@@ -382,6 +385,28 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     [brokerProfiles]
   );
 
+  const totalDirectoryPages = Math.max(1, Math.ceil(filteredBrokers.length / PAGE_SIZE));
+  const safeDirectoryPage = Math.min(directoryPage, totalDirectoryPages);
+  const pagedBrokers = useMemo(
+    () =>
+      filteredBrokers.slice(
+        (safeDirectoryPage - 1) * PAGE_SIZE,
+        safeDirectoryPage * PAGE_SIZE
+      ),
+    [filteredBrokers, safeDirectoryPage]
+  );
+
+  const totalAdminPages = Math.max(1, Math.ceil(brokerProfiles.length / PAGE_SIZE));
+  const safeAdminPage = Math.min(adminPage, totalAdminPages);
+  const pagedAdminBrokers = useMemo(
+    () =>
+      brokerProfiles.slice(
+        (safeAdminPage - 1) * PAGE_SIZE,
+        safeAdminPage * PAGE_SIZE
+      ),
+    [brokerProfiles, safeAdminPage]
+  );
+
   const resetBrokerFilters = () => {
     setBrokerQuery('');
     setSegmentFilter('All');
@@ -389,6 +414,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     setLocationFilter('All');
     setProjectFilter('All');
     setSpecFilter('All');
+    setDirectoryPage(1);
   };
 
   const triggerCsvImport = (sheet: BrokerDirectorySheet) => {
@@ -441,7 +467,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
         <div>
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            TLC CONNECT · Real Estate Broker Network · Master Sheet Snapshot ({AUTHORIZED_MASTER_SHEET_ID.slice(0, 8)}…)
+            TLC CONNECT · Real Estate Broker Network · Master Sheet Directory ({AUTHORIZED_MASTER_SHEET_ID.slice(0, 8)}…)
             {importedLiveCount > 0 ? ` + ${importedLiveCount} Imported CSV Record(s)` : ''}
           </div>
           <h2 className="mt-1 text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
@@ -777,7 +803,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <div className="p-8 text-center space-y-2.5">
                 <p className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
                   {segmentFilter === 'Residential' || directoryFilter === 'Residential Brokers'
-                    ? '0 Residential Brokers in current bundled snapshot'
+                    ? '0 Residential Brokers in current directory'
                     : 'No matching actual broker records found'}
                 </p>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-lg mx-auto">
@@ -819,7 +845,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                {filteredBrokers.map((broker) => {
+                {pagedBrokers.map((broker) => {
                   const directAllowed = canBrokerContactDirectly(broker);
                   const callUrl = getBrokerDirectCallUrl(broker);
                   const waUrl = getBrokerDirectWhatsAppUrl(broker, {
@@ -1003,6 +1029,39 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {filteredBrokers.length > PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] text-xs">
+                <span className="text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
+                  Showing {(safeDirectoryPage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(safeDirectoryPage * PAGE_SIZE, filteredBrokers.length)} of{' '}
+                  {filteredBrokers.length} broker(s)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeDirectoryPage <= 1}
+                    onClick={() => setDirectoryPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                    Page {safeDirectoryPage} / {totalDirectoryPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeDirectoryPage >= totalDirectoryPages}
+                    onClick={() =>
+                      setDirectoryPage((p) => Math.min(totalDirectoryPages, p + 1))
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                  >
+                    Next
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1602,7 +1661,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                  {brokerProfiles.map((b) => (
+                  {pagedAdminBrokers.map((b) => (
                     <tr key={b.id} className="hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]">
                       <td className="px-4 py-3">
                         <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
@@ -1694,6 +1753,37 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 </tbody>
               </table>
             </div>
+
+            {brokerProfiles.length > PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] text-xs">
+                <span className="text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
+                  Showing {(safeAdminPage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(safeAdminPage * PAGE_SIZE, brokerProfiles.length)} of{' '}
+                  {brokerProfiles.length} broker profile(s)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeAdminPage <= 1}
+                    onClick={() => setAdminPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                    Page {safeAdminPage} / {totalAdminPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeAdminPage >= totalAdminPages}
+                    onClick={() => setAdminPage((p) => Math.min(totalAdminPages, p + 1))}
+                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         </div>
       )}

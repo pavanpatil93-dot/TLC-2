@@ -146,7 +146,7 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
       )
     );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -164,7 +164,7 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
     const associatedProjects = parseList(projectsText);
 
     if (editing) {
-      const res = updateBrokerProfile(editing.id, {
+      const res = await updateBrokerProfile(editing.id, {
         name: name.trim(),
         company: company.trim(),
         phone: normalizeIndianPhone(phone) || undefined,
@@ -187,7 +187,7 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
       return;
     }
 
-    const res = createBrokerProfile({
+    const res = await createBrokerProfile({
       name: name.trim(),
       company: company.trim(),
       phone: normalizeIndianPhone(phone) || undefined,
@@ -557,7 +557,7 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
     notify('Mobile verified — ready to submit profile claim for TLC Admin review', 'success');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     const digits = normalizeIndianPhone(phone);
@@ -569,7 +569,7 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
       setError('Please complete mobile OTP verification before submitting your claim.');
       return;
     }
-    const res = submitBrokerClaimRequest(profile.id, {
+    const res = await submitBrokerClaimRequest(profile.id, {
       requesterName: activeAccount.name,
       requesterPhone: digits,
       requesterEmail: activeAccount.email,
@@ -773,7 +773,7 @@ export const PostRequirementModal: React.FC<PostRequirementModalProps> = ({ open
       )
     );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (!title.trim()) {
@@ -786,7 +786,7 @@ export const PostRequirementModal: React.FC<PostRequirementModalProps> = ({ open
       return;
     }
 
-    const res = addBrokerRequirement({
+    const res = await addBrokerRequirement({
       title: title.trim(),
       segment,
       transactionType,

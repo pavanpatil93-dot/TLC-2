@@ -16,6 +16,40 @@ import { AUTHORIZED_MASTER_SHEET_ID, ServerRuntimeConfig } from './config';
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
+export interface IncompleteInventoryRecord {
+  tempId: string;
+  sheetTitle: string;
+  rowIndex: number;
+  sourceRef: string;
+  propertyCode: string;
+  projectName: string;
+  location: string;
+  portfolio: 'Commercial' | 'Residential';
+  tab: InventoryTab;
+  missingFields: string[];
+  candidateProperty: PropertyItem;
+}
+
+export interface DuplicateLogRecord {
+  sheetTitle: string;
+  rowIndex: number;
+  sourceRef: string;
+  propertyCode: string;
+  projectName: string;
+  reason: 'Duplicate';
+  details: string;
+}
+
+export interface BrokerTabBreakdown {
+  sheetTitle: string;
+  directorySheet: BrokerDirectorySheet;
+  detectedHeaders: string[];
+  totalRows: number;
+  uniqueInTab: number;
+  duplicateInTab: number;
+  withPhoneCount: number;
+}
+
 export interface MasterSheetSyncPayload {
   sheetId: string;
   syncedAt: string;
@@ -23,14 +57,86 @@ export interface MasterSheetSyncPayload {
   properties: PropertyItem[];
   projects: DirectoryProject[];
   brokers: BrokerProfile[];
+  incompleteRecords: IncompleteInventoryRecord[];
+  duplicateRecords: DuplicateLogRecord[];
+  brokerTabBreakdown: BrokerTabBreakdown[];
   stats: {
+    totalScannedRows: number;
     totalProperties: number;
+    eligibleCount: number;
+    createdCount: number;
+    updatedCount: number;
+    duplicateCount: number;
+    intraSheetDuplicateCount: number;
+    alreadyInDbDuplicateCount: number;
+    incompleteCount: number;
     verifiedProperties: number;
     reverificationProperties: number;
     excludedClosedProperties: number;
     projectsCount: number;
+    commercialProjectsCount: number;
+    residentialProjectsCount: number;
     brokersCount: number;
+    brokersRawCount: number;
+    brokersDeduplicatedCount: number;
   };
+}
+
+export interface MasterSheetDryRunTabBreakdown {
+  sheetTitle: string;
+  portfolio: 'Commercial' | 'Residential';
+  defaultTab: InventoryTab;
+  totalRows: number;
+  eligible: number;
+  duplicate: number;
+  incomplete: number;
+  verified: number;
+  unverified: number;
+  closed: number;
+  detectedHeaders: string[];
+  issueReasons?: Record<string, number>;
+  statusBreakdown?: {
+    verificationLabels: Record<string, number>;
+    availabilityLabels: Record<string, number>;
+  };
+}
+
+export interface MasterSheetDryRunSampleIssue {
+  sheetTitle: string;
+  propertyCode: string;
+  projectName: string;
+  reason: 'Duplicate' | 'Incomplete' | 'Closed';
+  details: string;
+}
+
+export interface MasterSheetDryRunPreview {
+  sheetIdSuffix: string;
+  previewedAt: string;
+  tabsScanned: string[];
+  projectsSummary: {
+    total: number;
+    commercial: number;
+    residential: number;
+  };
+  brokersCount: number;
+  brokersRawCount: number;
+  brokersDeduplicatedCount: number;
+  brokerTabBreakdown: BrokerTabBreakdown[];
+  summary: {
+    totalScannedRows: number;
+    eligibleCount: number;
+    newEligibleCount: number;
+    matchedExistingCount: number;
+    duplicateCount: number;
+    intraSheetDuplicateCount: number;
+    alreadyInDbDuplicateCount: number;
+    incompleteCount: number;
+    verifiedEligibleCount: number;
+    reverificationRequiredCount: number;
+    closedExcludedCount: number;
+  };
+  tabBreakdown: MasterSheetDryRunTabBreakdown[];
+  sampleIssues: MasterSheetDryRunSampleIssue[];
 }
 
 export interface MasterSheetProjectsPayload {
@@ -43,6 +149,20 @@ export interface MasterSheetProjectsPayload {
     commercialProjects: number;
     residentialProjects: number;
     excludedInactiveProjects: number;
+    publiclyEligibleProjects: number;
+    projectTabsBreakdown: {
+      commercialTabRows: number;
+      commercialTabActiveBeforeDedup: number;
+      commercialTabExcludedInactive: number;
+      commercialTabUnique: number;
+      residentialTabRows: number;
+      residentialTabActiveBeforeDedup: number;
+      residentialTabExcludedInactive: number;
+      residentialTabUnique: number;
+      duplicateInProjectTabs: number;
+      uniqueFromProjectTabs: number;
+      derivedFromInventoryAdded: number;
+    };
   };
 }
 
@@ -50,7 +170,14 @@ export interface MasterSheetService {
   isConfigured(): boolean;
   isAuthorizedSheet(): boolean;
   fetchActiveProjects(forceRefresh?: boolean): Promise<MasterSheetProjectsPayload>;
-  syncAll(): Promise<MasterSheetSyncPayload>;
+  previewInventorySync(
+    existingProperties?: PropertyItem[],
+    existingBrokers?: BrokerProfile[]
+  ): Promise<MasterSheetDryRunPreview>;
+  syncAll(
+    existingProperties?: PropertyItem[],
+    existingBrokers?: BrokerProfile[]
+  ): Promise<MasterSheetSyncPayload>;
   writeVerificationUpdate(payload: {
     propertyCode: string;
     verificationStatus: VerificationStatus;
@@ -132,17 +259,41 @@ function parseNumeric(raw: string | undefined): number {
 
 function normalizePhone(raw: string | undefined): string {
   if (!raw) return '';
-  const digits = raw.replace(/\D/g, '').slice(-10);
-  return digits.length === 10 && /^[6-9]\d{9}$/.test(digits) ? digits : '';
+  const parts = String(raw)
+    .split(/[,;/|\n]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (const part of parts) {
+    const digits = part.replace(/\D/g, '').slice(-10);
+    if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
+      return digits;
+    }
+  }
+  const fallback = String(raw).replace(/\D/g, '').slice(-10);
+  return fallback.length === 10 && /^[6-9]\d{9}$/.test(fallback) ? fallback : '';
 }
 
 function inferFurnishing(raw: string | undefined): FurnishingType {
   const v = (raw || '').toLowerCase();
+  if (v.includes('plug')) return FurnishingType.PLUG_AND_PLAY;
   if (v.includes('warm')) return FurnishingType.WARM_SHELL;
   if (v.includes('semi')) return FurnishingType.SEMI_FURNISHED;
-  if (v.includes('bare') || v.includes('unfurn')) return FurnishingType.BARE_SHELL;
+  if (v.includes('unfurn')) return FurnishingType.UNFURNISHED;
+  if (v.includes('bare')) return FurnishingType.BARE_SHELL;
   if (v.includes('furn')) return FurnishingType.FURNISHED;
   return FurnishingType.BARE_SHELL;
+}
+
+function inferBuildingGrade(
+  raw: string | undefined
+): PropertyItem['buildingGrade'] | undefined {
+  const v = (raw || '').trim().toLowerCase();
+  if (!v) return undefined;
+  if (v.includes('a+') || v.includes('grade a plus')) return 'Grade A+';
+  if (v.includes('grade a') || v === 'a') return 'Grade A';
+  if (v.includes('grade b') || v === 'b') return 'Grade B';
+  if (v.includes('boutique')) return 'Boutique';
+  return undefined;
 }
 
 function inferAvailability(raw: string | undefined): AvailabilityStatus {
@@ -152,7 +303,7 @@ function inferAvailability(raw: string | undefined): AvailabilityStatus {
   if (v.includes('withdraw') || v.includes('inactive') || v.includes('closed')) {
     return AvailabilityStatus.WITHDRAWN;
   }
-  if (v.includes('not avail')) return AvailabilityStatus.NOT_AVAILABLE;
+  if (v.includes('not avail') || v.includes('unavailable')) return AvailabilityStatus.NOT_AVAILABLE;
   if (v.includes('hold')) return AvailabilityStatus.ON_HOLD;
   if (v.includes('token')) return AvailabilityStatus.TOKEN_RECEIVED;
   if (v.includes('negotiat')) return AvailabilityStatus.UNDER_NEGOTIATION;
@@ -163,25 +314,62 @@ function inferAvailability(raw: string | undefined): AvailabilityStatus {
 }
 
 function inferVerification(raw: string | undefined, lastVerifiedDate: string): VerificationStatus {
-  const v = (raw || '').toLowerCase();
-  if (v.includes('verif') && !v.includes('unverif') && !v.includes('not')) {
-    return VerificationStatus.VERIFIED;
+  const v = (raw || '').trim().toLowerCase();
+  if (
+    !v ||
+    /(un[\s-]?verif|not[\s\w-]*verif|unconfirmed|to\s*confirm|pending|re[\s-]?verif|reverif|reconfirm|need|await|due|require|hold|to\s+be|expir|stale|reject|review)/i.test(
+      v
+    )
+  ) {
+    return VerificationStatus.PENDING;
   }
-  if (v.includes('confirm') && !v.includes('reconfirm') && !v.includes('not')) {
-    return VerificationStatus.VERIFIED;
-  }
-  if (v.includes('expir') || v.includes('stale') || v.includes('reject')) {
+  const explicitlyVerified = /^(verified|yes|confirmed|approved|ok)(\b|$)/i.test(v);
+  if (!explicitlyVerified) {
     return VerificationStatus.PENDING;
   }
   if (lastVerifiedDate) {
     const parsed = Date.parse(lastVerifiedDate);
     if (Number.isFinite(parsed)) {
       const days = (Date.now() - parsed) / (1000 * 60 * 60 * 24);
-      if (days <= 60) return VerificationStatus.VERIFIED;
-      return VerificationStatus.PENDING;
+      if (days > 60) {
+        return VerificationStatus.PENDING;
+      }
     }
   }
-  return VerificationStatus.PENDING;
+  return VerificationStatus.VERIFIED;
+}
+
+function isRentalTransactionTab(tab: InventoryTab): boolean {
+  return (
+    tab === InventoryTab.OFFICE_LEASE ||
+    tab === InventoryTab.SHOP_LEASE ||
+    tab === InventoryTab.RESIDENTIAL_RENT
+  );
+}
+
+function getTabPrefix(sheetTitle: string, tab: InventoryTab): string {
+  const t = sheetTitle.toLowerCase();
+  if (t.includes('owner extraction')) return 'COE';
+  switch (tab) {
+    case InventoryTab.OFFICE_LEASE:
+      return 'CL';
+    case InventoryTab.OFFICE_OUTRIGHT:
+      return 'CS';
+    case InventoryTab.SHOP_LEASE:
+      return 'SL';
+    case InventoryTab.SHOP_OUTRIGHT:
+      return 'SS';
+    case InventoryTab.PRE_LEASED:
+      return 'PL';
+    case InventoryTab.RESIDENTIAL_RENT:
+      return 'RR';
+    case InventoryTab.RESIDENTIAL_RESALE:
+      return 'RS';
+    case InventoryTab.UNDER_CONSTRUCTION:
+      return 'UC';
+    default:
+      return 'MS';
+  }
 }
 
 function inferTabFromSheetTitle(title: string): {
@@ -191,8 +379,28 @@ function inferTabFromSheetTitle(title: string): {
   propertyType: string;
 } | null {
   const t = title.toLowerCase();
-  if (t.includes('broker') || t.includes('crm') || t.includes('lead') || t.includes('project')) {
+  if (
+    t.includes('broker') ||
+    t.includes('crm') ||
+    t.includes('lead') ||
+    t.includes('calling') ||
+    t.includes('client') ||
+    t.includes('enquir') ||
+    t.includes('project') ||
+    t.includes('audit') ||
+    t.includes('log') ||
+    t.includes('extraction') ||
+    t.includes('closed deal')
+  ) {
     return null;
+  }
+  if (t.includes('under const') || t.includes('under-const') || t.includes('construction')) {
+    return {
+      tab: InventoryTab.UNDER_CONSTRUCTION,
+      portfolio: 'Residential',
+      transactionType: 'Sale',
+      propertyType: 'Apartment (Under Construction)',
+    };
   }
   if (t.includes('pre-leased') || t.includes('preleased') || t.includes('pre leased')) {
     return {
@@ -202,7 +410,7 @@ function inferTabFromSheetTitle(title: string): {
       propertyType: 'Commercial Investment',
     };
   }
-  if (t.includes('shop') && (t.includes('sale') || t.includes('outright'))) {
+  if (t.includes('shop') && (t.includes('sale') || t.includes('resale') || t.includes('outright'))) {
     return {
       tab: InventoryTab.SHOP_OUTRIGHT,
       portfolio: 'Commercial',
@@ -210,7 +418,7 @@ function inferTabFromSheetTitle(title: string): {
       propertyType: 'Showroom / Retail Shop',
     };
   }
-  if (t.includes('shop') || t.includes('retail')) {
+  if (t.includes('shop') || t.includes('retail') || t.includes('showroom')) {
     return {
       tab: InventoryTab.SHOP_LEASE,
       portfolio: 'Commercial',
@@ -218,7 +426,10 @@ function inferTabFromSheetTitle(title: string): {
       propertyType: 'Showroom / Retail Shop',
     };
   }
-  if (t.includes('resi') && (t.includes('sale') || t.includes('outright') || t.includes('buy'))) {
+  if (
+    t.includes('resi') &&
+    (t.includes('sale') || t.includes('resale') || t.includes('outright') || t.includes('buy'))
+  ) {
     return {
       tab: InventoryTab.RESIDENTIAL_RESALE,
       portfolio: 'Residential',
@@ -234,7 +445,7 @@ function inferTabFromSheetTitle(title: string): {
       propertyType: 'Apartment',
     };
   }
-  if (t.includes('office') && (t.includes('sale') || t.includes('outright'))) {
+  if (t.includes('office') && (t.includes('sale') || t.includes('resale') || t.includes('outright'))) {
     return {
       tab: InventoryTab.OFFICE_OUTRIGHT,
       portfolio: 'Commercial',
@@ -242,7 +453,20 @@ function inferTabFromSheetTitle(title: string): {
       propertyType: 'Office',
     };
   }
-  if (t.includes('office') || t.includes('lease') || t.includes('commercial') || t.includes('inventory')) {
+  if (t.includes('commercial') && (t.includes('sale') || t.includes('resale') || t.includes('outright'))) {
+    return {
+      tab: InventoryTab.OFFICE_OUTRIGHT,
+      portfolio: 'Commercial',
+      transactionType: 'Sale',
+      propertyType: 'Commercial Office / Retail',
+    };
+  }
+  if (
+    t.includes('office') ||
+    t.includes('lease') ||
+    t.includes('commercial') ||
+    t.includes('inventory')
+  ) {
     return {
       tab: InventoryTab.OFFICE_LEASE,
       portfolio: 'Commercial',
@@ -251,6 +475,89 @@ function inferTabFromSheetTitle(title: string): {
     };
   }
   return null;
+}
+
+function resolveRowClassification(
+  meta: NonNullable<ReturnType<typeof inferTabFromSheetTitle>>,
+  rawTransaction: string,
+  rawPropertyType: string,
+  rent: number,
+  salePrice: number
+): {
+  tab: InventoryTab;
+  portfolio: 'Commercial' | 'Residential';
+  transactionType: string;
+  propertyType: string;
+} {
+  const txLower = rawTransaction.toLowerCase();
+  const ptLower = rawPropertyType.toLowerCase();
+
+  if (meta.tab === InventoryTab.UNDER_CONSTRUCTION) {
+    return {
+      tab: InventoryTab.UNDER_CONSTRUCTION,
+      portfolio: 'Residential',
+      transactionType: 'Sale',
+      propertyType: rawPropertyType || meta.propertyType,
+    };
+  }
+
+  if (txLower.includes('pre-leased') || txLower.includes('preleased') || txLower.includes('pre leased')) {
+    return {
+      tab: InventoryTab.PRE_LEASED,
+      portfolio: 'Commercial',
+      transactionType: 'Pre-Leased',
+      propertyType: rawPropertyType || 'Commercial Investment',
+    };
+  }
+
+  if (meta.portfolio === 'Residential') {
+    const isResiSale =
+      meta.tab === InventoryTab.RESIDENTIAL_RESALE ||
+      txLower.includes('sale') ||
+      txLower.includes('resale') ||
+      txLower.includes('outright') ||
+      txLower.includes('buy') ||
+      (!txLower && salePrice > 0 && rent === 0);
+    return {
+      tab: isResiSale ? InventoryTab.RESIDENTIAL_RESALE : InventoryTab.RESIDENTIAL_RENT,
+      portfolio: 'Residential',
+      transactionType: isResiSale ? 'Sale' : 'Rent',
+      propertyType: rawPropertyType || meta.propertyType,
+    };
+  }
+
+  const isShop =
+    ptLower.includes('shop') ||
+    ptLower.includes('showroom') ||
+    ptLower.includes('retail') ||
+    meta.tab === InventoryTab.SHOP_LEASE ||
+    meta.tab === InventoryTab.SHOP_OUTRIGHT;
+
+  const isSale =
+    txLower.includes('sale') ||
+    txLower.includes('resale') ||
+    txLower.includes('outright') ||
+    txLower.includes('buy') ||
+    (!txLower &&
+      (meta.tab === InventoryTab.OFFICE_OUTRIGHT ||
+        meta.tab === InventoryTab.SHOP_OUTRIGHT ||
+        (salePrice > 0 && rent === 0)));
+
+  if (isShop) {
+    return {
+      tab: isSale ? InventoryTab.SHOP_OUTRIGHT : InventoryTab.SHOP_LEASE,
+      portfolio: 'Commercial',
+      transactionType: isSale ? 'Sale' : 'Lease',
+      propertyType: rawPropertyType || 'Showroom / Retail Shop',
+    };
+  }
+
+  return {
+    tab: isSale ? InventoryTab.OFFICE_OUTRIGHT : InventoryTab.OFFICE_LEASE,
+    portfolio: 'Commercial',
+    transactionType: isSale ? 'Sale' : 'Lease',
+    propertyType: rawPropertyType || meta.propertyType,
+  };
 }
 
 function buildHeaderIndex(headerRow: string[]): Map<string, number> {
@@ -268,117 +575,465 @@ function pickCell(row: string[], headerMap: Map<string, number>, aliases: string
   for (const alias of aliases) {
     const exact = headerMap.get(alias);
     if (exact !== undefined && row[exact] !== undefined) {
-      return String(row[exact]).trim();
+      const val = String(row[exact]).trim();
+      if (val) return val;
     }
   }
-  for (const [key, idx] of headerMap.entries()) {
-    if (aliases.some((alias) => key.includes(alias)) && row[idx] !== undefined) {
-      return String(row[idx]).trim();
+  for (const alias of aliases) {
+    const wordRe = new RegExp(`(^|\\s)${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`);
+    for (const [key, idx] of headerMap.entries()) {
+      if (row[idx] === undefined) continue;
+      const matched = alias.length <= 3 ? wordRe.test(key) : key.includes(alias);
+      if (matched) {
+        const val = String(row[idx]).trim();
+        if (val) return val;
+      }
     }
   }
   return '';
 }
 
+function normalizeKey(value: string | undefined | null): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function buildInventorySignature(item: {
+  propertyCode?: string;
+  projectName?: string;
+  unitNumber?: string;
+  location?: string;
+  tab?: InventoryTab;
+}): { codeKey: string; unitCompositeKey: string | null } {
+  const codeKey = normalizeKey(item.propertyCode);
+  const unitKey = normalizeKey(item.unitNumber);
+  const projKey = normalizeKey(item.projectName);
+  const locKey = normalizeKey(item.location);
+  return {
+    codeKey,
+    unitCompositeKey: unitKey && projKey ? `${projKey}|${unitKey}|${locKey}|${item.tab ?? ''}` : null,
+  };
+}
+
+interface InventoryDedupeState {
+  seenCodes: Set<string>;
+  seenUnits: Set<string>;
+  dbByCode: Map<string, string>;
+  dbByUnit: Map<string, string>;
+}
+
+interface ParsedInventoryAnalysis {
+  items: PropertyItem[];
+  tabBreakdown: MasterSheetDryRunTabBreakdown;
+  issues: MasterSheetDryRunSampleIssue[];
+  incompleteRecords: IncompleteInventoryRecord[];
+  duplicateRecords: DuplicateLogRecord[];
+  matchedExistingCount: number;
+  newEligibleCount: number;
+}
+
 function parseInventoryTabRows(
   sheetTitle: string,
   rows: string[][],
-  meta: NonNullable<ReturnType<typeof inferTabFromSheetTitle>>
-): { items: PropertyItem[]; excludedClosed: number } {
-  if (rows.length < 2) return { items: [], excludedClosed: 0 };
+  meta: NonNullable<ReturnType<typeof inferTabFromSheetTitle>>,
+  dedupeState?: InventoryDedupeState
+): ParsedInventoryAnalysis {
+  const detectedHeaders = (rows[0] ?? []).map((h) => String(h || '').trim()).filter(Boolean);
+  const issueReasons: Record<string, number> = {};
+  const verificationLabels: Record<string, number> = {};
+  const availabilityLabels: Record<string, number> = {};
+  const recordReason = (label: string) => {
+    issueReasons[label] = (issueReasons[label] || 0) + 1;
+  };
+  const tabBreakdown: MasterSheetDryRunTabBreakdown = {
+    sheetTitle,
+    portfolio: meta.portfolio,
+    defaultTab: meta.tab,
+    totalRows: 0,
+    eligible: 0,
+    duplicate: 0,
+    incomplete: 0,
+    verified: 0,
+    unverified: 0,
+    closed: 0,
+    detectedHeaders,
+    issueReasons,
+    statusBreakdown: {
+      verificationLabels,
+      availabilityLabels,
+    },
+  };
+
+  if (rows.length < 2) {
+    return {
+      items: [],
+      tabBreakdown,
+      issues: [],
+      incompleteRecords: [],
+      duplicateRecords: [],
+      matchedExistingCount: 0,
+      newEligibleCount: 0,
+    };
+  }
+
   const headerMap = buildHeaderIndex(rows[0]);
   const items: PropertyItem[] = [];
-  let excludedClosed = 0;
+  const issues: MasterSheetDryRunSampleIssue[] = [];
+  const incompleteRecords: IncompleteInventoryRecord[] = [];
+  const duplicateRecords: DuplicateLogRecord[] = [];
+  let matchedExistingCount = 0;
+  let newEligibleCount = 0;
+  const tabPrefix = getTabPrefix(sheetTitle, meta.tab);
+  const today = new Date().toISOString().slice(0, 10);
 
   for (let i = 1; i < rows.length; i += 1) {
     const row = rows[i];
     if (!row || row.every((c) => !String(c || '').trim())) continue;
+    tabBreakdown.totalRows += 1;
 
-    const projectName = pickCell(row, headerMap, ['project name', 'project', 'building', 'society']);
-    const location = pickCell(row, headerMap, ['location', 'micro market', 'area', 'locality']);
-    const code =
-      pickCell(row, headerMap, ['property code', 'code', 'id', 'sr no', 'ref']) ||
-      `${meta.tab.slice(0, 2).toUpperCase()}-${i + 1}`;
-    const carpetAreaSqFt = parseNumeric(pickCell(row, headerMap, ['carpet', 'carpet area', 'ca']));
-    const builtUpAreaSqFt =
-      parseNumeric(pickCell(row, headerMap, ['built up', 'builtup', 'bua', 'saleable'])) || null;
+    const projectName = pickCell(row, headerMap, [
+      'project building name',
+      'society project name',
+      'project name',
+      'building name',
+      'society name',
+      'project',
+      'building',
+      'society',
+    ]);
+    const location = pickCell(row, headerMap, [
+      'location',
+      'micro market',
+      'locality',
+      'sub location',
+      'area name',
+      'pune zone region',
+    ]);
+    const rawCode = pickCell(row, headerMap, [
+      'unit id',
+      'property code',
+      'property id',
+      'listing id',
+      'tlc code',
+      'code',
+      'ref no',
+      'sr no',
+      's no',
+    ]);
+    const code = rawCode
+      ? /^\d+$/.test(rawCode)
+        ? `${tabPrefix}-${rawCode}`
+        : rawCode
+      : `${tabPrefix}-R${i + 1}`;
 
-    if (!projectName && !location && carpetAreaSqFt <= 0) continue;
-
-    const availabilityStatus = inferAvailability(
-      pickCell(row, headerMap, ['availability', 'status', 'live status'])
+    const carpetAreaSqFt = parseNumeric(
+      pickCell(row, headerMap, [
+        'total carpet area sq ft',
+        'total carpet area',
+        'carpet area sq ft',
+        'carpet area',
+        'carpet sq ft',
+        'carpet sqft',
+        'ground floor carpet sq ft',
+        'carpet',
+      ])
     );
+    const builtUpAreaSqFt =
+      parseNumeric(
+        pickCell(row, headerMap, [
+          'total built up area sq ft',
+          'total built up area',
+          'built up area',
+          'built up',
+          'builtup',
+          'bua',
+          'super built up',
+        ])
+      ) || null;
+    const saleableAreaSqFt =
+      parseNumeric(pickCell(row, headerMap, ['saleable area', 'saleable', 'chargeable area'])) ||
+      null;
+
+    const rawAvailability = pickCell(row, headerMap, [
+      'inventory status',
+      'availability status',
+      'available status',
+      'live status',
+      'availability',
+    ]);
+    const availLabelKey = rawAvailability ? rawAvailability.trim().slice(0, 40) : '(blank)';
+    availabilityLabels[availLabelKey] = (availabilityLabels[availLabelKey] || 0) + 1;
+    const availabilityStatus = inferAvailability(rawAvailability);
+
     if (
       availabilityStatus === AvailabilityStatus.SOLD ||
       availabilityStatus === AvailabilityStatus.LEASED ||
       availabilityStatus === AvailabilityStatus.NOT_AVAILABLE ||
       availabilityStatus === AvailabilityStatus.WITHDRAWN
     ) {
-      excludedClosed += 1;
+      tabBreakdown.closed += 1;
+      recordReason(`Closed: ${availabilityStatus}`);
+      if (issues.length < 10) {
+        issues.push({
+          sheetTitle,
+          propertyCode: code,
+          projectName: projectName || 'Unspecified Project',
+          reason: 'Closed',
+          details: `Status is ${availabilityStatus}`,
+        });
+      }
       continue;
     }
+
+    const preLeasedRaw = pickCell(row, headerMap, ['pre leased status', 'pre leased']);
+    const isPreLeasedRow = /^(yes|true|y|pre-leased|pre leased|active)$/i.test(preLeasedRaw.trim());
+    const rawTransaction =
+      pickCell(row, headerMap, ['transaction type', 'transaction', 'deal type', 'deal']) ||
+      (isPreLeasedRow ? 'Pre-Leased' : '');
+    const rawPropertyType = pickCell(row, headerMap, [
+      'asset type',
+      'property type',
+      'asset class',
+      'unit type',
+      'configuration',
+    ]);
+    const rent = parseNumeric(
+      pickCell(row, headerMap, [
+        'asking rent month',
+        'monthly rent',
+        'asking rent',
+        'current monthly rent',
+        'lease rent',
+        'rent pm',
+        'rent',
+      ])
+    );
+    const salePrice = parseNumeric(
+      pickCell(row, headerMap, [
+        'base agreement value',
+        'agreement value',
+        'asking price',
+        'sale price',
+        'expected price',
+        'total price',
+        'total all in landing cost',
+        'price',
+        'budget',
+      ])
+    );
+
+    const rowMeta = resolveRowClassification(meta, rawTransaction, rawPropertyType, rent, salePrice);
+    const isRental = isRentalTransactionTab(rowMeta.tab);
+    const priceOrRent = isRental ? rent || salePrice : salePrice || rent;
+
+    const unitNumber = pickCell(row, headerMap, [
+      'tower wing unit no',
+      'tower wing flat no',
+      'unit number',
+      'unit no',
+      'flat no',
+      'office no',
+      'shop no',
+    ]);
+
+    const sig = buildInventorySignature({
+      propertyCode: code,
+      projectName,
+      unitNumber,
+      location,
+      tab: rowMeta.tab,
+    });
+
+    // Intra-sheet duplicate detection (never silently drops already-imported DB properties during idempotent resync)
+    if (dedupeState) {
+      const isCodeDup = Boolean(sig.codeKey && dedupeState.seenCodes.has(sig.codeKey));
+      const isUnitDup = Boolean(sig.unitCompositeKey && dedupeState.seenUnits.has(sig.unitCompositeKey));
+      if (isCodeDup || isUnitDup) {
+        tabBreakdown.duplicate += 1;
+        const dupDetails = isCodeDup
+          ? `Duplicate property code (${code}) within Master Sheet`
+          : `Duplicate unit (${projectName} · ${unitNumber}) within Master Sheet`;
+        recordReason('Duplicate: Sheet');
+        duplicateRecords.push({
+          sheetTitle,
+          rowIndex: i + 1,
+          sourceRef: `${sheetTitle}!R${i + 1}`,
+          propertyCode: code,
+          projectName: projectName || 'Unspecified Project',
+          reason: 'Duplicate',
+          details: dupDetails,
+        });
+        if (issues.length < 10) {
+          issues.push({
+            sheetTitle,
+            propertyCode: code,
+            projectName: projectName || 'Unspecified Project',
+            reason: 'Duplicate',
+            details: dupDetails,
+          });
+        }
+        continue;
+      }
+      if (sig.codeKey) dedupeState.seenCodes.add(sig.codeKey);
+      if (sig.unitCompositeKey) dedupeState.seenUnits.add(sig.unitCompositeKey);
+    }
+
+    const ownerName = pickCell(row, headerMap, [
+      'owner developer name',
+      'owner name',
+      'seller name type',
+      'contact person',
+      'landlord',
+      'owner',
+    ]);
+    const ownerPhone = normalizePhone(
+      pickCell(row, headerMap, [
+        'owner developer phone',
+        'contact phone',
+        'owner phone',
+        'owner contact',
+        'owner name contact',
+        'owner mobile',
+        'mobile',
+      ])
+    );
+    const brokerName = pickCell(row, headerMap, ['broker name', 'channel partner', 'cp name']);
+    const brokerPhone = normalizePhone(
+      pickCell(row, headerMap, ['broker phone', 'cp phone', 'cp mobile'])
+    );
+    const towerName = pickCell(row, headerMap, ['tower wing', 'tower', 'wing', 'building wing']) || undefined;
+    const floor = pickCell(row, headerMap, ['floor number', 'floor', 'level']) || 'Mid Floor';
+    const depositText = pickCell(row, headerMap, [
+      'total security deposit',
+      'security deposit',
+      'deposit',
+    ]);
+    const depositNum = parseNumeric(depositText);
+    const source = pickCell(row, headerMap, ['seller type', 'source', 'mandate']) || `Master Sheet · ${sheetTitle}`;
+    const remarks = pickCell(row, headerMap, ['remarks', 'notes', 'description']);
+    const parking =
+      pickCell(row, headerMap, [
+        'reserved car parking',
+        'car parking allocated',
+        'parking bays included',
+        'car parking',
+        'parking',
+        'car park',
+      ]) || 'As per availability';
+    const bhk = pickCell(row, headerMap, ['configuration', 'bhk', 'config']) || undefined;
+    const facing = pickCell(row, headerMap, ['vastu facing', 'facing', 'direction']) || undefined;
+    const maintenanceText =
+      pickCell(row, headerMap, [
+        'maintenance month',
+        'monthly maintenance',
+        'maintenance included',
+        'maintenance',
+        'cam',
+      ]) || undefined;
+    const escalationText =
+      pickCell(row, headerMap, ['escalation rate year', 'escalation rate', 'escalation']) ||
+      undefined;
+    const tenantName = pickCell(row, headerMap, ['tenant', 'lessee', 'company']) || undefined;
+    const developerName = pickCell(row, headerMap, ['developer name', 'developer', 'builder']) || undefined;
+    const googleMapsUrl = pickCell(row, headerMap, ['google map', 'map link', 'maps']) || undefined;
+    const buildingGrade = inferBuildingGrade(pickCell(row, headerMap, ['grade', 'building grade']));
+
+    const workstations = parseNumeric(pickCell(row, headerMap, ['workstation', 'seats'])) || undefined;
+    const cabins = parseNumeric(pickCell(row, headerMap, ['cabin'])) || undefined;
+    const conferenceRooms = parseNumeric(pickCell(row, headerMap, ['conference', 'meeting room'])) || undefined;
+    const leaseTenureMonths =
+      parseNumeric(pickCell(row, headerMap, ['lease tenure months', 'lease tenure', 'tenure', 'lease term'])) ||
+      undefined;
+    const lockInMonths =
+      parseNumeric(pickCell(row, headerMap, ['lock in period months', 'lock in period', 'lock in', 'lockin'])) ||
+      undefined;
+    const rentFreeDays = parseNumeric(pickCell(row, headerMap, ['rent free'])) || undefined;
+    const bathrooms =
+      parseNumeric(pickCell(row, headerMap, ['attached washroom', 'bathroom', 'washroom', 'toilet'])) ||
+      undefined;
+    const balconies = parseNumeric(pickCell(row, headerMap, ['balcon'])) || undefined;
 
     const lastVerifiedDate = pickCell(row, headerMap, [
       'last verified',
       'verification date',
       'verified on',
+      'verified date',
       'updated date',
     ]);
-    const verificationStatus = inferVerification(
-      pickCell(row, headerMap, ['verification', 'verified status', 'verified']),
-      lastVerifiedDate
-    );
+    const rawVerification = pickCell(row, headerMap, ['verification status', 'verification', 'verified status', 'verified']);
+    const verLabelKey = rawVerification ? rawVerification.trim().slice(0, 40) : '(blank)';
+    verificationLabels[verLabelKey] = (verificationLabels[verLabelKey] || 0) + 1;
+    const inferredVer = inferVerification(rawVerification, lastVerifiedDate);
 
-    const rent = parseNumeric(pickCell(row, headerMap, ['rent', 'monthly rent', 'lease rent']));
-    const salePrice = parseNumeric(pickCell(row, headerMap, ['price', 'asking price', 'sale price', 'cost']));
-    const isRental =
-      meta.tab === InventoryTab.OFFICE_LEASE ||
-      meta.tab === InventoryTab.SHOP_LEASE ||
-      meta.tab === InventoryTab.RESIDENTIAL_RENT;
-    const priceOrRent = isRental ? rent || salePrice : salePrice || rent;
+    // Completeness validation
+    const missingFields: string[] = [];
+    if (!projectName) missingFields.push('Project Name');
+    if (!location) missingFields.push('Location');
+    if (carpetAreaSqFt <= 0 && (builtUpAreaSqFt ?? 0) <= 0 && (saleableAreaSqFt ?? 0) <= 0) {
+      missingFields.push('Area (Sq.Ft)');
+    }
+    if (priceOrRent <= 0) missingFields.push(isRental ? 'Monthly Rent' : 'Asking Price');
 
-    const ownerName = pickCell(row, headerMap, ['owner name', 'landlord', 'owner']);
-    const ownerPhone = normalizePhone(pickCell(row, headerMap, ['owner phone', 'owner contact', 'contact', 'mobile']));
-    const brokerName = pickCell(row, headerMap, ['broker name', 'channel partner', 'cp name']);
-    const brokerPhone = normalizePhone(pickCell(row, headerMap, ['broker phone', 'cp phone', 'cp mobile']));
-    const unitNumber = pickCell(row, headerMap, ['unit no', 'unit', 'office no', 'flat no']);
-    const towerName = pickCell(row, headerMap, ['tower', 'wing', 'building wing']) || undefined;
-    const floor = pickCell(row, headerMap, ['floor']) || 'Mid Floor';
-    const depositText = pickCell(row, headerMap, ['deposit', 'security deposit']);
-    const source = pickCell(row, headerMap, ['source', 'mandate']) || `Master Sheet · ${sheetTitle}`;
-    const remarks = pickCell(row, headerMap, ['remarks', 'notes', 'description']);
-    const parking = pickCell(row, headerMap, ['parking', 'car park']) || 'As per availability';
+    const slug = code.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const matchedExistingId =
+      (sig.codeKey && dedupeState?.dbByCode.get(sig.codeKey)) ||
+      (sig.unitCompositeKey && dedupeState?.dbByUnit.get(sig.unitCompositeKey)) ||
+      null;
+    const resolvedId = matchedExistingId || `ms-${slug}`;
 
-    const slug = code.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    items.push({
-      id: `ms-${slug}`,
+    // Strictly enforce: unverified or incomplete or non-Available properties NEVER auto-publish
+    const canVerify =
+      missingFields.length === 0 &&
+      inferredVer === VerificationStatus.VERIFIED &&
+      availabilityStatus === AvailabilityStatus.AVAILABLE;
+
+    const finalVerificationStatus = canVerify
+      ? VerificationStatus.VERIFIED
+      : VerificationStatus.PENDING;
+
+    const candidateProperty: PropertyItem = {
+      id: resolvedId,
       propertyCode: code,
-      dateAdded: pickCell(row, headerMap, ['date added', 'date']) || new Date().toISOString().slice(0, 10),
-      tab: meta.tab,
-      portfolio: meta.portfolio,
-      transactionType: meta.transactionType,
-      projectName: projectName || 'Pune Commercial / Residential Listing',
-      location: location || 'Pune',
+      dateAdded: pickCell(row, headerMap, ['date listed', 'date added', 'date', 'created']) || today,
+      tab: rowMeta.tab,
+      portfolio: rowMeta.portfolio,
+      transactionType: rowMeta.transactionType,
+      projectName,
+      location,
       unitNumber,
       towerName,
       floor,
-      propertyType: pickCell(row, headerMap, ['property type', 'type']) || meta.propertyType,
+      propertyType: rowMeta.propertyType,
       subType: sheetTitle,
+      sourceRef: `${sheetTitle}!R${i + 1}`,
       carpetAreaSqFt,
       builtUpAreaSqFt,
+      saleableAreaSqFt,
       priceOrRent,
       priceSale: isRental ? null : priceOrRent || null,
-      rent: isRental ? priceOrRent || null : null,
-      deposit: null,
+      rent: isRental ? priceOrRent || null : rent > 0 ? rent : null,
+      deposit: depositNum > 0 ? depositNum : null,
       depositText: depositText || undefined,
-      roiPercent: parseNumeric(pickCell(row, headerMap, ['roi', 'yield'])) || null,
-      possession: pickCell(row, headerMap, ['possession']) || 'Immediate',
-      furnishing: inferFurnishing(pickCell(row, headerMap, ['furnishing', 'condition'])),
+      roiPercent: parseNumeric(pickCell(row, headerMap, ['current roi yield', 'roi', 'yield'])) || null,
+      possession:
+        pickCell(row, headerMap, [
+          'target possession date',
+          'possession',
+          'handover',
+          'available from',
+          'oc construction status',
+        ]) ||
+        (rowMeta.tab === InventoryTab.UNDER_CONSTRUCTION ? 'Under Construction' : 'Immediate'),
+      furnishing: inferFurnishing(pickCell(row, headerMap, ['condition furnishing', 'condition fit out', 'furnishing', 'condition'])),
       availabilityStatus,
-      verificationStatus,
-      approvalStatus: verificationStatus === VerificationStatus.VERIFIED ? 'Approved' : 'Pending Review',
+      verificationStatus: finalVerificationStatus,
+      approvalStatus: canVerify ? 'Approved' : 'Pending Review',
       archiveStatus: ArchiveStatus.ACTIVE,
       lastVerifiedDate,
-      verifiedBy: verificationStatus === VerificationStatus.VERIFIED ? 'TLC Master Sheet' : '',
+      verifiedBy: canVerify ? 'TLC Master Sheet' : '',
       ownerName: ownerName || 'TLC Protected Owner',
       ownerPhone,
       brokerName: brokerName || undefined,
@@ -386,43 +1041,212 @@ function parseInventoryTabRows(
       source,
       remarks,
       parking,
+      bhk,
+      facing,
+      maintenanceText,
+      escalationText,
+      tenantName,
+      developerName,
+      googleMapsUrl,
+      buildingGrade,
+      workstations,
+      cabins,
+      conferenceRooms,
+      leaseTenureMonths,
+      lockInMonths,
+      rentFreeDays,
+      bathrooms,
+      balconies,
       images: [],
-      lastUpdated: new Date().toISOString().slice(0, 10),
+      lastUpdated: today,
       isFavorite: false,
-    });
+    };
+
+    if (missingFields.length > 0) {
+      tabBreakdown.incomplete += 1;
+      recordReason(`Incomplete: ${missingFields.join(', ')}`);
+      const tempId = `inc-${crypto
+        .createHash('sha1')
+        .update(`${sheetTitle}|R${i + 1}|${code}`)
+        .digest('hex')
+        .slice(0, 14)}`;
+      incompleteRecords.push({
+        tempId,
+        sheetTitle,
+        rowIndex: i + 1,
+        sourceRef: `${sheetTitle}!R${i + 1}`,
+        propertyCode: code,
+        projectName: projectName || '',
+        location: location || '',
+        portfolio: rowMeta.portfolio,
+        tab: rowMeta.tab,
+        missingFields,
+        candidateProperty: {
+          ...candidateProperty,
+          id: resolvedId,
+        },
+      });
+      if (issues.length < 10) {
+        issues.push({
+          sheetTitle,
+          propertyCode: code,
+          projectName: projectName || 'Unspecified Project',
+          reason: 'Incomplete',
+          details: `Missing: ${missingFields.join(', ')}`,
+        });
+      }
+      continue;
+    }
+
+    if (matchedExistingId) {
+      matchedExistingCount += 1;
+    } else {
+      newEligibleCount += 1;
+    }
+
+    if (canVerify) {
+      tabBreakdown.verified += 1;
+    } else {
+      tabBreakdown.unverified += 1;
+    }
+    tabBreakdown.eligible += 1;
+    items.push(candidateProperty);
   }
 
-  return { items, excludedClosed };
+  return {
+    items,
+    tabBreakdown,
+    issues,
+    incompleteRecords,
+    duplicateRecords,
+    matchedExistingCount,
+    newEligibleCount,
+  };
+}
+
+interface ParsedBrokerEntry {
+  profile: BrokerProfile;
+  explicitIdKey: string | null;
+  phoneKey: string | null;
+  nameCompanyKey: string | null;
 }
 
 function parseBrokerTabRows(
   sheetTitle: string,
   rows: string[][]
-): BrokerProfile[] {
-  if (rows.length < 2) return [];
-  const headerMap = buildHeaderIndex(rows[0]);
+): { entries: ParsedBrokerEntry[]; breakdown: BrokerTabBreakdown } {
+  const detectedHeaders = (rows[0] ?? []).map((h) => String(h || '').trim()).filter(Boolean);
   const isResi = sheetTitle.toLowerCase().includes('resi');
   const directorySheet: BrokerDirectorySheet = isResi
     ? 'Residential Brokers'
     : 'Commercial Brokers';
+  if (rows.length < 2) {
+    return {
+      entries: [],
+      breakdown: {
+        sheetTitle,
+        directorySheet,
+        detectedHeaders,
+        totalRows: 0,
+        uniqueInTab: 0,
+        duplicateInTab: 0,
+        withPhoneCount: 0,
+      },
+    };
+  }
+
+  const headerMap = buildHeaderIndex(rows[0]);
   const defaultSegment: BrokerSegment = isResi ? 'Residential' : 'Commercial';
   const today = new Date().toISOString().slice(0, 10);
 
-  const profiles: BrokerProfile[] = [];
+  const entries: ParsedBrokerEntry[] = [];
+  let nonEmptyRows = 0;
+  let withPhoneCount = 0;
+  const tabSeenKeys = new Set<string>();
+  let duplicateInTab = 0;
+
   for (let i = 1; i < rows.length; i += 1) {
     const row = rows[i];
     if (!row || row.every((c) => !String(c || '').trim())) continue;
+    nonEmptyRows += 1;
 
-    const name = pickCell(row, headerMap, ['broker name', 'name', 'contact name', 'partner']);
+    const rawName = pickCell(row, headerMap, [
+      'contact person',
+      'broker name',
+      'channel partner name',
+      'cp name',
+      'full name',
+      'partner',
+      'name',
+    ]);
+    const company = pickCell(row, headerMap, [
+      'broker firm name',
+      'company name',
+      'firm name',
+      'company',
+      'firm',
+      'agency name',
+      'agency',
+      'organization',
+    ]);
+    const name = rawName || company;
     if (!name) continue;
 
-    const company = pickCell(row, headerMap, ['company', 'firm', 'agency', 'organization']);
-    const phone = normalizePhone(pickCell(row, headerMap, ['phone', 'mobile', 'contact', 'whatsapp']));
-    const locationsRaw = pickCell(row, headerMap, ['location', 'working locations', 'area', 'micro market']);
-    const specRaw = pickCell(row, headerMap, ['specialization', 'segment', 'property type', 'focus']);
-    const projectsRaw = pickCell(row, headerMap, ['project', 'associated projects', 'buildings']);
-    const reraNumber = pickCell(row, headerMap, ['rera', 'maharera']) || undefined;
-    const consentRaw = pickCell(row, headerMap, ['contact sharing', 'share phone', 'consent']).toLowerCase();
+    const explicitId = pickCell(row, headerMap, [
+      'broker entry id',
+      'broker id',
+      'cp id',
+      'partner id',
+      'broker code',
+      'cp code',
+    ]);
+    const phone = normalizePhone(
+      pickCell(row, headerMap, [
+        'mobile number',
+        'contact number',
+        'phone number',
+        'whatsapp number',
+        'phone',
+        'mobile',
+        'contact',
+        'whatsapp',
+      ])
+    );
+    const whatsappPhone =
+      normalizePhone(pickCell(row, headerMap, ['whatsapp number', 'whatsapp no', 'whatsapp'])) || phone;
+    if (phone) withPhoneCount += 1;
+
+    const email = pickCell(row, headerMap, ['email id', 'email address', 'email']) || undefined;
+    const locationsRaw =
+      pickCell(row, headerMap, [
+        'all active locations search index',
+        'working locations',
+        'operating locations',
+        'preferred locations',
+      ]) ||
+      [
+        pickCell(row, headerMap, ['primary location', 'location', 'area', 'micro market']),
+        pickCell(row, headerMap, ['secondary locations']),
+      ]
+        .filter(Boolean)
+        .join(', ');
+    const specRaw = pickCell(row, headerMap, [
+      'specialization',
+      'specialisation',
+      'asset class',
+      'segment',
+      'property type',
+      'focus',
+    ]);
+    const projectsRaw = pickCell(row, headerMap, [
+      'associated projects',
+      'projects',
+      'project',
+      'buildings',
+    ]);
+    const reraNumber =
+      pickCell(row, headerMap, ['maharera', 'rera no', 'rera number', 'rera']) || undefined;
+    const bio = pickCell(row, headerMap, ['notes', 'remarks', 'bio', 'experience']) || undefined;
 
     const splitList = (raw: string) =>
       Array.from(
@@ -436,37 +1260,198 @@ function parseBrokerTabRows(
 
     const segments = new Set<BrokerSegment>([defaultSegment]);
     const lowerSpec = specRaw.toLowerCase();
-    if (lowerSpec.includes('commercial') || lowerSpec.includes('office')) segments.add('Commercial');
-    if (lowerSpec.includes('resi') || lowerSpec.includes('bhk')) segments.add('Residential');
+    if (lowerSpec.includes('commercial') || lowerSpec.includes('office') || lowerSpec.includes('retail')) {
+      segments.add('Commercial');
+    }
+    if (lowerSpec.includes('resi') || lowerSpec.includes('bhk') || lowerSpec.includes('flat')) {
+      segments.add('Residential');
+    }
     if (lowerSpec.includes('land') || lowerSpec.includes('plot')) segments.add('Land');
     if (lowerSpec.includes('pre-leased') || lowerSpec.includes('invest')) {
       segments.add('Pre-Leased / Investment');
     }
 
-    profiles.push({
-      id: `ms-brk-${isResi ? 'res' : 'com'}-${i}`,
-      name,
-      company,
-      phone: phone || undefined,
-      whatsappPhone: phone || undefined,
-      reraNumber,
-      segments: Array.from(segments),
-      directorySheet,
-      workingLocations: splitList(locationsRaw),
-      specializations: splitList(specRaw),
-      associatedProjects: splitList(projectsRaw),
-      verificationStatus: 'Unclaimed',
-      accessStatus: 'Active',
-      claimStatus: 'None',
-      // Privacy default: never expose broker phone numbers unless explicit consent is recorded
-      contactSharingEnabled: consentRaw === 'yes' || consentRaw === 'true',
-      dataSource: 'Master Sheet Snapshot',
-      createdAt: today,
-      updatedAt: today,
+    const explicitIdKey = explicitId ? normalizeKey(explicitId) : null;
+    const phoneKey = phone || null;
+    const normName = normalizeKey(name);
+    const normCompany = normalizeKey(company);
+    const nameCompanyKey = normName ? `${normName}|${normCompany}` : null;
+
+    const tabDedupKey = phoneKey
+      ? `p:${phoneKey}`
+      : explicitIdKey
+        ? `id:${explicitIdKey}`
+        : `nc:${nameCompanyKey}`;
+    if (tabSeenKeys.has(tabDedupKey)) {
+      duplicateInTab += 1;
+    } else {
+      tabSeenKeys.add(tabDedupKey);
+    }
+
+    const deterministicId = phoneKey
+      ? `ms-brk-p-${phoneKey}`
+      : explicitIdKey
+        ? `ms-brk-id-${explicitIdKey.replace(/\s+/g, '-').slice(0, 40)}`
+        : `ms-brk-h-${crypto
+            .createHash('sha1')
+            .update(`${normName}|${normCompany}|${directorySheet}`)
+            .digest('hex')
+            .slice(0, 12)}`;
+
+    entries.push({
+      explicitIdKey,
+      phoneKey,
+      nameCompanyKey,
+      profile: {
+        id: deterministicId,
+        name,
+        company,
+        phone: phone || undefined,
+        whatsappPhone: whatsappPhone || undefined,
+        email,
+        reraNumber,
+        segments: Array.from(segments),
+        directorySheet,
+        workingLocations: splitList(locationsRaw),
+        specializations: splitList(specRaw),
+        associatedProjects: splitList(projectsRaw),
+        bio,
+        // Imported directory brokers NEVER become registered website users or auto-verified
+        verificationStatus: 'Unclaimed',
+        accessStatus: 'Active',
+        claimStatus: 'None',
+        // Privacy default: protect broker phone numbers via role-based access & explicit opt-in consent
+        contactSharingEnabled: false,
+        dataSource: 'Master Sheet Snapshot',
+        createdAt: today,
+        updatedAt: today,
+      },
     });
   }
 
-  return profiles;
+  return {
+    entries,
+    breakdown: {
+      sheetTitle,
+      directorySheet,
+      detectedHeaders,
+      totalRows: nonEmptyRows,
+      uniqueInTab: nonEmptyRows - duplicateInTab,
+      duplicateInTab,
+      withPhoneCount,
+    },
+  };
+}
+
+function mergeBrokerProfiles(base: BrokerProfile, incoming: BrokerProfile): BrokerProfile {
+  const segments = Array.from(new Set<BrokerSegment>([...base.segments, ...incoming.segments]));
+  const workingLocations = Array.from(
+    new Set([...base.workingLocations, ...incoming.workingLocations])
+  );
+  const specializations = Array.from(
+    new Set([...base.specializations, ...incoming.specializations])
+  );
+  const associatedProjects = Array.from(
+    new Set([...base.associatedProjects, ...incoming.associatedProjects])
+  );
+  const directorySheet: BrokerDirectorySheet =
+    base.directorySheet !== incoming.directorySheet
+      ? 'Land & Multi-Segment'
+      : base.directorySheet;
+
+  return {
+    ...base,
+    company: base.company || incoming.company,
+    phone: base.phone || incoming.phone,
+    whatsappPhone: base.whatsappPhone || incoming.whatsappPhone,
+    email: base.email || incoming.email,
+    reraNumber: base.reraNumber || incoming.reraNumber,
+    bio: base.bio || incoming.bio,
+    segments,
+    directorySheet,
+    workingLocations,
+    specializations,
+    associatedProjects,
+    updatedAt: incoming.updatedAt || base.updatedAt,
+  };
+}
+
+function deduplicateBrokerEntries(
+  entries: ParsedBrokerEntry[],
+  existingBrokers: BrokerProfile[]
+): { brokers: BrokerProfile[]; rawCount: number; deduplicatedRemovedCount: number } {
+  const existingByPhone = new Map<string, BrokerProfile>();
+  const existingById = new Map<string, BrokerProfile>();
+  const existingByNameCompany = new Map<string, BrokerProfile>();
+
+  const managedExisting = existingBrokers.filter(
+    (eb) =>
+      eb.verificationStatus !== 'Unclaimed' ||
+      eb.claimStatus !== 'None' ||
+      Boolean(eb.claimedByAccountId) ||
+      (Boolean(eb.dataSource) && eb.dataSource !== 'Master Sheet Snapshot')
+  );
+
+  for (const eb of managedExisting) {
+    existingById.set(eb.id, eb);
+    const p = normalizePhone(eb.phone || eb.whatsappPhone);
+    if (p && !existingByPhone.has(p)) existingByPhone.set(p, eb);
+    const nc = `${normalizeKey(eb.name)}|${normalizeKey(eb.company)}`;
+    if (normalizeKey(eb.name) && !existingByNameCompany.has(nc)) {
+      existingByNameCompany.set(nc, eb);
+    }
+  }
+
+  const byId = new Map<string, BrokerProfile>();
+  const keyToId = new Map<string, string>();
+  let deduplicatedRemovedCount = 0;
+
+  for (const entry of entries) {
+    const phoneLookup = entry.phoneKey ? `p:${entry.phoneKey}` : null;
+    const explicitLookup = entry.explicitIdKey ? `id:${entry.explicitIdKey}` : null;
+    const nameCompLookup = entry.nameCompanyKey ? `nc:${entry.nameCompanyKey}` : null;
+
+    let matchedId =
+      (phoneLookup && keyToId.get(phoneLookup)) ||
+      (explicitLookup && keyToId.get(explicitLookup)) ||
+      (nameCompLookup && entry.profile.company && keyToId.get(nameCompLookup)) ||
+      (nameCompLookup && !phoneLookup && !explicitLookup ? keyToId.get(nameCompLookup) : undefined);
+
+    if (!matchedId) {
+      const existingMatch =
+        (entry.phoneKey && existingByPhone.get(entry.phoneKey)) ||
+        existingById.get(entry.profile.id) ||
+        (entry.nameCompanyKey && entry.profile.company
+          ? existingByNameCompany.get(entry.nameCompanyKey)
+          : undefined);
+      if (existingMatch) {
+        matchedId = existingMatch.id;
+      } else {
+        matchedId = entry.profile.id;
+      }
+    }
+
+    const incomingWithMatchedId: BrokerProfile =
+      matchedId === entry.profile.id ? entry.profile : { ...entry.profile, id: matchedId };
+
+    if (byId.has(matchedId)) {
+      deduplicatedRemovedCount += 1;
+      byId.set(matchedId, mergeBrokerProfiles(byId.get(matchedId)!, incomingWithMatchedId));
+    } else {
+      byId.set(matchedId, incomingWithMatchedId);
+    }
+
+    if (phoneLookup) keyToId.set(phoneLookup, matchedId);
+    if (explicitLookup) keyToId.set(explicitLookup, matchedId);
+    if (nameCompLookup && entry.profile.company) keyToId.set(nameCompLookup, matchedId);
+    if (nameCompLookup && !phoneLookup && !explicitLookup) keyToId.set(nameCompLookup, matchedId);
+  }
+
+  return {
+    brokers: Array.from(byId.values()),
+    rawCount: entries.length,
+    deduplicatedRemovedCount,
+  };
 }
 
 function isProjectTabTitle(title: string): boolean {
@@ -632,7 +1617,9 @@ export function parseProjectTabRows(
       .slice(0, 72);
 
     projects.push({
-      id: explicitId ? `prj-${explicitId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}` : `prj-${slug}-${i}`,
+      id: explicitId
+        ? `prj-${explicitId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}`
+        : `prj-${slug || 'listing'}`,
       officialName,
       alternateName,
       developerId: `dev-${developerName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'pune'}`,
@@ -659,11 +1646,19 @@ export function parseProjectTabRows(
 
 function mergeDeduplicatedProjects(lists: DirectoryProject[][]): DirectoryProject[] {
   const byKey = new Map<string, DirectoryProject>();
+  const usedIds = new Set<string>();
   for (const list of lists) {
     for (const prj of list) {
       const key = `${prj.officialName.trim().toLowerCase()}|${prj.locality.trim().toLowerCase()}|${prj.division}`;
       if (!byKey.has(key)) {
-        byKey.set(key, prj);
+        let uniqueId = prj.id;
+        let suffix = 2;
+        while (usedIds.has(uniqueId)) {
+          uniqueId = `${prj.id}-${suffix}`;
+          suffix += 1;
+        }
+        usedIds.add(uniqueId);
+        byKey.set(key, uniqueId === prj.id ? prj : { ...prj, id: uniqueId });
       }
     }
   }
@@ -732,6 +1727,174 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
     return { matchedTitles, ranges };
   }
 
+  async function analyzeFullSheetSync(
+    existingProperties: PropertyItem[] = [],
+    existingBrokers: BrokerProfile[] = []
+  ) {
+    if (!isAuthorizedSheet()) {
+      throw new Error(
+        `Refused Master Sheet sync: configured sheet ID does not match authorized TLC Master Sheet (${AUTHORIZED_MASTER_SHEET_ID}).`
+      );
+    }
+    if (!isConfigured()) {
+      throw new Error(
+        'Google Master Sheet service account credentials (TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL, TLC_GOOGLE_PRIVATE_KEY) are not configured on the server.'
+      );
+    }
+
+    const accessToken = await fetchGoogleAccessToken(
+      config.googleServiceAccountEmail,
+      config.googlePrivateKey,
+      false
+    );
+
+    // Strictly skip raw CRM / client lead / calling tabs from being synced
+    const { matchedTitles: allowedTitles, ranges } = await readSheetMetadataAndBatchValues(
+      accessToken,
+      (title) => {
+        const l = title.toLowerCase();
+        if (
+          l.includes('crm') ||
+          l.includes('client lead') ||
+          l.includes('calling') ||
+          l.includes('enquir') ||
+          l.includes('audit') ||
+          l.includes('extraction') ||
+          l.includes('closed deal') ||
+          l.includes('brokerage')
+        ) {
+          return false;
+        }
+        return isProjectTabTitle(title) || Boolean(inferTabFromSheetTitle(title)) || l.includes('broker');
+      }
+    );
+
+    const dbByCode = new Map<string, string>();
+    const dbByUnit = new Map<string, string>();
+    for (const existing of existingProperties) {
+      const sig = buildInventorySignature(existing);
+      if (sig.codeKey && !dbByCode.has(sig.codeKey)) dbByCode.set(sig.codeKey, existing.id);
+      if (sig.unitCompositeKey && !dbByUnit.has(sig.unitCompositeKey)) {
+        dbByUnit.set(sig.unitCompositeKey, existing.id);
+      }
+    }
+
+    const dedupeState: InventoryDedupeState = {
+      seenCodes: new Set<string>(),
+      seenUnits: new Set<string>(),
+      dbByCode,
+      dbByUnit,
+    };
+
+    const properties: PropertyItem[] = [];
+    const directProjects: DirectoryProject[] = [];
+    const parsedBrokerEntries: ParsedBrokerEntry[] = [];
+    const brokerTabBreakdown: BrokerTabBreakdown[] = [];
+    const tabBreakdown: MasterSheetDryRunTabBreakdown[] = [];
+    const sampleIssues: MasterSheetDryRunSampleIssue[] = [];
+    const incompleteRecords: IncompleteInventoryRecord[] = [];
+    const duplicateRecords: DuplicateLogRecord[] = [];
+
+    let matchedExistingCount = 0;
+    let newEligibleCount = 0;
+
+    for (const { title, rows } of ranges) {
+      if (isProjectTabTitle(title)) {
+        directProjects.push(...parseProjectTabRows(title, rows).projects);
+      } else if (title.toLowerCase().includes('broker')) {
+        const parsedBrokers = parseBrokerTabRows(title, rows);
+        parsedBrokerEntries.push(...parsedBrokers.entries);
+        brokerTabBreakdown.push(parsedBrokers.breakdown);
+      } else {
+        const tabMeta = inferTabFromSheetTitle(title);
+        if (tabMeta) {
+          const parsed = parseInventoryTabRows(title, rows, tabMeta, dedupeState);
+          properties.push(...parsed.items);
+          tabBreakdown.push(parsed.tabBreakdown);
+          incompleteRecords.push(...parsed.incompleteRecords);
+          duplicateRecords.push(...parsed.duplicateRecords);
+          matchedExistingCount += parsed.matchedExistingCount;
+          newEligibleCount += parsed.newEligibleCount;
+          for (const issue of parsed.issues) {
+            if (sampleIssues.length < 15) {
+              sampleIssues.push(issue);
+            }
+          }
+        }
+      }
+    }
+
+    const dedupedBrokers = deduplicateBrokerEntries(parsedBrokerEntries, existingBrokers);
+
+    const inventoryDerivedProjects: DirectoryProject[] = properties.map((prop) => ({
+      id: `prj-${prop.projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 64)}`,
+      officialName: prop.projectName,
+      alternateName: prop.projectName,
+      developerId: 'dev-master-sheet',
+      developerName: prop.developerName || 'Pune Real Estate Developer',
+      division: prop.portfolio === 'Residential' ? 'Residential' : 'Commercial',
+      category: prop.portfolio === 'Residential' ? 'Residential' : 'Commercial',
+      subcategory: prop.propertyType || 'Commercial Office',
+      zone: 'Pune',
+      locality: prop.location,
+      reraNumber: 'On Request',
+      verificationStatus: 'Portal Listed',
+      constructionStatus: 'Ready to Move',
+      expectedPossession: prop.possession || 'Immediate',
+      areaRange: prop.carpetAreaSqFt > 0 ? `${prop.carpetAreaSqFt} sq.ft+` : 'On Request',
+      priceRange: 'Price on Request',
+      configurationsSummary: `${prop.propertyType || 'Commercial'} · Synced from TLC Master Sheet`,
+      towers: prop.towerName ? [prop.towerName] : undefined,
+    }));
+
+    const allActiveProjects =
+      directProjects.length > 0
+        ? mergeDeduplicatedProjects([directProjects])
+        : mergeDeduplicatedProjects([inventoryDerivedProjects]);
+
+    const commercialProjectsCount = allActiveProjects.filter((p) => p.division === 'Commercial').length;
+    const residentialProjectsCount = allActiveProjects.filter((p) => p.division === 'Residential').length;
+
+    const totalScannedRows = tabBreakdown.reduce((acc, t) => acc + t.totalRows, 0);
+    const eligibleCount = tabBreakdown.reduce((acc, t) => acc + t.eligible, 0);
+    const duplicateCount = tabBreakdown.reduce((acc, t) => acc + t.duplicate, 0);
+    const intraSheetDuplicateCount = duplicateCount;
+    const alreadyInDbDuplicateCount = matchedExistingCount;
+    const incompleteCount = tabBreakdown.reduce((acc, t) => acc + t.incomplete, 0);
+    const verifiedEligibleCount = tabBreakdown.reduce((acc, t) => acc + t.verified, 0);
+    const reverificationRequiredCount = tabBreakdown.reduce((acc, t) => acc + t.unverified, 0);
+    const closedExcludedCount = tabBreakdown.reduce((acc, t) => acc + t.closed, 0);
+
+    return {
+      allowedTitles,
+      properties,
+      allActiveProjects,
+      commercialProjectsCount,
+      residentialProjectsCount,
+      brokers: dedupedBrokers.brokers,
+      brokersRawCount: dedupedBrokers.rawCount,
+      brokersDeduplicatedCount: dedupedBrokers.deduplicatedRemovedCount,
+      brokerTabBreakdown,
+      incompleteRecords,
+      duplicateRecords,
+      tabBreakdown,
+      sampleIssues,
+      summary: {
+        totalScannedRows,
+        eligibleCount,
+        newEligibleCount,
+        matchedExistingCount,
+        duplicateCount,
+        intraSheetDuplicateCount,
+        alreadyInDbDuplicateCount,
+        incompleteCount,
+        verifiedEligibleCount,
+        reverificationRequiredCount,
+        closedExcludedCount,
+      },
+    };
+  }
+
   return {
     isConfigured,
     isAuthorizedSheet,
@@ -764,26 +1927,38 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
         return isProjectTabTitle(title) || Boolean(inferTabFromSheetTitle(title));
       });
 
-      const directProjects: DirectoryProject[] = [];
+      const directCommercial: DirectoryProject[] = [];
+      const directResidential: DirectoryProject[] = [];
       const derivedFromInventory: DirectoryProject[] = [];
-      let excludedInactiveProjects = 0;
+      let commercialTabRows = 0;
+      let commercialTabExcludedInactive = 0;
+      let residentialTabRows = 0;
+      let residentialTabExcludedInactive = 0;
 
       for (const { title, rows } of ranges) {
         if (isProjectTabTitle(title)) {
           const parsed = parseProjectTabRows(title, rows);
-          directProjects.push(...parsed.projects);
-          excludedInactiveProjects += parsed.excludedInactive;
+          const nonEmptyRows = Math.max(0, rows.filter((r) => r && r.some((c) => String(c || '').trim())).length - 1);
+          if (title.toLowerCase().includes('resi')) {
+            residentialTabRows += nonEmptyRows;
+            residentialTabExcludedInactive += parsed.excludedInactive;
+            directResidential.push(...parsed.projects);
+          } else {
+            commercialTabRows += nonEmptyRows;
+            commercialTabExcludedInactive += parsed.excludedInactive;
+            directCommercial.push(...parsed.projects);
+          }
         } else {
           const tabMeta = inferTabFromSheetTitle(title);
           if (tabMeta) {
             const parsedInv = parseInventoryTabRows(title, rows, tabMeta);
             for (const prop of parsedInv.items) {
               derivedFromInventory.push({
-                id: `prj-inv-${prop.projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+                id: `prj-inv-${prop.projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`,
                 officialName: prop.projectName,
                 alternateName: prop.projectName,
                 developerId: 'dev-master-sheet',
-                developerName: 'Pune Real Estate Developer',
+                developerName: prop.developerName || 'Pune Real Estate Developer',
                 division: prop.portfolio === 'Residential' ? 'Residential' : 'Commercial',
                 category: prop.portfolio === 'Residential' ? 'Residential' : 'Commercial',
                 subcategory: prop.propertyType || 'Commercial Office',
@@ -803,20 +1978,50 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
         }
       }
 
-      const mergedProjects = mergeDeduplicatedProjects([directProjects, derivedFromInventory]);
-      const commercialProjects = mergedProjects.filter((p) => p.division === 'Commercial').length;
-      const residentialProjects = mergedProjects.filter((p) => p.division === 'Residential').length;
+      const uniqueCommercialFromTabs = mergeDeduplicatedProjects([directCommercial]);
+      const uniqueResidentialFromTabs = mergeDeduplicatedProjects([directResidential]);
+      const directProjects = [...directCommercial, ...directResidential];
+      const uniqueFromProjectTabsList = mergeDeduplicatedProjects([directProjects]);
+      const duplicateInProjectTabs = Math.max(0, directProjects.length - uniqueFromProjectTabsList.length);
+
+      const primaryProjects =
+        uniqueFromProjectTabsList.length > 0
+          ? uniqueFromProjectTabsList
+          : mergeDeduplicatedProjects([derivedFromInventory]);
+      const mergedAll = mergeDeduplicatedProjects([directProjects, derivedFromInventory]);
+      const derivedFromInventoryAdded =
+        uniqueFromProjectTabsList.length > 0
+          ? Math.max(0, mergedAll.length - uniqueFromProjectTabsList.length)
+          : primaryProjects.length;
+
+      const commercialProjects = primaryProjects.filter((p) => p.division === 'Commercial').length;
+      const residentialProjects = primaryProjects.filter((p) => p.division === 'Residential').length;
+      const excludedInactiveProjects = commercialTabExcludedInactive + residentialTabExcludedInactive;
 
       const payload: MasterSheetProjectsPayload = {
         sheetId: config.masterSheetId,
         fetchedAt: new Date().toISOString(),
         tabsScanned: matchedTitles,
-        projects: mergedProjects,
+        projects: primaryProjects,
         stats: {
-          totalActiveProjects: mergedProjects.length,
+          totalActiveProjects: primaryProjects.length,
           commercialProjects,
           residentialProjects,
           excludedInactiveProjects,
+          publiclyEligibleProjects: primaryProjects.length,
+          projectTabsBreakdown: {
+            commercialTabRows,
+            commercialTabActiveBeforeDedup: directCommercial.length,
+            commercialTabExcludedInactive,
+            commercialTabUnique: uniqueCommercialFromTabs.length,
+            residentialTabRows,
+            residentialTabActiveBeforeDedup: directResidential.length,
+            residentialTabExcludedInactive,
+            residentialTabUnique: uniqueResidentialFromTabs.length,
+            duplicateInProjectTabs,
+            uniqueFromProjectTabs: uniqueFromProjectTabsList.length,
+            derivedFromInventoryAdded,
+          },
         },
       };
 
@@ -827,123 +2032,97 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
       return payload;
     },
 
-    async syncAll(): Promise<MasterSheetSyncPayload> {
-      if (!isAuthorizedSheet()) {
-        throw new Error(
-          `Refused Master Sheet sync: configured sheet ID does not match authorized TLC Master Sheet (${AUTHORIZED_MASTER_SHEET_ID}).`
-        );
-      }
-      if (!isConfigured()) {
-        throw new Error(
-          'Google Master Sheet service account credentials (TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL, TLC_GOOGLE_PRIVATE_KEY) are not configured on the server.'
-        );
-      }
+    async previewInventorySync(
+      existingProperties: PropertyItem[] = [],
+      existingBrokers: BrokerProfile[] = []
+    ): Promise<MasterSheetDryRunPreview> {
+      const analysis = await analyzeFullSheetSync(existingProperties, existingBrokers);
+      return {
+        sheetIdSuffix: config.masterSheetId.slice(-5),
+        previewedAt: new Date().toISOString(),
+        tabsScanned: analysis.allowedTitles,
+        projectsSummary: {
+          total: analysis.allActiveProjects.length,
+          commercial: analysis.commercialProjectsCount,
+          residential: analysis.residentialProjectsCount,
+        },
+        brokersCount: analysis.brokers.length,
+        brokersRawCount: analysis.brokersRawCount,
+        brokersDeduplicatedCount: analysis.brokersDeduplicatedCount,
+        brokerTabBreakdown: analysis.brokerTabBreakdown,
+        summary: analysis.summary,
+        tabBreakdown: analysis.tabBreakdown,
+        sampleIssues: analysis.sampleIssues,
+      };
+    },
 
-      const accessToken = await fetchGoogleAccessToken(
-        config.googleServiceAccountEmail,
-        config.googlePrivateKey,
-        false
-      );
-
-      // Strictly skip raw CRM / client lead tabs from being synced into property/project/broker tables
-      const { matchedTitles: allowedTitles, ranges } = await readSheetMetadataAndBatchValues(
-        accessToken,
-        (title) => {
-          const l = title.toLowerCase();
-          if (l.includes('crm') || l.includes('client lead') || l.includes('calling')) return false;
-          return isProjectTabTitle(title) || Boolean(inferTabFromSheetTitle(title)) || l.includes('broker');
-        }
-      );
-
-      const properties: PropertyItem[] = [];
-      const directProjects: DirectoryProject[] = [];
-      const brokers: BrokerProfile[] = [];
-      let excludedClosedProperties = 0;
-
-      for (const { title, rows } of ranges) {
-        if (isProjectTabTitle(title)) {
-          directProjects.push(...parseProjectTabRows(title, rows).projects);
-        } else if (title.toLowerCase().includes('broker')) {
-          brokers.push(...parseBrokerTabRows(title, rows));
-        } else {
-          const tabMeta = inferTabFromSheetTitle(title);
-          if (tabMeta) {
-            const parsed = parseInventoryTabRows(title, rows, tabMeta);
-            properties.push(...parsed.items);
-            excludedClosedProperties += parsed.excludedClosed;
-          }
-        }
-      }
-
-      // Deduplicate properties by normalized propertyCode
-      const uniquePropsMap = new Map<string, PropertyItem>();
-      for (const prop of properties) {
-        const key = prop.propertyCode.trim().toLowerCase();
-        if (!uniquePropsMap.has(key)) {
-          uniquePropsMap.set(key, prop);
-        }
-      }
-      const dedupedProperties = Array.from(uniquePropsMap.values());
-
-      // Combine dedicated active project tabs with any additional projects referenced by active inventory
-      const inventoryDerivedProjects: DirectoryProject[] = dedupedProperties.map((prop) => ({
-        id: `prj-${prop.projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-        officialName: prop.projectName,
-        alternateName: prop.projectName,
-        developerId: 'dev-master-sheet',
-        developerName: 'Pune Real Estate Developer',
-        division: prop.portfolio === 'Residential' ? 'Residential' : 'Commercial',
-        category: prop.portfolio === 'Residential' ? 'Residential' : 'Commercial',
-        subcategory: prop.propertyType || 'Commercial Office',
-        zone: 'Pune',
-        locality: prop.location,
-        reraNumber: 'On Request',
-        verificationStatus: 'Portal Listed',
-        constructionStatus: 'Ready to Move',
-        expectedPossession: prop.possession || 'Immediate',
-        areaRange: prop.carpetAreaSqFt > 0 ? `${prop.carpetAreaSqFt} sq.ft+` : 'On Request',
-        priceRange: 'Price on Request',
-        configurationsSummary: `${prop.propertyType || 'Commercial'} · Synced from TLC Master Sheet`,
-        towers: prop.towerName ? [prop.towerName] : undefined,
-      }));
-
-      const allActiveProjects = mergeDeduplicatedProjects([directProjects, inventoryDerivedProjects]);
+    async syncAll(
+      existingProperties: PropertyItem[] = [],
+      existingBrokers: BrokerProfile[] = []
+    ): Promise<MasterSheetSyncPayload> {
+      const analysis = await analyzeFullSheetSync(existingProperties, existingBrokers);
+      const nowIso = new Date().toISOString();
 
       // Refresh in-memory project cache immediately on sync
       cachedProjects = {
         expiresAt: Date.now() + PROJECTS_CACHE_TTL_MS,
         payload: {
           sheetId: config.masterSheetId,
-          fetchedAt: new Date().toISOString(),
-          tabsScanned: allowedTitles,
-          projects: allActiveProjects,
+          fetchedAt: nowIso,
+          tabsScanned: analysis.allowedTitles,
+          projects: analysis.allActiveProjects,
           stats: {
-            totalActiveProjects: allActiveProjects.length,
-            commercialProjects: allActiveProjects.filter((p) => p.division === 'Commercial').length,
-            residentialProjects: allActiveProjects.filter((p) => p.division === 'Residential').length,
+            totalActiveProjects: analysis.allActiveProjects.length,
+            commercialProjects: analysis.commercialProjectsCount,
+            residentialProjects: analysis.residentialProjectsCount,
             excludedInactiveProjects: 0,
+            publiclyEligibleProjects: analysis.allActiveProjects.length,
+            projectTabsBreakdown: {
+              commercialTabRows: 0,
+              commercialTabActiveBeforeDedup: 0,
+              commercialTabExcludedInactive: 0,
+              commercialTabUnique: analysis.commercialProjectsCount,
+              residentialTabRows: 0,
+              residentialTabActiveBeforeDedup: 0,
+              residentialTabExcludedInactive: 0,
+              residentialTabUnique: analysis.residentialProjectsCount,
+              duplicateInProjectTabs: 0,
+              uniqueFromProjectTabs: analysis.allActiveProjects.length,
+              derivedFromInventoryAdded: 0,
+            },
           },
         },
       };
 
-      const verifiedProperties = dedupedProperties.filter(
-        (p) => p.verificationStatus === VerificationStatus.VERIFIED
-      ).length;
-
       return {
         sheetId: config.masterSheetId,
-        syncedAt: new Date().toISOString(),
-        tabsScanned: allowedTitles,
-        properties: dedupedProperties,
-        projects: allActiveProjects,
-        brokers,
+        syncedAt: nowIso,
+        tabsScanned: analysis.allowedTitles,
+        properties: analysis.properties,
+        projects: analysis.allActiveProjects,
+        brokers: analysis.brokers,
+        incompleteRecords: analysis.incompleteRecords,
+        duplicateRecords: analysis.duplicateRecords,
+        brokerTabBreakdown: analysis.brokerTabBreakdown,
         stats: {
-          totalProperties: dedupedProperties.length,
-          verifiedProperties,
-          reverificationProperties: dedupedProperties.length - verifiedProperties,
-          excludedClosedProperties,
-          projectsCount: allActiveProjects.length,
-          brokersCount: brokers.length,
+          totalScannedRows: analysis.summary.totalScannedRows,
+          totalProperties: analysis.properties.length,
+          eligibleCount: analysis.summary.eligibleCount,
+          createdCount: analysis.summary.newEligibleCount,
+          updatedCount: analysis.summary.matchedExistingCount,
+          duplicateCount: analysis.summary.duplicateCount,
+          intraSheetDuplicateCount: analysis.summary.intraSheetDuplicateCount,
+          alreadyInDbDuplicateCount: analysis.summary.alreadyInDbDuplicateCount,
+          incompleteCount: analysis.summary.incompleteCount,
+          verifiedProperties: analysis.summary.verifiedEligibleCount,
+          reverificationProperties: analysis.summary.reverificationRequiredCount,
+          excludedClosedProperties: analysis.summary.closedExcludedCount,
+          projectsCount: analysis.allActiveProjects.length,
+          commercialProjectsCount: analysis.commercialProjectsCount,
+          residentialProjectsCount: analysis.residentialProjectsCount,
+          brokersCount: analysis.brokers.length,
+          brokersRawCount: analysis.brokersRawCount,
+          brokersDeduplicatedCount: analysis.brokersDeduplicatedCount,
         },
       };
     },

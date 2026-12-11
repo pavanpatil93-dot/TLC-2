@@ -255,6 +255,7 @@ export interface PropertyItem {
   zoningType?: string;
   approvalStatus?: ApprovalStatus;
   approvalNote?: string;
+  sourceRef?: string;
   submittedById?: string;
   submittedByName?: string;
   submittedByRole?: UserRole;

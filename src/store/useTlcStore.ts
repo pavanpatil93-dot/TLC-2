@@ -85,12 +85,25 @@ import {
   isInternalStaffRole,
 } from '../utils/permissions';
 import {
+  AdminDashboardSummaryPayload,
+  AdminManagedUserRecord,
   ConfidentialVaultPayload,
+  DuplicateLogRecord,
+  IncompleteInventoryRecord,
+  MasterSheetDryRunPreview,
   ServerPrincipal,
   tlcApi,
 } from '../lib/apiClient';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
+
+export interface ProjectDirectoryStats {
+  total: number;
+  commercial: number;
+  residential: number;
+  source: string;
+  fetchedAt: string | null;
+}
 
 export interface TlcWorkspaceSettings {
   companyNameCommercial: string;
@@ -156,14 +169,14 @@ function createInitialState(): PersistedWorkspace {
     leads: SEED_CRM_LEADS,
     deals: SEED_DEALS,
     calls: SEED_CALLS,
-    projects: SEED_PROJECTS,
+    projects: [],
     tenants: SEED_TENANTS,
     tenantIssues: SEED_TENANT_ISSUES,
     brokersVendors: SEED_BROKERS_VENDORS,
     brokerProfiles: [],
-    brokerRequirements: SEED_BROKER_REQUIREMENTS,
+    brokerRequirements: [],
     dailyReports: SEED_DAILY_REPORTS,
-    enquiries: SEED_ENQUIRIES,
+    enquiries: [],
     reverificationRequests: [],
     employees: SEED_EMPLOYEES,
     currentEmployeeId: 'GUEST',
@@ -243,6 +256,7 @@ interface TlcContextValue {
   deals: CrmDealItem[];
   calls: CrmCallRecord[];
   projects: DirectoryProject[];
+  projectStats: ProjectDirectoryStats;
   developers: DeveloperProfile[];
   microMarkets: typeof SEED_MICRO_MARKETS;
   metroStations: typeof SEED_METRO_STATIONS;
@@ -262,7 +276,7 @@ interface TlcContextValue {
       | 'createdAt'
       | 'updatedAt'
     >
-  ) => { ok: boolean; message: string; profile?: BrokerProfile };
+  ) => Promise<{ ok: boolean; message: string; profile?: BrokerProfile }>;
   updateBrokerProfile: (
     brokerId: string,
     patch: Partial<
@@ -283,15 +297,15 @@ interface TlcContextValue {
         | 'contactSharingEnabled'
       >
     >
-  ) => { ok: boolean; message: string };
+  ) => Promise<{ ok: boolean; message: string }>;
   submitBrokerClaimRequest: (
     brokerId: string,
     claim: Omit<BrokerClaimRequest, 'accountId' | 'requestedAt'>
-  ) => { ok: boolean; message: string };
+  ) => Promise<{ ok: boolean; message: string }>;
   reviewBrokerClaim: (
     brokerId: string,
     decision: 'Approved' | 'Rejected'
-  ) => { ok: boolean; message: string };
+  ) => Promise<{ ok: boolean; message: string }>;
   updateBrokerGovernance: (
     brokerId: string,
     patch: {
@@ -299,13 +313,16 @@ interface TlcContextValue {
       accessStatus?: BrokerAccessStatus;
       contactSharingEnabled?: boolean;
     }
-  ) => { ok: boolean; message: string };
+  ) => Promise<{ ok: boolean; message: string }>;
   bulkImportBrokerProfiles: (
     incoming: BrokerProfile[],
     directorySheet: BrokerDirectorySheet
   ) => { imported: number; duplicates: number };
-  mergeDuplicateBrokers: (primaryId: string, duplicateId: string) => { ok: boolean; message: string };
-  deleteBrokerProfile: (brokerId: string) => { ok: boolean; message: string };
+  mergeDuplicateBrokers: (
+    primaryId: string,
+    duplicateId: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  deleteBrokerProfile: (brokerId: string) => Promise<{ ok: boolean; message: string }>;
   addBrokerRequirement: (
     payload: Omit<
       BrokerRequirement,
@@ -319,15 +336,15 @@ interface TlcContextValue {
       | 'createdAt'
       | 'updatedAt'
     >
-  ) => { ok: boolean; message: string; requirement?: BrokerRequirement };
+  ) => Promise<{ ok: boolean; message: string; requirement?: BrokerRequirement }>;
   updateBrokerRequirementStatus: (
     requirementId: string,
     status: BrokerRequirement['status']
-  ) => void;
+  ) => Promise<void>;
   dailyReports: DailyReportRecord[];
   enquiries: PropertyEnquiry[];
-  addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => void;
-  updateEnquiryStatus: (id: string, status: EnquiryStatus) => void;
+  addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => Promise<void>;
+  updateEnquiryStatus: (id: string, status: EnquiryStatus) => Promise<void>;
   reverificationRequests: ReverificationRequest[];
   requestPropertyReverification: (
     property: PropertyItem,
@@ -337,7 +354,28 @@ interface TlcContextValue {
     id: string,
     availability?: AvailabilityStatus
   ) => Promise<{ ok: boolean; missing?: string[]; message?: string }>;
-  refreshLiveWorkspace: () => Promise<void>;
+  refreshLiveWorkspace: (forceRefreshProjects?: boolean) => Promise<void>;
+  adminSummary: AdminDashboardSummaryPayload | null;
+  incompleteInventory: IncompleteInventoryRecord[];
+  duplicateExclusions: DuplicateLogRecord[];
+  incompleteResolvedCount: number;
+  incompleteSyncedAt: string | null;
+  loadIncompleteInventory: () => Promise<void>;
+  completeIncompleteProperty: (
+    tempId: string,
+    propertyPatch: Partial<PropertyItem>,
+    mode?: 'save_reverification' | 'verify_and_publish'
+  ) => Promise<{ ok: boolean; message: string }>;
+  dismissIncompleteProperty: (
+    tempId: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  dryRunPreview: MasterSheetDryRunPreview | null;
+  runMasterSheetDryRun: () => Promise<{
+    ok: boolean;
+    preview?: MasterSheetDryRunPreview;
+    message?: string;
+  }>;
   syncMasterSheetFromServer: () => Promise<{ ok: boolean; message: string }>;
   fetchConfidentialVault: (
     idOrCode: string
@@ -386,16 +424,16 @@ interface TlcContextValue {
   toggleShortlist: (id: string) => void;
   clearShortlist: () => void;
   toggleFavorite: (id: string) => void;
-  upsertProperty: (item: PropertyItem) => void;
+  upsertProperty: (item: PropertyItem) => Promise<void>;
   bulkUpsertProperties: (items: PropertyItem[]) => void;
-  verifyProperty: (id: string) => { ok: boolean; missing: string[] };
+  verifyProperty: (id: string) => Promise<{ ok: boolean; missing: string[] }>;
   reviewPropertySubmission: (
     id: string,
     decision: Extract<ApprovalStatus, 'Approved' | 'Returned for Correction' | 'Rejected'>,
     note?: string
-  ) => { ok: boolean; missing?: string[] };
-  updatePropertyAvailability: (id: string, status: AvailabilityStatus) => void;
-  archiveProperty: (id: string) => void;
+  ) => Promise<{ ok: boolean; missing?: string[] }>;
+  updatePropertyAvailability: (id: string, status: AvailabilityStatus) => Promise<void>;
+  archiveProperty: (id: string) => Promise<void>;
   upsertLead: (lead: CrmLead) => void;
   updateLeadStage: (id: string, stage: CrmStage) => void;
   addLeadActivity: (leadId: string, activity: Omit<CrmActivity, 'id' | 'timestamp'>) => void;
@@ -443,6 +481,19 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'signin' | 'register' | 'otp' | 'reset' | 'team'>('signin');
   const [editingUploadProperty, setEditingUploadProperty] = useState<PropertyItem | null>(null);
+  const [projectStats, setProjectStats] = useState<ProjectDirectoryStats>({
+    total: 0,
+    commercial: 0,
+    residential: 0,
+    source: 'pending',
+    fetchedAt: null,
+  });
+  const [adminSummary, setAdminSummary] = useState<AdminDashboardSummaryPayload | null>(null);
+  const [dryRunPreview, setDryRunPreview] = useState<MasterSheetDryRunPreview | null>(null);
+  const [incompleteInventory, setIncompleteInventory] = useState<IncompleteInventoryRecord[]>([]);
+  const [duplicateExclusions, setDuplicateExclusions] = useState<DuplicateLogRecord[]>([]);
+  const [incompleteResolvedCount, setIncompleteResolvedCount] = useState<number>(0);
+  const [incompleteSyncedAt, setIncompleteSyncedAt] = useState<string | null>(null);
 
   // Persist strictly non-sensitive UI preferences (never auth tokens, accounts, or confidential records)
   useEffect(() => {
@@ -574,12 +625,141 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const closeAuthModal = () => setAuthModalOpen(false);
 
+  const applyProjectsResponse = (
+    projData: {
+      source?: string;
+      count?: number;
+      commercialCount?: number;
+      residentialCount?: number;
+      fetchedAt?: string;
+      projects: DirectoryProject[];
+      centralMediaLibrary: PropertyMediaItem[];
+    } | undefined
+  ) => {
+    if (!projData || !Array.isArray(projData.projects)) return;
+    const list = projData.projects;
+    const commercial =
+      typeof projData.commercialCount === 'number'
+        ? projData.commercialCount
+        : list.filter((p) => p.division === 'Commercial').length;
+    const residential =
+      typeof projData.residentialCount === 'number'
+        ? projData.residentialCount
+        : list.filter((p) => p.division === 'Residential').length;
+    setProjectStats({
+      total: typeof projData.count === 'number' ? projData.count : list.length,
+      commercial,
+      residential,
+      source: projData.source || 'supabase-postgres',
+      fetchedAt: projData.fetchedAt || null,
+    });
+  };
+
+  const managedUserToAccount = (u: AdminManagedUserRecord): UserAccount => {
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      phone: u.phone,
+      role: u.role,
+      division: u.division,
+      company: u.company,
+      reraNumber: u.reraNumber,
+      passwordOrPin: '',
+      status: u.status,
+      authProvider: isInternalStaffRole(u.role) ? 'staff' : 'email',
+      createdAt: today,
+    };
+  };
+
+  const refreshAdminSummary = async () => {
+    if (!isInternalStaffRole(activeAccount.role)) return;
+    const summaryRes = await tlcApi.getAdminDashboardSummary();
+    if (summaryRes.ok && summaryRes.data) {
+      setAdminSummary({
+        stats: summaryRes.data.stats,
+        projectsSource: summaryRes.data.projectsSource,
+        masterSheetSync: summaryRes.data.masterSheetSync,
+      });
+    }
+  };
+
+  const loadIncompleteInventory = async () => {
+    if (!canApprovePublish(activeAccount.role)) return;
+    const res = await tlcApi.getIncompleteInventory();
+    if (res.ok && res.data) {
+      setIncompleteInventory(res.data.incompleteRecords || []);
+      setDuplicateExclusions(res.data.duplicateRecords || []);
+      setIncompleteResolvedCount(res.data.resolvedCount || 0);
+      setIncompleteSyncedAt(res.data.syncedAt || null);
+    }
+  };
+
+  const completeIncompleteProperty: TlcContextValue['completeIncompleteProperty'] = async (
+    tempId,
+    propertyPatch,
+    mode = 'save_reverification'
+  ) => {
+    const res = await tlcApi.completeIncompleteProperty(tempId, propertyPatch, mode);
+    if (!res.ok || !res.data?.item) {
+      const msg = res.message || 'Unable to save completed property.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const saved = res.data.item;
+    setIncompleteInventory((prev) => prev.filter((r) => r.tempId !== tempId));
+    setIncompleteResolvedCount((c) => c + 1);
+    setState((s) => ({
+      ...s,
+      properties: [saved, ...s.properties.filter((p) => p.id !== saved.id)],
+    }));
+    notify(
+      mode === 'verify_and_publish'
+        ? `${saved.propertyCode} verified and published live.`
+        : `${saved.propertyCode} saved to Reverification Required.`,
+      'success'
+    );
+    void refreshAdminSummary();
+    return { ok: true, message: 'Completed successfully.' };
+  };
+
+  const dismissIncompleteProperty: TlcContextValue['dismissIncompleteProperty'] = async (
+    tempId,
+    reason
+  ) => {
+    const res = await tlcApi.dismissIncompleteProperty(tempId, reason);
+    if (!res.ok) {
+      const msg = res.message || 'Unable to dismiss record.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    setIncompleteInventory((prev) => prev.filter((r) => r.tempId !== tempId));
+    setIncompleteResolvedCount((c) => c + 1);
+    notify('Incomplete record dismissed from recovery queue.', 'info');
+    void refreshAdminSummary();
+    return { ok: true, message: 'Dismissed.' };
+  };
+
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
     const canSeeBrokerData =
       canAccessReverificationInventory(principal.role) ||
       canAccessTlcConnect(principal.role, principal.status);
+    const isStaff = isInternalStaffRole(principal.role);
+    const canAdminUsers = canApprovePublish(principal.role);
 
-    const [pubRes, projRes, enqRes, revPropRes, revReqRes, brkRes, reqRes] = await Promise.all([
+    const [
+      pubRes,
+      projRes,
+      enqRes,
+      revPropRes,
+      revReqRes,
+      brkRes,
+      reqRes,
+      summaryRes,
+      usersRes,
+      incRes,
+    ] = await Promise.all([
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(),
       tlcApi.getEnquiries(),
@@ -587,7 +767,27 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       canSeeBrokerData ? tlcApi.getReverificationRequests() : Promise.resolve(null),
       canSeeBrokerData ? tlcApi.getBrokers() : Promise.resolve(null),
       canSeeBrokerData ? tlcApi.getBrokerRequirements() : Promise.resolve(null),
+      isStaff ? tlcApi.getAdminDashboardSummary() : Promise.resolve(null),
+      canAdminUsers ? tlcApi.getAdminUsers() : Promise.resolve(null),
+      canAdminUsers ? tlcApi.getIncompleteInventory() : Promise.resolve(null),
     ]);
+
+    if (projRes.ok) {
+      applyProjectsResponse(projRes.data);
+    }
+    if (summaryRes?.ok && summaryRes.data) {
+      setAdminSummary({
+        stats: summaryRes.data.stats,
+        projectsSource: summaryRes.data.projectsSource,
+        masterSheetSync: summaryRes.data.masterSheetSync,
+      });
+    }
+    if (incRes?.ok && incRes.data) {
+      setIncompleteInventory(incRes.data.incompleteRecords || []);
+      setDuplicateExclusions(incRes.data.duplicateRecords || []);
+      setIncompleteResolvedCount(incRes.data.resolvedCount || 0);
+      setIncompleteSyncedAt(incRes.data.syncedAt || null);
+    }
 
     setState((s) => {
       const mergedPropsMap = new Map<string, PropertyItem>();
@@ -597,8 +797,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (revPropRes?.ok && Array.isArray(revPropRes.data?.items)) {
         for (const p of revPropRes.data.items) mergedPropsMap.set(p.id, p);
       }
+      const nextAccounts =
+        usersRes?.ok && Array.isArray(usersRes.data?.users)
+          ? usersRes.data.users.map(managedUserToAccount)
+          : s.accounts;
+
       return {
         ...s,
+        accounts: nextAccounts,
         properties: mergedPropsMap.size > 0 || pubRes.ok ? Array.from(mergedPropsMap.values()) : s.properties,
         projects: projRes.ok && Array.isArray(projRes.data?.projects) ? projRes.data.projects : s.projects,
         centralMediaLibrary:
@@ -620,11 +826,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const refreshLiveWorkspace = async () => {
+  const refreshLiveWorkspace = async (forceRefreshProjects = false) => {
     const [pubRes, projRes] = await Promise.all([
       tlcApi.getPublicProperties(),
-      tlcApi.getProjects(),
+      tlcApi.getProjects(forceRefreshProjects),
     ]);
+    if (projRes.ok) {
+      applyProjectsResponse(projRes.data);
+    }
     setState((s) => ({
       ...s,
       properties:
@@ -639,7 +848,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   useEffect(() => {
-    void refreshLiveWorkspace();
+    void refreshLiveWorkspace(false);
   }, []);
 
   const applyAuthenticatedPrincipal = async (principal: ServerPrincipal) => {
@@ -735,15 +944,31 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const updateAccountStatus = (accountId: string, status: AccountStatus) => {
+  const updateAccountStatus = async (accountId: string, status: AccountStatus) => {
+    const previous = state.accounts;
     setState((s) => ({
       ...s,
       accounts: s.accounts.map((a) => (a.id === accountId ? { ...a, status } : a)),
     }));
+    const res = await tlcApi.updateAdminUser(accountId, { status });
+    if (!res.ok) {
+      setState((s) => ({ ...s, accounts: previous }));
+      notify(res.message || 'Unable to update account status in database.', 'warning');
+      return;
+    }
     notify(`Account status set to ${status}`, 'success');
+    const summaryRes = await tlcApi.getAdminDashboardSummary();
+    if (summaryRes.ok && summaryRes.data) {
+      setAdminSummary({
+        stats: summaryRes.data.stats,
+        projectsSource: summaryRes.data.projectsSource,
+        masterSheetSync: summaryRes.data.masterSheetSync,
+      });
+    }
   };
 
-  const updateAccountRole = (accountId: string, role: UserRole) => {
+  const updateAccountRole = async (accountId: string, role: UserRole) => {
+    const previous = state.accounts;
     setState((s) => ({
       ...s,
       accounts: s.accounts.map((a) =>
@@ -756,11 +981,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : a
       ),
     }));
+    const res = await tlcApi.updateAdminUser(accountId, { role });
+    if (!res.ok) {
+      setState((s) => ({ ...s, accounts: previous }));
+      notify(res.message || 'Unable to update user role in database.', 'warning');
+      return;
+    }
     notify(`Account role updated to ${role}`, 'success');
   };
 
   const signOut = async () => {
     await tlcApi.logout();
+    setAdminSummary(null);
+    setDryRunPreview(null);
+    setIncompleteInventory([]);
+    setDuplicateExclusions([]);
+    setIncompleteResolvedCount(0);
+    setIncompleteSyncedAt(null);
     setState((s) => ({
       ...s,
       activeAccountId: 'GUEST',
@@ -774,7 +1011,34 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPortalViewRaw('public');
     setRouteRaw('dashboard');
     notify('Signed out', 'info');
-    void refreshLiveWorkspace();
+    void refreshLiveWorkspace(false);
+  };
+
+  const runMasterSheetDryRun = async (): Promise<{
+    ok: boolean;
+    preview?: MasterSheetDryRunPreview;
+    message?: string;
+  }> => {
+    const res = await tlcApi.dryRunMasterSheetSync();
+    if (!res.ok || !res.data?.preview) {
+      const msg = res.message || 'Master Sheet dry-run preview failed.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    setDryRunPreview(res.data.preview);
+    notify(
+      `Dry-run complete: ${res.data.preview.summary.eligibleCount} eligible (${res.data.preview.summary.reverificationRequiredCount} reverification, ${res.data.preview.summary.duplicateCount} duplicates, ${res.data.preview.summary.incompleteCount} incomplete)`,
+      'info'
+    );
+    const summaryRes = await tlcApi.getAdminDashboardSummary();
+    if (summaryRes.ok && summaryRes.data) {
+      setAdminSummary({
+        stats: summaryRes.data.stats,
+        projectsSource: summaryRes.data.projectsSource,
+        masterSheetSync: summaryRes.data.masterSheetSync,
+      });
+    }
+    return { ok: true, preview: res.data.preview };
   };
 
   const syncMasterSheetFromServer = async (): Promise<{ ok: boolean; message: string }> => {
@@ -786,9 +1050,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const stats = res.data?.stats;
     const msg = stats
-      ? `Synced Master Sheet: ${stats.verifiedProperties} confirmed, ${stats.reverificationProperties} reverification, ${stats.brokersCount} brokers.`
+      ? `Synced Master Sheet: ${stats.verifiedProperties} confirmed, ${stats.reverificationProperties} reverification, ${stats.projectsCount} projects, ${stats.brokersCount} brokers.`
       : 'Master Sheet synchronized successfully.';
     notify(msg, 'success');
+    setDryRunPreview(null);
     if (activeAccount.role !== UserRole.GUEST) {
       await hydrateAuthenticatedData({
         id: activeAccount.id,
@@ -804,7 +1069,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         tokenVerified: true,
       });
     } else {
-      await refreshLiveWorkspace();
+      await refreshLiveWorkspace(true);
     }
     return { ok: true, message: msg };
   };
@@ -870,7 +1135,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearShortlist = () => setState((s) => ({ ...s, shortlistIds: [] }));
 
-  const upsertProperty = (item: PropertyItem) => {
+  const upsertProperty = async (item: PropertyItem) => {
     const nowDate = new Date().toISOString().slice(0, 10);
     const exists = state.properties.some((p) => p.id === item.id);
     if (!exists) {
@@ -883,30 +1148,43 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
     }
+
+    let persisted = item;
+    if (isAuthenticated) {
+      const res = exists
+        ? await tlcApi.updateProperty(item.id, item)
+        : await tlcApi.createProperty(item);
+      if (!res.ok || !res.data?.item) {
+        notify(res.message || 'Unable to save property listing to database.', 'warning');
+        return;
+      }
+      persisted = res.data.item;
+    }
+
     setState((s) => {
-      const hasExisting = s.properties.some((p) => p.id === item.id);
+      const hasExisting = s.properties.some((p) => p.id === persisted.id);
       const nextList = hasExisting
-        ? s.properties.map((p) => (p.id === item.id ? { ...item, lastUpdated: nowDate } : p))
-        : [{ ...item, dateAdded: item.dateAdded || nowDate, lastUpdated: nowDate }, ...s.properties];
+        ? s.properties.map((p) => (p.id === persisted.id ? { ...persisted, lastUpdated: nowDate } : p))
+        : [{ ...persisted, dateAdded: persisted.dateAdded || nowDate, lastUpdated: nowDate }, ...s.properties];
 
       // Sync any PROJECT or TOWER scoped media items from this property into centralMediaLibrary
-      const sharedFromProp = (item.mediaItems || []).filter((m) => {
+      const sharedFromProp = (persisted.mediaItems || []).filter((m) => {
         const sc = m.scope || suggestScopeForCategory(m.category);
         return sc === 'PROJECT' || sc === 'TOWER';
       });
 
       let nextCentral = [...s.centralMediaLibrary];
-      const matchedProj = matchProjectForProperty(item, s.projects);
+      const matchedProj = matchProjectForProperty(persisted, s.projects);
 
       for (const sm of sharedFromProp) {
         const enriched: PropertyMediaItem = {
           ...sm,
           scope: sm.scope || suggestScopeForCategory(sm.category),
-          projectId: sm.projectId || matchedProj?.id || item.projectId,
-          projectName: sm.projectName || matchedProj?.officialName || item.projectName,
-          towerName: sm.towerName || item.towerName,
-          propertyId: item.id,
-          propertyCode: item.propertyCode,
+          projectId: sm.projectId || matchedProj?.id || persisted.projectId,
+          projectName: sm.projectName || matchedProj?.officialName || persisted.projectName,
+          towerName: sm.towerName || persisted.towerName,
+          propertyId: persisted.id,
+          propertyCode: persisted.propertyCode,
           uploadedBy: sm.uploadedBy || activeAccount.name,
           uploadedByRole: sm.uploadedByRole || activeAccount.role,
         };
@@ -920,7 +1198,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       return { ...s, properties: nextList, centralMediaLibrary: nextCentral };
     });
-    notify(`Saved ${item.propertyCode} (${item.projectName})`, 'success');
+    notify(`Saved ${persisted.propertyCode} (${persisted.projectName})`, 'success');
+    void refreshAdminSummary();
   };
 
   const upsertCentralMedia = (media: PropertyMediaItem) => {
@@ -1220,7 +1499,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const verifyProperty = (id: string) => {
+  const verifyProperty = async (id: string) => {
     const target = state.properties.find((p) => p.id === id);
     if (!target) return { ok: false, missing: ['Property not found'] };
     const missing = minimumRequiredMissingFields(target);
@@ -1229,26 +1508,45 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, missing };
     }
     const today = new Date().toISOString().slice(0, 10);
-    setState((s) => ({
-      ...s,
-      properties: s.properties.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              verificationStatus: VerificationStatus.VERIFIED,
-              approvalStatus: 'Approved',
-              lastVerifiedDate: today,
-              verifiedBy: activeAccount.name,
-              lastUpdated: today,
-            }
-          : p
-      ),
-    }));
+    if (isAuthenticated) {
+      const res = await tlcApi.updateProperty(id, {
+        verificationStatus: VerificationStatus.VERIFIED,
+        approvalStatus: 'Approved',
+        lastVerifiedDate: today,
+        verifiedBy: activeAccount.name,
+      });
+      if (!res.ok || !res.data?.item) {
+        notify(res.message || `Failed to verify ${target.propertyCode} in database.`, 'warning');
+        return { ok: false, missing: [] };
+      }
+      const saved = res.data.item;
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) => (p.id === id ? saved : p)),
+      }));
+    } else {
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                verificationStatus: VerificationStatus.VERIFIED,
+                approvalStatus: 'Approved',
+                lastVerifiedDate: today,
+                verifiedBy: activeAccount.name,
+                lastUpdated: today,
+              }
+            : p
+        ),
+      }));
+    }
     notify(`${target.propertyCode} marked Verified & Live`, 'success');
+    void refreshAdminSummary();
     return { ok: true, missing: [] };
   };
 
-  const reviewPropertySubmission = (
+  const reviewPropertySubmission = async (
     id: string,
     decision: Extract<ApprovalStatus, 'Approved' | 'Returned for Correction' | 'Rejected'>,
     note?: string
@@ -1272,59 +1570,98 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const today = new Date().toISOString().slice(0, 10);
-    setState((s) => ({
-      ...s,
-      properties: s.properties.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              approvalStatus: decision,
-              approvalNote: note?.trim() || undefined,
-              verificationStatus:
-                decision === 'Approved'
-                  ? VerificationStatus.VERIFIED
-                  : VerificationStatus.PENDING,
-              lastVerifiedDate: decision === 'Approved' ? today : p.lastVerifiedDate,
-              verifiedBy: decision === 'Approved' ? activeAccount.name : p.verifiedBy,
-              lastUpdated: today,
-            }
-          : p
-      ),
-    }));
+    const patch: Partial<PropertyItem> = {
+      approvalStatus: decision,
+      approvalNote: note?.trim() || undefined,
+      verificationStatus:
+        decision === 'Approved'
+          ? VerificationStatus.VERIFIED
+          : VerificationStatus.PENDING,
+      lastVerifiedDate: decision === 'Approved' ? today : target.lastVerifiedDate,
+      verifiedBy: decision === 'Approved' ? activeAccount.name : target.verifiedBy,
+    };
+
+    if (isAuthenticated) {
+      const res = await tlcApi.updateProperty(id, patch);
+      if (!res.ok || !res.data?.item) {
+        notify(res.message || `Failed to update ${target.propertyCode}.`, 'warning');
+        return { ok: false };
+      }
+      const saved = res.data.item;
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) => (p.id === id ? saved : p)),
+      }));
+    } else {
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) =>
+          p.id === id ? { ...p, ...patch, lastUpdated: today } : p
+        ),
+      }));
+    }
     notify(
       `${target.propertyCode} ${decision === 'Approved' ? 'approved & published live' : decision.toLowerCase()}`,
       decision === 'Approved' ? 'success' : 'info'
     );
+    void refreshAdminSummary();
     return { ok: true };
   };
 
-  const updatePropertyAvailability = (id: string, status: AvailabilityStatus) => {
+  const updatePropertyAvailability = async (id: string, status: AvailabilityStatus) => {
     const today = new Date().toISOString().slice(0, 10);
-    setState((s) => ({
-      ...s,
-      properties: s.properties.map((p) =>
-        p.id === id ? { ...p, availabilityStatus: status, lastUpdated: today } : p
-      ),
-    }));
+    if (isAuthenticated) {
+      const res = await tlcApi.updateProperty(id, { availabilityStatus: status });
+      if (!res.ok || !res.data?.item) {
+        notify(res.message || 'Unable to update property availability.', 'warning');
+        return;
+      }
+      const saved = res.data.item;
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) => (p.id === id ? saved : p)),
+      }));
+    } else {
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) =>
+          p.id === id ? { ...p, availabilityStatus: status, lastUpdated: today } : p
+        ),
+      }));
+    }
     notify(`Availability updated to ${status}`, 'success');
+    void refreshAdminSummary();
   };
 
-  const archiveProperty = (id: string) => {
-    setState((s) => ({
-      ...s,
-      properties: s.properties.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              archiveStatus:
-                p.archiveStatus === ArchiveStatus.ARCHIVED
-                  ? ArchiveStatus.ACTIVE
-                  : ArchiveStatus.ARCHIVED,
-            }
-          : p
-      ),
-    }));
+  const archiveProperty = async (id: string) => {
+    const target = state.properties.find((p) => p.id === id);
+    if (!target) return;
+    const nextArchive =
+      target.archiveStatus === ArchiveStatus.ARCHIVED
+        ? ArchiveStatus.ACTIVE
+        : ArchiveStatus.ARCHIVED;
+
+    if (isAuthenticated) {
+      const res = await tlcApi.updateProperty(id, { archiveStatus: nextArchive });
+      if (!res.ok || !res.data?.item) {
+        notify(res.message || 'Unable to update archive status.', 'warning');
+        return;
+      }
+      const saved = res.data.item;
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) => (p.id === id ? saved : p)),
+      }));
+    } else {
+      setState((s) => ({
+        ...s,
+        properties: s.properties.map((p) =>
+          p.id === id ? { ...p, archiveStatus: nextArchive } : p
+        ),
+      }));
+    }
     notify('Property archive status updated', 'info');
+    void refreshAdminSummary();
   };
 
   const upsertLead = (lead: CrmLead) => {
@@ -1499,7 +1836,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`${bv.name} saved`, 'success');
   };
 
-  const createBrokerProfile: TlcContextValue['createBrokerProfile'] = (payload) => {
+  const createBrokerProfile: TlcContextValue['createBrokerProfile'] = async (payload) => {
     if (!canAccessTlcConnect(activeAccount.role, activeAccount.status)) {
       notify('Only active registered Brokers or TLC Admins can create a broker profile.', 'warning');
       return { ok: false, message: 'Unauthorized role.' };
@@ -1526,30 +1863,21 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, message: msg };
     }
 
-    const today = new Date().toISOString().slice(0, 10);
     const cleanPhone = normalizeIndianPhone(payload.phone);
     const cleanWa = normalizeIndianPhone(payload.whatsappPhone || payload.phone);
-    const profile: BrokerProfile = {
+    const res = await tlcApi.createBroker({
       ...payload,
-      id: `BRK-${Date.now().toString().slice(-6)}`,
       name: cleanName,
       company: payload.company.trim(),
       phone: cleanPhone || undefined,
       whatsappPhone: cleanWa || undefined,
-      verificationStatus: isAdminActor ? 'Verified' : 'Pending Verification',
-      accessStatus: 'Active',
-      claimedByAccountId: isAdminActor ? payload.claimedByAccountId : activeAccount.id,
-      claimStatus: isAdminActor ? 'Approved' : 'Pending Review',
-      dataSource: isAdminActor ? 'Admin Added' : 'Broker Registration',
-      sourceRef: isAdminActor
-        ? `Admin Directory Entry by ${activeAccount.name}`
-        : `Self-Registered Broker (${activeAccount.name})`,
-      createdAt: today,
-      updatedAt: today,
-      verifiedAt: isAdminActor ? today : undefined,
-      verifiedBy: isAdminActor ? activeAccount.name : undefined,
-    };
-
+    });
+    if (!res.ok || !res.data?.profile) {
+      const msg = res.message || 'Unable to save broker profile.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const profile = res.data.profile;
     setState((s) => ({
       ...s,
       brokerProfiles: [profile, ...s.brokerProfiles],
@@ -1560,10 +1888,11 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : `Profile submitted for TLC verification (${profile.name})`,
       'success'
     );
+    void refreshAdminSummary();
     return { ok: true, message: 'Broker profile saved.', profile };
   };
 
-  const updateBrokerProfile: TlcContextValue['updateBrokerProfile'] = (brokerId, patch) => {
+  const updateBrokerProfile: TlcContextValue['updateBrokerProfile'] = async (brokerId, patch) => {
     const target = state.brokerProfiles.find((b) => b.id === brokerId);
     if (!target) return { ok: false, message: 'Broker profile not found.' };
     const isAdminActor = canManageBrokerNetwork(activeAccount.role);
@@ -1572,32 +1901,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notify('You can only update your own verified/claimed broker profile.', 'warning');
       return { ok: false, message: 'Unauthorized profile edit.' };
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const res = await tlcApi.updateBroker(brokerId, patch);
+    if (!res.ok || !res.data?.profile) {
+      const msg = res.message || 'Unable to update broker profile.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const saved = res.data.profile;
     setState((s) => ({
       ...s,
-      brokerProfiles: s.brokerProfiles.map((b) =>
-        b.id === brokerId
-          ? {
-              ...b,
-              ...patch,
-              phone:
-                patch.phone !== undefined
-                  ? normalizeIndianPhone(patch.phone) || undefined
-                  : b.phone,
-              whatsappPhone:
-                patch.whatsappPhone !== undefined
-                  ? normalizeIndianPhone(patch.whatsappPhone) || undefined
-                  : b.whatsappPhone,
-              updatedAt: today,
-            }
-          : b
-      ),
+      brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
     }));
-    notify(`Updated broker profile for ${patch.name?.trim() || target.name}`, 'success');
+    notify(`Updated broker profile for ${saved.name}`, 'success');
     return { ok: true, message: 'Profile updated.' };
   };
 
-  const submitBrokerClaimRequest: TlcContextValue['submitBrokerClaimRequest'] = (brokerId, claim) => {
+  const submitBrokerClaimRequest: TlcContextValue['submitBrokerClaimRequest'] = async (brokerId, claim) => {
     if (!canAccessTlcConnect(activeAccount.role, activeAccount.status)) {
       return { ok: false, message: 'Only registered brokers can claim profiles.' };
     }
@@ -1609,67 +1928,44 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!claim.otpVerified) {
       return { ok: false, message: 'Complete mobile OTP verification before submitting claim.' };
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const res = await tlcApi.claimBroker(brokerId, {
+      company: claim.company,
+      phone: claim.requesterPhone,
+      reraNumber: claim.reraNumber,
+      email: claim.requesterEmail,
+      note: claim.note,
+    });
+    if (!res.ok || !res.data?.profile) {
+      const msg = res.message || 'Unable to submit broker claim.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const saved = res.data.profile;
     setState((s) => ({
       ...s,
-      brokerProfiles: s.brokerProfiles.map((b) =>
-        b.id === brokerId
-          ? {
-              ...b,
-              claimStatus: 'Pending Review',
-              claimRequest: {
-                ...claim,
-                accountId: activeAccount.id,
-                requestedAt: today,
-              },
-              updatedAt: today,
-            }
-          : b
-      ),
+      brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
     }));
     notify(`Claim submitted for ${target.name} — awaiting TLC Admin verification`, 'success');
     return { ok: true, message: 'Claim request submitted for TLC verification.' };
   };
 
-  const reviewBrokerClaim: TlcContextValue['reviewBrokerClaim'] = (brokerId, decision) => {
+  const reviewBrokerClaim: TlcContextValue['reviewBrokerClaim'] = async (brokerId, decision) => {
     if (!canManageBrokerNetwork(activeAccount.role)) {
       notify('Only authorized TLC Admins can review broker claims.', 'warning');
       return { ok: false, message: 'Admin permission required.' };
     }
     const target = state.brokerProfiles.find((b) => b.id === brokerId);
     if (!target) return { ok: false, message: 'Broker profile not found.' };
-    const today = new Date().toISOString().slice(0, 10);
+    const res = await tlcApi.reviewBrokerClaim(brokerId, decision);
+    if (!res.ok || !res.data?.profile) {
+      const msg = res.message || 'Unable to update broker claim review.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const saved = res.data.profile;
     setState((s) => ({
       ...s,
-      brokerProfiles: s.brokerProfiles.map((b) => {
-        if (b.id !== brokerId) return b;
-        if (decision === 'Approved') {
-          const req = b.claimRequest;
-          const nextPhone = normalizeIndianPhone(req?.requesterPhone) || b.phone;
-          return {
-            ...b,
-            company: req?.company?.trim() || b.company,
-            reraNumber: req?.reraNumber?.trim() || b.reraNumber,
-            phone: nextPhone || undefined,
-            whatsappPhone: nextPhone || b.whatsappPhone,
-            email: req?.requesterEmail?.trim() || b.email,
-            claimedByAccountId: req?.accountId || b.claimedByAccountId,
-            claimStatus: 'Approved',
-            verificationStatus: 'Verified',
-            accessStatus: 'Active',
-            verifiedAt: today,
-            verifiedBy: activeAccount.name,
-            updatedAt: today,
-          };
-        }
-        return {
-          ...b,
-          claimStatus: 'Rejected',
-          claimRequest: undefined,
-          verificationStatus: b.claimedByAccountId ? b.verificationStatus : 'Unclaimed',
-          updatedAt: today,
-        };
-      }),
+      brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
     }));
     notify(
       decision === 'Approved'
@@ -1677,29 +1973,25 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : `Rejected claim for ${target.name}`,
       decision === 'Approved' ? 'success' : 'info'
     );
+    void refreshAdminSummary();
     return { ok: true, message: `Claim ${decision.toLowerCase()}.` };
   };
 
-  const updateBrokerGovernance: TlcContextValue['updateBrokerGovernance'] = (brokerId, patch) => {
+  const updateBrokerGovernance: TlcContextValue['updateBrokerGovernance'] = async (brokerId, patch) => {
     if (!canManageBrokerNetwork(activeAccount.role)) {
       notify('Only authorized TLC Admins can update broker governance controls.', 'warning');
       return { ok: false, message: 'Admin permission required.' };
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const res = await tlcApi.updateBrokerGovernance(brokerId, patch);
+    if (!res.ok || !res.data?.profile) {
+      const msg = res.message || 'Unable to update broker governance.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const saved = res.data.profile;
     setState((s) => ({
       ...s,
-      brokerProfiles: s.brokerProfiles.map((b) =>
-        b.id === brokerId
-          ? {
-              ...b,
-              ...patch,
-              verifiedAt: patch.verificationStatus === 'Verified' ? today : b.verifiedAt,
-              verifiedBy:
-                patch.verificationStatus === 'Verified' ? activeAccount.name : b.verifiedBy,
-              updatedAt: today,
-            }
-          : b
-      ),
+      brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
     }));
     notify('Broker verification & access permissions updated', 'success');
     return { ok: true, message: 'Updated.' };
@@ -1737,19 +2029,20 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { imported: uniqueBrokers.length, duplicates: duplicateNames.length };
   };
 
-  const mergeDuplicateBrokers: TlcContextValue['mergeDuplicateBrokers'] = (
+  const mergeDuplicateBrokers: TlcContextValue['mergeDuplicateBrokers'] = async (
     primaryId,
     duplicateId
   ) => {
     if (!canManageBrokerNetwork(activeAccount.role)) {
       return { ok: false, message: 'Admin permission required.' };
     }
-    const primary = state.brokerProfiles.find((b) => b.id === primaryId);
-    const dup = state.brokerProfiles.find((b) => b.id === duplicateId);
-    if (!primary || !dup || primary.id === dup.id) {
-      return { ok: false, message: 'Invalid broker merge pair.' };
+    const res = await tlcApi.mergeBrokers(primaryId, duplicateId);
+    if (!res.ok || !res.data?.profile) {
+      const msg = res.message || 'Unable to merge duplicate broker records.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
     }
-    const merged = mergeBrokerProfiles(primary, dup);
+    const merged = res.data.profile;
     setState((s) => ({
       ...s,
       brokerProfiles: s.brokerProfiles
@@ -1757,22 +2050,30 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .map((b) => (b.id === primaryId ? merged : b)),
     }));
     notify(`Merged duplicate record into ${merged.name}`, 'success');
+    void refreshAdminSummary();
     return { ok: true, message: 'Duplicate records merged.' };
   };
 
-  const deleteBrokerProfile: TlcContextValue['deleteBrokerProfile'] = (brokerId) => {
+  const deleteBrokerProfile: TlcContextValue['deleteBrokerProfile'] = async (brokerId) => {
     if (!canManageBrokerNetwork(activeAccount.role)) {
       return { ok: false, message: 'Admin permission required.' };
+    }
+    const res = await tlcApi.deleteBroker(brokerId);
+    if (!res.ok) {
+      const msg = res.message || 'Unable to remove broker record.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
     }
     setState((s) => ({
       ...s,
       brokerProfiles: s.brokerProfiles.filter((b) => b.id !== brokerId),
     }));
     notify('Broker profile removed from directory', 'info');
+    void refreshAdminSummary();
     return { ok: true, message: 'Deleted.' };
   };
 
-  const addBrokerRequirement: TlcContextValue['addBrokerRequirement'] = (payload) => {
+  const addBrokerRequirement: TlcContextValue['addBrokerRequirement'] = async (payload) => {
     if (!canAccessTlcConnect(activeAccount.role, activeAccount.status)) {
       notify('Only active registered Brokers or Admins can post active requirements.', 'warning');
       return { ok: false, message: 'Unauthorized.' };
@@ -1780,35 +2081,18 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!payload.title.trim()) {
       return { ok: false, message: 'Requirement headline is required.' };
     }
-    const today = new Date().toISOString().slice(0, 10);
-    const linkedProfile = state.brokerProfiles.find(
-      (b) => b.claimedByAccountId === activeAccount.id
-    );
-    const nextCode = `REQ-${101 + state.brokerRequirements.length}`;
     const safeBrief = sanitizePublicRequirementBrief(payload.publicBrief || '');
-    const req: BrokerRequirement = {
+    const res = await tlcApi.createBrokerRequirement({
       ...payload,
-      id: `REQ-${Date.now().toString().slice(-6)}`,
-      requirementCode: nextCode,
       title: payload.title.trim(),
       publicBrief: safeBrief,
-      postedByBrokerId: linkedProfile?.id,
-      postedByAccountId: activeAccount.id,
-      postedByName: linkedProfile?.name || activeAccount.name,
-      postedByCompany: linkedProfile?.company || activeAccount.company,
-      contactSharingAllowed: Boolean(
-        payload.contactSharingAllowed &&
-          (linkedProfile ? linkedProfile.contactSharingEnabled : true)
-      ),
-      contactPhone:
-        payload.contactSharingAllowed && (linkedProfile?.phone || activeAccount.phone)
-          ? normalizeIndianPhone(linkedProfile?.phone || activeAccount.phone) || undefined
-          : undefined,
-      status: 'Active',
-      dataSource: 'Broker Posted',
-      createdAt: today,
-      updatedAt: today,
-    };
+    });
+    if (!res.ok || !res.data?.requirement) {
+      const msg = res.message || 'Unable to publish client requirement.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const req = res.data.requirement;
     setState((s) => ({
       ...s,
       brokerRequirements: [req, ...s.brokerRequirements],
@@ -1817,7 +2101,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, message: 'Requirement published.', requirement: req };
   };
 
-  const updateBrokerRequirementStatus: TlcContextValue['updateBrokerRequirementStatus'] = (
+  const updateBrokerRequirementStatus: TlcContextValue['updateBrokerRequirementStatus'] = async (
     requirementId,
     status
   ) => {
@@ -1828,11 +2112,16 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notify('Only the posting broker or TLC Admin can update requirement status.', 'warning');
       return;
     }
-    const today = new Date().toISOString().slice(0, 10);
+    const res = await tlcApi.updateBrokerRequirementStatus(requirementId, status);
+    if (!res.ok || !res.data?.requirement) {
+      notify(res.message || 'Unable to update requirement status.', 'warning');
+      return;
+    }
+    const updated = res.data.requirement;
     setState((s) => ({
       ...s,
       brokerRequirements: s.brokerRequirements.map((r) =>
-        r.id === requirementId ? { ...r, status, updatedAt: today } : r
+        r.id === requirementId ? updated : r
       ),
     }));
     notify(`Requirement ${target.requirementCode} marked ${status}`, 'success');
@@ -1860,9 +2149,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`${report.type} daily report submitted`, 'success');
   };
 
-  const addEnquiry: TlcContextValue['addEnquiry'] = (payload) => {
+  const addEnquiry: TlcContextValue['addEnquiry'] = async (payload) => {
     const today = new Date().toISOString().slice(0, 10);
-    const next: PropertyEnquiry = {
+    let saved: PropertyEnquiry = {
       ...payload,
       id: `ENQ-${Date.now().toString().slice(-5)}`,
       status:
@@ -1871,9 +2160,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: today,
       updatedAt: today,
     };
+    if (isAuthenticated) {
+      const res = await tlcApi.createEnquiry(payload);
+      if (!res.ok || !res.data?.enquiry) {
+        notify(res.message || 'Unable to save enquiry.', 'warning');
+        return;
+      }
+      saved = res.data.enquiry;
+    }
     setState((s) => ({
       ...s,
-      enquiries: [next, ...s.enquiries],
+      enquiries: [saved, ...s.enquiries],
     }));
     notify(
       payload.kind === 'Site Visit'
@@ -1881,17 +2178,32 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : `Enquiry submitted for ${payload.projectName}`,
       'success'
     );
+    void refreshAdminSummary();
   };
 
-  const updateEnquiryStatus = (id: string, status: EnquiryStatus) => {
+  const updateEnquiryStatus = async (id: string, status: EnquiryStatus) => {
     const today = new Date().toISOString().slice(0, 10);
-    setState((s) => ({
-      ...s,
-      enquiries: s.enquiries.map((e) =>
-        e.id === id ? { ...e, status, updatedAt: today } : e
-      ),
-    }));
+    if (isAuthenticated) {
+      const res = await tlcApi.updateEnquiryStatus(id, status);
+      if (!res.ok || !res.data?.enquiry) {
+        notify(res.message || 'Unable to update enquiry status.', 'warning');
+        return;
+      }
+      const saved = res.data.enquiry;
+      setState((s) => ({
+        ...s,
+        enquiries: s.enquiries.map((e) => (e.id === id ? saved : e)),
+      }));
+    } else {
+      setState((s) => ({
+        ...s,
+        enquiries: s.enquiries.map((e) =>
+          e.id === id ? { ...e, status, updatedAt: today } : e
+        ),
+      }));
+    }
     notify(`Enquiry status updated to ${status}`, 'success');
+    void refreshAdminSummary();
   };
 
   const upsertProject = (project: DirectoryProject) => {
@@ -2026,6 +2338,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deals: state.deals,
         calls: state.calls,
         projects: state.projects,
+        projectStats,
         developers: SEED_DEVELOPERS,
         microMarkets: SEED_MICRO_MARKETS,
         metroStations: SEED_METRO_STATIONS,
@@ -2052,6 +2365,16 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         requestPropertyReverification,
         approveReverificationAndPublish,
         refreshLiveWorkspace,
+        adminSummary,
+        incompleteInventory,
+        duplicateExclusions,
+        incompleteResolvedCount,
+        incompleteSyncedAt,
+        loadIncompleteInventory,
+        completeIncompleteProperty,
+        dismissIncompleteProperty,
+        dryRunPreview,
+        runMasterSheetDryRun,
         syncMasterSheetFromServer,
         fetchConfidentialVault,
         employees: state.employees,

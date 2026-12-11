@@ -50,6 +50,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     ownerPhone: '',
     brokerName: undefined,
     brokerPhone: undefined,
+    tenantName: undefined,
     source: item.source && !/^\+?\d{8,}$/.test(item.source) ? 'TLC Verified Inventory' : 'TLC Verified Inventory',
     mediaItems: publicMedia.length > 0 ? publicMedia : undefined,
   };

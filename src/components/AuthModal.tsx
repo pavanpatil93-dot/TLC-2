@@ -428,10 +428,10 @@ export const AuthModal: React.FC = () => {
                 <input
                   type="password"
                   required
-                  minLength={4}
+                  minLength={8}
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="Minimum 4 characters"
+                  placeholder="Minimum 8 characters"
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                 />
               </div>

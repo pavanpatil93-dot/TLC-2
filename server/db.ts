@@ -14,6 +14,7 @@ import {
   VerificationStatus,
 } from '../src/types/tlc';
 import { ServerRuntimeConfig } from './config';
+import type { DuplicateLogRecord, IncompleteInventoryRecord } from './masterSheet';
 
 try {
   dns.setDefaultResultOrder('ipv4first');
@@ -73,6 +74,11 @@ export interface SchemaInspectionResult {
     reverificationInventory: string[];
     tlcConnect: string[];
   };
+  superAdminProfileStatus?: {
+    found: boolean;
+    role: string | null;
+    status: string | null;
+  };
 }
 
 export interface TlcDataRepository {
@@ -86,6 +92,11 @@ export interface TlcDataRepository {
   }>;
   inspectSchemaReadOnly(): Promise<SchemaInspectionResult>;
   getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null>;
+  listUserProfiles(): Promise<UserProfileRecord[]>;
+  updateUserProfileAccess(
+    userId: string,
+    patch: { role?: string; status?: AccountStatus }
+  ): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
   listProperties(): Promise<PropertyItem[]>;
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
@@ -104,12 +115,15 @@ export interface TlcDataRepository {
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
   bulkUpsertProjects(projects: DirectoryProject[]): Promise<number>;
+  reconcileMasterSheetProjects(projects: DirectoryProject[]): Promise<number>;
   listCentralMedia(): Promise<PropertyMediaItem[]>;
   upsertCentralMedia(media: PropertyMediaItem): Promise<PropertyMediaItem>;
   listBrokerProfiles(): Promise<BrokerProfile[]>;
   getBrokerProfile(id: string): Promise<BrokerProfile | null>;
   upsertBrokerProfile(profile: BrokerProfile): Promise<BrokerProfile>;
   bulkUpsertBrokerProfiles(profiles: BrokerProfile[]): Promise<number>;
+  reconcileMasterSheetBrokers(profiles: BrokerProfile[]): Promise<number>;
+  deleteBrokerProfile(id: string): Promise<boolean>;
   listBrokerRequirements(): Promise<BrokerRequirement[]>;
   upsertBrokerRequirement(req: BrokerRequirement): Promise<BrokerRequirement>;
   listReverificationRequests(): Promise<ReverificationRequest[]>;
@@ -118,6 +132,43 @@ export interface TlcDataRepository {
   listEnquiries(): Promise<PropertyEnquiry[]>;
   createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry>;
   updateEnquiryStatus(id: string, status: EnquiryStatus): Promise<PropertyEnquiry | null>;
+  getIncompleteInventoryState(): Promise<{
+    syncedAt: string | null;
+    incompleteRecords: IncompleteInventoryRecord[];
+    duplicateRecords: DuplicateLogRecord[];
+    resolvedCount: number;
+  }>;
+  getLatestMasterSheetSync(): Promise<{
+    lastSyncAt: string | null;
+    lastSyncStatus: string;
+    lastSyncActor: string | null;
+    lastSyncSummary: Record<string, unknown> | null;
+    lastDryRunAt: string | null;
+    lastDryRunSummary: Record<string, unknown> | null;
+  }>;
+  getAdminDashboardStats(): Promise<{
+    propertiesTotal: number;
+    propertiesPublished: number;
+    propertiesVerifiedUnpublished: number;
+    propertiesConfirmedAvailable: number;
+    propertiesReverification: number;
+    propertiesClosedOrArchived: number;
+    incompleteInventoryCount: number;
+    projectsTotal: number;
+    projectsCommercial: number;
+    projectsResidential: number;
+    brokersDirectoryTotal: number;
+    registeredBrokersCount: number;
+    registeredOwnersCount: number;
+    registeredClientsCount: number;
+    accountsTotal: number;
+    accountsActive: number;
+    accountsPendingApproval: number;
+    accountsSuspended: number;
+    enquiriesTotal: number;
+    enquiriesOpen: number;
+    reverificationRequestsOpen: number;
+  }>;
   recordAuditLog(entry: AuditLogEntry): Promise<void>;
   close(): Promise<void>;
 }
@@ -138,17 +189,13 @@ export class DatabaseUnavailableError extends Error {
  * TLS configuration ({ rejectUnauthorized: false }) cleanly for Supabase Pooler endpoints.
  */
 function sanitizePgConnectionString(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    parsed.searchParams.delete('sslmode');
-    return parsed.toString();
-  } catch {
-    return rawUrl;
-  }
+  return rawUrl
+    .replace(/([?&])sslmode=[^&]*&?/i, '$1')
+    .replace(/[?&]$/, '');
 }
 
 /**
- * Parameterized PostgreSQL repository connected to the TLC2-Staging Supabase Postgres database (TLC_DATABASE_URL).
+ * Parameterized PostgreSQL repository connected to the TLC2-Staging Supabase Postgres database (TLC_DATABASE_POOLER_URL / TLC_DATABASE_URL).
  * Never executes destructive DDL automatically; expects the documented schema in /docs/SUPABASE_SCHEMA_REFERENCE.sql.
  */
 export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRepository {
@@ -172,7 +219,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
   function requirePool(): Pool {
     if (!pool) {
       throw new DatabaseUnavailableError(
-        'Supabase PostgreSQL connection (TLC_DATABASE_URL) is not configured on the server.',
+        'Supabase PostgreSQL connection (TLC_DATABASE_POOLER_URL / TLC_DATABASE_URL) is not configured on the server.',
         'DATABASE_NOT_CONFIGURED'
       );
     }
@@ -197,7 +244,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         pgCode: pgCode ?? '28P01',
         message: /tenant or user not found/i.test(msg)
           ? 'Supabase Pooler rejected the tenant/user format (ensure username is postgres.cphnghmxnylcmpusmnvl and region matches the project).'
-          : 'Supabase PostgreSQL authentication failed. Verify TLC_DATABASE_URL credentials.',
+          : 'Supabase PostgreSQL authentication failed (28P01). Verify the database password in TLC_DATABASE_POOLER_URL and ensure special characters in the password are URL-encoded.',
       };
     }
     if (pgCode === 'ECONNREFUSED' || pgCode === 'ENETUNREACH' || pgCode === 'EHOSTUNREACH') {
@@ -327,6 +374,32 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           tableColumns[row.table_name].push({ column: row.column_name, type: row.data_type });
         }
 
+        let superAdminProfileStatus: {
+          found: boolean;
+          role: string | null;
+          status: string | null;
+        } = { found: false, role: null, status: null };
+
+        if (existingSet.has('tlc_user_profiles')) {
+          try {
+            const adminRows = await pool.query<{ role: string; status: string }>(
+              `SELECT role, status
+               FROM tlc_user_profiles
+               WHERE LOWER(email) = 'pawan@theleasingcompany.in'
+               LIMIT 1`
+            );
+            if (adminRows.rows[0]) {
+              superAdminProfileStatus = {
+                found: true,
+                role: adminRows.rows[0].role,
+                status: adminRows.rows[0].status,
+              };
+            }
+          } catch {
+            // Non-blocking read-only check
+          }
+        }
+
         return {
           select1Ok,
           latencyMs,
@@ -341,6 +414,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             ),
             tlcConnect: REQUIRED_TLC_TABLES.tlcConnect.filter((t) => !existingSet.has(t)),
           },
+          superAdminProfileStatus,
         };
       } catch (err) {
         const classified = classifyPgError(err);
@@ -392,6 +466,70 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       } catch {
         return null;
       }
+    },
+
+    async listUserProfiles(): Promise<UserProfileRecord[]> {
+      const rows = await safeQuery<{
+        user_id: string;
+        email: string;
+        name: string;
+        phone: string;
+        role: string;
+        status: AccountStatus;
+        company: string | null;
+        rera_number: string | null;
+      }>(
+        `SELECT user_id, email, name, phone, role, status, company, rera_number
+         FROM tlc_user_profiles
+         ORDER BY updated_at DESC, created_at DESC`
+      );
+      return rows.map((r) => ({
+        userId: r.user_id,
+        email: r.email,
+        name: r.name,
+        phone: r.phone || '',
+        role: r.role,
+        status: r.status,
+        company: r.company ?? undefined,
+        reraNumber: r.rera_number ?? undefined,
+      }));
+    },
+
+    async updateUserProfileAccess(
+      userId: string,
+      patch: { role?: string; status?: AccountStatus }
+    ): Promise<UserProfileRecord | null> {
+      const rows = await safeQuery<{
+        user_id: string;
+        email: string;
+        name: string;
+        phone: string;
+        role: string;
+        status: AccountStatus;
+        company: string | null;
+        rera_number: string | null;
+      }>(
+        `UPDATE tlc_user_profiles
+         SET
+           role = COALESCE($2, role),
+           status = COALESCE($3, status),
+           updated_at = NOW()
+         WHERE user_id = $1
+         RETURNING user_id, email, name, phone, role, status, company, rera_number`,
+        [userId, patch.role ?? null, patch.status ?? null]
+      );
+      const r = rows[0];
+      if (!r) return null;
+      return {
+        userId: r.user_id,
+        email: r.email,
+        name: r.name,
+        phone: r.phone || '',
+        role: r.role,
+        status: r.status,
+        company: r.company ?? undefined,
+        reraNumber: r.rera_number ?? undefined,
+      };
     },
 
     async upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null> {
@@ -466,12 +604,81 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async bulkUpsertProperties(items: PropertyItem[]): Promise<number> {
-      let count = 0;
-      for (const item of items) {
-        await this.upsertProperty(item);
-        count += 1;
+      if (items.length === 0) return 0;
+      const chunkSize = 200;
+      let total = 0;
+      for (let i = 0; i < items.length; i += chunkSize) {
+        const chunk = items.slice(i, i + chunkSize);
+        const ids = chunk.map((it) => it.id);
+        const codes = chunk.map((it) => it.propertyCode);
+        const verifs = chunk.map((it) => it.verificationStatus);
+        const avails = chunk.map((it) => it.availabilityStatus);
+        const payloads = chunk.map((it) => JSON.stringify(it));
+
+        await safeQuery(
+          `INSERT INTO tlc_properties (id, property_code, verification_status, availability_status, payload, updated_at)
+           SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::jsonb[], $6::timestamptz[])
+           ON CONFLICT (id)
+           DO UPDATE SET
+             property_code = EXCLUDED.property_code,
+             verification_status = CASE
+               WHEN (
+                 (
+                   tlc_properties.verification_status = 'Verified'
+                   AND COALESCE(tlc_properties.payload->>'verifiedBy', '') NOT IN ('', 'TLC Master Sheet', 'Master Sheet Sync', 'Master Sheet Pending', 'System')
+                 )
+                 OR COALESCE(tlc_properties.payload->>'approvalStatus', '') = 'Rejected'
+                 OR COALESCE(tlc_properties.payload->>'archiveStatus', 'Active') = 'Archived'
+               ) AND EXCLUDED.availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+               THEN tlc_properties.verification_status
+               ELSE EXCLUDED.verification_status
+             END,
+             availability_status = CASE
+               WHEN (
+                 (
+                   tlc_properties.verification_status = 'Verified'
+                   AND COALESCE(tlc_properties.payload->>'verifiedBy', '') NOT IN ('', 'TLC Master Sheet', 'Master Sheet Sync', 'Master Sheet Pending', 'System')
+                 )
+                 OR COALESCE(tlc_properties.payload->>'approvalStatus', '') = 'Rejected'
+                 OR COALESCE(tlc_properties.payload->>'archiveStatus', 'Active') = 'Archived'
+               ) AND EXCLUDED.availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+               THEN tlc_properties.availability_status
+               ELSE EXCLUDED.availability_status
+             END,
+             payload = CASE
+               WHEN (
+                 (
+                   tlc_properties.verification_status = 'Verified'
+                   AND COALESCE(tlc_properties.payload->>'verifiedBy', '') NOT IN ('', 'TLC Master Sheet', 'Master Sheet Sync', 'Master Sheet Pending', 'System')
+                 )
+                 OR COALESCE(tlc_properties.payload->>'approvalStatus', '') = 'Rejected'
+                 OR COALESCE(tlc_properties.payload->>'archiveStatus', 'Active') = 'Archived'
+               ) AND EXCLUDED.availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+               THEN jsonb_set(
+                 jsonb_set(
+                   jsonb_set(
+                     jsonb_set(
+                       EXCLUDED.payload,
+                       '{verificationStatus}',
+                       to_jsonb(tlc_properties.verification_status)
+                     ),
+                     '{availabilityStatus}',
+                     to_jsonb(tlc_properties.availability_status)
+                   ),
+                   '{approvalStatus}',
+                   COALESCE(tlc_properties.payload->'approvalStatus', '"Approved"'::jsonb)
+                 ),
+                 '{archiveStatus}',
+                 COALESCE(tlc_properties.payload->'archiveStatus', '"Active"'::jsonb)
+               )
+               ELSE EXCLUDED.payload
+             END,
+             updated_at = NOW()`,
+          [ids, codes, verifs, avails, payloads, chunk.map(() => new Date().toISOString())]
+        );
+        total += chunk.length;
       }
-      return count;
+      return total;
     },
 
     async updatePropertyVerification(id, patch) {
@@ -501,22 +708,78 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async bulkUpsertProjects(projects: DirectoryProject[]): Promise<number> {
-      let count = 0;
-      for (const prj of projects) {
+      if (projects.length === 0) return 0;
+      const chunkSize = 200;
+      let total = 0;
+      for (let i = 0; i < projects.length; i += chunkSize) {
+        const chunk = projects.slice(i, i + chunkSize);
+        const nowIso = new Date().toISOString();
         await safeQuery(
           `INSERT INTO tlc_projects (id, official_name, location, payload, updated_at)
-           VALUES ($1, $2, $3, $4::jsonb, NOW())
+           SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::jsonb[], $5::timestamptz[])
            ON CONFLICT (id)
            DO UPDATE SET
              official_name = EXCLUDED.official_name,
              location = EXCLUDED.location,
              payload = EXCLUDED.payload,
              updated_at = NOW()`,
-          [prj.id, prj.officialName, prj.locality, JSON.stringify(prj)]
+          [
+            chunk.map((p) => p.id),
+            chunk.map((p) => p.officialName),
+            chunk.map((p) => p.locality),
+            chunk.map((p) => JSON.stringify(p)),
+            chunk.map(() => nowIso),
+          ]
         );
-        count += 1;
+        total += chunk.length;
       }
-      return count;
+      return total;
+    },
+
+    async reconcileMasterSheetProjects(projects: DirectoryProject[]): Promise<number> {
+      if (projects.length === 0) return 0;
+      const p = requirePool();
+      const client = await p.connect();
+      try {
+        await client.query('BEGIN');
+        const chunkSize = 200;
+        const nowIso = new Date().toISOString();
+        for (let i = 0; i < projects.length; i += chunkSize) {
+          const chunk = projects.slice(i, i + chunkSize);
+          await client.query(
+            `INSERT INTO tlc_projects (id, official_name, location, payload, updated_at)
+             SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::jsonb[], $5::timestamptz[])
+             ON CONFLICT (id)
+             DO UPDATE SET
+               official_name = EXCLUDED.official_name,
+               location = EXCLUDED.location,
+               payload = EXCLUDED.payload,
+               updated_at = NOW()`,
+            [
+              chunk.map((prj) => prj.id),
+              chunk.map((prj) => prj.officialName),
+              chunk.map((prj) => prj.locality),
+              chunk.map((prj) => JSON.stringify(prj)),
+              chunk.map(() => nowIso),
+            ]
+          );
+        }
+        // Remove orphaned historical Master Sheet project rows whose index-based IDs shifted, preserving manually added TLC-PRJ-* rows
+        const activeIds = projects.map((prj) => prj.id);
+        await client.query(
+          `DELETE FROM tlc_projects
+           WHERE id LIKE 'prj-%'
+             AND NOT (id = ANY($1::text[]))`,
+          [activeIds]
+        );
+        await client.query('COMMIT');
+        return projects.length;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
     },
 
     async listCentralMedia(): Promise<PropertyMediaItem[]> {
@@ -580,12 +843,143 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async bulkUpsertBrokerProfiles(profiles: BrokerProfile[]): Promise<number> {
-      let count = 0;
-      for (const b of profiles) {
-        await this.upsertBrokerProfile(b);
-        count += 1;
+      if (profiles.length === 0) return 0;
+      const chunkSize = 200;
+      let total = 0;
+      for (let i = 0; i < profiles.length; i += chunkSize) {
+        const chunk = profiles.slice(i, i + chunkSize);
+        const nowIso = new Date().toISOString();
+        await safeQuery(
+          `INSERT INTO tlc_broker_profiles (id, name, directory_sheet, verification_status, payload, updated_at)
+           SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::jsonb[], $6::timestamptz[])
+           ON CONFLICT (id)
+           DO UPDATE SET
+             name = CASE
+               WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                 OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                 OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+               THEN tlc_broker_profiles.name
+               ELSE EXCLUDED.name
+             END,
+             directory_sheet = CASE
+               WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                 OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                 OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+               THEN tlc_broker_profiles.directory_sheet
+               ELSE EXCLUDED.directory_sheet
+             END,
+             verification_status = CASE
+               WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                 OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                 OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+               THEN tlc_broker_profiles.verification_status
+               ELSE EXCLUDED.verification_status
+             END,
+             payload = CASE
+               WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                 OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                 OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+                 OR COALESCE(tlc_broker_profiles.payload->>'accessStatus', 'Active') != 'Active'
+                 OR COALESCE(tlc_broker_profiles.payload->>'contactSharingEnabled', 'false') = 'true'
+               THEN tlc_broker_profiles.payload
+               ELSE EXCLUDED.payload
+             END,
+             updated_at = NOW()`,
+          [
+            chunk.map((b) => b.id),
+            chunk.map((b) => b.name),
+            chunk.map((b) => b.directorySheet),
+            chunk.map((b) => b.verificationStatus),
+            chunk.map((b) => JSON.stringify(b)),
+            chunk.map(() => nowIso),
+          ]
+        );
+        total += chunk.length;
       }
-      return count;
+      return total;
+    },
+
+    async reconcileMasterSheetBrokers(profiles: BrokerProfile[]): Promise<number> {
+      if (profiles.length === 0) return 0;
+      const p = requirePool();
+      const client = await p.connect();
+      try {
+        await client.query('BEGIN');
+        const chunkSize = 200;
+        const nowIso = new Date().toISOString();
+        for (let i = 0; i < profiles.length; i += chunkSize) {
+          const chunk = profiles.slice(i, i + chunkSize);
+          await client.query(
+            `INSERT INTO tlc_broker_profiles (id, name, directory_sheet, verification_status, payload, updated_at)
+             SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::jsonb[], $6::timestamptz[])
+             ON CONFLICT (id)
+             DO UPDATE SET
+               name = CASE
+                 WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                   OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                   OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+                 THEN tlc_broker_profiles.name
+                 ELSE EXCLUDED.name
+               END,
+               directory_sheet = CASE
+                 WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                   OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                   OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+                 THEN tlc_broker_profiles.directory_sheet
+                 ELSE EXCLUDED.directory_sheet
+               END,
+               verification_status = CASE
+                 WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                   OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                   OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+                 THEN tlc_broker_profiles.verification_status
+                 ELSE EXCLUDED.verification_status
+               END,
+               payload = CASE
+                 WHEN tlc_broker_profiles.verification_status IN ('Verified', 'Pending Verification')
+                   OR COALESCE(tlc_broker_profiles.payload->>'claimStatus', 'None') != 'None'
+                   OR NULLIF(COALESCE(tlc_broker_profiles.payload->>'claimedByAccountId', ''), '') IS NOT NULL
+                   OR COALESCE(tlc_broker_profiles.payload->>'accessStatus', 'Active') != 'Active'
+                   OR COALESCE(tlc_broker_profiles.payload->>'contactSharingEnabled', 'false') = 'true'
+                 THEN tlc_broker_profiles.payload
+                 ELSE EXCLUDED.payload
+               END,
+               updated_at = NOW()`,
+            [
+              chunk.map((b) => b.id),
+              chunk.map((b) => b.name),
+              chunk.map((b) => b.directorySheet),
+              chunk.map((b) => b.verificationStatus),
+              chunk.map((b) => JSON.stringify(b)),
+              chunk.map(() => nowIso),
+            ]
+          );
+        }
+        // Reconcile away stale unclaimed/unverified Master-Sheet duplicate rows not present in the canonical deduplicated set
+        const activeIds = profiles.map((b) => b.id);
+        await client.query(
+          `DELETE FROM tlc_broker_profiles
+           WHERE verification_status = 'Unclaimed'
+             AND COALESCE(payload->>'claimStatus', 'None') IN ('None', 'Rejected')
+             AND NULLIF(COALESCE(payload->>'claimedByAccountId', ''), '') IS NULL
+             AND COALESCE(payload->>'dataSource', 'Master Sheet Snapshot') NOT IN ('Admin Added', 'Broker Registration')
+             AND NOT (id = ANY($1::text[]))`,
+          [activeIds]
+        );
+        await client.query('COMMIT');
+        return profiles.length;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
+    async deleteBrokerProfile(id: string): Promise<boolean> {
+      const p = requirePool();
+      const result = await p.query(`DELETE FROM tlc_broker_profiles WHERE id = $1`, [id]);
+      return (result.rowCount ?? 0) > 0;
     },
 
     async listBrokerRequirements(): Promise<BrokerRequirement[]> {
@@ -679,6 +1073,272 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         [id, status, JSON.stringify(updated)]
       );
       return updated;
+    },
+
+    async getLatestMasterSheetSync() {
+      if (!pool) {
+        return {
+          lastSyncAt: null,
+          lastSyncStatus: 'Not Configured',
+          lastSyncActor: null,
+          lastSyncSummary: null,
+          lastDryRunAt: null,
+          lastDryRunSummary: null,
+        };
+      }
+      try {
+        const [syncRows, dryRunRows] = await Promise.all([
+          safeQuery<{
+            actor_email: string;
+            metadata: Record<string, unknown> | null;
+            created_at: string;
+          }>(
+            `SELECT actor_email, metadata, created_at
+             FROM tlc_audit_logs
+             WHERE action IN ('SYNC_AUTHORIZED_MASTER_SHEET', 'SYNC_MASTER_SHEET_PROJECTS')
+             ORDER BY created_at DESC
+             LIMIT 1`
+          ),
+          safeQuery<{
+            metadata: Record<string, unknown> | null;
+            created_at: string;
+          }>(
+            `SELECT metadata, created_at
+             FROM tlc_audit_logs
+             WHERE action = 'MASTER_SHEET_DRY_RUN'
+             ORDER BY created_at DESC
+             LIMIT 1`
+          ),
+        ]);
+        const lastSync = syncRows[0];
+        const lastDry = dryRunRows[0];
+        return {
+          lastSyncAt: lastSync ? new Date(lastSync.created_at).toISOString() : null,
+          lastSyncStatus: lastSync ? 'Synced' : 'Never Run',
+          lastSyncActor: lastSync?.actor_email ?? null,
+          lastSyncSummary: lastSync?.metadata ?? null,
+          lastDryRunAt: lastDry ? new Date(lastDry.created_at).toISOString() : null,
+          lastDryRunSummary: lastDry?.metadata ?? null,
+        };
+      } catch {
+        return {
+          lastSyncAt: null,
+          lastSyncStatus: 'Unknown',
+          lastSyncActor: null,
+          lastSyncSummary: null,
+          lastDryRunAt: null,
+          lastDryRunSummary: null,
+        };
+      }
+    },
+
+    async getIncompleteInventoryState() {
+      if (!pool) {
+        return {
+          syncedAt: null,
+          incompleteRecords: [] as IncompleteInventoryRecord[],
+          duplicateRecords: [] as DuplicateLogRecord[],
+          resolvedCount: 0,
+        };
+      }
+      try {
+        const queueRows = await safeQuery<{
+          metadata: {
+            syncedAt?: string;
+            incompleteRecords?: IncompleteInventoryRecord[];
+            duplicateRecords?: DuplicateLogRecord[];
+          } | null;
+          created_at: string;
+        }>(
+          `SELECT metadata, created_at
+           FROM tlc_audit_logs
+           WHERE action = 'MASTER_SHEET_INCOMPLETE_QUEUE'
+           ORDER BY created_at DESC
+           LIMIT 1`
+        );
+        const latest = queueRows[0];
+        if (!latest || !latest.metadata) {
+          return {
+            syncedAt: null,
+            incompleteRecords: [] as IncompleteInventoryRecord[],
+            duplicateRecords: [] as DuplicateLogRecord[],
+            resolvedCount: 0,
+          };
+        }
+
+        const [resolvedRows, existingCodeRows] = await Promise.all([
+          safeQuery<{ resource_id: string }>(
+            `SELECT resource_id
+             FROM tlc_audit_logs
+             WHERE action IN ('RESOLVE_INCOMPLETE_PROPERTY', 'DISMISS_INCOMPLETE_PROPERTY')
+               AND created_at >= $1`,
+            [latest.created_at]
+          ),
+          safeQuery<{ property_code: string }>(`SELECT property_code FROM tlc_properties`),
+        ]);
+
+        const resolvedIds = new Set(resolvedRows.map((r) => String(r.resource_id || '').trim()).filter(Boolean));
+        const existingCodes = new Set(
+          existingCodeRows.map((r) => String(r.property_code || '').trim().toLowerCase()).filter(Boolean)
+        );
+        const rawIncomplete = Array.isArray(latest.metadata.incompleteRecords)
+          ? latest.metadata.incompleteRecords
+          : [];
+        const activeIncomplete = rawIncomplete.filter(
+          (rec) =>
+            !resolvedIds.has(rec.tempId) &&
+            !(rec.propertyCode && existingCodes.has(rec.propertyCode.trim().toLowerCase()))
+        );
+        const duplicateRecords = Array.isArray(latest.metadata.duplicateRecords)
+          ? latest.metadata.duplicateRecords
+          : [];
+
+        return {
+          syncedAt: latest.metadata.syncedAt || new Date(latest.created_at).toISOString(),
+          incompleteRecords: activeIncomplete,
+          duplicateRecords,
+          resolvedCount: Math.max(0, rawIncomplete.length - activeIncomplete.length),
+        };
+      } catch {
+        return {
+          syncedAt: null,
+          incompleteRecords: [] as IncompleteInventoryRecord[],
+          duplicateRecords: [] as DuplicateLogRecord[],
+          resolvedCount: 0,
+        };
+      }
+    },
+
+    async getAdminDashboardStats() {
+      const [propStats, projStats, acctStats, brokerStats, enqStats, revStats, incompleteState] =
+        await Promise.all([
+          safeQuery<{
+            total: string;
+            published: string;
+            verified_unpublished: string;
+            reverification: string;
+            closed: string;
+          }>(
+            `SELECT
+               COUNT(*)::text AS total,
+               COUNT(*) FILTER (
+                 WHERE verification_status = 'Verified'
+                   AND COALESCE(payload->>'approvalStatus', 'Approved') = 'Approved'
+                   AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
+                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+               )::text AS published,
+               COUNT(*) FILTER (
+                 WHERE verification_status = 'Verified'
+                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+                   AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                   AND NOT (
+                     COALESCE(payload->>'approvalStatus', 'Approved') = 'Approved'
+                     AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
+                   )
+               )::text AS verified_unpublished,
+               COUNT(*) FILTER (
+                 WHERE verification_status != 'Verified'
+                   AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+               )::text AS reverification,
+               COUNT(*) FILTER (
+                 WHERE availability_status IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                    OR COALESCE(payload->>'archiveStatus', 'Active') = 'Archived'
+               )::text AS closed
+             FROM tlc_properties`
+          ),
+          safeQuery<{
+            total: string;
+            commercial: string;
+            residential: string;
+          }>(
+            `SELECT
+               COUNT(*)::text AS total,
+               COUNT(*) FILTER (WHERE COALESCE(payload->>'division', 'Commercial') = 'Commercial')::text AS commercial,
+               COUNT(*) FILTER (WHERE payload->>'division' = 'Residential')::text AS residential
+             FROM tlc_projects`
+          ),
+          safeQuery<{
+            total: string;
+            active: string;
+            pending: string;
+            suspended: string;
+            brokers: string;
+            owners: string;
+            clients: string;
+          }>(
+            `SELECT
+               COUNT(*)::text AS total,
+               COUNT(*) FILTER (WHERE status = 'Active')::text AS active,
+               COUNT(*) FILTER (WHERE status = 'Pending Approval')::text AS pending,
+               COUNT(*) FILTER (WHERE status = 'Suspended')::text AS suspended,
+               COUNT(*) FILTER (WHERE LOWER(role) = 'broker')::text AS brokers,
+               COUNT(*) FILTER (WHERE LOWER(role) IN ('property owner', 'owner', 'developer'))::text AS owners,
+               COUNT(*) FILTER (WHERE LOWER(role) IN ('client', 'tenant', 'buyer'))::text AS clients
+             FROM tlc_user_profiles`
+          ),
+          safeQuery<{ total: string }>(`SELECT COUNT(*)::text AS total FROM tlc_broker_profiles`),
+          safeQuery<{
+            total: string;
+            open: string;
+          }>(
+            `SELECT
+               COUNT(*)::text AS total,
+               COUNT(*) FILTER (WHERE status != 'Closed')::text AS open
+             FROM tlc_enquiries`
+          ),
+          safeQuery<{ open: string }>(
+            `SELECT COUNT(*) FILTER (WHERE status = 'Requested')::text AS open
+             FROM tlc_reverification_requests`
+          ),
+          this.getIncompleteInventoryState(),
+        ]);
+
+      const p = propStats[0] || {
+        total: '0',
+        published: '0',
+        verified_unpublished: '0',
+        reverification: '0',
+        closed: '0',
+      };
+      const prj = projStats[0] || { total: '0', commercial: '0', residential: '0' };
+      const acc = acctStats[0] || {
+        total: '0',
+        active: '0',
+        pending: '0',
+        suspended: '0',
+        brokers: '0',
+        owners: '0',
+        clients: '0',
+      };
+      const brk = brokerStats[0] || { total: '0' };
+      const enq = enqStats[0] || { total: '0', open: '0' };
+      const rev = revStats[0] || { open: '0' };
+      const publishedCount = Number(p.published) || 0;
+
+      return {
+        propertiesTotal: Number(p.total) || 0,
+        propertiesPublished: publishedCount,
+        propertiesVerifiedUnpublished: Number(p.verified_unpublished) || 0,
+        propertiesConfirmedAvailable: publishedCount,
+        propertiesReverification: Number(p.reverification) || 0,
+        propertiesClosedOrArchived: Number(p.closed) || 0,
+        incompleteInventoryCount: incompleteState.incompleteRecords.length,
+        projectsTotal: Number(prj.total) || 0,
+        projectsCommercial: Number(prj.commercial) || 0,
+        projectsResidential: Number(prj.residential) || 0,
+        brokersDirectoryTotal: Number(brk.total) || 0,
+        registeredBrokersCount: Number(acc.brokers) || 0,
+        registeredOwnersCount: Number(acc.owners) || 0,
+        registeredClientsCount: Number(acc.clients) || 0,
+        accountsTotal: Number(acc.total) || 0,
+        accountsActive: Number(acc.active) || 0,
+        accountsPendingApproval: Number(acc.pending) || 0,
+        accountsSuspended: Number(acc.suspended) || 0,
+        enquiriesTotal: Number(enq.total) || 0,
+        enquiriesOpen: Number(enq.open) || 0,
+        reverificationRequestsOpen: Number(rev.open) || 0,
+      };
     },
 
     async recordAuditLog(entry: AuditLogEntry): Promise<void> {

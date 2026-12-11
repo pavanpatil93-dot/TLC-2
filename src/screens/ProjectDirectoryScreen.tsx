@@ -48,6 +48,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 }) => {
   const {
     projects,
+    projectStats,
     developers,
     properties,
     centralMediaLibrary,
@@ -61,6 +62,20 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     activeAccount,
     notify,
   } = useTlcStore();
+
+  const totalProjectCount = projectStats.total || projects.length;
+  const commercialProjectCount = useMemo(
+    () =>
+      projectStats.commercial ||
+      projects.filter((p) => p.division === 'Commercial').length,
+    [projectStats.commercial, projects]
+  );
+  const residentialProjectCount = useMemo(
+    () =>
+      projectStats.residential ||
+      projects.filter((p) => p.division === 'Residential').length,
+    [projectStats.residential, projects]
+  );
 
   const isStaff = isStaffSession && portalView === 'admin';
 
@@ -268,7 +283,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
               }`}
             >
-              Projects ({projects.length})
+              Projects ({totalProjectCount})
             </button>
             <button
               type="button"
@@ -285,7 +300,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 
           {tab === 'projects' && (
             <div className="flex items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619]">
-              {(['All', 'Commercial', 'Residential'] as const).map((div) => (
+              {(
+                [
+                  ['All', totalProjectCount],
+                  ['Commercial', commercialProjectCount],
+                  ['Residential', residentialProjectCount],
+                ] as const
+              ).map(([div, count]) => (
                 <button
                   key={div}
                   type="button"
@@ -296,7 +317,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                       : 'text-[#646D72] dark:text-[#9AA3A8]'
                   }`}
                 >
-                  {div}
+                  {div} ({count})
                 </button>
               ))}
             </div>

@@ -68,6 +68,8 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
     centralMediaLibrary,
     projects,
     upsertLead,
+    addEnquiry,
+    fetchConfidentialVault,
     notify,
   } = useTlcStore();
 
@@ -80,11 +82,23 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
   const [visitDate, setVisitDate] = useState('');
   const [clientMessage, setClientMessage] = useState('');
   const [enquirySubmitted, setEnquirySubmitted] = useState(false);
+  const [vaultDetails, setVaultDetails] = useState<{
+    unitNumber: string;
+    ownerName: string;
+    ownerPhone: string;
+    brokerName?: string;
+    brokerPhone?: string;
+    source: string;
+    remarks: string;
+  } | null>(null);
+
+  const isStaff = isStaffSession && portalView === 'admin';
 
   useEffect(() => {
     setActivePhotoIdx(0);
     setEnquiryOpen(false);
     setEnquirySubmitted(false);
+    setVaultDetails(null);
     if (isAuthenticated) {
       setClientName(activeAccount.name || '');
       setClientPhone(activeAccount.phone || '');
@@ -96,10 +110,37 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
     setClientMessage('');
   }, [property?.id, isAuthenticated, activeAccount.name, activeAccount.phone]);
 
+  useEffect(() => {
+    let active = true;
+    if (!property?.id || !isStaff) return;
+    void fetchConfidentialVault(property.id).then((res) => {
+      if (active && res.ok && res.vault) {
+        setVaultDetails({
+          unitNumber: res.vault.unitNumber,
+          ownerName: res.vault.ownerName,
+          ownerPhone: res.vault.ownerPhone,
+          brokerName: res.vault.brokerName,
+          brokerPhone: res.vault.brokerPhone,
+          source: res.vault.source,
+          remarks: res.vault.remarks,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [property?.id, isStaff, fetchConfidentialVault]);
+
   if (!property) return null;
 
-  const isStaff = isStaffSession && portalView === 'admin';
   const canVerify = isStaff && canApprovePublish(activeAccount.role);
+  const displayUnitNumber = vaultDetails?.unitNumber ?? property.unitNumber;
+  const displayOwnerName = vaultDetails?.ownerName ?? property.ownerName;
+  const displayOwnerPhone = vaultDetails?.ownerPhone ?? property.ownerPhone;
+  const displayBrokerName = vaultDetails?.brokerName ?? property.brokerName;
+  const displayBrokerPhone = vaultDetails?.brokerPhone ?? property.brokerPhone;
+  const displaySource = vaultDetails?.source ?? property.source;
+  const displayRemarks = vaultDetails?.remarks ?? property.remarks;
 
   const isRental = isRentalTab(property.tab);
   const amount = primaryAmountForProperty(property);
@@ -200,6 +241,22 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
     };
 
     upsertLead(newLead);
+    if (isAuthenticated) {
+      void addEnquiry({
+        kind: enquiryType === 'Site Visit' ? 'Site Visit' : 'Property Enquiry',
+        propertyId: property.id,
+        propertyCode: property.propertyCode,
+        projectName: property.projectName,
+        location: property.location,
+        requesterId: activeAccount.id,
+        requesterName: clientName.trim(),
+        requesterRole: activeAccount.role,
+        requesterCompany: activeAccount.company,
+        ownerAccountId: property.submittedById,
+        preferredDate: visitDate || undefined,
+        message: clientMessage.trim() || `${enquiryType} for ${property.propertyCode}`,
+      });
+    }
     setEnquirySubmitted(true);
     notify(`${enquiryType} request registered for ${property.propertyCode}`, 'success');
   };
@@ -318,8 +375,8 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
               <MapPin className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
               <span>
                 {property.location}, Pune
-                {isStaff && property.unitNumber && property.unitNumber !== '-'
-                  ? ` · Unit ${property.unitNumber}`
+                {isStaff && displayUnitNumber && displayUnitNumber !== '-'
+                  ? ` · Unit ${displayUnitNumber}`
                   : ''}
                 {property.floor && property.floor !== '-' ? ` · ${property.floor} Floor` : ''}
               </span>
@@ -848,23 +905,23 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
               <dl className="space-y-1.5 text-xs">
                 <div className="flex justify-between py-1 border-b border-[#F0EDE7] dark:border-[#232A30]">
                   <dt className="text-[#646D72] dark:text-[#9AA3A8]">Owner / POC</dt>
-                  <dd className="font-medium">{property.ownerName || 'Not Mentioned'}</dd>
+                  <dd className="font-medium">{displayOwnerName || 'Not Mentioned'}</dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#F0EDE7] dark:border-[#232A30]">
                   <dt className="text-[#646D72] dark:text-[#9AA3A8]">Contact Phone</dt>
                   <dd className="font-mono-num font-medium">
-                    {maskPhoneNumber(property.ownerPhone, canRevealPhones)}
+                    {maskPhoneNumber(displayOwnerPhone, canRevealPhones)}
                   </dd>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#F0EDE7] dark:border-[#232A30]">
                   <dt className="text-[#646D72] dark:text-[#9AA3A8]">Source</dt>
-                  <dd className="font-medium">{property.source || 'Inventory TLC'}</dd>
+                  <dd className="font-medium">{displaySource || 'Inventory TLC'}</dd>
                 </div>
-                {property.brokerName && (
+                {displayBrokerName && (
                   <div className="flex justify-between py-1 border-b border-[#F0EDE7] dark:border-[#232A30]">
                     <dt className="text-[#646D72] dark:text-[#9AA3A8]">Channel Partner</dt>
                     <dd className="font-medium">
-                      {property.brokerName} ({maskPhoneNumber(property.brokerPhone, canRevealPhones)})
+                      {displayBrokerName} ({maskPhoneNumber(displayBrokerPhone, canRevealPhones)})
                     </dd>
                   </div>
                 )}
@@ -904,13 +961,13 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
         </div>
 
         {/* Remarks (Internal Staff Only) */}
-        {isStaff && property.remarks && (
+        {isStaff && displayRemarks && (
           <div className="p-3.5 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
             <div className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">
               Internal Remarks
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[#202629] dark:text-[#F5F5F2]">
-              {property.remarks}
+              {displayRemarks}
             </p>
           </div>
         )}

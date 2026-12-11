@@ -68,6 +68,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 }) => {
   const {
     properties,
+    projects,
+    projectStats,
     leads,
     calls,
     tenants,
@@ -966,7 +968,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             onClick={() => setRoute('projects')}
             className="font-medium hover:text-[#202629] dark:hover:text-[#F5F5F2]"
           >
-            Projects ({ filter ? 'Directory' : '' })
+            Projects ({projectStats.total || projects.length})
           </button>
           <span aria-hidden="true">·</span>
           <button
