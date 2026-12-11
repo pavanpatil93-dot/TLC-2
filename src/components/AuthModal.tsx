@@ -30,10 +30,8 @@ export const AuthModal: React.FC = () => {
     signInWithEmail,
     sendMobileOtp,
     verifyMobileOtp,
-    signInWithGoogleDemo,
     registerAccount,
     resetPassword,
-    switchAccount,
     signOut,
   } = useTlcStore();
 
@@ -45,7 +43,7 @@ export const AuthModal: React.FC = () => {
 
   const [otpPhone, setOtpPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const [otpSentCode, setOtpSentCode] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
@@ -56,7 +54,6 @@ export const AuthModal: React.FC = () => {
   const [regPassword, setRegPassword] = useState('');
 
   const [resetIdentifier, setResetIdentifier] = useState('');
-  const [resetNewPass, setResetNewPass] = useState('');
 
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
@@ -70,37 +67,41 @@ export const AuthModal: React.FC = () => {
 
   const isTeamTab = authModalTab === 'team';
 
-  const handlePublicEmailSubmit = (e: React.FormEvent) => {
+  const handlePublicEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = signInWithEmail(email, password, false);
+    setSubmitting(true);
+    const res = await signInWithEmail(email, password, false);
+    setSubmitting(false);
     if (!res.ok) setFeedback({ type: 'error', text: res.message });
   };
 
-  const handleTeamLoginSubmit = (e: React.FormEvent) => {
+  const handleTeamLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = signInWithEmail(teamEmail, teamPin, true);
+    setSubmitting(true);
+    const res = await signInWithEmail(teamEmail, teamPin, true);
+    setSubmitting(false);
     if (!res.ok) setFeedback({ type: 'error', text: res.message });
   };
 
-  const handleSendOtp = () => {
-    const res = sendMobileOtp(otpPhone);
-    if (!res.ok) {
-      setFeedback({ type: 'error', text: res.message });
-      return;
-    }
-    setOtpSentCode(res.demoCode ?? null);
-    setFeedback({ type: 'success', text: res.message });
+  const handleSendOtp = async () => {
+    setSubmitting(true);
+    const res = await sendMobileOtp(otpPhone);
+    setSubmitting(false);
+    setFeedback({ type: res.ok ? 'success' : 'error', text: res.message });
   };
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = verifyMobileOtp(otpPhone, otpCode);
+    setSubmitting(true);
+    const res = await verifyMobileOtp(otpPhone, otpCode);
+    setSubmitting(false);
     if (!res.ok) setFeedback({ type: 'error', text: res.message });
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = registerAccount({
+    setSubmitting(true);
+    const res = await registerAccount({
       name: regName,
       email: regEmail,
       phone: regPhone,
@@ -109,16 +110,16 @@ export const AuthModal: React.FC = () => {
       reraNumber: regRera,
       passwordOrPin: regPassword,
     });
-    if (!res.ok) setFeedback({ type: 'error', text: res.message });
+    setSubmitting(false);
+    setFeedback({ type: res.ok ? 'success' : 'error', text: res.message });
   };
 
-  const handleReset = (e: React.FormEvent) => {
+  const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = resetPassword(resetIdentifier, resetNewPass);
+    setSubmitting(true);
+    const res = await resetPassword(resetIdentifier);
+    setSubmitting(false);
     setFeedback({ type: res.ok ? 'success' : 'error', text: res.message });
-    if (res.ok) {
-      setResetNewPass('');
-    }
   };
 
   const staffAccounts = accounts.filter((a) => isInternalStaffRole(a.role) && a.status === 'Active');
@@ -270,19 +271,11 @@ export const AuthModal: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                  disabled={submitting}
+                  className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
                 >
-                  Sign In
+                  {submitting ? 'Signing In...' : 'Sign In'}
                 </button>
-                {import.meta.env.DEV && (
-                  <button
-                    type="button"
-                    onClick={() => signInWithGoogleDemo('ananya.mehta@fintech.in', 'Ananya Mehta')}
-                    className="px-4 py-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-                  >
-                    Continue with Google (Dev)
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => openAuthModal('otp')}
@@ -292,47 +285,6 @@ export const AuthModal: React.FC = () => {
                 </button>
               </div>
             </form>
-
-            {/* Quick Role Portal Access — Development Mode Only */}
-            {import.meta.env.DEV && (
-              <div className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2">
-                <div className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8]">
-                  Development Mode Only · Quick Role Preview
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  {(
-                    [
-                      ['USR-CLI-01', 'Client', 'Ananya Mehta'],
-                      ['USR-BRK-01', 'Broker', 'Alpesh Shah'],
-                      ['USR-OWN-01', 'Owner', 'TLC Owner Preview'],
-                      ['EMP-01', 'Admin', 'Pavan Patil'],
-                    ] as const
-                  ).map(([accId, roleLabel, personName]) => {
-                    const isCurrent = activeAccount.id === accId;
-                    return (
-                      <button
-                        key={accId}
-                        type="button"
-                        onClick={() => {
-                          switchAccount(accId);
-                          closeAuthModal();
-                        }}
-                        className={`text-left px-2.5 py-2 rounded-lg border transition-colors ${
-                          isCurrent
-                            ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                            : 'border-[#E6E3DD] dark:border-[#272E34] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C]'
-                        }`}
-                      >
-                        <div className="font-semibold">{roleLabel}</div>
-                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
-                          {personName}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             <div className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[#646D72] dark:text-[#9AA3A8]">
@@ -376,28 +328,13 @@ export const AuthModal: React.FC = () => {
                 </div>
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={handleSendOtp}
-                  className="px-4 py-2 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
+                  className="px-4 py-2 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] disabled:opacity-60"
                 >
                   Send OTP
                 </button>
               </div>
-
-              {import.meta.env.DEV && otpSentCode && (
-                <div className="rounded-lg border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#282112] p-3 flex items-center justify-between gap-2">
-                  <span>
-                    Dev verification code:{' '}
-                    <strong className="font-mono-num text-sm">{otpSentCode}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setOtpCode(otpSentCode)}
-                    className="text-xs font-semibold text-[#E96932] hover:underline"
-                  >
-                    Auto-fill
-                  </button>
-                </div>
-              )}
 
               <div>
                 <label className="block font-medium mb-1">Enter 6-Digit OTP</label>
@@ -554,39 +491,29 @@ export const AuthModal: React.FC = () => {
           </form>
         )}
 
-        {/* Public Tab 4: Reset Password */}
+        {/* Public Tab 4: Reset Password (Server-Verified Email Link) */}
         {authModalTab === 'reset' && (
           <form onSubmit={handleReset} className="space-y-3 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-medium mb-1">Registered Email or 10-Digit Mobile</label>
-                <input
-                  type="text"
-                  required
-                  value={resetIdentifier}
-                  onChange={(e) => setResetIdentifier(e.target.value)}
-                  placeholder="name@company.in or 10-digit mobile"
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="block font-medium mb-1">New Password</label>
-                <input
-                  type="password"
-                  required
-                  minLength={4}
-                  value={resetNewPass}
-                  onChange={(e) => setResetNewPass(e.target.value)}
-                  placeholder="Minimum 4 characters"
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                />
-              </div>
+            <div>
+              <label className="block font-medium mb-1">Registered Email Address</label>
+              <input
+                type="email"
+                required
+                value={resetIdentifier}
+                onChange={(e) => setResetIdentifier(e.target.value)}
+                placeholder="name@company.in"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+              />
             </div>
+            <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              A verified password reset link will be sent to your registered email via TLC Supabase Auth.
+            </p>
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+              disabled={submitting}
+              className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
             >
-              Update Password
+              Send Verified Reset Link
             </button>
           </form>
         )}
@@ -616,14 +543,14 @@ export const AuthModal: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-medium mb-1">Team PIN / Password</label>
+                  <label className="block font-medium mb-1">Team Password</label>
                   <input
                     type="password"
                     required
-                    placeholder="Enter staff PIN"
+                    placeholder="Enter TLC staff password"
                     value={teamPin}
                     onChange={(e) => setTeamPin(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                   />
                 </div>
               </div>
@@ -636,55 +563,8 @@ export const AuthModal: React.FC = () => {
                   <Lock className="w-3.5 h-3.5" />
                   <span>Enter Admin Portal</span>
                 </button>
-                {import.meta.env.DEV && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      switchAccount('EMP-01');
-                      closeAuthModal();
-                    }}
-                    className="px-3.5 py-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-                  >
-                    Dev Only: Preview Admin Session
-                  </button>
-                )}
               </div>
             </form>
-
-            {import.meta.env.DEV && isStaffSession && (
-              <div className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32]">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#646D72] dark:text-[#9AA3A8] mb-2">
-                  Switch Authorized Team Session
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {staffAccounts.map((acc) => (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      onClick={() => {
-                        switchAccount(acc.id);
-                        closeAuthModal();
-                      }}
-                      className={`text-left p-2.5 rounded-lg border text-xs transition-colors ${
-                        acc.id === activeAccount.id
-                          ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
-                          : 'border-[#E6E3DD] dark:border-[#272E34] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold truncate">{acc.name}</span>
-                        <span className="text-[11px] font-medium text-[#E96932] shrink-0">
-                          {acc.role}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate mt-0.5">
-                        {acc.email}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <div className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] flex items-center justify-between text-xs">
               <button

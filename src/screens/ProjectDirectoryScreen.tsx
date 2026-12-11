@@ -67,6 +67,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [tab, setTab] = useState<'projects' | 'developers'>('projects');
   const [divisionFilter, setDivisionFilter] = useState<'All' | 'Commercial' | 'Residential'>('All');
   const [search, setSearch] = useState('');
+  const [visibleCount, setVisibleCount] = useState(48);
   const [selectedProject, setSelectedProject] = useState<DirectoryProject | null>(null);
   const [addOpen, setAddOpen] = useState(false);
 
@@ -107,6 +108,11 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       return true;
     });
   }, [projects, divisionFilter, search]);
+
+  const visibleProjects = useMemo(
+    () => filteredProjects.slice(0, visibleCount),
+    [filteredProjects, visibleCount]
+  );
 
   const linkedUnitsForProject = (prj: DirectoryProject) => {
     return properties.filter((p) => {
@@ -202,7 +208,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       ]
         .filter(Boolean)
         .join(' '),
-      assignedTo: 'Pavan Patil',
+      assignedTo: 'TLC Advisory Desk',
       source: 'Website Project Page',
       priority: 'High',
       createdAt: today,
@@ -320,8 +326,9 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       </div>
 
       {tab === 'projects' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredProjects.map((prj) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {visibleProjects.map((prj) => {
             const linked = linkedUnitsForProject(prj);
             const media = resolveProjectPageMedia(prj, centralMediaLibrary, isStaff);
             const stats = computeActualProjectMarketStats(linked);
@@ -414,6 +421,31 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               </article>
             );
           })}
+          </div>
+          {filteredProjects.length > visibleProjects.length && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              <span>
+                Showing <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{visibleProjects.length}</strong> of{' '}
+                <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{filteredProjects.length}</strong> active projects
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + 60)}
+                  className="px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                >
+                  Load More Projects
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(filteredProjects.length)}
+                  className="px-3.5 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                >
+                  Show All ({filteredProjects.length})
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

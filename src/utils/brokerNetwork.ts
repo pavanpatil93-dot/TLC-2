@@ -270,35 +270,28 @@ export function buildActualSeedBrokerProfiles(
       sourceRef: sourceLabel,
       createdAt: '2026-11-15',
       updatedAt: today,
-      verifiedAt: entry.verificationStatus === 'Verified' ? '2026-12-01' : undefined,
-      verifiedBy: entry.verificationStatus === 'Verified' ? 'Pavan Patil' : undefined,
+      verifiedAt: entry.verificationStatus === 'Verified' ? today : undefined,
+      verifiedBy: entry.verificationStatus === 'Verified' ? 'TLC Verification Desk' : undefined,
     };
     byKey.set(profile.id, profile);
   };
 
-  // 1. Registered Channel Partners from workspace seed (excludes legal/maintenance vendors)
+  // 1. Registered Channel Partners passed from authenticated backend (excludes legal/maintenance vendors)
   for (const bv of brokersVendors) {
     if (bv.type !== 'Channel Partner') continue;
-    const isAlpesh = normText(bv.name) === 'alpesh shah';
-    const isSunil = normText(bv.name) === 'sunil mishra';
     upsertIntoMap({
       id: `BRK-${bv.id}`,
       name: bv.name,
       company: bv.company,
       phone: bv.phone,
-      segments: isAlpesh ? ['Commercial', 'Pre-Leased / Investment'] : ['Commercial'],
+      segments: ['Commercial'],
       directorySheet: 'Commercial Brokers',
       workingLocations: bv.focusAreas.filter((a) => !['WTC', 'EON'].includes(a.toUpperCase())),
-      specializations: isAlpesh
-        ? ['Pre-Leased Retail', 'Grade-A Showrooms']
-        : isSunil
-          ? ['Office Leasing', 'IT Park Mandates']
-          : ['Commercial Advisory'],
-      associatedProjects: isSunil ? ['World Trade Centre', 'EON Free Zone'] : [],
+      specializations: ['Commercial Advisory'],
+      associatedProjects: [],
       bio: bv.notes,
-      claimedByAccountId: isAlpesh ? 'USR-BRK-01' : undefined,
       verificationStatus: 'Verified',
-      contactSharingEnabled: true,
+      contactSharingEnabled: false,
     });
   }
 
@@ -364,42 +357,9 @@ export function buildActualSeedBrokerProfiles(
 }
 
 /**
- * Actual initial requirement derived strictly from the existing broker co-brokerage enquiry (`ENQ-103`)
- * with zero client personal data exposed.
+ * Broker requirements are fetched exclusively from authenticated /api/broker-requirements.
  */
-const DEV_BROKER_REQUIREMENTS: BrokerRequirement[] = [
-  {
-    id: 'REQ-101',
-    requirementCode: 'REQ-101',
-    title: 'Pre-Leased Retail Showroom — Viman Nagar',
-    segment: 'Pre-Leased / Investment',
-    transactionType: 'Pre-Leased',
-    propertyType: 'Showroom / Retail Shop',
-    locations: ['Viman Nagar', 'Kalyani Nagar'],
-    preferredProjects: ['Poloroche'],
-    minAreaSqFt: 1500,
-    maxAreaSqFt: 3500,
-    budgetMin: 50_000_000,
-    budgetMax: 95_000_000,
-    furnishingPreference: 'Warm Shell / Fitted Retail',
-    possessionTimeline: 'Immediate',
-    publicBrief:
-      'Active institutional/HNI investor mandate seeking pre-leased retail with 6%+ gross yield and strong brand covenant.',
-    postedByBrokerId: 'BRK-BV-01',
-    postedByAccountId: 'USR-BRK-01',
-    postedByName: 'Alpesh Shah',
-    postedByCompany: 'Shah Commercial Advisory',
-    contactSharingAllowed: false,
-    status: 'Active',
-    dataSource: 'Master Sheet Snapshot',
-    createdAt: '2026-12-09',
-    updatedAt: '2026-12-10',
-  },
-];
-
-export const SEED_BROKER_REQUIREMENTS: BrokerRequirement[] = import.meta.env.DEV
-  ? DEV_BROKER_REQUIREMENTS
-  : [];
+export const SEED_BROKER_REQUIREMENTS: BrokerRequirement[] = [];
 
 // --- Duplicate Detection for Broker Directory & Admin Governance ---
 

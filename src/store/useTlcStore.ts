@@ -84,8 +84,13 @@ import {
   getDefaultRouteForRole,
   isInternalStaffRole,
 } from '../utils/permissions';
+import {
+  ConfidentialVaultPayload,
+  ServerPrincipal,
+  tlcApi,
+} from '../lib/apiClient';
 
-const STORAGE_KEY = 'tlc_web_workspace_v2';
+const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
 
 export interface TlcWorkspaceSettings {
   companyNameCommercial: string;
@@ -144,11 +149,10 @@ const DEFAULT_FILTER: SmartFilterCriteria = {
 };
 
 function createInitialState(): PersistedWorkspace {
-  const initialProperties = buildSeedInventory();
   return {
     theme: 'light',
-    properties: initialProperties,
-    centralMediaLibrary: buildInitialCentralMediaLibrary(),
+    properties: [],
+    centralMediaLibrary: [],
     leads: SEED_CRM_LEADS,
     deals: SEED_DEALS,
     calls: SEED_CALLS,
@@ -156,17 +160,17 @@ function createInitialState(): PersistedWorkspace {
     tenants: SEED_TENANTS,
     tenantIssues: SEED_TENANT_ISSUES,
     brokersVendors: SEED_BROKERS_VENDORS,
-    brokerProfiles: buildActualSeedBrokerProfiles(SEED_BROKERS_VENDORS, initialProperties),
+    brokerProfiles: [],
     brokerRequirements: SEED_BROKER_REQUIREMENTS,
     dailyReports: SEED_DAILY_REPORTS,
     enquiries: SEED_ENQUIRIES,
     reverificationRequests: [],
     employees: SEED_EMPLOYEES,
-    currentEmployeeId: SEED_EMPLOYEES[0]?.id ?? 'GUEST',
+    currentEmployeeId: 'GUEST',
     accounts: SEED_USER_ACCOUNTS,
     activeAccountId: 'GUEST',
-    compareIds: ['prop-oo-1050', 'prop-lo-028'],
-    shortlistIds: ['prop-oo-1050', 'prop-pl-1017'],
+    compareIds: [],
+    shortlistIds: [],
     settings: {
       companyNameCommercial: 'The Leasing Company — Commercial',
       companyNameResidential: 'The Leasing Company — Residential',
@@ -177,43 +181,39 @@ function createInitialState(): PersistedWorkspace {
 }
 
 function loadState(): PersistedWorkspace {
+  const base = createInitialState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
-    const base = createInitialState();
+    const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    if (!raw) return base;
+    const prefs = JSON.parse(raw) as Partial<Pick<PersistedWorkspace, 'theme' | 'compareIds' | 'shortlistIds'>>;
     return {
       ...base,
-      ...parsed,
-      centralMediaLibrary:
-        Array.isArray(parsed.centralMediaLibrary) && parsed.centralMediaLibrary.length > 0
-          ? parsed.centralMediaLibrary
-          : base.centralMediaLibrary,
-      brokerProfiles:
-        Array.isArray(parsed.brokerProfiles) && parsed.brokerProfiles.length > 0
-          ? parsed.brokerProfiles
-          : base.brokerProfiles,
-      brokerRequirements:
-        Array.isArray(parsed.brokerRequirements) && parsed.brokerRequirements.length > 0
-          ? parsed.brokerRequirements
-          : base.brokerRequirements,
-      enquiries:
-        Array.isArray(parsed.enquiries) && parsed.enquiries.length > 0
-          ? parsed.enquiries
-          : base.enquiries,
-      reverificationRequests: Array.isArray(parsed.reverificationRequests)
-        ? parsed.reverificationRequests
-        : [],
-      accounts:
-        Array.isArray(parsed.accounts) && parsed.accounts.length > 0
-          ? parsed.accounts
-          : base.accounts,
-      activeAccountId: parsed.activeAccountId || base.activeAccountId,
-      settings: { ...base.settings, ...(parsed.settings ?? {}) },
+      theme: prefs.theme === 'dark' ? 'dark' : 'light',
+      compareIds: Array.isArray(prefs.compareIds) ? prefs.compareIds : [],
+      shortlistIds: Array.isArray(prefs.shortlistIds) ? prefs.shortlistIds : [],
     };
   } catch {
-    return createInitialState();
+    return base;
   }
+}
+
+function principalToUserAccount(p: ServerPrincipal): UserAccount {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    id: p.id,
+    name: p.name,
+    email: p.email,
+    phone: p.phone,
+    role: p.role,
+    division: p.division,
+    company: p.company,
+    reraNumber: p.reraNumber,
+    passwordOrPin: '',
+    status: p.status,
+    authProvider: p.authProvider,
+    createdAt: today,
+    lastLoginAt: today,
+  };
 }
 
 interface TlcContextValue {
@@ -329,8 +329,19 @@ interface TlcContextValue {
   addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => void;
   updateEnquiryStatus: (id: string, status: EnquiryStatus) => void;
   reverificationRequests: ReverificationRequest[];
-  requestPropertyReverification: (property: PropertyItem, note?: string) => { ok: boolean; request?: ReverificationRequest };
-  approveReverificationAndPublish: (id: string, availability?: AvailabilityStatus) => { ok: boolean; missing?: string[] };
+  requestPropertyReverification: (
+    property: PropertyItem,
+    note?: string
+  ) => Promise<{ ok: boolean; request?: ReverificationRequest; whatsappUrl?: string; message?: string }>;
+  approveReverificationAndPublish: (
+    id: string,
+    availability?: AvailabilityStatus
+  ) => Promise<{ ok: boolean; missing?: string[]; message?: string }>;
+  refreshLiveWorkspace: () => Promise<void>;
+  syncMasterSheetFromServer: () => Promise<{ ok: boolean; message: string }>;
+  fetchConfidentialVault: (
+    idOrCode: string
+  ) => Promise<{ ok: boolean; vault?: ConfidentialVaultPayload; message?: string }>;
   employees: EmployeeProfile[];
   currentEmployee: EmployeeProfile;
   setCurrentEmployeeId: (id: string) => void;
@@ -344,10 +355,13 @@ interface TlcContextValue {
   authModalTab: 'signin' | 'register' | 'otp' | 'reset' | 'team';
   openAuthModal: (tab?: 'signin' | 'register' | 'otp' | 'reset' | 'team') => void;
   closeAuthModal: () => void;
-  signInWithEmail: (email: string, passwordOrPin: string, requireStaff?: boolean) => { ok: boolean; message: string };
-  sendMobileOtp: (phone: string) => { ok: boolean; demoCode?: string; message: string };
-  verifyMobileOtp: (phone: string, otp: string) => { ok: boolean; message: string };
-  signInWithGoogleDemo: (email?: string, name?: string) => void;
+  signInWithEmail: (
+    email: string,
+    passwordOrPin: string,
+    requireStaff?: boolean
+  ) => Promise<{ ok: boolean; message: string }>;
+  sendMobileOtp: (phone: string) => Promise<{ ok: boolean; message: string }>;
+  verifyMobileOtp: (phone: string, otp: string) => Promise<{ ok: boolean; message: string }>;
   registerAccount: (payload: {
     name: string;
     email: string;
@@ -356,12 +370,12 @@ interface TlcContextValue {
     company?: string;
     reraNumber?: string;
     passwordOrPin: string;
-  }) => { ok: boolean; message: string };
-  resetPassword: (identifier: string, newPassword: string) => { ok: boolean; message: string };
+  }) => Promise<{ ok: boolean; message: string }>;
+  resetPassword: (identifier: string, newPassword?: string) => Promise<{ ok: boolean; message: string }>;
   switchAccount: (accountId: string) => void;
   updateAccountStatus: (accountId: string, status: AccountStatus) => void;
   updateAccountRole: (accountId: string, role: UserRole) => void;
-  signOut: () => void;
+  signOut: () => Promise<void>;
   editingUploadProperty: PropertyItem | null;
   startUploadProperty: (prefill?: PropertyItem | null) => void;
   clearEditingUploadProperty: () => void;
@@ -428,16 +442,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'signin' | 'register' | 'otp' | 'reset' | 'team'>('signin');
-  const [pendingOtp, setPendingOtp] = useState<{ phone: string; code: string; expiresAt: number } | null>(null);
   const [editingUploadProperty, setEditingUploadProperty] = useState<PropertyItem | null>(null);
 
+  // Persist strictly non-sensitive UI preferences (never auth tokens, accounts, or confidential records)
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(
+        UI_PREFS_STORAGE_KEY,
+        JSON.stringify({
+          theme: state.theme,
+          compareIds: state.compareIds,
+          shortlistIds: state.shortlistIds,
+        })
+      );
     } catch {
       // ignore storage quota errors
     }
-  }, [state]);
+  }, [state.theme, state.compareIds, state.shortlistIds]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -553,257 +574,165 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const closeAuthModal = () => setAuthModalOpen(false);
 
-  const signInWithEmail = (email: string, passwordOrPin: string, requireStaff = false) => {
-    const cleanEmail = email.trim().toLowerCase();
-    const acc = state.accounts.find((a) => a.email.trim().toLowerCase() === cleanEmail);
-    if (!acc) {
-      return { ok: false, message: 'No account found for that email address.' };
-    }
-    if (requireStaff && !isInternalStaffRole(acc.role)) {
-      return { ok: false, message: 'This portal is restricted to authorized TLC team & admins.' };
-    }
-    if (acc.status === 'Suspended') {
-      return { ok: false, message: 'This account is suspended. Contact TLC Admin.' };
-    }
-    if (!acc.passwordOrPin || !passwordOrPin.trim() || acc.passwordOrPin !== passwordOrPin.trim()) {
-      return { ok: false, message: requireStaff ? 'Incorrect team PIN or password.' : 'Incorrect password.' };
-    }
-    const nowIso = new Date().toISOString().slice(0, 10);
+  const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
+    const canSeeBrokerData =
+      canAccessReverificationInventory(principal.role) ||
+      canAccessTlcConnect(principal.role, principal.status);
+
+    const [pubRes, projRes, enqRes, revPropRes, revReqRes, brkRes, reqRes] = await Promise.all([
+      tlcApi.getPublicProperties(),
+      tlcApi.getProjects(),
+      tlcApi.getEnquiries(),
+      canSeeBrokerData ? tlcApi.getReverificationProperties() : Promise.resolve(null),
+      canSeeBrokerData ? tlcApi.getReverificationRequests() : Promise.resolve(null),
+      canSeeBrokerData ? tlcApi.getBrokers() : Promise.resolve(null),
+      canSeeBrokerData ? tlcApi.getBrokerRequirements() : Promise.resolve(null),
+    ]);
+
+    setState((s) => {
+      const mergedPropsMap = new Map<string, PropertyItem>();
+      if (pubRes.ok && Array.isArray(pubRes.data?.items)) {
+        for (const p of pubRes.data.items) mergedPropsMap.set(p.id, p);
+      }
+      if (revPropRes?.ok && Array.isArray(revPropRes.data?.items)) {
+        for (const p of revPropRes.data.items) mergedPropsMap.set(p.id, p);
+      }
+      return {
+        ...s,
+        properties: mergedPropsMap.size > 0 || pubRes.ok ? Array.from(mergedPropsMap.values()) : s.properties,
+        projects: projRes.ok && Array.isArray(projRes.data?.projects) ? projRes.data.projects : s.projects,
+        centralMediaLibrary:
+          projRes.ok && Array.isArray(projRes.data?.centralMediaLibrary)
+            ? projRes.data.centralMediaLibrary
+            : s.centralMediaLibrary,
+        enquiries: enqRes.ok && Array.isArray(enqRes.data?.items) ? enqRes.data.items : s.enquiries,
+        reverificationRequests:
+          revReqRes?.ok && Array.isArray(revReqRes.data?.items)
+            ? revReqRes.data.items
+            : s.reverificationRequests,
+        brokerProfiles:
+          brkRes?.ok && Array.isArray(brkRes.data?.items) ? brkRes.data.items : s.brokerProfiles,
+        brokerRequirements:
+          reqRes?.ok && Array.isArray(reqRes.data?.items)
+            ? reqRes.data.items
+            : s.brokerRequirements,
+      };
+    });
+  };
+
+  const refreshLiveWorkspace = async () => {
+    const [pubRes, projRes] = await Promise.all([
+      tlcApi.getPublicProperties(),
+      tlcApi.getProjects(),
+    ]);
+    setState((s) => ({
+      ...s,
+      properties:
+        pubRes.ok && Array.isArray(pubRes.data?.items) ? pubRes.data.items : s.properties,
+      projects:
+        projRes.ok && Array.isArray(projRes.data?.projects) ? projRes.data.projects : s.projects,
+      centralMediaLibrary:
+        projRes.ok && Array.isArray(projRes.data?.centralMediaLibrary)
+          ? projRes.data.centralMediaLibrary
+          : s.centralMediaLibrary,
+    }));
+  };
+
+  useEffect(() => {
+    void refreshLiveWorkspace();
+  }, []);
+
+  const applyAuthenticatedPrincipal = async (principal: ServerPrincipal) => {
+    const acc = principalToUserAccount(principal);
     setState((s) => ({
       ...s,
       activeAccountId: acc.id,
       currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : s.currentEmployeeId,
-      accounts: s.accounts.map((a) => (a.id === acc.id ? { ...a, lastLoginAt: nowIso } : a)),
+      accounts: [acc, ...s.accounts.filter((a) => a.id !== acc.id)],
     }));
     setPortalViewRaw(isInternalStaffRole(acc.role) ? 'admin' : 'public');
     setRouteRaw(getDefaultRouteForRole(acc.role));
     setAuthModalOpen(false);
-    notify(`Signed in as ${acc.name} (${acc.role})`, 'success');
-    return { ok: true, message: 'Signed in successfully.' };
+    await hydrateAuthenticatedData(principal);
   };
 
-  const sendMobileOtp = (phone: string) => {
-    const digits = phone.replace(/\D/g, '').slice(-10);
-    if (digits.length !== 10) {
-      return { ok: false, message: 'Enter a valid 10-digit Indian mobile number.' };
+  const signInWithEmail = async (
+    email: string,
+    passwordOrPin: string,
+    requireStaff = false
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await tlcApi.login(email, passwordOrPin, requireStaff);
+    const principal = res.data?.data?.principal;
+    if (!res.ok || !principal) {
+      return { ok: false, message: res.message || 'Sign-in failed. Verify your credentials.' };
     }
-    if (!import.meta.env.DEV) {
-      return {
-        ok: false,
-        message: 'Simulated client-side OTP is disabled in production. Use verified server authentication.',
-      };
-    }
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setPendingOtp({ phone: digits, code, expiresAt: Date.now() + 5 * 60 * 1000 });
-    notify(`OTP issued for +91 ${digits} (Dev Mode)`, 'info');
-    return { ok: true, demoCode: code, message: `OTP sent to +91 ${digits}` };
+    await applyAuthenticatedPrincipal(principal);
+    notify(`Signed in as ${principal.name} (${principal.role})`, 'success');
+    return { ok: true, message: res.message || 'Signed in successfully.' };
   };
 
-  const verifyMobileOtp = (phone: string, otp: string) => {
-    if (!import.meta.env.DEV) {
-      return {
-        ok: false,
-        message: 'Simulated client-side OTP verification is disabled in production.',
-      };
+  const sendMobileOtp = async (phone: string): Promise<{ ok: boolean; message: string }> => {
+    const res = await tlcApi.sendPhoneOtp(phone);
+    if (!res.ok) {
+      return { ok: false, message: res.message || 'Unable to send SMS OTP.' };
     }
-    const digits = phone.replace(/\D/g, '').slice(-10);
-    if (!pendingOtp || pendingOtp.phone !== digits) {
-      return { ok: false, message: 'Please request an OTP for this mobile number first.' };
-    }
-    if (Date.now() > pendingOtp.expiresAt) {
-      return { ok: false, message: 'OTP expired. Request a fresh OTP.' };
-    }
-    if (pendingOtp.code !== otp.trim()) {
-      return { ok: false, message: 'Invalid 6-digit OTP code.' };
-    }
-    const today = new Date().toISOString().slice(0, 10);
-    const existing = state.accounts.find((a) => a.phone.replace(/\D/g, '').slice(-10) === digits);
-    if (existing) {
-      if (existing.status === 'Suspended') {
-        return { ok: false, message: 'This account is suspended. Contact TLC Admin.' };
-      }
-      setState((s) => ({
-        ...s,
-        activeAccountId: existing.id,
-        currentEmployeeId: isInternalStaffRole(existing.role) ? existing.id : s.currentEmployeeId,
-        accounts: s.accounts.map((a) => (a.id === existing.id ? { ...a, lastLoginAt: today } : a)),
-      }));
-      setPortalViewRaw(isInternalStaffRole(existing.role) ? 'admin' : 'public');
-      setRouteRaw(getDefaultRouteForRole(existing.role));
-      setPendingOtp(null);
-      setAuthModalOpen(false);
-      notify(`Signed in via OTP as ${existing.name}`, 'success');
-      return { ok: true, message: 'Signed in via OTP.' };
-    }
-
-    const newAcc: UserAccount = {
-      id: `USR-${Date.now().toString().slice(-6)}`,
-      name: `Client ${digits.slice(-4)}`,
-      email: `user.${digits.slice(-4)}@theleasingcompany.in`,
-      phone: digits,
-      role: UserRole.CLIENT,
-      division: 'External Portal',
-      passwordOrPin: otp.trim(),
-      status: 'Active',
-      authProvider: 'otp',
-      createdAt: today,
-      lastLoginAt: today,
-    };
-    setState((s) => ({
-      ...s,
-      accounts: [newAcc, ...s.accounts],
-      activeAccountId: newAcc.id,
-    }));
-    setPortalViewRaw('public');
-    setRouteRaw('role-dashboard');
-    setPendingOtp(null);
-    setAuthModalOpen(false);
-    notify(`Verified +91 ${digits} & signed in`, 'success');
-    return { ok: true, message: 'Account verified and signed in.' };
+    notify(res.message || 'Verification OTP sent via SMS.', 'info');
+    return { ok: true, message: res.message || 'Verification OTP sent via SMS.' };
   };
 
-  const signInWithGoogleDemo = (email = 'ananya.mehta@fintech.in', name = 'Ananya Mehta') => {
-    if (!import.meta.env.DEV) {
-      notify('Simulated Google login is disabled in production. Use verified OAuth or Email credentials.', 'warning');
-      return;
+  const verifyMobileOtp = async (
+    phone: string,
+    otp: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await tlcApi.verifyPhoneOtp(phone, otp);
+    const principal = res.data?.data?.principal;
+    if (!res.ok || !principal) {
+      return { ok: false, message: res.message || 'Invalid or expired OTP.' };
     }
-    const cleanEmail = email.trim().toLowerCase();
-    const today = new Date().toISOString().slice(0, 10);
-    const matched = state.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
-
-    if (matched) {
-      setState((s) => ({
-        ...s,
-        activeAccountId: matched.id,
-        currentEmployeeId: isInternalStaffRole(matched.role) ? matched.id : s.currentEmployeeId,
-        accounts: s.accounts.map((a) => (a.id === matched.id ? { ...a, lastLoginAt: today } : a)),
-      }));
-      setPortalViewRaw(isInternalStaffRole(matched.role) ? 'admin' : 'public');
-      setRouteRaw(getDefaultRouteForRole(matched.role));
-      setAuthModalOpen(false);
-      notify(`Signed in with Google as ${matched.name}`, 'success');
-      return;
-    }
-
-    const created: UserAccount = {
-      id: `USR-G-${Date.now().toString().slice(-5)}`,
-      name: name.trim() || 'Google User',
-      email: cleanEmail,
-      phone: '',
-      role: UserRole.CLIENT,
-      division: 'External Portal',
-      passwordOrPin: '',
-      status: 'Active',
-      authProvider: 'google',
-      createdAt: today,
-      lastLoginAt: today,
-    };
-    setState((s) => ({
-      ...s,
-      accounts: [created, ...s.accounts],
-      activeAccountId: created.id,
-    }));
-    setPortalViewRaw('public');
-    setRouteRaw('role-dashboard');
-    setAuthModalOpen(false);
-    notify(`Signed in with Google as ${created.name}`, 'success');
+    await applyAuthenticatedPrincipal(principal);
+    notify(`Signed in via SMS OTP as ${principal.name}`, 'success');
+    return { ok: true, message: res.message || 'Signed in via OTP.' };
   };
 
-  const registerAccount: TlcContextValue['registerAccount'] = (payload) => {
-    const cleanEmail = payload.email.trim().toLowerCase();
-    const cleanPhone = payload.phone.replace(/\D/g, '').slice(-10);
-    if (!payload.name.trim() || !cleanEmail || cleanPhone.length !== 10 || !payload.passwordOrPin.trim()) {
-      return { ok: false, message: 'Name, valid email, 10-digit mobile, and password are required.' };
-    }
-    if (state.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
-      return { ok: false, message: 'An account with this email already exists. Try signing in.' };
-    }
-    const today = new Date().toISOString().slice(0, 10);
-    const needsApproval =
-      payload.role === UserRole.BROKER ||
-      payload.role === UserRole.OWNER ||
-      payload.role === UserRole.DEVELOPER;
-    const newAccount: UserAccount = {
-      id: `USR-${Date.now().toString().slice(-6)}`,
-      name: payload.name.trim(),
-      email: cleanEmail,
-      phone: cleanPhone,
+  const registerAccount: TlcContextValue['registerAccount'] = async (payload) => {
+    const res = await tlcApi.register({
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone,
       role: payload.role,
-      division: isInternalStaffRole(payload.role) ? 'All Businesses' : 'External Portal',
-      company: payload.company?.trim() || undefined,
-      reraNumber: payload.reraNumber?.trim() || undefined,
-      passwordOrPin: payload.passwordOrPin.trim(),
-      status: needsApproval ? 'Pending Approval' : 'Active',
-      authProvider: 'email',
-      createdAt: today,
-      lastLoginAt: today,
-    };
-    setState((s) => ({
-      ...s,
-      accounts: [newAccount, ...s.accounts],
-      activeAccountId: newAccount.id,
-    }));
-    setPortalViewRaw(isInternalStaffRole(newAccount.role) ? 'admin' : 'public');
-    setRouteRaw(getDefaultRouteForRole(newAccount.role));
-    setAuthModalOpen(false);
-    notify(
-      needsApproval
-        ? `Registered as ${payload.role} (Pending Admin Approval — submissions enter Review Queue)`
-        : `Welcome ${newAccount.name}! Account created.`,
-      'success'
-    );
-    return { ok: true, message: 'Account created.' };
+      password: payload.passwordOrPin,
+      company: payload.company,
+      reraNumber: payload.reraNumber,
+    });
+    if (!res.ok) {
+      return { ok: false, message: res.message || 'Unable to create account.' };
+    }
+    const principal = res.data?.data?.principal;
+    if (principal && res.data?.data?.accessToken) {
+      await applyAuthenticatedPrincipal(principal);
+    }
+    notify(res.message || 'Account registered.', 'success');
+    return { ok: true, message: res.message || 'Account registered.' };
   };
 
-  const resetPassword = (identifier: string, newPassword: string) => {
-    if (!import.meta.env.DEV) {
-      return {
-        ok: false,
-        message: 'Unverified password reset is disabled in production. Use server-verified reset link.',
-      };
+  const resetPassword = async (identifier: string): Promise<{ ok: boolean; message: string }> => {
+    const res = await tlcApi.requestPasswordReset(identifier);
+    if (!res.ok) {
+      return { ok: false, message: res.message || 'Unable to dispatch password reset email.' };
     }
-    const q = identifier.trim().toLowerCase();
-    const digits = identifier.replace(/\D/g, '').slice(-10);
-    const target = state.accounts.find(
-      (a) =>
-        a.email.toLowerCase() === q ||
-        (digits.length === 10 && a.phone.replace(/\D/g, '').slice(-10) === digits)
-    );
-    if (!target) {
-      return { ok: false, message: 'No matching account found for that email or mobile.' };
-    }
-    if (newPassword.trim().length < 4) {
-      return { ok: false, message: 'New password or PIN must be at least 4 characters.' };
-    }
-    setState((s) => ({
-      ...s,
-      accounts: s.accounts.map((a) =>
-        a.id === target.id ? { ...a, passwordOrPin: newPassword.trim() } : a
-      ),
-    }));
-    notify(`Password updated for ${target.email}`, 'success');
-    return { ok: true, message: 'Password updated. You can now sign in.' };
+    notify(res.message || 'Password reset email sent.', 'success');
+    return { ok: true, message: res.message || 'Password reset email sent.' };
   };
 
   const switchAccount = (accountId: string) => {
     if (accountId === 'GUEST') {
-      signOut();
+      void signOut();
       return;
     }
-    if (!import.meta.env.DEV) {
-      notify('Quick account switching is disabled in production. Please sign in with credentials.', 'warning');
-      return;
-    }
-    const target = state.accounts.find((a) => a.id === accountId);
-    if (!target) return;
-    setState((s) => ({
-      ...s,
-      activeAccountId: target.id,
-      currentEmployeeId: isInternalStaffRole(target.role) ? target.id : s.currentEmployeeId,
-    }));
-    setPortalViewRaw(isInternalStaffRole(target.role) ? 'admin' : 'public');
-    setRouteRaw(getDefaultRouteForRole(target.role));
-    notify(`Switched session to ${target.name} (${target.role})`, 'info');
+    notify(
+      'Direct account switching is disabled. Sign in with verified Supabase credentials.',
+      'warning'
+    );
   };
 
   const updateAccountStatus = (accountId: string, status: AccountStatus) => {
@@ -830,11 +759,62 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`Account role updated to ${role}`, 'success');
   };
 
-  const signOut = () => {
-    setState((s) => ({ ...s, activeAccountId: 'GUEST' }));
+  const signOut = async () => {
+    await tlcApi.logout();
+    setState((s) => ({
+      ...s,
+      activeAccountId: 'GUEST',
+      currentEmployeeId: 'GUEST',
+      accounts: [],
+      brokerProfiles: [],
+      brokerRequirements: [],
+      reverificationRequests: [],
+      enquiries: [],
+    }));
     setPortalViewRaw('public');
     setRouteRaw('dashboard');
     notify('Signed out', 'info');
+    void refreshLiveWorkspace();
+  };
+
+  const syncMasterSheetFromServer = async (): Promise<{ ok: boolean; message: string }> => {
+    const res = await tlcApi.syncMasterSheet();
+    if (!res.ok) {
+      const msg = res.message || 'Master Sheet synchronization failed.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const stats = res.data?.stats;
+    const msg = stats
+      ? `Synced Master Sheet: ${stats.verifiedProperties} confirmed, ${stats.reverificationProperties} reverification, ${stats.brokersCount} brokers.`
+      : 'Master Sheet synchronized successfully.';
+    notify(msg, 'success');
+    if (activeAccount.role !== UserRole.GUEST) {
+      await hydrateAuthenticatedData({
+        id: activeAccount.id,
+        email: activeAccount.email,
+        name: activeAccount.name,
+        phone: activeAccount.phone,
+        role: activeAccount.role,
+        status: activeAccount.status,
+        company: activeAccount.company,
+        reraNumber: activeAccount.reraNumber,
+        division: activeAccount.division,
+        authProvider: activeAccount.authProvider,
+        tokenVerified: true,
+      });
+    } else {
+      await refreshLiveWorkspace();
+    }
+    return { ok: true, message: msg };
+  };
+
+  const fetchConfidentialVault = async (idOrCode: string) => {
+    const res = await tlcApi.getConfidentialVault(idOrCode);
+    if (!res.ok || !res.data?.vault) {
+      return { ok: false, message: res.message || 'Unable to load confidential property vault.' };
+    }
+    return { ok: true, vault: res.data.vault };
   };
 
   const startUploadProperty = (prefill: PropertyItem | null = null) => {
@@ -1180,64 +1160,48 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`Imported ${uniqueItems.length} listings into Reverification Required${skippedInfo}`, 'success');
   };
 
-  const requestPropertyReverification: TlcContextValue['requestPropertyReverification'] = (
+  const requestPropertyReverification: TlcContextValue['requestPropertyReverification'] = async (
     property,
     note
   ) => {
     if (!canAccessReverificationInventory(activeAccount.role)) {
       notify('Only registered Brokers and Admins can request property reverification.', 'warning');
-      return { ok: false };
+      return { ok: false, message: 'Unauthorized role.' };
     }
-    const nowIso = new Date().toISOString().slice(0, 10);
-    const req: ReverificationRequest = {
-      id: `REV-${Date.now().toString().slice(-6)}`,
-      propertyId: property.id,
-      propertyCode: property.propertyCode,
-      projectName: property.projectName,
-      location: property.location,
-      requestedById: activeAccount.id,
-      requestedByName: activeAccount.name,
-      requestedByRole: activeAccount.role,
-      requestedByCompany: activeAccount.company,
-      note: note?.trim() || undefined,
-      status: 'Requested',
-      requestedAt: nowIso,
-    };
+    const res = await tlcApi.createReverificationRequest(property.id, note);
+    if (!res.ok || !res.data?.request) {
+      const msg = res.message || 'Unable to submit reverification request to server.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const req = res.data.request;
     setState((s) => ({
       ...s,
       reverificationRequests: [req, ...s.reverificationRequests],
     }));
     notify(`Reverification requested for ${property.propertyCode} — TLC notified`, 'success');
-    return { ok: true, request: req };
+    return { ok: true, request: req, whatsappUrl: res.data.whatsappUrl };
   };
 
-  const approveReverificationAndPublish = (
+  const approveReverificationAndPublish = async (
     id: string,
     availability: AvailabilityStatus = AvailabilityStatus.AVAILABLE
-  ) => {
+  ): Promise<{ ok: boolean; missing?: string[]; message?: string }> => {
     if (!canApprovePublish(activeAccount.role)) {
       notify('Only authorized TLC Admins or Managers can verify and publish properties.', 'warning');
-      return { ok: false };
+      return { ok: false, message: 'Unauthorized role.' };
     }
-    const target = state.properties.find((p) => p.id === id);
-    if (!target) return { ok: false };
-
+    const res = await tlcApi.approveReverification(id, availability);
+    if (!res.ok || !res.data?.item) {
+      const msg = res.message || 'Unable to approve property on server.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const updatedItem = res.data.item;
     const today = new Date().toISOString().slice(0, 10);
     setState((s) => ({
       ...s,
-      properties: s.properties.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              availabilityStatus: availability,
-              verificationStatus: VerificationStatus.VERIFIED,
-              approvalStatus: 'Approved',
-              lastVerifiedDate: today,
-              verifiedBy: activeAccount.name,
-              lastUpdated: today,
-            }
-          : p
-      ),
+      properties: s.properties.map((p) => (p.id === id ? updatedItem : p)),
       reverificationRequests: s.reverificationRequests.map((r) =>
         r.propertyId === id && r.status === 'Requested'
           ? {
@@ -1250,7 +1214,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ),
     }));
     notify(
-      `${target.propertyCode} verified, approved & moved to Confirmed Inventory`,
+      `${updatedItem.propertyCode} verified, approved & moved to Confirmed Inventory`,
       'success'
     );
     return { ok: true };
@@ -2087,6 +2051,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reverificationRequests: state.reverificationRequests,
         requestPropertyReverification,
         approveReverificationAndPublish,
+        refreshLiveWorkspace,
+        syncMasterSheetFromServer,
+        fetchConfidentialVault,
         employees: state.employees,
         currentEmployee,
         setCurrentEmployeeId: (id) => switchAccount(id),
@@ -2103,7 +2070,6 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         signInWithEmail,
         sendMobileOtp,
         verifyMobileOtp,
-        signInWithGoogleDemo,
         registerAccount,
         resetPassword,
         switchAccount,

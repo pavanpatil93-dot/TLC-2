@@ -100,31 +100,35 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
     );
   };
 
-  const handleSendVerificationOtp = () => {
+  const handleSendVerificationOtp = async () => {
     const digits = normalizeIndianPhone(phone);
     if (digits.length !== 10) {
       setError('Enter a valid 10-digit Indian mobile number to receive a verification code.');
       return;
     }
-    if (!import.meta.env.DEV) {
-      setError('Simulated client-side OTP is disabled in production. Use verified server SMS OTP.');
+    const { tlcApi } = await import('../lib/apiClient');
+    const res = await tlcApi.sendPhoneOtp(digits);
+    if (!res.ok) {
+      setError(res.message || 'Unable to send SMS OTP via server.');
       return;
     }
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setOtpIssued(code);
+    setOtpIssued('sent');
     setOtpInput('');
     setOtpVerified(false);
     setError('');
-    notify(`Verification code issued for +91 ${digits} (Dev Mode)`, 'info');
+    notify(`Verification OTP sent via SMS to +91 ${digits}`, 'info');
   };
 
-  const handleVerifyOtp = () => {
-    if (!import.meta.env.DEV) {
-      setError('Simulated client-side OTP verification is disabled in production.');
+  const handleVerifyOtp = async () => {
+    const digits = normalizeIndianPhone(phone);
+    if (!otpIssued || !/^\d{6}$/.test(otpInput.trim())) {
+      setError('Enter the 6-digit SMS verification code sent to your mobile.');
       return;
     }
-    if (!otpIssued || otpInput.trim() !== otpIssued) {
-      setError('Invalid 6-digit verification code.');
+    const { tlcApi } = await import('../lib/apiClient');
+    const res = await tlcApi.verifyPhoneOtp(digits, otpInput.trim());
+    if (!res.ok) {
+      setError(res.message || 'Invalid or expired 6-digit verification code.');
       return;
     }
     setOtpVerified(true);
@@ -330,11 +334,6 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
                   >
                     Verify Code
                   </button>
-                  {import.meta.env.DEV && (
-                    <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                      Dev code: <strong className="font-mono-num">{otpIssued}</strong>
-                    </span>
-                  )}
                 </div>
               )}
             </div>
@@ -522,31 +521,35 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
 
   if (!profile) return null;
 
-  const handleSendOtp = () => {
+  const handleSendOtp = async () => {
     const digits = normalizeIndianPhone(phone);
     if (digits.length !== 10) {
       setError('Enter your valid 10-digit registered mobile number.');
       return;
     }
-    if (!import.meta.env.DEV) {
-      setError('Simulated client-side OTP is disabled in production. Use verified server SMS OTP.');
+    const { tlcApi } = await import('../lib/apiClient');
+    const res = await tlcApi.sendPhoneOtp(digits);
+    if (!res.ok) {
+      setError(res.message || 'Unable to send SMS OTP via server.');
       return;
     }
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    setOtpIssued(code);
+    setOtpIssued('sent');
     setOtpInput('');
     setOtpVerified(false);
     setError('');
-    notify(`Claim verification OTP generated for +91 ${digits} (Dev Mode)`, 'info');
+    notify(`Claim verification OTP sent via SMS to +91 ${digits}`, 'info');
   };
 
-  const handleVerifyOtp = () => {
-    if (!import.meta.env.DEV) {
-      setError('Simulated client-side OTP verification is disabled in production.');
+  const handleVerifyOtp = async () => {
+    const digits = normalizeIndianPhone(phone);
+    if (!otpIssued || !/^\d{6}$/.test(otpInput.trim())) {
+      setError('Enter the 6-digit SMS verification code sent to your mobile.');
       return;
     }
-    if (!otpIssued || otpInput.trim() !== otpIssued) {
-      setError('Incorrect 6-digit verification code.');
+    const { tlcApi } = await import('../lib/apiClient');
+    const res = await tlcApi.verifyPhoneOtp(digits, otpInput.trim());
+    if (!res.ok) {
+      setError(res.message || 'Incorrect or expired 6-digit verification code.');
       return;
     }
     setOtpVerified(true);
@@ -689,11 +692,6 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
                 >
                   Verify OTP
                 </button>
-                {import.meta.env.DEV && (
-                  <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                    Dev OTP: <strong className="font-mono-num">{otpIssued}</strong>
-                  </span>
-                )}
               </div>
             )}
           </div>

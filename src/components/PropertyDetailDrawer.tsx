@@ -183,7 +183,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
       ]
         .filter(Boolean)
         .join(' '),
-      assignedTo: 'Pavan Patil',
+      assignedTo: 'TLC Advisory Desk',
       source: 'Website Property Enquiry',
       priority: 'High',
       createdAt: today,

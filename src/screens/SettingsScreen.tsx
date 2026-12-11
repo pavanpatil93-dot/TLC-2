@@ -10,7 +10,6 @@ export const SettingsScreen: React.FC = () => {
     updateSettings,
     accounts,
     activeAccount,
-    switchAccount,
     updateAccountStatus,
     updateAccountRole,
     openAuthModal,
@@ -194,17 +193,15 @@ export const SettingsScreen: React.FC = () => {
                     </>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => switchAccount(acc.id)}
+                  <span
                     className={`px-3 py-1.5 rounded-lg font-medium border ${
                       active
                         ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                        : 'border-[#DCD8D0] dark:border-[#2F373D]'
+                        : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72] dark:text-[#9AA3A8]'
                     }`}
                   >
-                    {active ? 'Active Session' : 'Switch Session'}
-                  </button>
+                    {active ? 'Active Session' : 'Verified Account'}
+                  </span>
                 </div>
               </div>
             );

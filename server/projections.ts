@@ -1,0 +1,188 @@
+import {
+  ArchiveStatus,
+  AvailabilityStatus,
+  BrokerProfile,
+  BrokerRequirement,
+  PropertyEnquiry,
+  PropertyItem,
+  UserRole,
+  VerificationStatus,
+} from '../src/types/tlc';
+import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles';
+
+const CLOSED_AVAILABILITY = new Set<AvailabilityStatus>([
+  AvailabilityStatus.LEASED,
+  AvailabilityStatus.SOLD,
+  AvailabilityStatus.NOT_AVAILABLE,
+  AvailabilityStatus.WITHDRAWN,
+]);
+
+export function isClosedProperty(item: PropertyItem): boolean {
+  if (item.archiveStatus === ArchiveStatus.ARCHIVED) return true;
+  return CLOSED_AVAILABILITY.has(item.availabilityStatus);
+}
+
+export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
+  if (isClosedProperty(item)) return false;
+  if (item.verificationStatus !== VerificationStatus.VERIFIED) return false;
+  if (item.approvalStatus && item.approvalStatus !== 'Approved') return false;
+  return true;
+}
+
+export function isReverificationCandidate(item: PropertyItem): boolean {
+  if (isClosedProperty(item)) return false;
+  return item.verificationStatus !== VerificationStatus.VERIFIED;
+}
+
+/**
+ * Tier 1: Public / Client / Owner / Broker Confirmed Inventory Projection.
+ * Explicitly strips all confidential owner, broker source, private unit/door numbers, and internal remarks.
+ */
+export function projectPublicProperty(item: PropertyItem): PropertyItem {
+  const publicMedia = (item.mediaItems ?? []).filter(
+    (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
+  );
+
+  return {
+    ...item,
+    unitNumber: '',
+    ownerName: 'TLC Protected Owner',
+    ownerPhone: '',
+    brokerName: undefined,
+    brokerPhone: undefined,
+    source: item.source && !/^\+?\d{8,}$/.test(item.source) ? 'TLC Verified Inventory' : 'TLC Verified Inventory',
+    mediaItems: publicMedia.length > 0 ? publicMedia : undefined,
+  };
+}
+
+/**
+ * Tier 2: Reverification Required Projection for Registered Brokers & Admins.
+ * Strips confidential owner name/phone, broker private phone, and exact unit door number for non-Admin callers.
+ */
+export function projectReverificationProperty(
+  item: PropertyItem,
+  principal: AuthenticatedPrincipal
+): PropertyItem & { availabilityRequiresReconfirmation: true } {
+  const isAdmin = isStaffRole(principal.role);
+  const base = projectPublicProperty(item);
+
+  return {
+    ...base,
+    // Even for admins in list views, confidential owner phones stay in the dedicated audited vault endpoint
+    ownerName: isAdmin ? item.ownerName || 'TLC Protected Owner' : 'TLC Protected Owner',
+    ownerPhone: '',
+    brokerPhone: undefined,
+    unitNumber: '',
+    source: isAdmin ? item.source || 'Master Sheet' : 'TLC Master Sheet',
+    availabilityRequiresReconfirmation: true,
+  };
+}
+
+/**
+ * Tier 3: Audited Admin Confidential Vault Projection.
+ * Strictly restricted to verified active TLC internal staff (excluding READ_ONLY).
+ */
+export interface ConfidentialPropertyVaultRecord {
+  propertyId: string;
+  propertyCode: string;
+  projectName: string;
+  location: string;
+  towerName?: string;
+  unitNumber: string;
+  ownerName: string;
+  ownerPhone: string;
+  brokerName?: string;
+  brokerPhone?: string;
+  source: string;
+  remarks: string;
+  accessedBy: string;
+  accessedAt: string;
+}
+
+export function projectConfidentialPropertyVault(
+  item: PropertyItem,
+  principal: AuthenticatedPrincipal
+): ConfidentialPropertyVaultRecord {
+  return {
+    propertyId: item.id,
+    propertyCode: item.propertyCode,
+    projectName: item.projectName,
+    location: item.location,
+    towerName: item.towerName,
+    unitNumber: item.unitNumber || '',
+    ownerName: item.ownerName || 'TLC Protected Owner',
+    ownerPhone: item.ownerPhone || '',
+    brokerName: item.brokerName,
+    brokerPhone: item.brokerPhone,
+    source: item.source || '',
+    remarks: item.remarks || '',
+    accessedBy: principal.email,
+    accessedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Broker Directory Projection with Server-Side Contact Privacy Gate.
+ * Business phone & WhatsApp numbers are only exposed when:
+ *  - Caller is Admin/Approval staff, OR
+ *  - Broker profile is Verified + Active + contactSharingEnabled === true.
+ * Never leaks unconsented broker or owner numbers.
+ */
+export function projectBrokerProfile(
+  profile: BrokerProfile,
+  principal: AuthenticatedPrincipal
+): BrokerProfile {
+  const isAdmin = isApprovalRole(principal.role);
+  const isOwnerOfProfile = profile.claimedByAccountId === principal.id;
+  const allowDirectContact =
+    isAdmin ||
+    isOwnerOfProfile ||
+    (profile.verificationStatus === 'Verified' &&
+      profile.accessStatus === 'Active' &&
+      Boolean(profile.contactSharingEnabled));
+
+  return {
+    ...profile,
+    phone: allowDirectContact ? profile.phone : undefined,
+    whatsappPhone: allowDirectContact ? profile.whatsappPhone : undefined,
+    email: isAdmin || isOwnerOfProfile ? profile.email : undefined,
+    claimRequest: isAdmin || isOwnerOfProfile ? profile.claimRequest : undefined,
+  };
+}
+
+export function projectBrokerRequirement(
+  req: BrokerRequirement,
+  principal: AuthenticatedPrincipal
+): BrokerRequirement {
+  const isAdmin = isApprovalRole(principal.role);
+  const isPoster = req.postedByAccountId === principal.id;
+  const allowContact = isAdmin || isPoster || Boolean(req.contactSharingAllowed);
+
+  return {
+    ...req,
+    contactPhone: allowContact ? req.contactPhone : undefined,
+  };
+}
+
+/**
+ * Ownership-scoped Enquiry Projection.
+ * Clients see only their own enquiries; Owners see enquiries on their listings or their own; Admins see all.
+ */
+export function filterEnquiriesForPrincipal(
+  enquiries: PropertyEnquiry[],
+  principal: AuthenticatedPrincipal
+): PropertyEnquiry[] {
+  if (isStaffRole(principal.role)) {
+    return enquiries;
+  }
+  return enquiries.filter((enq) => {
+    if (enq.requesterId === principal.id) return true;
+    if (
+      (principal.role === UserRole.OWNER || principal.role === UserRole.DEVELOPER) &&
+      enq.ownerAccountId === principal.id
+    ) {
+      return true;
+    }
+    return false;
+  });
+}

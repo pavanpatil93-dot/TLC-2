@@ -56,6 +56,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
     reverificationRequests,
     requestPropertyReverification,
     approveReverificationAndPublish,
+    syncMasterSheetFromServer,
     updatePropertyAvailability,
     startUploadProperty,
     bulkUpsertProperties,
@@ -224,10 +225,10 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
     setSubmittedMessageText(null);
   };
 
-  const handleSubmitReverification = (e: React.FormEvent) => {
+  const handleSubmitReverification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requestTarget) return;
-    const res = requestPropertyReverification(requestTarget, requestNote);
+    const res = await requestPropertyReverification(requestTarget, requestNote);
     if (!res.ok) return;
     const requester = {
       name: activeAccount.name,
@@ -235,7 +236,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
       company: activeAccount.company,
     };
     setSubmittedWhatsAppUrl(
-      buildReverificationWhatsAppUrl(requestTarget, requester, requestNote)
+      res.whatsappUrl || buildReverificationWhatsAppUrl(requestTarget, requester, requestNote)
     );
     setSubmittedMessageText(
       buildReverificationWhatsAppMessage(requestTarget, requester, requestNote)
@@ -293,6 +294,14 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
 
           {isAdmin && (
             <>
+              <button
+                type="button"
+                onClick={() => void syncMasterSheetFromServer()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Sync Live Master Sheet</span>
+              </button>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -411,7 +420,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                       <button
                         type="button"
                         onClick={() =>
-                          approveReverificationAndPublish(
+                          void approveReverificationAndPublish(
                             targetProp.id,
                             AvailabilityStatus.AVAILABLE
                           )
@@ -709,7 +718,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                             <button
                               type="button"
                               onClick={() =>
-                                approveReverificationAndPublish(
+                                void approveReverificationAndPublish(
                                   item.id,
                                   AvailabilityStatus.AVAILABLE
                                 )

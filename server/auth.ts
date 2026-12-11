@@ -1,0 +1,517 @@
+import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import type { NextFunction, Request, Response } from 'express';
+import { AccountStatus, UserRole } from '../src/types/tlc';
+import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config';
+import {
+  AuthenticatedPrincipal,
+  isAllowedPublicRegistrationRole,
+  isStaffRole,
+  normalizeAccountStatus,
+  resolveAuthoritativeRole,
+} from './roles';
+
+export interface AuthServiceResult<T = unknown> {
+  ok: boolean;
+  statusCode: number;
+  message: string;
+  code?: string;
+  data?: T;
+}
+
+export interface SessionPayload {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  principal: AuthenticatedPrincipal;
+}
+
+export interface ProfileLookupFn {
+  (userId: string, email: string): Promise<{
+    role?: string;
+    status?: AccountStatus;
+    name?: string;
+    phone?: string;
+    company?: string;
+    reraNumber?: string;
+  } | null>;
+}
+
+export interface AuthService {
+  isConfigured(): boolean;
+  verifyAccessToken(token: string): Promise<AuthenticatedPrincipal | null>;
+  signInWithPassword(
+    email: string,
+    password: string,
+    requireStaff: boolean
+  ): Promise<AuthServiceResult<SessionPayload>>;
+  registerUser(payload: {
+    name: string;
+    email: string;
+    phone: string;
+    role: UserRole;
+    password: string;
+    company?: string;
+    reraNumber?: string;
+  }): Promise<AuthServiceResult<Partial<SessionPayload>>>;
+  sendPhoneOtp(phone: string): Promise<AuthServiceResult>;
+  verifyPhoneOtp(phone: string, token: string): Promise<AuthServiceResult<SessionPayload>>;
+  requestPasswordReset(email: string): Promise<AuthServiceResult>;
+  signOut(token?: string): Promise<void>;
+}
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      principal?: AuthenticatedPrincipal | null;
+      accessToken?: string;
+    }
+  }
+}
+
+function normalizeIndianPhoneE164(phone: string): { digits: string; e164: string } | null {
+  const digits = phone.replace(/\D/g, '').slice(-10);
+  if (digits.length !== 10 || !/^[6-9]\d{9}$/.test(digits)) {
+    return null;
+  }
+  return { digits, e164: `+91${digits}` };
+}
+
+async function buildPrincipalFromSupabaseUser(
+  user: User,
+  profileLookup?: ProfileLookupFn
+): Promise<AuthenticatedPrincipal> {
+  const email = (user.email || '').trim().toLowerCase();
+  const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
+  const userMeta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const dbProfile = profileLookup ? await profileLookup(user.id, email) : null;
+
+  // Role precedence: DB authoritative profile > Supabase app_metadata (server-managed) > restricted user_metadata
+  // Never allow a non-@theleasingcompany.in user to receive an internal staff/admin role.
+  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? userMeta.role ?? UserRole.CLIENT;
+  const authoritativeRole = resolveAuthoritativeRole(rawRoleCandidate, email);
+
+  const statusCandidate = dbProfile?.status ?? appMeta.status ?? userMeta.account_status ?? 'Active';
+  const status = normalizeAccountStatus(statusCandidate);
+
+  const phoneRaw = dbProfile?.phone || user.phone || String(userMeta.phone || '');
+  const phoneDigits = phoneRaw.replace(/\D/g, '').slice(-10);
+
+  const providerRaw = String(appMeta.provider || 'email').toLowerCase();
+  const authProvider: AuthenticatedPrincipal['authProvider'] = isStaffRole(authoritativeRole)
+    ? 'staff'
+    : providerRaw === 'phone'
+      ? 'otp'
+      : providerRaw === 'google'
+        ? 'google'
+        : 'email';
+
+  return {
+    id: user.id,
+    email: email || `user.${phoneDigits || user.id.slice(0, 6)}@theleasingcompany.in`,
+    name:
+      dbProfile?.name ||
+      String(userMeta.full_name || userMeta.name || '').trim() ||
+      (email ? email.split('@')[0] : 'TLC Member'),
+    phone: phoneDigits,
+    role: authoritativeRole,
+    status,
+    company: dbProfile?.company || (typeof userMeta.company === 'string' ? userMeta.company : undefined),
+    reraNumber:
+      dbProfile?.reraNumber ||
+      (typeof userMeta.rera_number === 'string' ? userMeta.rera_number : undefined),
+    division: isStaffRole(authoritativeRole) ? 'All Businesses' : 'External Portal',
+    authProvider,
+    tokenVerified: true,
+  };
+}
+
+export function createSupabaseAuthService(
+  config: ServerRuntimeConfig,
+  profileLookup?: ProfileLookupFn
+): AuthService {
+  const configured = Boolean(config.supabaseUrl && config.supabaseAnonKey);
+
+  function createStatelessClient(): SupabaseClient | null {
+    if (!configured) return null;
+    return createClient(config.supabaseUrl, config.supabaseAnonKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
+  }
+
+  function notConfiguredResult(): AuthServiceResult<never> {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'SUPABASE_AUTH_NOT_CONFIGURED',
+      message:
+        'Production Supabase Auth (cphnghmxnylcmpusmnvl) is not yet configured on this server. Set NEXT_PUBLIC_TLC_SUPABASE_URL and NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY on the server.',
+    };
+  }
+
+  return {
+    isConfigured() {
+      return configured;
+    },
+
+    async verifyAccessToken(token: string): Promise<AuthenticatedPrincipal | null> {
+      const cleanToken = token.trim();
+      if (!cleanToken) return null;
+      const client = createStatelessClient();
+      if (!client) return null;
+
+      const { data, error } = await client.auth.getUser(cleanToken);
+      if (error || !data.user) {
+        return null;
+      }
+      return buildPrincipalFromSupabaseUser(data.user, profileLookup);
+    },
+
+    async signInWithPassword(email: string, password: string, requireStaff: boolean) {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !password) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: 'Email address and password are required.',
+        };
+      }
+      if (requireStaff && (!config.staffSignInEnabled || !cleanEmail.endsWith(STAFF_EMAIL_DOMAIN))) {
+        return {
+          ok: false,
+          statusCode: 403,
+          message: 'TLC Team & Admin sign-in is restricted to verified @theleasingcompany.in accounts.',
+        };
+      }
+
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+
+      const { data, error } = await client.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+
+      if (error || !data.user || !data.session) {
+        return {
+          ok: false,
+          statusCode: 401,
+          message: error?.message || 'Invalid email or password.',
+        };
+      }
+
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+
+      if (principal.status === 'Suspended') {
+        return {
+          ok: false,
+          statusCode: 403,
+          message: 'This account is suspended. Please contact TLC Administration.',
+        };
+      }
+
+      if (requireStaff && !isStaffRole(principal.role)) {
+        return {
+          ok: false,
+          statusCode: 403,
+          message: 'This portal is restricted to authorized TLC team & admins.',
+        };
+      }
+
+      return {
+        ok: true,
+        statusCode: 200,
+        message: `Signed in as ${principal.name} (${principal.role})`,
+        data: {
+          accessToken: data.session.access_token,
+          refreshToken: data.session.refresh_token,
+          expiresAt: data.session.expires_at,
+          principal,
+        },
+      };
+    },
+
+    async registerUser(payload) {
+      const cleanEmail = payload.email.trim().toLowerCase();
+      const phoneInfo = normalizeIndianPhoneE164(payload.phone);
+
+      if (!payload.name.trim() || !cleanEmail || !phoneInfo || payload.password.length < 8) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: 'Full name, valid email, 10-digit Indian mobile number, and an 8+ character password are required.',
+        };
+      }
+
+      // Block privilege escalation on self-registration
+      if (!isAllowedPublicRegistrationRole(payload.role)) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'PRIVILEGE_ESCALATION_BLOCKED',
+          message: 'Internal Admin and Staff roles cannot be self-registered.',
+        };
+      }
+
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+
+      const needsApproval =
+        payload.role === UserRole.BROKER ||
+        payload.role === UserRole.OWNER ||
+        payload.role === UserRole.DEVELOPER;
+
+      const { data, error } = await client.auth.signUp({
+        email: cleanEmail,
+        password: payload.password,
+        options: {
+          data: {
+            full_name: payload.name.trim(),
+            phone: phoneInfo.digits,
+            role: payload.role,
+            company: payload.company?.trim() || '',
+            rera_number: payload.reraNumber?.trim() || '',
+            account_status: needsApproval ? 'Pending Approval' : 'Active',
+          },
+        },
+      });
+
+      if (error || !data.user) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: error?.message || 'Unable to create account with Supabase Auth.',
+        };
+      }
+
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+
+      if (!data.session) {
+        return {
+          ok: true,
+          statusCode: 201,
+          message:
+            'Account registered. Please verify your email address via the link sent by Supabase before signing in.',
+          data: { principal },
+        };
+      }
+
+      return {
+        ok: true,
+        statusCode: 201,
+        message: needsApproval
+          ? `Registered as ${payload.role}. Your account is pending TLC Admin verification.`
+          : `Welcome ${principal.name}! Account created.`,
+        data: {
+          accessToken: data.session.access_token,
+          refreshToken: data.session.refresh_token,
+          expiresAt: data.session.expires_at,
+          principal,
+        },
+      };
+    },
+
+    async sendPhoneOtp(phone: string) {
+      const phoneInfo = normalizeIndianPhoneE164(phone);
+      if (!phoneInfo) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: 'Enter a valid 10-digit Indian mobile number.',
+        };
+      }
+
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+
+      const { error } = await client.auth.signInWithOtp({
+        phone: phoneInfo.e164,
+      });
+
+      if (error) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: error.message || 'Unable to send SMS OTP via Supabase Auth.',
+        };
+      }
+
+      // Strictly never generate or return a simulated OTP code
+      return {
+        ok: true,
+        statusCode: 200,
+        message: `Verification OTP sent via SMS to +91 ${phoneInfo.digits}.`,
+      };
+    },
+
+    async verifyPhoneOtp(phone: string, token: string) {
+      const phoneInfo = normalizeIndianPhoneE164(phone);
+      const cleanOtp = token.trim();
+      if (!phoneInfo || !/^\d{6}$/.test(cleanOtp)) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: 'Valid 10-digit mobile number and 6-digit SMS OTP are required.',
+        };
+      }
+
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+
+      const { data, error } = await client.auth.verifyOtp({
+        phone: phoneInfo.e164,
+        token: cleanOtp,
+        type: 'sms',
+      });
+
+      if (error || !data.user || !data.session) {
+        return {
+          ok: false,
+          statusCode: 401,
+          message: error?.message || 'Invalid or expired 6-digit OTP.',
+        };
+      }
+
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      if (principal.status === 'Suspended') {
+        return {
+          ok: false,
+          statusCode: 403,
+          message: 'This account is suspended. Contact TLC Admin.',
+        };
+      }
+
+      return {
+        ok: true,
+        statusCode: 200,
+        message: `Signed in via verified SMS OTP as ${principal.name}`,
+        data: {
+          accessToken: data.session.access_token,
+          refreshToken: data.session.refresh_token,
+          expiresAt: data.session.expires_at,
+          principal,
+        },
+      };
+    },
+
+    async requestPasswordReset(email: string) {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: 'Enter your registered email address to receive a verified password reset link.',
+        };
+      }
+
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+
+      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${config.publicHostname}/auth/reset-callback`,
+      });
+
+      if (error) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: error.message || 'Unable to dispatch password reset email.',
+        };
+      }
+
+      return {
+        ok: true,
+        statusCode: 200,
+        message: 'If an account exists for that email, a verified password reset link has been sent.',
+      };
+    },
+
+    async signOut(token?: string) {
+      if (!token) return;
+      const client = createStatelessClient();
+      if (!client) return;
+      try {
+        await client.auth.admin.signOut(token);
+      } catch {
+        // Anon client cannot call admin.signOut; client clears in-memory Bearer token immediately
+      }
+    },
+  };
+}
+
+export function extractBearerToken(req: Request): string {
+  const header = req.headers.authorization;
+  if (!header || !header.toLowerCase().startsWith('bearer ')) {
+    return '';
+  }
+  return header.slice(7).trim();
+}
+
+export function createAuthMiddlewares(authService: AuthService) {
+  const attachPrincipal = async (req: Request, _res: Response, next: NextFunction) => {
+    const token = extractBearerToken(req);
+    req.accessToken = token || undefined;
+    if (!token) {
+      req.principal = null;
+      next();
+      return;
+    }
+    try {
+      req.principal = await authService.verifyAccessToken(token);
+    } catch {
+      req.principal = null;
+    }
+    next();
+  };
+
+  const requireAuth = (req: Request, res: Response, next: NextFunction) => {
+    if (!req.principal) {
+      res.status(401).json({
+        ok: false,
+        code: 'UNAUTHORIZED',
+        message: 'Authentication required. Sign in with a valid Supabase session.',
+      });
+      return;
+    }
+    if (req.principal.status === 'Suspended') {
+      res.status(403).json({
+        ok: false,
+        code: 'ACCOUNT_SUSPENDED',
+        message: 'Your account is suspended. Contact TLC Administration.',
+      });
+      return;
+    }
+    next();
+  };
+
+  const requirePermission = (
+    check: (principal: AuthenticatedPrincipal) => boolean,
+    deniedMessage = 'You do not have permission to access this resource.'
+  ) => {
+    return (req: Request, res: Response, next: NextFunction) => {
+      if (!req.principal) {
+        res.status(401).json({
+          ok: false,
+          code: 'UNAUTHORIZED',
+          message: 'Authentication required.',
+        });
+        return;
+      }
+      if (!check(req.principal)) {
+        res.status(403).json({
+          ok: false,
+          code: 'FORBIDDEN',
+          message: deniedMessage,
+        });
+        return;
+      }
+      next();
+    };
+  };
+
+  return { attachPrincipal, requireAuth, requirePermission };
+}
