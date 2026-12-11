@@ -24,11 +24,12 @@ const readProperty = cache(async (unitId: string) => {
   const { listings, status } = await readLandingInventory();
   if (status === "unavailable") throw new Error("Public inventory is temporarily unavailable");
   const code = unitId.toLowerCase();
-  const unit = listings.find(item => (item.unitId || item.id.split(":").at(-1))?.toLowerCase() === code);
-  if (!unit) notFound();
+  const matches = listings.filter(item => (item.unitId || item.id.split(":").at(-1))?.toLowerCase() === code);
+  if (matches.length !== 1) notFound();
+  const unit = matches[0];
 
   const reference = unit.unitId || unit.id.split(":").at(-1) || unitId;
-  const name = unit.projectName || unit.title;
+  const name = unit.projectName || unit.title.split(" · ")[0];
   const projectSlug = unit.projectSlug || slugifyProjectName(name);
   // Use only listing media supplied by the approved public inventory reader.
   // Do not substitute project imagery in the share preview without separate approval.
@@ -46,7 +47,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const description = [
     propertyCategory(unit),
     amountLabel(unit.priceInr, unit.transaction),
-    unit.areaSqFt ? valueLabel(unit.areaSqFt) + " carpet" : "",
+    unit.areaSqFt ? valueLabel(unit.areaSqFt) + (unit.carpetEstimated ? " estimated carpet" : " carpet") : "",
     unit.furnishingIsStandard ? "" : unit.furnishing
   ].filter(Boolean).join(" · ") + ". Request details or arrange a visit with TLC.";
 
@@ -80,7 +81,6 @@ export default async function PropertyDetail({ params, searchParams }: Props) {
     { label: "Carpet area", value: valueLabel(unit.areaSqFt), note: unit.carpetEstimated ? "Estimated" : unit.carpetRatePerSqFt ? `₹${unit.carpetRatePerSqFt.toLocaleString("en-IN")} per sq.ft. carpet` : "" },
     { label: "Built-up area", value: valueLabel(unit.builtUpSqFt), note: unit.builtUpEstimated ? "Estimated" : "" },
     { label: "Fit-out", value: unit.furnishing || "On request" },
-    { label: "Floor", value: unit.floor || "On request" },
     { label: "Possession", value: unit.possessionIsStandard ? "To confirm" : unit.possessionStatus || "To confirm" },
     { label: "Parking", value: unit.parkingIsStandard ? "On request" : unit.carParking || "On request" }
   ];
