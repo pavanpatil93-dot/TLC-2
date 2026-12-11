@@ -1,11 +1,15 @@
 import { CrmCallRecord, CrmDealItem, CrmLead } from '../types/tlc';
 
-// Seeded from app/src/main/assets/actual_crm.json + sample active team leads/deals/calls
-export const SEED_CRM_LEADS: CrmLead[] = [
+/**
+ * Isolated strictly to Development / Testing (`import.meta.env.DEV`).
+ * Uses synthetic RFC-reserved 555 test phone numbers so real client PII is never bundled.
+ * In production builds, CRM records must be fetched from authenticated Supabase / server APIs.
+ */
+const DEV_CRM_LEADS: CrmLead[] = [
   {
     id: 'CRM-000001',
-    name: 'Geetanjali Gupta',
-    phone: '9822145670',
+    name: 'Geetanjali Gupta (Demo)',
+    phone: '9000555101',
     clientType: 'Direct Client',
     segment: 'Commercial',
     requirement: 'Lease Office Furnished',
@@ -17,9 +21,9 @@ export const SEED_CRM_LEADS: CrmLead[] = [
     carpetSqFt: 850,
     status: 'Exploring Market',
     nextFollowUp: '2026-12-10',
-    notes: '10 seating; office expansion | Lead source: Historical chat | Priority: High',
+    notes: '10 seating; office expansion | Dev test fixture',
     assignedTo: 'Pavan Patil',
-    source: 'TLC-1 Master Database',
+    source: 'Dev Test Fixture',
     priority: 'High',
     verificationNote: 'Needs Verification',
     createdAt: '2026-11-18',
@@ -36,8 +40,8 @@ export const SEED_CRM_LEADS: CrmLead[] = [
   },
   {
     id: 'CRM-000002',
-    name: 'Rahul Tiwari',
-    phone: '9850123498',
+    name: 'Rahul Tiwari (Demo)',
+    phone: '9000555102',
     clientType: 'Direct Client',
     segment: 'Commercial',
     requirement: 'Buy Office',
@@ -49,9 +53,9 @@ export const SEED_CRM_LEADS: CrmLead[] = [
     carpetSqFt: 1200,
     status: 'Site Visit Pending',
     nextFollowUp: '2026-12-11',
-    notes: 'Under construction or ready to move; Pristine Allure or Global Business Hub suggested.',
+    notes: 'Under construction or ready to move; Global Business Hub suggested.',
     assignedTo: 'Sanket Kulkarni',
-    source: 'TLC-1 Master Database',
+    source: 'Dev Test Fixture',
     priority: 'High',
     createdAt: '2026-11-20',
     shortlistedPropertyIds: ['prop-oo-1050', 'prop-oo-1081'],
@@ -67,8 +71,8 @@ export const SEED_CRM_LEADS: CrmLead[] = [
   },
   {
     id: 'CRM-000003',
-    name: 'Sachin Patle',
-    phone: '9765008812',
+    name: 'Sachin Patle (Demo)',
+    phone: '9000555103',
     clientType: 'Direct Client',
     segment: 'Commercial',
     requirement: 'Buy Shop',
@@ -82,7 +86,7 @@ export const SEED_CRM_LEADS: CrmLead[] = [
     nextFollowUp: '2026-12-12',
     notes: 'Main-road facing ground/1st floor; ₹3 Cr+ budget.',
     assignedTo: 'Pavan Patil',
-    source: 'TLC-1 Master Database',
+    source: 'Dev Test Fixture',
     priority: 'High',
     createdAt: '2026-11-21',
     shortlistedPropertyIds: ['prop-so-301'],
@@ -98,8 +102,8 @@ export const SEED_CRM_LEADS: CrmLead[] = [
   },
   {
     id: 'CRM-000004',
-    name: 'Manuvendra Singh (CP client)',
-    phone: '9922088441',
+    name: 'Manuvendra Singh (CP Client Demo)',
+    phone: '9000555104',
     clientType: 'Broker / CP',
     segment: 'Commercial',
     requirement: 'Lease Office',
@@ -113,7 +117,7 @@ export const SEED_CRM_LEADS: CrmLead[] = [
     nextFollowUp: '2026-12-10',
     notes: '40 workstations; 3 meeting rooms; 20 car parks.',
     assignedTo: 'Pavan Patil',
-    source: 'TLC-1 Master Database',
+    source: 'Dev Test Fixture',
     priority: 'High',
     createdAt: '2026-11-24',
     shortlistedPropertyIds: ['prop-lo-078', 'prop-lo-077'],
@@ -129,8 +133,8 @@ export const SEED_CRM_LEADS: CrmLead[] = [
   },
   {
     id: 'CRM-000005',
-    name: 'Ananya Deshpande',
-    phone: '9823441122',
+    name: 'Ananya Deshpande (Demo)',
+    phone: '9000555105',
     clientType: 'Direct Client',
     segment: 'Residential',
     requirement: '3.5 / 4 BHK Luxury Lease',
@@ -144,7 +148,7 @@ export const SEED_CRM_LEADS: CrmLead[] = [
     nextFollowUp: '2026-12-11',
     notes: 'Relocating leadership family; needs riverfront or quiet tree-lined complex.',
     assignedTo: 'Aditi Sharma',
-    source: 'Referral',
+    source: 'Dev Test Fixture',
     priority: 'Medium',
     createdAt: '2026-11-29',
     shortlistedPropertyIds: ['prop-rr-401', 'prop-rr-402'],
@@ -153,18 +157,18 @@ export const SEED_CRM_LEADS: CrmLead[] = [
         id: 'act-105',
         timestamp: '2026-12-08 17:45',
         type: 'Site Visit',
-        summary: 'Shortlisted Panchshil Towers C-1904 after evening tour.',
+        summary: 'Shortlisted Panchshil Towers unit after evening tour.',
         actor: 'Aditi Sharma',
       },
     ],
   },
 ];
 
-export const SEED_DEALS: CrmDealItem[] = [
+const DEV_DEALS: CrmDealItem[] = [
   {
     id: 'DEAL-201',
     leadId: 'CRM-000004',
-    clientName: 'Manuvendra Singh (CP client)',
+    clientName: 'Manuvendra Singh (CP Client Demo)',
     propertyId: 'prop-lo-077',
     propertyCode: 'LO-077',
     projectName: 'Marisoft - 1',
@@ -175,7 +179,7 @@ export const SEED_DEALS: CrmDealItem[] = [
     gstIncluded: true,
     stage: 'LOI / Token',
     expectedCloseDate: '2026-12-20',
-    ownerName: 'Marisoft Holdings',
+    ownerName: 'TLC Protected Owner',
     assignedTo: 'Pavan Patil',
     notes: 'LOI terms under review: 36-month lock-in, 5% annual escalation.',
     updatedAt: '2026-12-08',
@@ -183,7 +187,7 @@ export const SEED_DEALS: CrmDealItem[] = [
   {
     id: 'DEAL-202',
     leadId: 'CRM-000005',
-    clientName: 'Ananya Deshpande',
+    clientName: 'Ananya Deshpande (Demo)',
     propertyId: 'prop-rr-401',
     propertyCode: 'RR-401',
     projectName: 'Panchshil Towers',
@@ -194,14 +198,14 @@ export const SEED_DEALS: CrmDealItem[] = [
     gstIncluded: true,
     stage: 'Draft Agreement',
     expectedCloseDate: '2026-12-15',
-    ownerName: 'Dr. Anirudh Kulkarni',
+    ownerName: 'TLC Protected Owner',
     assignedTo: 'Aditi Sharma',
     notes: '11-month leave & license draft shared for landlord sign-off.',
     updatedAt: '2026-12-07',
   },
   {
     id: 'DEAL-203',
-    clientName: 'Kasturi Advisory LLP',
+    clientName: 'Kasturi Advisory LLP (Demo)',
     propertyId: 'prop-oo-1050',
     propertyCode: 'OO-1050',
     projectName: 'Global Business Hub',
@@ -212,31 +216,31 @@ export const SEED_DEALS: CrmDealItem[] = [
     gstIncluded: true,
     stage: 'Brokerage Billed',
     expectedCloseDate: '2026-12-18',
-    ownerName: 'Rohan Deshmukh',
+    ownerName: 'TLC Protected Owner',
     assignedTo: 'Pavan Patil',
     notes: '2% buyer-side advisory invoice raised after agreement registration.',
     updatedAt: '2026-12-06',
   },
 ];
 
-export const SEED_CALLS: CrmCallRecord[] = [
+const DEV_CALLS: CrmCallRecord[] = [
   {
     id: 'CALL-501',
-    callerName: 'Shrechand Tejwani',
-    phone: '8605722967',
+    callerName: 'Owner Desk Inquiry (Demo)',
+    phone: '9000555201',
     direction: 'Incoming',
     timestamp: '2026-12-09 10:18',
     durationSec: 185,
     status: 'Unlogged',
     linkedType: 'Property Owner',
     linkedId: 'prop-lo-028',
-    linkedLabel: 'LO-028 · World Trade Centre T.2-103',
+    linkedLabel: 'LO-028 · World Trade Centre',
     notes: 'Owner called regarding tenant inspection slot.',
   },
   {
     id: 'CALL-502',
-    callerName: 'Geetanjali Gupta',
-    phone: '9822145670',
+    callerName: 'Geetanjali Gupta (Demo)',
+    phone: '9000555101',
     direction: 'Outgoing',
     timestamp: '2026-12-09 11:05',
     durationSec: 242,
@@ -248,8 +252,8 @@ export const SEED_CALLS: CrmCallRecord[] = [
   },
   {
     id: 'CALL-503',
-    callerName: 'Unknown Caller (Baner)',
-    phone: '9890445512',
+    callerName: 'Inbound Enquiry (Baner Demo)',
+    phone: '9000555202',
     direction: 'Missed',
     timestamp: '2026-12-09 12:30',
     durationSec: 0,
@@ -258,8 +262,8 @@ export const SEED_CALLS: CrmCallRecord[] = [
   },
   {
     id: 'CALL-504',
-    callerName: 'CP Alpesh Shah',
-    phone: '9145078811',
+    callerName: 'CP Alpesh Shah (Demo)',
+    phone: '9000555301',
     direction: 'Incoming',
     timestamp: '2026-12-08 16:40',
     durationSec: 310,
@@ -270,3 +274,8 @@ export const SEED_CALLS: CrmCallRecord[] = [
     notes: 'Confirmed 4.61% gross ROI sheet & tenant lock-in expiry.',
   },
 ];
+
+// Production bundles export empty arrays so Vite dead-code eliminates DEV_CRM_LEADS / DEV_DEALS / DEV_CALLS.
+export const SEED_CRM_LEADS: CrmLead[] = import.meta.env.DEV ? DEV_CRM_LEADS : [];
+export const SEED_DEALS: CrmDealItem[] = import.meta.env.DEV ? DEV_DEALS : [];
+export const SEED_CALLS: CrmCallRecord[] = import.meta.env.DEV ? DEV_CALLS : [];

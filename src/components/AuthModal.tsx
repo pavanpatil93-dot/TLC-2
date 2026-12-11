@@ -274,13 +274,15 @@ export const AuthModal: React.FC = () => {
                 >
                   Sign In
                 </button>
-                <button
-                  type="button"
-                  onClick={() => signInWithGoogleDemo('ananya.mehta@fintech.in', 'Ananya Mehta')}
-                  className="px-4 py-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-                >
-                  Continue with Google
-                </button>
+                {import.meta.env.DEV && (
+                  <button
+                    type="button"
+                    onClick={() => signInWithGoogleDemo('ananya.mehta@fintech.in', 'Ananya Mehta')}
+                    className="px-4 py-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                  >
+                    Continue with Google (Dev)
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => openAuthModal('otp')}
@@ -302,7 +304,7 @@ export const AuthModal: React.FC = () => {
                     [
                       ['USR-CLI-01', 'Client', 'Ananya Mehta'],
                       ['USR-BRK-01', 'Broker', 'Alpesh Shah'],
-                      ['USR-OWN-01', 'Owner', 'Vikramaditya Joshi'],
+                      ['USR-OWN-01', 'Owner', 'TLC Owner Preview'],
                       ['EMP-01', 'Admin', 'Pavan Patil'],
                     ] as const
                   ).map(([accId, roleLabel, personName]) => {
@@ -366,7 +368,7 @@ export const AuthModal: React.FC = () => {
                   <input
                     type="tel"
                     required
-                    placeholder="e.g. 9890011223"
+                    placeholder="10-digit mobile number"
                     value={otpPhone}
                     onChange={(e) => setOtpPhone(e.target.value)}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -381,10 +383,10 @@ export const AuthModal: React.FC = () => {
                 </button>
               </div>
 
-              {otpSentCode && (
+              {import.meta.env.DEV && otpSentCode && (
                 <div className="rounded-lg border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#282112] p-3 flex items-center justify-between gap-2">
                   <span>
-                    Verification code sent:{' '}
+                    Dev verification code:{' '}
                     <strong className="font-mono-num text-sm">{otpSentCode}</strong>
                   </span>
                   <button
@@ -563,7 +565,7 @@ export const AuthModal: React.FC = () => {
                   required
                   value={resetIdentifier}
                   onChange={(e) => setResetIdentifier(e.target.value)}
-                  placeholder="name@company.in or 9890011223"
+                  placeholder="name@company.in or 10-digit mobile"
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                 />
               </div>
@@ -638,12 +640,12 @@ export const AuthModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setTeamEmail('pavan@theleasingcompany.in');
-                      setTeamPin('1234');
+                      switchAccount('EMP-01');
+                      closeAuthModal();
                     }}
                     className="px-3.5 py-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
                   >
-                    Dev Only: Fill Admin Demo
+                    Dev Only: Preview Admin Session
                   </button>
                 )}
               </div>

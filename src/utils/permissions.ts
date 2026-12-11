@@ -86,6 +86,16 @@ export function canAccessReverificationInventory(role: UserRole): boolean {
   return category === 'broker' || category === 'admin';
 }
 
+export function canAccessTlcConnect(role: UserRole, status: AccountStatus = 'Active'): boolean {
+  if (status === 'Suspended') return false;
+  const category = getPrimaryRoleCategory(role);
+  return category === 'broker' || category === 'admin';
+}
+
+export function canManageBrokerNetwork(role: UserRole): boolean {
+  return APPROVAL_ROLES.has(role);
+}
+
 export function canRevealConfidentialPhones(role: UserRole, settingEnabled: boolean): boolean {
   if (!settingEnabled) return false;
   if (!INTERNAL_STAFF_ROLES.has(role)) return false;

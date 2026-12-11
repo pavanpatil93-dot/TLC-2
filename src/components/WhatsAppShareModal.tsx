@@ -144,7 +144,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           </label>
           <input
             type="tel"
-            placeholder="e.g. 9822145670"
+            placeholder="10-digit WhatsApp mobile number"
             value={recipientPhone}
             onChange={(e) => setRecipientPhone(e.target.value)}
             className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs font-mono-num"

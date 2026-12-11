@@ -1124,7 +1124,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Unit / Office / Flat No. (Confidential)</label>
                     <input
                       type="text"
-                      placeholder="e.g. T.2-103 or T1-402"
+                      placeholder="Confidential unit / office no."
                       value={unitNumber}
                       onChange={(e) => setUnitNumber(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
@@ -2196,7 +2196,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               type="button"
               onClick={() =>
                 setWaText(
-                  'Available furnished office in World Trade Centre Kharadi, 5th floor, 2800 sq.ft carpet, 45 workstations, 2 cabins, 2 car parks, rent 92 rs/sqft, call Sunil Mishra 7057925425'
+                  'Available furnished office in World Trade Centre Kharadi, 5th floor, 2800 sq.ft carpet, 45 workstations, 2 cabins, 2 car parks, rent 92 rs/sqft, contact TLC Channel Partner Desk'
                 )
               }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"

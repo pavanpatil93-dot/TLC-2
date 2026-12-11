@@ -396,9 +396,9 @@ export function parseBulkPropertyCsv(
 
 export const SAMPLE_UPLOAD_CSV = [
   'Category,Project Name,Location,Unit,Floor,Carpet SqFt,Built-up SqFt,Monthly Rent or Price,Furnishing,Possession,Owner Name,Owner Phone,Source,Remarks',
-  'Off Lease,World Trade Centre,Kharadi,T3-504,5th,2400,3200,228000,Furnished,Immediate,Rajesh Deshmukh,9822104455,Direct Owner,48 workstations 2 cabins 2 car parks',
-  'Shop Lease,Nyati Empress,Viman Nagar,G-12,Ground,1150,1550,185000,Warm Shell,Immediate,Meera Kulkarni,9823019988,Broker,High frontage showroom suitable for cafe/clinic',
-  'Resi Rent,Panchshil Towers,Kharadi,B-1402,14th,1650,2150,95000,Semi-Furnished,01-Jan-2027,Amit Joshi,9850011223,Direct Owner,3 BHK family preferred 2 covered parking',
+  'Off Lease,World Trade Centre,Kharadi,,5th,2400,3200,228000,Furnished,Immediate,TLC Owner Desk,,Direct Owner,48 workstations 2 cabins 2 car parks',
+  'Shop Lease,Nyati Empress,Viman Nagar,,Ground,1150,1550,185000,Warm Shell,Immediate,TLC Broker Desk,,Broker,High frontage showroom suitable for cafe/clinic',
+  'Resi Rent,Panchshil Towers,Kharadi,,14th,1650,2150,95000,Semi-Furnished,01-Jan-2027,TLC Owner Desk,,Direct Owner,3 BHK family preferred 2 covered parking',
 ].join('\n');
 
 async function computeDataChecksum(input: string): Promise<string> {

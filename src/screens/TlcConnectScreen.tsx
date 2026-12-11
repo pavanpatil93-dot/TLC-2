@@ -1,176 +1,1728 @@
-import React, { useMemo, useState } from 'react';
-import { Building2, MessageSquare, Search, Share2, Users } from 'lucide-react';
-import { ArchiveStatus, AvailabilityStatus, PropertyItem, VerificationStatus } from '../types/tlc';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  ClipboardList,
+  Edit3,
+  FileSpreadsheet,
+  GitMerge,
+  Lock,
+  Phone,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import {
+  ArchiveStatus,
+  BrokerAccessStatus,
+  BrokerDirectorySheet,
+  BrokerProfile,
+  BrokerRequirement,
+  BrokerSegment,
+  BrokerVerificationStatus,
+  InventoryTab,
+  PropertyItem,
+  UserRole,
+} from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
+import {
+  canAccessTlcConnect,
+  canManageBrokerNetwork,
+} from '../utils/permissions';
+import {
+  canBrokerContactDirectly,
+  detectDuplicateBrokerPairs,
+  getBrokerDirectCallUrl,
+  getBrokerDirectWhatsAppUrl,
+  getTlcDeskIntroWhatsAppUrl,
+  normalizeIndianPhone,
+  parseBrokerDirectoryCsv,
+  SUPPORTED_BROKER_SEGMENTS,
+} from '../utils/brokerNetwork';
+import {
+  AUTHORIZED_MASTER_SHEET_ID,
+  isConfirmedAvailableProperty,
+  TLC_WHATSAPP_NUMBER,
+} from '../utils/masterSheetSync';
 import {
   formatIndianCurrency,
   formatNumber,
+  formatRateValue,
+  isClosedOrArchived,
   isRentalTab,
   primaryAmountForProperty,
 } from '../utils/calculations';
+import { WhatsAppIcon } from '../components/WhatsAppIcon';
+import {
+  BrokerProfileFormModal,
+  ClaimBrokerProfileModal,
+  PostRequirementModal,
+  ShareRequirementWhatsAppModal,
+} from '../components/BrokerNetworkModals';
 
 interface TlcConnectScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
   onShareProperties: (list: PropertyItem[]) => void;
 }
 
+type ConnectTab = 'directory' | 'properties' | 'requirements' | 'admin';
+
 export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   onOpenProperty,
   onShareProperties,
 }) => {
-  const { brokersVendors, properties, setRoute } = useTlcStore();
-  const [query, setQuery] = useState('');
+  const {
+    activeAccount,
+    brokerProfiles,
+    brokerRequirements,
+    properties,
+    reviewBrokerClaim,
+    updateBrokerGovernance,
+    bulkImportBrokerProfiles,
+    mergeDuplicateBrokers,
+    deleteBrokerProfile,
+    updateBrokerRequirementStatus,
+    startUploadProperty,
+    setRoute,
+    notify,
+  } = useTlcStore();
 
-  const brokers = useMemo(() => {
-    const partners = brokersVendors.filter((b) => b.type === 'Channel Partner');
-    if (!query.trim()) return partners;
-    const q = query.trim().toLowerCase();
-    return partners.filter((b) =>
-      `${b.name} ${b.company} ${b.focusAreas.join(' ')} ${b.notes}`.toLowerCase().includes(q)
+  const isAdmin = canManageBrokerNetwork(activeAccount.role);
+  const canAccess = canAccessTlcConnect(activeAccount.role, activeAccount.status);
+
+  const [activeTab, setActiveTab] = useState<ConnectTab>('directory');
+
+  // Broker Directory filters
+  const [brokerQuery, setBrokerQuery] = useState('');
+  const [segmentFilter, setSegmentFilter] = useState<'All' | BrokerSegment>('All');
+  const [directoryFilter, setDirectoryFilter] = useState<'All' | BrokerDirectorySheet>('All');
+  const [locationFilter, setLocationFilter] = useState('All');
+  const [projectFilter, setProjectFilter] = useState('All');
+  const [specFilter, setSpecFilter] = useState('All');
+
+  // Available Properties filters
+  const [propQuery, setPropQuery] = useState('');
+  const [propPortfolio, setPropPortfolio] = useState<'All' | 'Commercial' | 'Residential'>('All');
+  const [propTx, setPropTx] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
+  const [propLocation, setPropLocation] = useState('All');
+
+  // Active Requirements filters
+  const [reqQuery, setReqQuery] = useState('');
+  const [reqSegment, setReqSegment] = useState<'All' | BrokerSegment>('All');
+  const [reqTx, setReqTx] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
+  const [reqLocation, setReqLocation] = useState('All');
+  const [showClosedReqs, setShowClosedReqs] = useState(false);
+
+  // Modals
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [editingBroker, setEditingBroker] = useState<BrokerProfile | null>(null);
+  const [claimingBroker, setClaimingBroker] = useState<BrokerProfile | null>(null);
+  const [postReqModalOpen, setPostReqModalOpen] = useState(false);
+  const [sharingRequirement, setSharingRequirement] = useState<BrokerRequirement | null>(null);
+
+  // Admin CSV Import file input refs
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const [csvImportSheet, setCsvImportSheet] = useState<BrokerDirectorySheet>('Commercial Brokers');
+
+  // Access guard
+  if (!canAccess) {
+    return (
+      <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-3">
+        <AlertTriangle className="w-6 h-6 text-[#D97706] mx-auto" />
+        <h2 className="text-base font-bold">TLC CONNECT — Registered Brokers &amp; Admins Only</h2>
+        <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
+          {activeAccount.status === 'Suspended'
+            ? 'Your account access is currently suspended. Contact TLC Admin for assistance.'
+            : 'Sign in with an active Broker or TLC Admin account to access the broker directory, co-brokerage inventory, and active client requirements.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => setRoute('explore')}
+          className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+        >
+          Browse Verified Inventory
+        </button>
+      </div>
     );
-  }, [brokersVendors, query]);
+  }
 
-  const featuredCoBrokerInventory = useMemo(
+  // Own claimed broker profile (if any)
+  const myBrokerProfile = useMemo(
+    () => brokerProfiles.find((b) => b.claimedByAccountId === activeAccount.id) ?? null,
+    [brokerProfiles, activeAccount.id]
+  );
+
+  // Visible directory records (non-admins see Active & Restricted profiles, never Suspended)
+  const visibleBrokers = useMemo(
     () =>
-      properties
-        .filter(
-          (p) =>
-            p.archiveStatus === ArchiveStatus.ACTIVE &&
-            p.verificationStatus === VerificationStatus.VERIFIED &&
-            p.availabilityStatus === AvailabilityStatus.AVAILABLE
-        )
-        .slice(0, 6),
+      isAdmin
+        ? brokerProfiles
+        : brokerProfiles.filter(
+            (b) => b.accessStatus !== 'Suspended' && b.verificationStatus !== 'Suspended'
+          ),
+    [brokerProfiles, isAdmin]
+  );
+
+  // Segment counts for segment selector strip
+  const segmentCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: visibleBrokers.length };
+    for (const seg of SUPPORTED_BROKER_SEGMENTS) {
+      counts[seg] = visibleBrokers.filter((b) => b.segments.includes(seg)).length;
+    }
+    return counts;
+  }, [visibleBrokers]);
+
+  const commercialDirectoryCount = useMemo(
+    () => visibleBrokers.filter((b) => b.directorySheet === 'Commercial Brokers').length,
+    [visibleBrokers]
+  );
+  const residentialDirectoryCount = useMemo(
+    () => visibleBrokers.filter((b) => b.directorySheet === 'Residential Brokers').length,
+    [visibleBrokers]
+  );
+
+  // Dynamic dropdown options derived strictly from actual broker records
+  const brokerLocationOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of visibleBrokers) {
+      for (const loc of b.workingLocations) set.add(loc);
+    }
+    return Array.from(set).sort();
+  }, [visibleBrokers]);
+
+  const brokerProjectOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of visibleBrokers) {
+      for (const proj of b.associatedProjects) set.add(proj);
+    }
+    return Array.from(set).sort();
+  }, [visibleBrokers]);
+
+  const brokerSpecOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of visibleBrokers) {
+      for (const sp of b.specializations) set.add(sp);
+    }
+    return Array.from(set).sort();
+  }, [visibleBrokers]);
+
+  const filteredBrokers = useMemo(() => {
+    const q = brokerQuery.trim().toLowerCase();
+    return visibleBrokers.filter((b) => {
+      if (segmentFilter !== 'All' && !b.segments.includes(segmentFilter)) return false;
+      if (directoryFilter !== 'All' && b.directorySheet !== directoryFilter) return false;
+      if (
+        locationFilter !== 'All' &&
+        !b.workingLocations.some((l) => l.toLowerCase() === locationFilter.toLowerCase())
+      ) {
+        return false;
+      }
+      if (
+        projectFilter !== 'All' &&
+        !b.associatedProjects.some((p) => p.toLowerCase() === projectFilter.toLowerCase())
+      ) {
+        return false;
+      }
+      if (
+        specFilter !== 'All' &&
+        !b.specializations.some((s) => s.toLowerCase() === specFilter.toLowerCase())
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = [
+          b.name,
+          b.company,
+          b.directorySheet,
+          b.reraNumber || '',
+          ...b.segments,
+          ...b.workingLocations,
+          ...b.specializations,
+          ...b.associatedProjects,
+          b.bio || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    visibleBrokers,
+    brokerQuery,
+    segmentFilter,
+    directoryFilter,
+    locationFilter,
+    projectFilter,
+    specFilter,
+  ]);
+
+  // Available Properties section: confirmed available + broker-posted active available listings (never sold/leased/withdrawn)
+  const availableConnectProperties = useMemo(
+    () =>
+      properties.filter((p) => {
+        if (p.archiveStatus === ArchiveStatus.ARCHIVED || isClosedOrArchived(p)) return false;
+        if (isConfirmedAvailableProperty(p)) return true;
+        // Also surface active broker-submitted listings (clearly marked Pending Review until Admin approves)
+        if (
+          p.submittedByRole === UserRole.BROKER &&
+          p.approvalStatus !== 'Rejected' &&
+          p.approvalStatus !== 'Returned for Correction'
+        ) {
+          return true;
+        }
+        return false;
+      }),
     [properties]
   );
 
+  const propLocationOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of availableConnectProperties) {
+      if (p.location?.trim()) set.add(p.location.trim());
+    }
+    return Array.from(set).sort();
+  }, [availableConnectProperties]);
+
+  const filteredConnectProperties = useMemo(() => {
+    const q = propQuery.trim().toLowerCase();
+    return availableConnectProperties.filter((p) => {
+      if (propPortfolio !== 'All' && p.portfolio !== propPortfolio) return false;
+      if (propLocation !== 'All' && p.location !== propLocation) return false;
+      if (propTx === 'Lease' && !isRentalTab(p.tab)) return false;
+      if (propTx === 'Sale' && (isRentalTab(p.tab) || p.tab === InventoryTab.PRE_LEASED)) {
+        return false;
+      }
+      if (propTx === 'Pre-Leased' && p.tab !== InventoryTab.PRE_LEASED) return false;
+      if (q) {
+        const hay = `${p.propertyCode} ${p.projectName} ${p.location} ${p.propertyType} ${p.furnishing}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [availableConnectProperties, propQuery, propPortfolio, propTx, propLocation]);
+
+  // Active Requirements section
+  const activeReqCount = useMemo(
+    () => brokerRequirements.filter((r) => r.status === 'Active').length,
+    [brokerRequirements]
+  );
+
+  const reqLocationOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of brokerRequirements) {
+      for (const loc of r.locations) set.add(loc);
+    }
+    return Array.from(set).sort();
+  }, [brokerRequirements]);
+
+  const filteredRequirements = useMemo(() => {
+    const q = reqQuery.trim().toLowerCase();
+    return brokerRequirements.filter((r) => {
+      if (!showClosedReqs && r.status !== 'Active') return false;
+      if (reqSegment !== 'All' && r.segment !== reqSegment) return false;
+      if (reqTx !== 'All' && r.transactionType !== reqTx) return false;
+      if (
+        reqLocation !== 'All' &&
+        !r.locations.some((l) => l.toLowerCase() === reqLocation.toLowerCase())
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = [
+          r.requirementCode,
+          r.title,
+          r.segment,
+          r.propertyType,
+          ...r.locations,
+          ...r.preferredProjects,
+          r.publicBrief,
+          r.postedByName,
+          r.postedByCompany || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [brokerRequirements, showClosedReqs, reqSegment, reqTx, reqLocation, reqQuery]);
+
+  // Admin Governance queues
+  const pendingReviewBrokers = useMemo(
+    () =>
+      brokerProfiles.filter(
+        (b) =>
+          b.claimStatus === 'Pending Review' || b.verificationStatus === 'Pending Verification'
+      ),
+    [brokerProfiles]
+  );
+
+  const duplicatePairs = useMemo(
+    () => detectDuplicateBrokerPairs(brokerProfiles),
+    [brokerProfiles]
+  );
+
+  const verifiedBrokerCount = useMemo(
+    () =>
+      brokerProfiles.filter(
+        (b) => b.verificationStatus === 'Verified' && b.accessStatus === 'Active'
+      ).length,
+    [brokerProfiles]
+  );
+
+  const importedLiveCount = useMemo(
+    () => brokerProfiles.filter((b) => b.dataSource === 'Master Sheet CSV Import').length,
+    [brokerProfiles]
+  );
+
+  const resetBrokerFilters = () => {
+    setBrokerQuery('');
+    setSegmentFilter('All');
+    setDirectoryFilter('All');
+    setLocationFilter('All');
+    setProjectFilter('All');
+    setSpecFilter('All');
+  };
+
+  const triggerCsvImport = (sheet: BrokerDirectorySheet) => {
+    setCsvImportSheet(sheet);
+    csvInputRef.current?.click();
+  };
+
+  const handleBrokerCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseBrokerDirectoryCsv(text, csvImportSheet);
+    if (parsed.length === 0) {
+      notify(
+        `No valid broker rows detected in ${file.name}. Ensure a Name column header is present.`,
+        'warning'
+      );
+    } else {
+      bulkImportBrokerProfiles(parsed, csvImportSheet);
+    }
+    e.target.value = '';
+  };
+
+  const buildRequirementPitchDeskUrl = (req: BrokerRequirement) => {
+    const text = [
+      `TLC CONNECT — Matching Option for ${req.requirementCode}`,
+      `Requirement: ${req.title}`,
+      `Locations: ${req.locations.join(', ')}`,
+      `Shared By: ${activeAccount.name}${activeAccount.company ? ` (${activeAccount.company})` : ''}`,
+      '',
+      'I have a matching property option to discuss confidentially via TLC Desk.',
+    ].join('\n');
+    return `https://wa.me/${TLC_WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Hidden CSV Input for Admin Master Sheet Broker Imports */}
+      {isAdmin && (
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          onChange={handleBrokerCsvFile}
+          className="hidden"
+        />
+      )}
+
+      {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
         <div>
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Registered Broker Network · Pune
+            TLC CONNECT · Real Estate Broker Network · Master Sheet Snapshot ({AUTHORIZED_MASTER_SHEET_ID.slice(0, 8)}…)
+            {importedLiveCount > 0 ? ` + ${importedLiveCount} Imported CSV Record(s)` : ''}
           </div>
           <h2 className="mt-1 text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-            TLC Connect
+            TLC CONNECT — Broker Network
           </h2>
           <p className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Verified channel partner network for co-brokerage inventory sharing and collaborative closures
+            Verified Pune broker directory, co-brokerage available properties, and active client requirements with strict confidentiality controls.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingBroker(myBrokerProfile);
+                setProfileModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              {myBrokerProfile ? (
+                <>
+                  <Edit3 className="w-3.5 h-3.5 text-[#E96932]" />
+                  <span>My Broker Profile</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-3.5 h-3.5 text-[#E96932]" />
+                  <span>Create Broker Profile</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingBroker(null);
+                setProfileModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-[#E96932]" />
+              <span>Add Broker</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setRoute('enquiries')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+            onClick={() => setPostReqModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
           >
-            <MessageSquare className="w-3.5 h-3.5 text-[#E96932]" />
-            <span>Submit Co-Broker Enquiry</span>
+            <ClipboardList className="w-3.5 h-3.5 text-[#E96932]" />
+            <span>Post Requirement</span>
           </button>
+
           <button
             type="button"
-            onClick={() => setRoute('explore')}
+            onClick={() => startUploadProperty(null)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
           >
-            <Building2 className="w-3.5 h-3.5" />
-            <span>Browse Full Inventory</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>Post Property</span>
           </button>
         </div>
       </div>
 
-      {/* Verified Partner Directory */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#E96932]" />
-            <h3 className="text-sm font-semibold">Active Channel Partners</h3>
+      {/* 4-Column Metric Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('directory')}
+          className={`text-left rounded-xl border p-4 transition-colors ${
+            activeTab === 'directory'
+              ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+              : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] hover:border-[#E96932]/50'
+          }`}
+        >
+          <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Actual Broker Directory</div>
+          <div className="mt-1 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
+            {visibleBrokers.length}
           </div>
-          <div className="relative min-w-[220px]">
-            <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search broker, firm, micro-market..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-xs"
-            />
+          <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+            Commercial: {commercialDirectoryCount} · Residential: {residentialDirectoryCount}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('properties')}
+          className={`text-left rounded-xl border p-4 transition-colors ${
+            activeTab === 'properties'
+              ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+              : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] hover:border-[#E96932]/50'
+          }`}
+        >
+          <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Available Properties</div>
+          <div className="mt-1 text-2xl font-bold font-mono-num tabular-nums text-[#15803D] dark:text-[#4ADE80]">
+            {availableConnectProperties.length}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+            Co-brokerage ready · Owner details hidden
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('requirements')}
+          className={`text-left rounded-xl border p-4 transition-colors ${
+            activeTab === 'requirements'
+              ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+              : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] hover:border-[#E96932]/50'
+          }`}
+        >
+          <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Active Requirements</div>
+          <div className="mt-1 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
+            {activeReqCount}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+            Client identity protected · WhatsApp shareable
+          </div>
+        </button>
+
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => setActiveTab('admin')}
+            className={`text-left rounded-xl border p-4 transition-colors ${
+              activeTab === 'admin'
+                ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
+                : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] hover:border-[#E96932]/50'
+            }`}
+          >
+            <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Verification &amp; Duplicates</div>
+            <div className="mt-1 text-2xl font-bold font-mono-num tabular-nums text-[#B45309] dark:text-[#FBBF24]">
+              {pendingReviewBrokers.length + duplicatePairs.length}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              {pendingReviewBrokers.length} pending · {duplicatePairs.length} duplicate pair(s)
+            </div>
+          </button>
+        ) : (
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4">
+            <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Verified Brokers</div>
+            <div className="mt-1 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
+              {verifiedBrokerCount}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              {myBrokerProfile
+                ? `Your profile: ${myBrokerProfile.verificationStatus}`
+                : 'Claim or create your profile'}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Section Navigation Tabs */}
+      <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34] overflow-x-auto">
+        <button
+          type="button"
+          onClick={() => setActiveTab('directory')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'directory'
+              ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>Broker Directory ({visibleBrokers.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('properties')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'properties'
+              ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>Available Properties ({availableConnectProperties.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('requirements')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'requirements'
+              ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+          }`}
+        >
+          <ClipboardList className="w-3.5 h-3.5" />
+          <span>Active Requirements ({activeReqCount})</span>
+        </button>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('admin')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              activeTab === 'admin'
+                ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+                : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>
+              Admin Governance
+              {pendingReviewBrokers.length + duplicatePairs.length > 0
+                ? ` (${pendingReviewBrokers.length + duplicatePairs.length})`
+                : ''}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* ===================================================================== */}
+      {/* TAB 1: BROKER DIRECTORY                                               */}
+      {/* ===================================================================== */}
+      {activeTab === 'directory' && (
+        <div className="space-y-4">
+          {/* Segment Categorization Bar */}
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['All', ...SUPPORTED_BROKER_SEGMENTS] as const).map((seg) => (
+                  <button
+                    key={seg}
+                    type="button"
+                    onClick={() => setSegmentFilter(seg)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                      segmentFilter === seg
+                        ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
+                        : 'bg-[#F4F2EE] dark:bg-[#121619] text-[#525A5F] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+                    }`}
+                  >
+                    {seg} ({segmentCounts[seg] ?? 0})
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={resetBrokerFilters}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium text-[#646D72] hover:text-[#202629] dark:hover:text-[#F5F5F2] whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            {/* Search & Filters: Name/Company, Directory Sheet, Location, Project, Specialization */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-2">
+              <div className="relative lg:col-span-1">
+                <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={brokerQuery}
+                  onChange={(e) => setBrokerQuery(e.target.value)}
+                  placeholder="Name, company, project..."
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs"
+                />
+              </div>
+
+              <select
+                aria-label="Filter by Master Sheet directory"
+                value={directoryFilter}
+                onChange={(e) =>
+                  setDirectoryFilter(e.target.value as 'All' | BrokerDirectorySheet)
+                }
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Directories ({visibleBrokers.length})</option>
+                <option value="Commercial Brokers">
+                  Commercial Brokers ({commercialDirectoryCount})
+                </option>
+                <option value="Residential Brokers">
+                  Residential Brokers ({residentialDirectoryCount})
+                </option>
+                <option value="Land & Multi-Segment">Land &amp; Multi-Segment</option>
+              </select>
+
+              <select
+                aria-label="Filter by working location"
+                value={locationFilter}
+                onChange={(e) => setLocationFilter(e.target.value)}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Locations ({brokerLocationOptions.length})</option>
+                {brokerLocationOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by associated project"
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Projects ({brokerProjectOptions.length})</option>
+                {brokerProjectOptions.map((proj) => (
+                  <option key={proj} value={proj}>
+                    {proj}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by property specialization"
+                value={specFilter}
+                onChange={(e) => setSpecFilter(e.target.value)}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Specializations ({brokerSpecOptions.length})</option>
+                {brokerSpecOptions.map((sp) => (
+                  <option key={sp} value={sp}>
+                    {sp}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Broker List */}
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+            {filteredBrokers.length === 0 ? (
+              <div className="p-8 text-center space-y-2.5">
+                <p className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  {segmentFilter === 'Residential' || directoryFilter === 'Residential Brokers'
+                    ? '0 Residential Brokers in current bundled snapshot'
+                    : 'No matching actual broker records found'}
+                </p>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-lg mx-auto">
+                  {segmentFilter === 'Residential' || directoryFilter === 'Residential Brokers'
+                    ? 'TLC CONNECT displays actual broker records only (no dummy profiles). Admins can import the Residential Brokers tab CSV from the authorized Master Sheet, or residential brokers can create their verified profile.'
+                    : 'Broaden your search or reset segment, location, project, and specialization filters.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={resetBrokerFilters}
+                    className="px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium"
+                  >
+                    Clear Filters
+                  </button>
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => triggerCsvImport('Residential Brokers')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Import Residential Brokers CSV</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingBroker(null);
+                        setProfileModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Create Broker Profile</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {filteredBrokers.map((broker) => {
+                  const directAllowed = canBrokerContactDirectly(broker);
+                  const callUrl = getBrokerDirectCallUrl(broker);
+                  const waUrl = getBrokerDirectWhatsAppUrl(broker, {
+                    name: activeAccount.name,
+                    company: activeAccount.company,
+                  });
+                  const deskUrl = getTlcDeskIntroWhatsAppUrl(broker, {
+                    name: activeAccount.name,
+                    company: activeAccount.company,
+                  });
+                  const isOwnProfile = broker.claimedByAccountId === activeAccount.id;
+                  const canClaim =
+                    !isAdmin &&
+                    !broker.claimedByAccountId &&
+                    broker.claimStatus !== 'Pending Review' &&
+                    broker.verificationStatus === 'Unclaimed';
+
+                  return (
+                    <div
+                      key={broker.id}
+                      className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        {/* Unboxed metadata line */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-medium text-[#525A5F] dark:text-[#A5AEB4]">
+                            {broker.directorySheet}
+                          </span>
+                          <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                          <span className="text-[#646D72] dark:text-[#9AA3A8]">
+                            {broker.segments.join(' / ')}
+                          </span>
+                          <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                          <span
+                            className={`font-semibold ${
+                              broker.verificationStatus === 'Verified'
+                                ? 'text-[#15803D] dark:text-[#4ADE80]'
+                                : broker.verificationStatus === 'Suspended'
+                                  ? 'text-[#DC2626] dark:text-[#F87171]'
+                                  : 'text-[#B45309] dark:text-[#FBBF24]'
+                            }`}
+                          >
+                            {broker.verificationStatus}
+                          </span>
+                          {broker.claimStatus === 'Pending Review' && (
+                            <>
+                              <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                              <span className="font-semibold text-[#E96932]">
+                                Claim Pending Admin Verification
+                              </span>
+                            </>
+                          )}
+                          {broker.reraNumber && (
+                            <>
+                              <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                              <span className="font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                                RERA {broker.reraNumber}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Broker Name & Company */}
+                        <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                          {broker.name}
+                          {broker.company ? (
+                            <span className="font-medium text-[#525A5F] dark:text-[#B4BDC2]">
+                              {' '}
+                              · {broker.company}
+                            </span>
+                          ) : (
+                            <span className="font-normal text-xs text-[#737C82] ml-1.5">
+                              (Independent / Firm Not Listed)
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Locations, Specializations & Associated Projects */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                          <span>
+                            <strong className="text-[#3C4449] dark:text-[#D1D7DB]">Locations:</strong>{' '}
+                            {broker.workingLocations.length > 0
+                              ? broker.workingLocations.join(', ')
+                              : 'Pune'}
+                          </span>
+                          {broker.specializations.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                <strong className="text-[#3C4449] dark:text-[#D1D7DB]">
+                                  Specialization:
+                                </strong>{' '}
+                                {broker.specializations.join(', ')}
+                              </span>
+                            </>
+                          )}
+                          {broker.associatedProjects.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                <strong className="text-[#3C4449] dark:text-[#D1D7DB]">
+                                  Projects:
+                                </strong>{' '}
+                                {broker.associatedProjects.join(', ')}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {broker.bio && (
+                          <p className="text-xs text-[#525A5F] dark:text-[#A5AEB4]">
+                            {broker.bio}
+                          </p>
+                        )}
+
+                        <div className="text-[11px] text-[#737C82] dark:text-[#8E989E]">
+                          Source: {broker.dataSource}
+                          {!directAllowed && ' · Direct contact protected (TLC Desk intro only)'}
+                        </div>
+                      </div>
+
+                      {/* Broker Communication & Claim/Edit Actions */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {directAllowed && callUrl && waUrl ? (
+                          <>
+                            <a
+                              href={callUrl}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+                            >
+                              <Phone className="w-3.5 h-3.5 text-[#E96932]" />
+                              <span>Call</span>
+                            </a>
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`WhatsApp ${broker.name}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                            >
+                              <WhatsAppIcon className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </a>
+                          </>
+                        ) : (
+                          <a
+                            href={deskUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-[#737C82]" />
+                            <span>Connect via TLC Desk</span>
+                          </a>
+                        )}
+
+                        {canClaim && (
+                          <button
+                            type="button"
+                            onClick={() => setClaimingBroker(broker)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] text-xs font-semibold whitespace-nowrap shrink-0"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>Claim Profile</span>
+                          </button>
+                        )}
+
+                        {(isOwnProfile || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingBroker(broker);
+                              setProfileModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
+      )}
 
-        <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-          {brokers.length === 0 ? (
-            <div className="p-6 text-center text-xs text-[#646D72] dark:text-[#9AA3A8]">
-              No matching channel partners found.
-            </div>
-          ) : (
-            brokers.map((partner) => (
-              <div
-                key={partner.id}
-                className="px-5 py-4 flex flex-wrap items-center justify-between gap-3"
+      {/* ===================================================================== */}
+      {/* TAB 2: AVAILABLE PROPERTIES (SEPARATE SECTION)                        */}
+      {/* ===================================================================== */}
+      {activeTab === 'properties' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Available Properties for Co-Brokerage</h3>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  Confirmed available inventory and active broker postings · Confidential owner contacts and unit numbers strictly protected
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => startUploadProperty(null)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                    {partner.name} · {partner.company}
-                  </div>
-                  <div className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                    Focus: {partner.focusAreas.join(', ')} · {partner.dealsClosed} deals closed
-                  </div>
-                  <p className="mt-1 text-xs text-[#444D52] dark:text-[#B4BDC2]">{partner.notes}</p>
-                </div>
+                <Plus className="w-3.5 h-3.5" />
+                <span>Post Available Property</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={propQuery}
+                  onChange={(e) => setPropQuery(e.target.value)}
+                  placeholder="Code, project, location..."
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs"
+                />
+              </div>
+
+              <select
+                aria-label="Filter available properties by segment"
+                value={propPortfolio}
+                onChange={(e) =>
+                  setPropPortfolio(e.target.value as 'All' | 'Commercial' | 'Residential')
+                }
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Segments</option>
+                <option value="Commercial">Commercial</option>
+                <option value="Residential">Residential</option>
+              </select>
+
+              <select
+                aria-label="Filter available properties by transaction"
+                value={propTx}
+                onChange={(e) =>
+                  setPropTx(e.target.value as 'All' | 'Lease' | 'Sale' | 'Pre-Leased')
+                }
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Transactions</option>
+                <option value="Lease">Lease / Rent</option>
+                <option value="Sale">Buy / Outright</option>
+                <option value="Pre-Leased">Pre-Leased</option>
+              </select>
+
+              <select
+                aria-label="Filter available properties by location"
+                value={propLocation}
+                onChange={(e) => setPropLocation(e.target.value)}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Locations ({propLocationOptions.length})</option>
+                {propLocationOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+            {filteredConnectProperties.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                No available properties match the current filters.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {filteredConnectProperties.map((item) => {
+                  const isRental = isRentalTab(item.tab);
+                  const amount = primaryAmountForProperty(item);
+                  const ratePsf =
+                    amount > 0 && item.carpetAreaSqFt > 0 ? amount / item.carpetAreaSqFt : null;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenProperty(item)}
+                        className="text-left min-w-0 flex-1 space-y-1"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-mono-num font-bold text-[#202629] dark:text-[#F5F5F2]">
+                            {item.propertyCode}
+                          </span>
+                          <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                          <span className="text-[#525A5F] dark:text-[#A5AEB4]">
+                            {item.portfolio} · {item.propertyType || item.tab}
+                          </span>
+                          <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                          <span className="font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                            {item.verificationStatus === 'Verified'
+                              ? 'TLC Verified'
+                              : 'Broker Posted (Under Review)'}
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                          {item.projectName}
+                          <span className="ml-2 text-xs font-normal text-[#646D72] dark:text-[#9AA3A8]">
+                            {item.location}, Pune
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8] font-mono-num tabular-nums">
+                          <span>Carpet: {formatNumber(item.carpetAreaSqFt)} sq.ft</span>
+                          {item.builtUpAreaSqFt ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Built-up: {formatNumber(item.builtUpAreaSqFt)} sq.ft</span>
+                            </>
+                          ) : null}
+                          <span aria-hidden="true">·</span>
+                          <span>{item.furnishing}</span>
+                        </div>
+                      </button>
+
+                      <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 shrink-0">
+                        <div className="text-left lg:text-right">
+                          <div className="text-sm font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
+                            {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
+                          </div>
+                          <div className="text-[11px] font-mono-num tabular-nums text-[#646D72] dark:text-[#9AA3A8]">
+                            {ratePsf ? `${formatRateValue(ratePsf)} / sq.ft Carpet` : 'Rate N/A'}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenProperty(item)}
+                            className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
+                          >
+                            Details
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onShareProperties([item])}
+                            aria-label={`Share ${item.propertyCode} on WhatsApp`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                          >
+                            <WhatsAppIcon className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 3: ACTIVE REQUIREMENTS (SEPARATE SECTION)                         */}
+      {/* ===================================================================== */}
+      {activeTab === 'requirements' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Active Client Requirements</h3>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  Share live buyer and tenant mandates with fellow Pune brokers · Client names and phone numbers are never disclosed
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPostReqModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Post Active Requirement</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={reqQuery}
+                  onChange={(e) => setReqQuery(e.target.value)}
+                  placeholder="Search requirement, project..."
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs"
+                />
+              </div>
+
+              <select
+                aria-label="Filter requirements by segment"
+                value={reqSegment}
+                onChange={(e) => setReqSegment(e.target.value as 'All' | BrokerSegment)}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Segments</option>
+                {SUPPORTED_BROKER_SEGMENTS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter requirements by transaction"
+                value={reqTx}
+                onChange={(e) =>
+                  setReqTx(e.target.value as 'All' | 'Lease' | 'Sale' | 'Pre-Leased')
+                }
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Transactions</option>
+                <option value="Lease">Lease / Rent</option>
+                <option value="Sale">Buy / Outright</option>
+                <option value="Pre-Leased">Pre-Leased</option>
+              </select>
+
+              <select
+                aria-label="Filter requirements by location"
+                value={reqLocation}
+                onChange={(e) => setReqLocation(e.target.value)}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+              >
+                <option value="All">All Locations ({reqLocationOptions.length})</option>
+                {reqLocationOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showClosedReqs}
+                  onChange={(e) => setShowClosedReqs(e.target.checked)}
+                />
+                <span>Include Fulfilled</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+            {filteredRequirements.length === 0 ? (
+              <div className="p-8 text-center space-y-2.5">
+                <p className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  No active requirements match these filters
+                </p>
                 <button
                   type="button"
-                  onClick={() => setRoute('enquiries')}
-                  className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                  onClick={() => setPostReqModalOpen(true)}
+                  className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
                 >
-                  Connect via TLC Desk
+                  Post First Requirement
                 </button>
               </div>
-            ))
-          )}
-        </div>
-      </section>
+            ) : (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {filteredRequirements.map((req) => {
+                  const isRental = req.transactionType === 'Lease';
+                  const directPhone =
+                    req.contactSharingAllowed && req.contactPhone
+                      ? normalizeIndianPhone(req.contactPhone)
+                      : '';
+                  const canManageReq =
+                    isAdmin || req.postedByAccountId === activeAccount.id;
 
-      {/* Co-Brokerage Ready Inventory */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-        <div className="px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
-          <h3 className="text-sm font-semibold">Verified Inventory Ready for Co-Brokerage</h3>
-          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Share verified commercial options directly with clients through TLC
-          </p>
-        </div>
+                  return (
+                    <div
+                      key={req.id}
+                      className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-mono-num font-bold text-[#202629] dark:text-[#F5F5F2]">
+                            {req.requirementCode}
+                          </span>
+                          <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                          <span className="text-[#525A5F] dark:text-[#A5AEB4]">
+                            {req.segment} · {req.transactionType} · {req.propertyType}
+                          </span>
+                          <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
+                          <span
+                            className={`font-semibold ${
+                              req.status === 'Active'
+                                ? 'text-[#15803D] dark:text-[#4ADE80]'
+                                : 'text-[#646D72] dark:text-[#9AA3A8]'
+                            }`}
+                          >
+                            {req.status}
+                          </span>
+                        </div>
 
-        <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-          {featuredCoBrokerInventory.map((item) => (
-            <div
-              key={item.id}
-              className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
-            >
+                        <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                          {req.title}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8] font-mono-num tabular-nums">
+                          <span>Locations: {req.locations.join(', ')}</span>
+                          {req.preferredProjects.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Projects: {req.preferredProjects.join(', ')}</span>
+                            </>
+                          )}
+                          {(req.minAreaSqFt || req.maxAreaSqFt) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                Area:{' '}
+                                {req.minAreaSqFt ? formatNumber(req.minAreaSqFt) : '0'}–
+                                {req.maxAreaSqFt ? formatNumber(req.maxAreaSqFt) : 'Any'} sq.ft
+                              </span>
+                            </>
+                          )}
+                          {(req.budgetMin || req.budgetMax) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[#202629] dark:text-[#F5F5F2] font-semibold">
+                                Budget:{' '}
+                                {req.budgetMin
+                                  ? formatIndianCurrency(req.budgetMin, isRental)
+                                  : 'Open'}
+                                {req.budgetMax
+                                  ? ` – ${formatIndianCurrency(req.budgetMax, isRental)}`
+                                  : '+'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {req.publicBrief && (
+                          <p className="text-xs text-[#444D52] dark:text-[#B4BDC2]">
+                            {req.publicBrief}
+                          </p>
+                        )}
+
+                        <div className="text-[11px] text-[#737C82] dark:text-[#8E989E]">
+                          Posted by {req.postedByName}
+                          {req.postedByCompany ? ` (${req.postedByCompany})` : ''} · {req.createdAt} · {req.dataSource}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSharingRequirement(req)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                        >
+                          <WhatsAppIcon className="w-3.5 h-3.5" />
+                          <span>Share</span>
+                        </button>
+
+                        {directPhone ? (
+                          <a
+                            href={`tel:+91${directPhone}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+                          >
+                            <Phone className="w-3.5 h-3.5 text-[#E96932]" />
+                            <span>Call Broker</span>
+                          </a>
+                        ) : (
+                          <a
+                            href={buildRequirementPitchDeskUrl(req)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-[#737C82]" />
+                            <span>Pitch via TLC Desk</span>
+                          </a>
+                        )}
+
+                        {canManageReq && req.status === 'Active' && (
+                          <button
+                            type="button"
+                            onClick={() => updateBrokerRequirementStatus(req.id, 'Fulfilled')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
+                            <span>Mark Fulfilled</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 4: ADMIN GOVERNANCE (IMPORT, CLAIMS, DUPLICATES, PERMISSIONS)     */}
+      {/* ===================================================================== */}
+      {activeTab === 'admin' && isAdmin && (
+        <div className="space-y-5">
+          {/* Master Sheet Broker Directory CSV Import */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold">
+                  Import Authorized TLC Master Sheet Broker Directories
+                </h3>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
+                  Import exported CSV files from Sheet ID{' '}
+                  <span className="font-mono-num">{AUTHORIZED_MASTER_SHEET_ID}</span> (Commercial Brokers &amp; Residential Brokers tabs). Duplicate brokers are automatically blocked and contact-sharing defaults to protected until explicitly permitted.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => onOpenProperty(item)}
-                className="text-left min-w-0 flex-1"
+                onClick={() => triggerCsvImport('Commercial Brokers')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap"
               >
-                <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
-                  {item.projectName}
-                </div>
-                <div className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  {item.propertyCode} · {item.location} · {formatNumber(item.carpetAreaSqFt)} sq.ft ·{' '}
-                  {formatIndianCurrency(primaryAmountForProperty(item), isRentalTab(item.tab))}
-                </div>
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Import Commercial Brokers CSV</span>
               </button>
-
               <button
                 type="button"
-                onClick={() => onShareProperties([item])}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                onClick={() => triggerCsvImport('Residential Brokers')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap"
               >
-                <Share2 className="w-3.5 h-3.5 text-[#E96932]" />
-                <span>Share</span>
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Import Residential Brokers CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerCsvImport('Land & Multi-Segment')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold whitespace-nowrap hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Import Land / Other CSV</span>
               </button>
             </div>
-          ))}
+          </section>
+
+          {/* Pending Profile Claims & New Registrations Verification Queue */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#ECE9E3] dark:border-[#252C32] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Pending Claims &amp; Verification Queue</h3>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  Verify mobile-confirmed broker claims and self-registered profiles before granting Verified status
+                </p>
+              </div>
+              <span className="text-xs font-mono-num font-semibold text-[#B45309] dark:text-[#FBBF24]">
+                {pendingReviewBrokers.length} pending
+              </span>
+            </div>
+
+            {pendingReviewBrokers.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                No pending broker profile claims or new broker verifications right now.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {pendingReviewBrokers.map((b) => (
+                  <div
+                    key={b.id}
+                    className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                        {b.name} {b.company ? `· ${b.company}` : ''} ({b.directorySheet})
+                      </div>
+                      {b.claimRequest ? (
+                        <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                          Claimed by {b.claimRequest.requesterName} · Mobile: +91{' '}
+                          {b.claimRequest.requesterPhone} · OTP Verified:{' '}
+                          {b.claimRequest.otpVerified ? 'Yes' : 'No'}
+                          {b.claimRequest.reraNumber ? ` · RERA: ${b.claimRequest.reraNumber}` : ''}
+                          {b.claimRequest.note ? ` · "${b.claimRequest.note}"` : ''}
+                        </div>
+                      ) : (
+                        <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                          New self-registered profile · Locations:{' '}
+                          {b.workingLocations.join(', ') || 'Pune'} · Segments:{' '}
+                          {b.segments.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => reviewBrokerClaim(b.id, 'Rejected')}
+                        className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] font-medium"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => reviewBrokerClaim(b.id, 'Approved')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>Approve &amp; Verify</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Duplicate Broker Detection & Merge */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#ECE9E3] dark:border-[#252C32] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Duplicate Broker Detection &amp; Merge</h3>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  Automatically flags duplicate phone numbers or matching broker names across directories
+                </p>
+              </div>
+              <span className="text-xs font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                {duplicatePairs.length} flagged
+              </span>
+            </div>
+
+            {duplicatePairs.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#15803D] dark:text-[#4ADE80]">
+                Clean directory — 0 duplicate broker records detected.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {duplicatePairs.map((pair) => (
+                  <div
+                    key={`${pair.primary.id}-${pair.duplicate.id}`}
+                    className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                        {pair.primary.name} ({pair.primary.company || 'No firm'}) ↔{' '}
+                        {pair.duplicate.name} ({pair.duplicate.company || 'No firm'})
+                      </div>
+                      <div className="text-[#B45309] dark:text-[#FBBF24]">{pair.reason}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => mergeDuplicateBrokers(pair.primary.id, pair.duplicate.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                    >
+                      <GitMerge className="w-3.5 h-3.5" />
+                      <span>Merge into Primary</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* All Broker Governance & Access Permissions Table */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#ECE9E3] dark:border-[#252C32]">
+              <h3 className="text-sm font-semibold">
+                Manage Broker Profiles, Verification &amp; Access Permissions ({brokerProfiles.length})
+              </h3>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8F7F4] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] text-[#646D72] dark:text-[#9AA3A8]">
+                  <tr>
+                    <th className="px-4 py-2.5 font-semibold">Broker &amp; Firm</th>
+                    <th className="px-4 py-2.5 font-semibold">Directory / Source</th>
+                    <th className="px-4 py-2.5 font-semibold">Verification</th>
+                    <th className="px-4 py-2.5 font-semibold">Access</th>
+                    <th className="px-4 py-2.5 font-semibold">Contact Sharing</th>
+                    <th className="px-4 py-2.5 font-semibold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                  {brokerProfiles.map((b) => (
+                    <tr key={b.id} className="hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                          {b.name}
+                        </div>
+                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                          {b.company || 'Independent'} · {b.workingLocations.join(', ') || 'Pune'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-[#646D72] dark:text-[#9AA3A8]">
+                        <div>{b.directorySheet}</div>
+                        <div className="text-[11px]">{b.dataSource}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          aria-label={`Verification status for ${b.name}`}
+                          value={b.verificationStatus}
+                          onChange={(e) =>
+                            updateBrokerGovernance(b.id, {
+                              verificationStatus: e.target.value as BrokerVerificationStatus,
+                            })
+                          }
+                          className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-xs"
+                        >
+                          <option value="Verified">Verified</option>
+                          <option value="Pending Verification">Pending Verification</option>
+                          <option value="Unclaimed">Unclaimed</option>
+                          <option value="Suspended">Suspended</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          aria-label={`Access status for ${b.name}`}
+                          value={b.accessStatus}
+                          onChange={(e) =>
+                            updateBrokerGovernance(b.id, {
+                              accessStatus: e.target.value as BrokerAccessStatus,
+                            })
+                          }
+                          className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-xs"
+                        >
+                          <option value="Active">Active</option>
+                          <option value="Restricted">Restricted</option>
+                          <option value="Suspended">Suspended</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBrokerGovernance(b.id, {
+                              contactSharingEnabled: !b.contactSharingEnabled,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap ${
+                            b.contactSharingEnabled
+                              ? 'border-[#16A34A] text-[#15803D] dark:text-[#4ADE80]'
+                              : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72] dark:text-[#9AA3A8]'
+                          }`}
+                        >
+                          {b.contactSharingEnabled ? 'Allowed' : 'Protected'}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingBroker(b);
+                              setProfileModalOpen(true);
+                            }}
+                            className="p-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                            aria-label={`Edit ${b.name}`}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteBrokerProfile(b.id)}
+                            className="p-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
+                            aria-label={`Remove ${b.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
-      </section>
+      )}
+
+      {/* Modals */}
+      <BrokerProfileFormModal
+        open={profileModalOpen}
+        editing={editingBroker}
+        isAdmin={isAdmin}
+        onClose={() => {
+          setProfileModalOpen(false);
+          setEditingBroker(null);
+        }}
+      />
+
+      <ClaimBrokerProfileModal
+        profile={claimingBroker}
+        onClose={() => setClaimingBroker(null)}
+      />
+
+      <PostRequirementModal
+        open={postReqModalOpen}
+        onClose={() => setPostReqModalOpen(false)}
+      />
+
+      <ShareRequirementWhatsAppModal
+        requirement={sharingRequirement}
+        onClose={() => setSharingRequirement(null)}
+      />
     </div>
   );
 };

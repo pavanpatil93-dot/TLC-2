@@ -9,49 +9,6 @@ import {
   UserRole,
 } from '../types/tlc';
 
-export const SEED_EMPLOYEES: EmployeeProfile[] = [
-  {
-    id: 'EMP-01',
-    name: 'Pavan Patil',
-    email: 'pavan@theleasingcompany.in',
-    phone: '9822000001',
-    role: UserRole.ADMIN,
-    division: 'All Businesses',
-    pin: '1234',
-    active: true,
-  },
-  {
-    id: 'EMP-02',
-    name: 'Sanket Kulkarni',
-    email: 'sanket@theleasingcompany.in',
-    phone: '9822000002',
-    role: UserRole.COMMERCIAL_MANAGER,
-    division: 'Commercial',
-    pin: '2222',
-    active: true,
-  },
-  {
-    id: 'EMP-03',
-    name: 'Aditi Sharma',
-    email: 'aditi@theleasingcompany.in',
-    phone: '9822000003',
-    role: UserRole.RESIDENTIAL_MANAGER,
-    division: 'Residential',
-    pin: '3333',
-    active: true,
-  },
-  {
-    id: 'EMP-04',
-    name: 'Rohan Pawar',
-    email: 'rohan@theleasingcompany.in',
-    phone: '9822000004',
-    role: UserRole.SALES_EXECUTIVE,
-    division: 'Commercial',
-    pin: '4444',
-    active: true,
-  },
-];
-
 export const GUEST_ACCOUNT: UserAccount = {
   id: 'GUEST',
   name: 'Guest Visitor',
@@ -65,8 +22,59 @@ export const GUEST_ACCOUNT: UserAccount = {
   createdAt: '2026-01-01',
 };
 
-export const SEED_USER_ACCOUNTS: UserAccount[] = [
-  ...SEED_EMPLOYEES.map((e, idx) => ({
+/**
+ * Isolated strictly to Development / Testing (`import.meta.env.DEV`).
+ * Hardcoded staff PINs (`1234`, `2222`, etc.) and demo credentials (`broker123`, `owner123`, `client123`)
+ * are completely removed from the codebase and never compiled into production bundles.
+ */
+export const SEED_EMPLOYEES: EmployeeProfile[] = import.meta.env.DEV
+  ? [
+      {
+        id: 'EMP-01',
+        name: 'Pavan Patil',
+        email: 'pavan@theleasingcompany.in',
+        phone: '',
+        role: UserRole.ADMIN,
+        division: 'All Businesses',
+        pin: '',
+        active: true,
+      },
+      {
+        id: 'EMP-02',
+        name: 'Sanket Kulkarni',
+        email: 'sanket@theleasingcompany.in',
+        phone: '',
+        role: UserRole.COMMERCIAL_MANAGER,
+        division: 'Commercial',
+        pin: '',
+        active: true,
+      },
+      {
+        id: 'EMP-03',
+        name: 'Aditi Sharma',
+        email: 'aditi@theleasingcompany.in',
+        phone: '',
+        role: UserRole.RESIDENTIAL_MANAGER,
+        division: 'Residential',
+        pin: '',
+        active: true,
+      },
+      {
+        id: 'EMP-04',
+        name: 'Rohan Pawar',
+        email: 'rohan@theleasingcompany.in',
+        phone: '',
+        role: UserRole.SALES_EXECUTIVE,
+        division: 'Commercial',
+        pin: '',
+        active: true,
+      },
+    ]
+  : [];
+
+export const SEED_USER_ACCOUNTS: UserAccount[] = import.meta.env.DEV
+  ? [
+      ...SEED_EMPLOYEES.map((e, idx) => ({
     id: e.id,
     name: e.name,
     email: e.email,
@@ -74,7 +82,7 @@ export const SEED_USER_ACCOUNTS: UserAccount[] = [
     role: idx === 0 ? UserRole.SUPER_ADMIN : e.role,
     division: e.division,
     company: 'The Leasing Company',
-    passwordOrPin: e.pin,
+    passwordOrPin: '',
     status: 'Active' as const,
     authProvider: 'staff' as const,
     createdAt: '2025-01-01',
@@ -84,11 +92,11 @@ export const SEED_USER_ACCOUNTS: UserAccount[] = [
     id: 'USR-INV-01',
     name: 'Neha Deshpande',
     email: 'neha@theleasingcompany.in',
-    phone: '9822000005',
+    phone: '9000555005',
     role: UserRole.INVENTORY_MANAGER,
     division: 'All Businesses',
     company: 'The Leasing Company',
-    passwordOrPin: '5555',
+    passwordOrPin: '',
     status: 'Active',
     authProvider: 'staff',
     createdAt: '2025-04-12',
@@ -97,70 +105,71 @@ export const SEED_USER_ACCOUNTS: UserAccount[] = [
     id: 'USR-BRK-01',
     name: 'Alpesh Shah',
     email: 'alpesh@shahadvisory.in',
-    phone: '9145078811',
+    phone: '9000555301',
     role: UserRole.BROKER,
     division: 'External Portal',
     company: 'Shah Commercial Advisory',
     reraNumber: 'A52100028491',
-    passwordOrPin: 'broker123',
+    passwordOrPin: '',
     status: 'Active',
     authProvider: 'email',
     createdAt: '2025-09-10',
   },
   {
     id: 'USR-OWN-01',
-    name: 'Vikramaditya Joshi',
-    email: 'vikram.joshi@gmail.com',
-    phone: '9823011220',
+    name: 'TLC Owner Preview (Dev)',
+    email: 'owner.demo@theleasingcompany.in',
+    phone: '9000555401',
     role: UserRole.OWNER,
     division: 'External Portal',
     company: 'Individual Landlord',
-    passwordOrPin: 'owner123',
+    passwordOrPin: '',
     status: 'Active',
     authProvider: 'otp',
     createdAt: '2026-02-18',
   },
   {
     id: 'USR-DEV-01',
-    name: 'Gera Developments Desk',
+    name: 'Gera Developments Desk (Demo)',
     email: 'cpdesk@gera.in',
-    phone: '9822445566',
+    phone: '9000555501',
     role: UserRole.DEVELOPER,
     division: 'External Portal',
     company: 'Gera Developments Pvt. Ltd.',
     reraNumber: 'P52100049102',
-    passwordOrPin: 'gera123',
+    passwordOrPin: '',
     status: 'Active',
     authProvider: 'email',
     createdAt: '2026-03-01',
   },
   {
     id: 'USR-CLI-01',
-    name: 'Ananya Mehta',
-    email: 'ananya.mehta@fintech.in',
-    phone: '9890011223',
+    name: 'Ananya Mehta (Demo Client)',
+    email: 'ananya.demo@theleasingcompany.in',
+    phone: '9000555601',
     role: UserRole.CLIENT,
     division: 'External Portal',
     company: 'FinBridge Technologies',
-    passwordOrPin: 'client123',
+    passwordOrPin: '',
     status: 'Active',
     authProvider: 'google',
     createdAt: '2026-06-14',
   },
-];
+    ]
+  : [];
 
-export const SEED_TENANTS: TenantRecord[] = [
+const DEV_TENANTS: TenantRecord[] = [
   {
     id: 'TEN-101',
-    tenantName: 'Jahangir Wellness Centre',
-    tenantPhone: '9823011223',
+    tenantName: 'Jahangir Wellness Centre (Demo)',
+    tenantPhone: '9000555701',
     companyName: 'Jahangir Wellness Pvt. Ltd.',
     propertyCode: 'PL-1017',
     projectName: 'Poloroche',
-    unitNumber: 'G-01',
+    unitNumber: 'Protected (Dev)',
     location: 'Viman Nagar',
-    ownerName: 'Vikramaditya Joshi',
-    ownerPhone: '9145078811',
+    ownerName: 'TLC Protected Owner',
+    ownerPhone: '',
     monthlyRent: 441_562,
     securityDeposit: 2_200_000,
     leaseStartDate: '2024-02-01',
@@ -178,15 +187,15 @@ export const SEED_TENANTS: TenantRecord[] = [
   },
   {
     id: 'TEN-102',
-    tenantName: 'NexaCloud Technologies',
-    tenantPhone: '9850998877',
+    tenantName: 'NexaCloud Technologies (Demo)',
+    tenantPhone: '9000555702',
     companyName: 'NexaCloud India LLP',
     propertyCode: 'LO-028',
     projectName: 'World Trade Centre',
-    unitNumber: 'T.2-103',
+    unitNumber: 'Tower 2 Suite (Dev)',
     location: 'Kharadi',
-    ownerName: 'Shrechand Tejwani',
-    ownerPhone: '8605722967',
+    ownerName: 'TLC Protected Owner',
+    ownerPhone: '',
     monthlyRent: 145_000,
     securityDeposit: 870_000,
     leaseStartDate: '2024-03-01',
@@ -202,39 +211,13 @@ export const SEED_TENANTS: TenantRecord[] = [
       electricityMeterNoted: false,
     },
   },
-  {
-    id: 'TEN-103',
-    tenantName: 'Arjun & Kavita Rao',
-    tenantPhone: '9822334411',
-    companyName: 'Individual Executive Lease',
-    propertyCode: 'RR-401',
-    projectName: 'Panchshil Towers',
-    unitNumber: 'C-1904',
-    location: 'Kharadi',
-    ownerName: 'Dr. Anirudh Kulkarni',
-    ownerPhone: '9823099881',
-    monthlyRent: 115_000,
-    securityDeposit: 450_000,
-    leaseStartDate: '2026-01-15',
-    leaseEndDate: '2027-01-14',
-    nextEscalationDate: '2027-01-01',
-    escalationPercent: 7,
-    lockInEndDate: '2026-07-14',
-    checklist: {
-      agreementSigned: true,
-      depositReceived: true,
-      policeVerification: false,
-      keysHandedOver: true,
-      electricityMeterNoted: true,
-    },
-  },
 ];
 
-export const SEED_TENANT_ISSUES: TenantIssueRecord[] = [
+const DEV_TENANT_ISSUES: TenantIssueRecord[] = [
   {
     id: 'ISS-01',
     tenantId: 'TEN-102',
-    tenantName: 'NexaCloud Technologies',
+    tenantName: 'NexaCloud Technologies (Demo)',
     propertyCode: 'LO-028',
     projectName: 'World Trade Centre',
     category: 'Parking',
@@ -243,25 +226,13 @@ export const SEED_TENANT_ISSUES: TenantIssueRecord[] = [
     description: 'Requesting 1 additional basement sticker pass for visiting director.',
     createdAt: '2026-12-07',
   },
-  {
-    id: 'ISS-02',
-    tenantId: 'TEN-103',
-    tenantName: 'Arjun & Kavita Rao',
-    propertyCode: 'RR-401',
-    projectName: 'Panchshil Towers',
-    category: 'Agreement',
-    priority: 'High',
-    status: 'Waiting on Owner',
-    description: 'Renewal addendum & police verification NOC awaited from owner.',
-    createdAt: '2026-12-08',
-  },
 ];
 
-export const SEED_BROKERS_VENDORS: BrokerVendorRecord[] = [
+const DEV_BROKERS_VENDORS: BrokerVendorRecord[] = [
   {
     id: 'BV-01',
     name: 'Alpesh Shah',
-    phone: '9145078811',
+    phone: '',
     type: 'Channel Partner',
     focusAreas: ['Viman Nagar', 'Kalyani Nagar', 'Kharadi'],
     company: 'Shah Commercial Advisory',
@@ -271,7 +242,7 @@ export const SEED_BROKERS_VENDORS: BrokerVendorRecord[] = [
   {
     id: 'BV-02',
     name: 'Sunil Mishra',
-    phone: '7057925425',
+    phone: '',
     type: 'Channel Partner',
     focusAreas: ['Kharadi', 'WTC', 'EON'],
     company: 'East Pune Realty Desk',
@@ -281,7 +252,7 @@ export const SEED_BROKERS_VENDORS: BrokerVendorRecord[] = [
   {
     id: 'BV-03',
     name: 'Adv. Rajeshwari Joshi',
-    phone: '9822190344',
+    phone: '',
     type: 'Legal / Registration',
     focusAreas: ['Leave & License', 'Sale Deed', 'LOI Drafting'],
     company: 'Joshi & Associates Pune',
@@ -291,7 +262,7 @@ export const SEED_BROKERS_VENDORS: BrokerVendorRecord[] = [
   {
     id: 'BV-04',
     name: 'Kiran Electrical & Fitout',
-    phone: '9850112299',
+    phone: '',
     type: 'Maintenance Vendor',
     focusAreas: ['Kharadi', 'Viman Nagar', 'Magarpatta'],
     company: 'Kiran Turnkey Works',
@@ -300,7 +271,7 @@ export const SEED_BROKERS_VENDORS: BrokerVendorRecord[] = [
   },
 ];
 
-export const SEED_DAILY_REPORTS: DailyReportRecord[] = [
+const DEV_DAILY_REPORTS: DailyReportRecord[] = [
   {
     id: 'REP-01',
     date: '2026-12-09',
@@ -316,24 +287,9 @@ export const SEED_DAILY_REPORTS: DailyReportRecord[] = [
     planOrSummary: 'Follow up on WTC Tower 2 office options & verify 3 Gera Imperium Alpha units.',
     phoneLeakFlagged: false,
   },
-  {
-    id: 'REP-02',
-    date: '2026-12-09',
-    type: 'POA',
-    employeeId: 'EMP-03',
-    employeeName: 'Aditi Sharma',
-    role: UserRole.RESIDENTIAL_MANAGER,
-    submittedAtIst: '10:24 IST',
-    callsCount: 5,
-    leadsContacted: 3,
-    siteVisitsPlannedOrDone: 2,
-    propertiesAddedOrVerified: 2,
-    planOrSummary: 'Panchshil Towers agreement renewal coordination + Lodha Giardino client tour.',
-    phoneLeakFlagged: false,
-  },
 ];
 
-export const SEED_ENQUIRIES: PropertyEnquiry[] = [
+const DEV_ENQUIRIES: PropertyEnquiry[] = [
   {
     id: 'ENQ-101',
     kind: 'Site Visit',
@@ -342,7 +298,7 @@ export const SEED_ENQUIRIES: PropertyEnquiry[] = [
     projectName: 'World Trade Centre',
     location: 'Kharadi',
     requesterId: 'USR-CLI-01',
-    requesterName: 'Ananya Mehta',
+    requesterName: 'Ananya Mehta (Demo Client)',
     requesterRole: UserRole.CLIENT,
     requesterCompany: 'FinBridge Technologies',
     preferredDate: '2026-12-12',
@@ -350,24 +306,6 @@ export const SEED_ENQUIRIES: PropertyEnquiry[] = [
     message: 'Looking for a furnished 1,000+ sq.ft office in WTC Kharadi for our 18-member fintech team.',
     status: 'Site Visit Scheduled',
     createdAt: '2026-12-09',
-    updatedAt: '2026-12-10',
-  },
-  {
-    id: 'ENQ-102',
-    kind: 'Property Enquiry',
-    propertyId: 'prop-oo-1050',
-    propertyCode: 'OO-1050',
-    projectName: 'Gera Imperium Alpha',
-    location: 'Kharadi',
-    requesterId: 'USR-CLI-01',
-    requesterName: 'Ananya Mehta',
-    requesterRole: UserRole.CLIENT,
-    requesterCompany: 'FinBridge Technologies',
-    preferredDate: '2026-12-14',
-    preferredTime: '03:00 PM',
-    message: 'Requesting carpet area breakup, car parking count, and CAM charges before visit.',
-    status: 'New',
-    createdAt: '2026-12-10',
     updatedAt: '2026-12-10',
   },
   {
@@ -389,24 +327,11 @@ export const SEED_ENQUIRIES: PropertyEnquiry[] = [
     createdAt: '2026-12-09',
     updatedAt: '2026-12-10',
   },
-  {
-    id: 'ENQ-104',
-    kind: 'Site Visit',
-    propertyId: 'prop-pl-1017',
-    propertyCode: 'PL-1017',
-    projectName: 'Poloroche',
-    location: 'Viman Nagar',
-    requesterId: 'USR-CLI-01',
-    requesterName: 'Ananya Mehta',
-    requesterRole: UserRole.CLIENT,
-    requesterCompany: 'FinBridge Technologies',
-    ownerAccountId: 'USR-OWN-01',
-    preferredDate: '2026-12-13',
-    preferredTime: '12:00 PM',
-    message: 'Interested in inspecting ground-floor retail frontage and existing tenant lock-in terms.',
-    status: 'New',
-    createdAt: '2026-12-10',
-    updatedAt: '2026-12-10',
-  },
 ];
 
+// Production builds export strictly empty arrays so no demo accounts, PINs, or internal records exist in production bundles.
+export const SEED_TENANTS: TenantRecord[] = import.meta.env.DEV ? DEV_TENANTS : [];
+export const SEED_TENANT_ISSUES: TenantIssueRecord[] = import.meta.env.DEV ? DEV_TENANT_ISSUES : [];
+export const SEED_BROKERS_VENDORS: BrokerVendorRecord[] = import.meta.env.DEV ? DEV_BROKERS_VENDORS : [];
+export const SEED_DAILY_REPORTS: DailyReportRecord[] = import.meta.env.DEV ? DEV_DAILY_REPORTS : [];
+export const SEED_ENQUIRIES: PropertyEnquiry[] = import.meta.env.DEV ? DEV_ENQUIRIES : [];

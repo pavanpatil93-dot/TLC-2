@@ -107,7 +107,6 @@ export const SEED_PROJECTS: DirectoryProject[] = [
     configurationsSummary: 'Enterprise IT/ITES Floor Plates',
     officialUrl: 'https://www.panchshil.com/office-parks/eon-free-zone-i',
     builderPocName: 'Panchshil Commercial Desk',
-    builderPocPhone: '9822001100',
   },
   {
     id: 'TLC-PRJ-002',
@@ -310,7 +309,6 @@ export const SEED_PROJECTS: DirectoryProject[] = [
     priceRange: '₹1.29 Cr - ₹3.56 Cr',
     configurationsSummary: '2, 3, 4 BHK Apartments',
     builderPocName: 'Godrej Primary Desk',
-    builderPocPhone: '9822334455',
   },
   {
     id: 'TLC-PRJ-019',
@@ -334,7 +332,6 @@ export const SEED_PROJECTS: DirectoryProject[] = [
     priceRange: '₹1.47 Cr - ₹3.53 Cr',
     configurationsSummary: '2, 3, 4 BHK Apartments',
     builderPocName: 'Lodha Primary Desk',
-    builderPocPhone: '9822100400',
   },
 ];
 

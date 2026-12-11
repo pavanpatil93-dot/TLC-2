@@ -552,6 +552,100 @@ export interface ReverificationRequest {
   completedBy?: string;
 }
 
+export type BrokerSegment =
+  | 'Commercial'
+  | 'Residential'
+  | 'Land'
+  | 'Pre-Leased / Investment'
+  | 'Industrial / Warehouse';
+
+export type BrokerVerificationStatus =
+  | 'Verified'
+  | 'Pending Verification'
+  | 'Unclaimed'
+  | 'Suspended';
+
+export type BrokerAccessStatus = 'Active' | 'Restricted' | 'Suspended';
+
+export type BrokerDirectorySheet =
+  | 'Commercial Brokers'
+  | 'Residential Brokers'
+  | 'Land & Multi-Segment';
+
+export type BrokerDataSource =
+  | 'Master Sheet Snapshot'
+  | 'Master Sheet CSV Import'
+  | 'Broker Registration'
+  | 'Admin Added';
+
+export interface BrokerClaimRequest {
+  accountId: string;
+  requesterName: string;
+  requesterPhone: string;
+  requesterEmail?: string;
+  company?: string;
+  reraNumber?: string;
+  note?: string;
+  otpVerified: boolean;
+  requestedAt: string;
+}
+
+export interface BrokerProfile {
+  id: string;
+  name: string;
+  company: string;
+  phone?: string;
+  whatsappPhone?: string;
+  email?: string;
+  reraNumber?: string;
+  segments: BrokerSegment[];
+  directorySheet: BrokerDirectorySheet;
+  workingLocations: string[];
+  specializations: string[];
+  associatedProjects: string[];
+  bio?: string;
+  contactSharingEnabled: boolean;
+  verificationStatus: BrokerVerificationStatus;
+  accessStatus: BrokerAccessStatus;
+  claimedByAccountId?: string;
+  claimStatus: 'None' | 'Pending Review' | 'Approved' | 'Rejected';
+  claimRequest?: BrokerClaimRequest;
+  dataSource: BrokerDataSource;
+  sourceRef?: string;
+  createdAt: string;
+  updatedAt: string;
+  verifiedAt?: string;
+  verifiedBy?: string;
+}
+
+export interface BrokerRequirement {
+  id: string;
+  requirementCode: string;
+  title: string;
+  segment: BrokerSegment;
+  transactionType: 'Lease' | 'Sale' | 'Pre-Leased';
+  propertyType: string;
+  locations: string[];
+  preferredProjects: string[];
+  minAreaSqFt: number | null;
+  maxAreaSqFt: number | null;
+  budgetMin: number | null;
+  budgetMax: number | null;
+  furnishingPreference?: string;
+  possessionTimeline?: string;
+  publicBrief: string;
+  postedByBrokerId?: string;
+  postedByAccountId: string;
+  postedByName: string;
+  postedByCompany?: string;
+  contactSharingAllowed: boolean;
+  contactPhone?: string;
+  status: 'Active' | 'Fulfilled' | 'Closed';
+  dataSource: 'Broker Posted' | 'Master Sheet Snapshot';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type AppRoute =
   | 'role-dashboard'
   | 'dashboard'

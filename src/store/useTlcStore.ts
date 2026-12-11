@@ -6,7 +6,13 @@ import {
   ArchiveStatus,
   AreaRateBasis,
   AvailabilityStatus,
+  BrokerAccessStatus,
+  BrokerClaimRequest,
+  BrokerDirectorySheet,
+  BrokerProfile,
+  BrokerRequirement,
   BrokerVendorRecord,
+  BrokerVerificationStatus,
   CrmActivity,
   CrmCallRecord,
   CrmDealItem,
@@ -60,9 +66,20 @@ import {
   findDuplicateProperty,
 } from '../utils/masterSheetSync';
 import {
+  buildActualSeedBrokerProfiles,
+  deduplicateIncomingBrokers,
+  findDuplicateBroker,
+  mergeBrokerProfiles,
+  normalizeIndianPhone,
+  sanitizePublicRequirementBrief,
+  SEED_BROKER_REQUIREMENTS,
+} from '../utils/brokerNetwork';
+import {
   canAccessReverificationInventory,
   canAccessRoute,
+  canAccessTlcConnect,
   canApprovePublish,
+  canManageBrokerNetwork,
   canRevealConfidentialPhones,
   getDefaultRouteForRole,
   isInternalStaffRole,
@@ -94,6 +111,8 @@ interface PersistedWorkspace {
   tenants: TenantRecord[];
   tenantIssues: TenantIssueRecord[];
   brokersVendors: BrokerVendorRecord[];
+  brokerProfiles: BrokerProfile[];
+  brokerRequirements: BrokerRequirement[];
   dailyReports: DailyReportRecord[];
   enquiries: PropertyEnquiry[];
   reverificationRequests: ReverificationRequest[];
@@ -125,9 +144,10 @@ const DEFAULT_FILTER: SmartFilterCriteria = {
 };
 
 function createInitialState(): PersistedWorkspace {
+  const initialProperties = buildSeedInventory();
   return {
     theme: 'light',
-    properties: buildSeedInventory(),
+    properties: initialProperties,
     centralMediaLibrary: buildInitialCentralMediaLibrary(),
     leads: SEED_CRM_LEADS,
     deals: SEED_DEALS,
@@ -136,11 +156,13 @@ function createInitialState(): PersistedWorkspace {
     tenants: SEED_TENANTS,
     tenantIssues: SEED_TENANT_ISSUES,
     brokersVendors: SEED_BROKERS_VENDORS,
+    brokerProfiles: buildActualSeedBrokerProfiles(SEED_BROKERS_VENDORS, initialProperties),
+    brokerRequirements: SEED_BROKER_REQUIREMENTS,
     dailyReports: SEED_DAILY_REPORTS,
     enquiries: SEED_ENQUIRIES,
     reverificationRequests: [],
     employees: SEED_EMPLOYEES,
-    currentEmployeeId: SEED_EMPLOYEES[0].id,
+    currentEmployeeId: SEED_EMPLOYEES[0]?.id ?? 'GUEST',
     accounts: SEED_USER_ACCOUNTS,
     activeAccountId: 'GUEST',
     compareIds: ['prop-oo-1050', 'prop-lo-028'],
@@ -149,7 +171,7 @@ function createInitialState(): PersistedWorkspace {
       companyNameCommercial: 'The Leasing Company — Commercial',
       companyNameResidential: 'The Leasing Company — Residential',
       verificationValidityDays: 60,
-      revealConfidentialPhones: true,
+      revealConfidentialPhones: false,
     },
   };
 }
@@ -167,6 +189,14 @@ function loadState(): PersistedWorkspace {
         Array.isArray(parsed.centralMediaLibrary) && parsed.centralMediaLibrary.length > 0
           ? parsed.centralMediaLibrary
           : base.centralMediaLibrary,
+      brokerProfiles:
+        Array.isArray(parsed.brokerProfiles) && parsed.brokerProfiles.length > 0
+          ? parsed.brokerProfiles
+          : base.brokerProfiles,
+      brokerRequirements:
+        Array.isArray(parsed.brokerRequirements) && parsed.brokerRequirements.length > 0
+          ? parsed.brokerRequirements
+          : base.brokerRequirements,
       enquiries:
         Array.isArray(parsed.enquiries) && parsed.enquiries.length > 0
           ? parsed.enquiries
@@ -219,6 +249,81 @@ interface TlcContextValue {
   tenants: TenantRecord[];
   tenantIssues: TenantIssueRecord[];
   brokersVendors: BrokerVendorRecord[];
+  brokerProfiles: BrokerProfile[];
+  brokerRequirements: BrokerRequirement[];
+  createBrokerProfile: (
+    payload: Omit<
+      BrokerProfile,
+      | 'id'
+      | 'verificationStatus'
+      | 'accessStatus'
+      | 'claimStatus'
+      | 'dataSource'
+      | 'createdAt'
+      | 'updatedAt'
+    >
+  ) => { ok: boolean; message: string; profile?: BrokerProfile };
+  updateBrokerProfile: (
+    brokerId: string,
+    patch: Partial<
+      Pick<
+        BrokerProfile,
+        | 'name'
+        | 'company'
+        | 'phone'
+        | 'whatsappPhone'
+        | 'email'
+        | 'reraNumber'
+        | 'segments'
+        | 'directorySheet'
+        | 'workingLocations'
+        | 'specializations'
+        | 'associatedProjects'
+        | 'bio'
+        | 'contactSharingEnabled'
+      >
+    >
+  ) => { ok: boolean; message: string };
+  submitBrokerClaimRequest: (
+    brokerId: string,
+    claim: Omit<BrokerClaimRequest, 'accountId' | 'requestedAt'>
+  ) => { ok: boolean; message: string };
+  reviewBrokerClaim: (
+    brokerId: string,
+    decision: 'Approved' | 'Rejected'
+  ) => { ok: boolean; message: string };
+  updateBrokerGovernance: (
+    brokerId: string,
+    patch: {
+      verificationStatus?: BrokerVerificationStatus;
+      accessStatus?: BrokerAccessStatus;
+      contactSharingEnabled?: boolean;
+    }
+  ) => { ok: boolean; message: string };
+  bulkImportBrokerProfiles: (
+    incoming: BrokerProfile[],
+    directorySheet: BrokerDirectorySheet
+  ) => { imported: number; duplicates: number };
+  mergeDuplicateBrokers: (primaryId: string, duplicateId: string) => { ok: boolean; message: string };
+  deleteBrokerProfile: (brokerId: string) => { ok: boolean; message: string };
+  addBrokerRequirement: (
+    payload: Omit<
+      BrokerRequirement,
+      | 'id'
+      | 'requirementCode'
+      | 'postedByAccountId'
+      | 'postedByName'
+      | 'postedByCompany'
+      | 'status'
+      | 'dataSource'
+      | 'createdAt'
+      | 'updatedAt'
+    >
+  ) => { ok: boolean; message: string; requirement?: BrokerRequirement };
+  updateBrokerRequirementStatus: (
+    requirementId: string,
+    status: BrokerRequirement['status']
+  ) => void;
   dailyReports: DailyReportRecord[];
   enquiries: PropertyEnquiry[];
   addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => void;
@@ -460,7 +565,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (acc.status === 'Suspended') {
       return { ok: false, message: 'This account is suspended. Contact TLC Admin.' };
     }
-    if (acc.passwordOrPin !== passwordOrPin.trim()) {
+    if (!acc.passwordOrPin || !passwordOrPin.trim() || acc.passwordOrPin !== passwordOrPin.trim()) {
       return { ok: false, message: requireStaff ? 'Incorrect team PIN or password.' : 'Incorrect password.' };
     }
     const nowIso = new Date().toISOString().slice(0, 10);
@@ -482,13 +587,25 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (digits.length !== 10) {
       return { ok: false, message: 'Enter a valid 10-digit Indian mobile number.' };
     }
+    if (!import.meta.env.DEV) {
+      return {
+        ok: false,
+        message: 'Simulated client-side OTP is disabled in production. Use verified server authentication.',
+      };
+    }
     const code = String(Math.floor(100000 + Math.random() * 900000));
     setPendingOtp({ phone: digits, code, expiresAt: Date.now() + 5 * 60 * 1000 });
-    notify(`OTP sent to +91 ${digits} (Test Code: ${code})`, 'info');
+    notify(`OTP issued for +91 ${digits} (Dev Mode)`, 'info');
     return { ok: true, demoCode: code, message: `OTP sent to +91 ${digits}` };
   };
 
   const verifyMobileOtp = (phone: string, otp: string) => {
+    if (!import.meta.env.DEV) {
+      return {
+        ok: false,
+        message: 'Simulated client-side OTP verification is disabled in production.',
+      };
+    }
     const digits = phone.replace(/\D/g, '').slice(-10);
     if (!pendingOtp || pendingOtp.phone !== digits) {
       return { ok: false, message: 'Please request an OTP for this mobile number first.' };
@@ -546,6 +663,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const signInWithGoogleDemo = (email = 'ananya.mehta@fintech.in', name = 'Ananya Mehta') => {
+    if (!import.meta.env.DEV) {
+      notify('Simulated Google login is disabled in production. Use verified OAuth or Email credentials.', 'warning');
+      return;
+    }
     const cleanEmail = email.trim().toLowerCase();
     const today = new Date().toISOString().slice(0, 10);
     const matched = state.accounts.find((a) => a.email.toLowerCase() === cleanEmail);
@@ -571,7 +692,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       phone: '',
       role: UserRole.CLIENT,
       division: 'External Portal',
-      passwordOrPin: 'google-sso',
+      passwordOrPin: '',
       status: 'Active',
       authProvider: 'google',
       createdAt: today,
@@ -635,6 +756,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resetPassword = (identifier: string, newPassword: string) => {
+    if (!import.meta.env.DEV) {
+      return {
+        ok: false,
+        message: 'Unverified password reset is disabled in production. Use server-verified reset link.',
+      };
+    }
     const q = identifier.trim().toLowerCase();
     const digits = identifier.replace(/\D/g, '').slice(-10);
     const target = state.accounts.find(
@@ -1408,6 +1535,345 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`${bv.name} saved`, 'success');
   };
 
+  const createBrokerProfile: TlcContextValue['createBrokerProfile'] = (payload) => {
+    if (!canAccessTlcConnect(activeAccount.role, activeAccount.status)) {
+      notify('Only active registered Brokers or TLC Admins can create a broker profile.', 'warning');
+      return { ok: false, message: 'Unauthorized role.' };
+    }
+    const isAdminActor = canManageBrokerNetwork(activeAccount.role);
+    const cleanName = payload.name.trim();
+    if (!cleanName) {
+      return { ok: false, message: 'Broker full name is required.' };
+    }
+
+    const dup = findDuplicateBroker(
+      {
+        id: '__new__',
+        name: cleanName,
+        company: payload.company,
+        phone: payload.phone,
+        workingLocations: payload.workingLocations,
+      },
+      state.brokerProfiles
+    );
+    if (dup) {
+      const msg = `Duplicate profile detected: ${dup.name}${dup.company ? ` (${dup.company})` : ''} already exists in TLC CONNECT. Claim that profile instead.`;
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const cleanPhone = normalizeIndianPhone(payload.phone);
+    const cleanWa = normalizeIndianPhone(payload.whatsappPhone || payload.phone);
+    const profile: BrokerProfile = {
+      ...payload,
+      id: `BRK-${Date.now().toString().slice(-6)}`,
+      name: cleanName,
+      company: payload.company.trim(),
+      phone: cleanPhone || undefined,
+      whatsappPhone: cleanWa || undefined,
+      verificationStatus: isAdminActor ? 'Verified' : 'Pending Verification',
+      accessStatus: 'Active',
+      claimedByAccountId: isAdminActor ? payload.claimedByAccountId : activeAccount.id,
+      claimStatus: isAdminActor ? 'Approved' : 'Pending Review',
+      dataSource: isAdminActor ? 'Admin Added' : 'Broker Registration',
+      sourceRef: isAdminActor
+        ? `Admin Directory Entry by ${activeAccount.name}`
+        : `Self-Registered Broker (${activeAccount.name})`,
+      createdAt: today,
+      updatedAt: today,
+      verifiedAt: isAdminActor ? today : undefined,
+      verifiedBy: isAdminActor ? activeAccount.name : undefined,
+    };
+
+    setState((s) => ({
+      ...s,
+      brokerProfiles: [profile, ...s.brokerProfiles],
+    }));
+    notify(
+      isAdminActor
+        ? `Added & verified broker profile: ${profile.name}`
+        : `Profile submitted for TLC verification (${profile.name})`,
+      'success'
+    );
+    return { ok: true, message: 'Broker profile saved.', profile };
+  };
+
+  const updateBrokerProfile: TlcContextValue['updateBrokerProfile'] = (brokerId, patch) => {
+    const target = state.brokerProfiles.find((b) => b.id === brokerId);
+    if (!target) return { ok: false, message: 'Broker profile not found.' };
+    const isAdminActor = canManageBrokerNetwork(activeAccount.role);
+    const isOwner = target.claimedByAccountId === activeAccount.id;
+    if (!isAdminActor && !isOwner) {
+      notify('You can only update your own verified/claimed broker profile.', 'warning');
+      return { ok: false, message: 'Unauthorized profile edit.' };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      brokerProfiles: s.brokerProfiles.map((b) =>
+        b.id === brokerId
+          ? {
+              ...b,
+              ...patch,
+              phone:
+                patch.phone !== undefined
+                  ? normalizeIndianPhone(patch.phone) || undefined
+                  : b.phone,
+              whatsappPhone:
+                patch.whatsappPhone !== undefined
+                  ? normalizeIndianPhone(patch.whatsappPhone) || undefined
+                  : b.whatsappPhone,
+              updatedAt: today,
+            }
+          : b
+      ),
+    }));
+    notify(`Updated broker profile for ${patch.name?.trim() || target.name}`, 'success');
+    return { ok: true, message: 'Profile updated.' };
+  };
+
+  const submitBrokerClaimRequest: TlcContextValue['submitBrokerClaimRequest'] = (brokerId, claim) => {
+    if (!canAccessTlcConnect(activeAccount.role, activeAccount.status)) {
+      return { ok: false, message: 'Only registered brokers can claim profiles.' };
+    }
+    const target = state.brokerProfiles.find((b) => b.id === brokerId);
+    if (!target) return { ok: false, message: 'Broker profile not found.' };
+    if (target.claimedByAccountId && target.claimedByAccountId !== activeAccount.id) {
+      return { ok: false, message: 'This profile is already claimed by another verified broker.' };
+    }
+    if (!claim.otpVerified) {
+      return { ok: false, message: 'Complete mobile OTP verification before submitting claim.' };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      brokerProfiles: s.brokerProfiles.map((b) =>
+        b.id === brokerId
+          ? {
+              ...b,
+              claimStatus: 'Pending Review',
+              claimRequest: {
+                ...claim,
+                accountId: activeAccount.id,
+                requestedAt: today,
+              },
+              updatedAt: today,
+            }
+          : b
+      ),
+    }));
+    notify(`Claim submitted for ${target.name} — awaiting TLC Admin verification`, 'success');
+    return { ok: true, message: 'Claim request submitted for TLC verification.' };
+  };
+
+  const reviewBrokerClaim: TlcContextValue['reviewBrokerClaim'] = (brokerId, decision) => {
+    if (!canManageBrokerNetwork(activeAccount.role)) {
+      notify('Only authorized TLC Admins can review broker claims.', 'warning');
+      return { ok: false, message: 'Admin permission required.' };
+    }
+    const target = state.brokerProfiles.find((b) => b.id === brokerId);
+    if (!target) return { ok: false, message: 'Broker profile not found.' };
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      brokerProfiles: s.brokerProfiles.map((b) => {
+        if (b.id !== brokerId) return b;
+        if (decision === 'Approved') {
+          const req = b.claimRequest;
+          const nextPhone = normalizeIndianPhone(req?.requesterPhone) || b.phone;
+          return {
+            ...b,
+            company: req?.company?.trim() || b.company,
+            reraNumber: req?.reraNumber?.trim() || b.reraNumber,
+            phone: nextPhone || undefined,
+            whatsappPhone: nextPhone || b.whatsappPhone,
+            email: req?.requesterEmail?.trim() || b.email,
+            claimedByAccountId: req?.accountId || b.claimedByAccountId,
+            claimStatus: 'Approved',
+            verificationStatus: 'Verified',
+            accessStatus: 'Active',
+            verifiedAt: today,
+            verifiedBy: activeAccount.name,
+            updatedAt: today,
+          };
+        }
+        return {
+          ...b,
+          claimStatus: 'Rejected',
+          claimRequest: undefined,
+          verificationStatus: b.claimedByAccountId ? b.verificationStatus : 'Unclaimed',
+          updatedAt: today,
+        };
+      }),
+    }));
+    notify(
+      decision === 'Approved'
+        ? `Verified & approved broker profile for ${target.name}`
+        : `Rejected claim for ${target.name}`,
+      decision === 'Approved' ? 'success' : 'info'
+    );
+    return { ok: true, message: `Claim ${decision.toLowerCase()}.` };
+  };
+
+  const updateBrokerGovernance: TlcContextValue['updateBrokerGovernance'] = (brokerId, patch) => {
+    if (!canManageBrokerNetwork(activeAccount.role)) {
+      notify('Only authorized TLC Admins can update broker governance controls.', 'warning');
+      return { ok: false, message: 'Admin permission required.' };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      brokerProfiles: s.brokerProfiles.map((b) =>
+        b.id === brokerId
+          ? {
+              ...b,
+              ...patch,
+              verifiedAt: patch.verificationStatus === 'Verified' ? today : b.verifiedAt,
+              verifiedBy:
+                patch.verificationStatus === 'Verified' ? activeAccount.name : b.verifiedBy,
+              updatedAt: today,
+            }
+          : b
+      ),
+    }));
+    notify('Broker verification & access permissions updated', 'success');
+    return { ok: true, message: 'Updated.' };
+  };
+
+  const bulkImportBrokerProfiles: TlcContextValue['bulkImportBrokerProfiles'] = (
+    incoming,
+    directorySheet
+  ) => {
+    if (!canManageBrokerNetwork(activeAccount.role)) {
+      notify('Only TLC Admins can import Master Sheet broker directories.', 'warning');
+      return { imported: 0, duplicates: 0 };
+    }
+    const { uniqueBrokers, duplicateNames } = deduplicateIncomingBrokers(
+      incoming,
+      state.brokerProfiles
+    );
+    if (uniqueBrokers.length === 0) {
+      notify(
+        `No new brokers imported from ${directorySheet} (${duplicateNames.length} duplicate(s) skipped).`,
+        'warning'
+      );
+      return { imported: 0, duplicates: duplicateNames.length };
+    }
+    setState((s) => ({
+      ...s,
+      brokerProfiles: [...uniqueBrokers, ...s.brokerProfiles],
+    }));
+    notify(
+      `Imported ${uniqueBrokers.length} broker(s) from ${directorySheet}${
+        duplicateNames.length > 0 ? ` (${duplicateNames.length} duplicate(s) skipped)` : ''
+      }`,
+      'success'
+    );
+    return { imported: uniqueBrokers.length, duplicates: duplicateNames.length };
+  };
+
+  const mergeDuplicateBrokers: TlcContextValue['mergeDuplicateBrokers'] = (
+    primaryId,
+    duplicateId
+  ) => {
+    if (!canManageBrokerNetwork(activeAccount.role)) {
+      return { ok: false, message: 'Admin permission required.' };
+    }
+    const primary = state.brokerProfiles.find((b) => b.id === primaryId);
+    const dup = state.brokerProfiles.find((b) => b.id === duplicateId);
+    if (!primary || !dup || primary.id === dup.id) {
+      return { ok: false, message: 'Invalid broker merge pair.' };
+    }
+    const merged = mergeBrokerProfiles(primary, dup);
+    setState((s) => ({
+      ...s,
+      brokerProfiles: s.brokerProfiles
+        .filter((b) => b.id !== duplicateId)
+        .map((b) => (b.id === primaryId ? merged : b)),
+    }));
+    notify(`Merged duplicate record into ${merged.name}`, 'success');
+    return { ok: true, message: 'Duplicate records merged.' };
+  };
+
+  const deleteBrokerProfile: TlcContextValue['deleteBrokerProfile'] = (brokerId) => {
+    if (!canManageBrokerNetwork(activeAccount.role)) {
+      return { ok: false, message: 'Admin permission required.' };
+    }
+    setState((s) => ({
+      ...s,
+      brokerProfiles: s.brokerProfiles.filter((b) => b.id !== brokerId),
+    }));
+    notify('Broker profile removed from directory', 'info');
+    return { ok: true, message: 'Deleted.' };
+  };
+
+  const addBrokerRequirement: TlcContextValue['addBrokerRequirement'] = (payload) => {
+    if (!canAccessTlcConnect(activeAccount.role, activeAccount.status)) {
+      notify('Only active registered Brokers or Admins can post active requirements.', 'warning');
+      return { ok: false, message: 'Unauthorized.' };
+    }
+    if (!payload.title.trim()) {
+      return { ok: false, message: 'Requirement headline is required.' };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const linkedProfile = state.brokerProfiles.find(
+      (b) => b.claimedByAccountId === activeAccount.id
+    );
+    const nextCode = `REQ-${101 + state.brokerRequirements.length}`;
+    const safeBrief = sanitizePublicRequirementBrief(payload.publicBrief || '');
+    const req: BrokerRequirement = {
+      ...payload,
+      id: `REQ-${Date.now().toString().slice(-6)}`,
+      requirementCode: nextCode,
+      title: payload.title.trim(),
+      publicBrief: safeBrief,
+      postedByBrokerId: linkedProfile?.id,
+      postedByAccountId: activeAccount.id,
+      postedByName: linkedProfile?.name || activeAccount.name,
+      postedByCompany: linkedProfile?.company || activeAccount.company,
+      contactSharingAllowed: Boolean(
+        payload.contactSharingAllowed &&
+          (linkedProfile ? linkedProfile.contactSharingEnabled : true)
+      ),
+      contactPhone:
+        payload.contactSharingAllowed && (linkedProfile?.phone || activeAccount.phone)
+          ? normalizeIndianPhone(linkedProfile?.phone || activeAccount.phone) || undefined
+          : undefined,
+      status: 'Active',
+      dataSource: 'Broker Posted',
+      createdAt: today,
+      updatedAt: today,
+    };
+    setState((s) => ({
+      ...s,
+      brokerRequirements: [req, ...s.brokerRequirements],
+    }));
+    notify(`Published active requirement ${req.requirementCode}`, 'success');
+    return { ok: true, message: 'Requirement published.', requirement: req };
+  };
+
+  const updateBrokerRequirementStatus: TlcContextValue['updateBrokerRequirementStatus'] = (
+    requirementId,
+    status
+  ) => {
+    const target = state.brokerRequirements.find((r) => r.id === requirementId);
+    if (!target) return;
+    const isAdminActor = canManageBrokerNetwork(activeAccount.role);
+    if (!isAdminActor && target.postedByAccountId !== activeAccount.id) {
+      notify('Only the posting broker or TLC Admin can update requirement status.', 'warning');
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    setState((s) => ({
+      ...s,
+      brokerRequirements: s.brokerRequirements.map((r) =>
+        r.id === requirementId ? { ...r, status, updatedAt: today } : r
+      ),
+    }));
+    notify(`Requirement ${target.requirementCode} marked ${status}`, 'success');
+  };
+
   const submitDailyReport = (report: Omit<DailyReportRecord, 'id' | 'submittedAtIst'>) => {
     const istTime = new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
@@ -1602,6 +2068,18 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         tenants: state.tenants,
         tenantIssues: state.tenantIssues,
         brokersVendors: state.brokersVendors,
+        brokerProfiles: state.brokerProfiles,
+        brokerRequirements: state.brokerRequirements,
+        createBrokerProfile,
+        updateBrokerProfile,
+        submitBrokerClaimRequest,
+        reviewBrokerClaim,
+        updateBrokerGovernance,
+        bulkImportBrokerProfiles,
+        mergeDuplicateBrokers,
+        deleteBrokerProfile,
+        addBrokerRequirement,
+        updateBrokerRequirementStatus,
         dailyReports: state.dailyReports,
         enquiries: state.enquiries,
         addEnquiry,
