@@ -162,8 +162,18 @@ export function loadServerConfig(): ServerRuntimeConfig {
       'NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY',
     ]);
 
-  const rawDbUrl = cleanEnvValue(process.env.TLC_DATABASE_URL, ['TLC_DATABASE_URL']);
-  const databaseUrl = isValidPostgresUrl(rawDbUrl) ? rawDbUrl : '';
+  // Explicit pooler override lets a newly injected secret supersede a stale legacy URI.
+  // If supplied but invalid, fail closed rather than silently using the legacy connection.
+  const poolerOverride = process.env.TLC_DATABASE_POOLER_URL;
+  const rawDbUrl = poolerOverride !== undefined
+    ? cleanEnvValue(poolerOverride, ['TLC_DATABASE_POOLER_URL'])
+    : cleanEnvValue(process.env.TLC_DATABASE_URL, ['TLC_DATABASE_URL']);
+  const poolerStatus = classifyDatabaseUrlSafe(rawDbUrl);
+  const validOverride = poolerOverride === undefined || (
+    (poolerStatus.hostType === 'session-pooler' || poolerStatus.hostType === 'transaction-pooler') &&
+    poolerStatus.poolerUserScoped
+  );
+  const databaseUrl = validOverride && isValidPostgresUrl(rawDbUrl) ? rawDbUrl : '';
 
   const configuredSheetId = extractGoogleSheetId(
     process.env.TLC_MASTER_SHEET_ID || process.env.TLC_GOOGLE_MASTER_SHEET_ID,
@@ -310,6 +320,7 @@ export function getSafeIntegrationStatus(config: ServerRuntimeConfig) {
     supabaseAuthConfigured: Boolean(config.supabaseUrl && config.supabaseAnonKey),
     supabaseAuthMode: 'anon-publishable-key',
     databaseConfigured: Boolean(config.databaseUrl),
+    databaseConfigSource: process.env.TLC_DATABASE_POOLER_URL !== undefined ? 'TLC_DATABASE_POOLER_URL' : 'TLC_DATABASE_URL',
     databaseHostType: dbSafe.hostType,
     databasePort: dbSafe.port,
     databasePoolerUserScoped: dbSafe.poolerUserScoped,
