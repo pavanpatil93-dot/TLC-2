@@ -149,15 +149,19 @@ export function extractTowerFromUnitOrProperty(property: Pick<PropertyItem, 'tow
 }
 
 export function matchProjectForProperty(
-  property: Pick<PropertyItem, 'projectId' | 'projectName'>,
+  property: Pick<PropertyItem, 'projectId' | 'projectName'> & Partial<Pick<PropertyItem, 'portfolio'>>,
   projects: DirectoryProject[]
 ): DirectoryProject | null {
   // Prefer literal building and tower names before legacy alias normalization.
   const literal = property.projectName?.trim().toLowerCase();
   const literalMatches = literal ? projects.filter(p => p.officialName?.trim().toLowerCase() === literal) : [];
   if (literalMatches.length) {
-    return literalMatches.find(p => p.id === property.projectId) ??
-      (literalMatches.length === 1 ? literalMatches[0] : null);
+    if (literalMatches.length === 1) return literalMatches[0];
+    const eligible = property.portfolio
+      ? literalMatches.filter(p => p.division === property.portfolio)
+      : literalMatches;
+    return eligible.find(p => p.id === property.projectId) ??
+      (eligible.length === 1 ? eligible[0] : null);
   }
   const key = normalizeProjectKey(property.projectName);
   const byId = property.projectId && projects.find(p => p.id === property.projectId);
