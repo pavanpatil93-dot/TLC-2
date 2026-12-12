@@ -28,19 +28,33 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Detect Android Gradle project
+        id: android
+        shell: bash
+        run: |
+          if [[ -f settings.gradle || -f settings.gradle.kts ]]; then
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+            echo 'No root Android Gradle project in this checkout; Android build not applicable.'
+          fi
       - uses: actions/setup-java@v4
+        if: steps.android.outputs.present == 'true'
         with:
           distribution: temurin
           java-version: '17'
       - name: Check preinstalled Android SDK
+        if: steps.android.outputs.present == 'true'
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
           test -d "$ANDROID_HOME/cmdline-tools"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed | head -60
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.android.outputs.present == 'true'
         with:
           gradle-version: '9.3.1'
       - name: Generate CI-only debug signing keystore
+        if: steps.android.outputs.present == 'true'
         run: |
           keytool -genkeypair -v \
             -keystore "$GITHUB_WORKSPACE/debug.keystore" \
@@ -49,8 +63,10 @@ jobs:
             -storepass android -keypass android \
             -dname "CN=Android Debug,O=CI,C=US" -noprompt
       - name: Test and assemble Android debug APK
+        if: steps.android.outputs.present == 'true'
         run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace --no-daemon
       - name: Upload installable debug APK
+        if: steps.android.outputs.present == 'true'
         id: apk_artifact
         continue-on-error: true
         uses: actions/upload-artifact@v4
