@@ -152,6 +152,13 @@ export function matchProjectForProperty(
   property: Pick<PropertyItem, 'projectId' | 'projectName'>,
   projects: DirectoryProject[]
 ): DirectoryProject | null {
+  // Prefer literal building and tower names before legacy alias normalization.
+  const literal = property.projectName?.trim().toLowerCase();
+  const literalMatches = literal ? projects.filter(p => p.officialName?.trim().toLowerCase() === literal) : [];
+  if (literalMatches.length) {
+    return literalMatches.find(p => p.id === property.projectId) ??
+      (literalMatches.length === 1 ? literalMatches[0] : null);
+  }
   const key = normalizeProjectKey(property.projectName);
   const byId = property.projectId && projects.find(p => p.id === property.projectId);
   if (byId && (!key || normalizeProjectKey(byId.officialName) === key ||
@@ -291,7 +298,9 @@ export function resolvePropertyMedia(
             caption: m.caption,
             scope: 'TOWER',
             isInherited: true,
-            inheritedBadgeText: 'Project Photograph — Not Actual Unit',
+            inheritedBadgeText: m.caption?.includes("Artist's impression")
+            ? "Artist's impression"
+            : 'Project Photograph — Not Actual Unit',
             sourceLabel: `${m.projectName || property.projectName} · ${m.towerName}`,
             towerName: m.towerName,
             projectName: m.projectName || property.projectName,
@@ -308,7 +317,9 @@ export function resolvePropertyMedia(
           caption: m.caption,
           scope: 'PROJECT',
           isInherited: true,
-          inheritedBadgeText: 'Project Photograph — Not Actual Unit',
+          inheritedBadgeText: m.caption?.includes("Artist's impression")
+            ? "Artist's impression"
+            : 'Project Photograph — Not Actual Unit',
           sourceLabel: `${m.projectName || property.projectName} (${m.category})`,
           projectName: m.projectName || property.projectName,
           displayOrder: m.displayOrder,
