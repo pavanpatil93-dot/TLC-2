@@ -333,7 +333,7 @@ interface TlcContextValue {
   resetFilter: () => void;
   properties: PropertyItem[];
   centralMediaLibrary: PropertyMediaItem[];
-  upsertCentralMedia: (item: PropertyMediaItem) => Promise<void>;
+  upsertCentralMedia: (item: PropertyMediaItem) => Promise<boolean>;
   deleteCentralMedia: (mediaId: string) => Promise<void>;
   reorderCentralMedia: (draggedId: string, targetId: string) => Promise<void>;
   approveOrRejectMedia: (mediaId: string, decision: 'Approved' | 'Rejected') => Promise<void>;
@@ -1591,7 +1591,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await tlcApi.upsertCentralMedia(media);
       if (!res.ok || !res.data?.item) {
         notify(res.message || 'Unable to save photograph to centralized media storage.', 'warning');
-        return;
+        return false;
       }
       persisted = res.data.item;
     }
@@ -1615,6 +1615,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ...s, centralMediaLibrary: next };
     });
     notify(`Media saved to Centralized Project Library (${persisted.scope || 'PROJECT'})`, 'success');
+    return true;
   };
 
   const deleteCentralMedia = async (mediaId: string) => {
