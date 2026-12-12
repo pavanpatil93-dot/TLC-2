@@ -100,8 +100,8 @@ export function canViewConfidentialVault(role: UserRole, status: AccountStatus):
 }
 
 export function canAccessBrokerNetworks(role: UserRole, status: AccountStatus): boolean {
-  if (status === 'Suspended') return false;
-  return role === UserRole.BROKER || INTERNAL_STAFF_ROLES.has(role);
+  if (status !== 'Active') return false;
+  return APPROVAL_ROLES.has(role);
 }
 
 export function canAccessReverification(role: UserRole, status: AccountStatus): boolean {

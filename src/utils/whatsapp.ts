@@ -33,7 +33,7 @@ export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: strin
   const origin = resolveShareOrigin();
   const slug = encodeURIComponent(property.propertyCode.toLowerCase());
   const base = `${origin}/properties/${slug}`;
-  if (refToken && refToken.trim()) {
+  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
   return base;
@@ -43,7 +43,7 @@ export function getCanonicalProjectUrl(project: DirectoryProject, refToken?: str
   const origin = resolveShareOrigin();
   const identifier = encodeURIComponent(project.id);
   const base = `${origin}/projects/${identifier}`;
-  if (refToken && refToken.trim()) {
+  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
   return base;
@@ -141,7 +141,7 @@ export function formatPropertyForWhatsApp(
 
   lines.push(`*View Details & Schedule Visit:* ${getCanonicalPropertyUrl(property, sender?.refToken)}`);
 
-  if (sender && sender.refToken && sender.name) {
+  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     lines.push('');
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
@@ -199,7 +199,7 @@ export function formatProjectForWhatsApp(
 
   lines.push(`*Project Overview & Units:* ${getCanonicalProjectUrl(project, sender?.refToken)}`);
 
-  if (sender && sender.refToken && sender.name) {
+  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     lines.push('');
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
@@ -240,7 +240,7 @@ export function formatShortlistForWhatsApp(
   });
 
   const footerLines: string[] = [];
-  if (sender && sender.refToken && sender.name) {
+  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     const orgLine = sender.company ? ` (${sender.company})` : '';
     footerLines.push(`*Shared by:* ${sender.name}${orgLine}`);
   }

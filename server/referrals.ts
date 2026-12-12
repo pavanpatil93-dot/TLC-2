@@ -64,7 +64,7 @@ export function verifyReferralTokenSignature(
   rawToken: string,
   config: ServerRuntimeConfig
 ): { kind: 'a' | 'b'; subjectId: string } | null {
-  if (!process.env.TLC_REFERRAL_SECRET || Buffer.byteLength(process.env.TLC_REFERRAL_SECRET.trim(), 'utf8') < 32) return null;
+  if (process.env.TLC_ENABLE_PERSONALIZED_REFERRALS !== 'true' || !process.env.TLC_REFERRAL_SECRET || Buffer.byteLength(process.env.TLC_REFERRAL_SECRET.trim(), 'utf8') < 32) return null;
   const token = String(rawToken || '').trim();
   if (!token || token.length > 180) return null;
   const parts = token.split('.');

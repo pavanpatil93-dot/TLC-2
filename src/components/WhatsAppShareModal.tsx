@@ -42,7 +42,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   const [recipientPhone, setRecipientPhone] = useState('');
   const [copied, setCopied] = useState(false);
   const [freshToken, setFreshToken] = useState<{accountId: string; token: string} | null>(null);
-  const brokerShare = isAuthenticated && activeAccount.role === UserRole.BROKER;
+  const brokerShare = String(activeAccount.role) === UserRole.BROKER && isAuthenticated && import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true';
   const ownToken = freshToken?.accountId === activeAccount.id ? freshToken.token : undefined;
   const blocked = brokerShare && !ownToken;
   useEffect(() => {
