@@ -152,24 +152,15 @@ export function matchProjectForProperty(
   property: Pick<PropertyItem, 'projectId' | 'projectName'>,
   projects: DirectoryProject[]
 ): DirectoryProject | null {
-  if (property.projectId) {
-    const byId = projects.find((p) => p.id === property.projectId);
-    if (byId) return byId;
-  }
-  const propKey = normalizeProjectKey(property.projectName);
-  if (!propKey) return null;
-  return (
-    projects.find((prj) => {
-      const k1 = normalizeProjectKey(prj.officialName);
-      const k2 = normalizeProjectKey(prj.alternateName);
-      return (
-        k1 === propKey ||
-        (k2 && k2 === propKey) ||
-        k1.includes(propKey) ||
-        propKey.includes(k1)
-      );
-    }) ?? null
-  );
+  const key = normalizeProjectKey(property.projectName);
+  const byId = property.projectId && projects.find(p => p.id === property.projectId);
+  if (byId && (!key || normalizeProjectKey(byId.officialName) === key ||
+      normalizeProjectKey(byId.alternateName) === key)) return byId;
+  if (!key) return null;
+  const exact = projects.filter(p => normalizeProjectKey(p.officialName) === key);
+  if (exact.length) return exact.length === 1 ? exact[0] : null;
+  const aliases = projects.filter(p => normalizeProjectKey(p.alternateName) === key);
+  return aliases.length === 1 ? aliases[0] : null;
 }
 
 export function isMediaApproved(item: PropertyMediaItem): boolean {
@@ -282,9 +273,9 @@ export function resolvePropertyMedia(
       if (seenUrls.has(m.url)) continue;
 
       const itemProjectKey = normalizeProjectKey(m.projectName);
-      const sameProject =
-        (matchedProject && m.projectId === matchedProject.id) ||
-        (itemProjectKey && (itemProjectKey === projectKey || itemProjectKey.includes(projectKey) || projectKey.includes(itemProjectKey)));
+      const sameProject = m.projectId && matchedProject
+        ? m.projectId === matchedProject.id
+        : itemProjectKey === projectKey && (!m.projectId || projects.length === 0);
 
       if (!sameProject) continue;
 
@@ -379,13 +370,9 @@ export function resolveProjectPageMedia(
     if (scope === 'UNIT') continue;
 
     const itemKey = normalizeProjectKey(m.projectName);
-    const matchesProject =
-      m.projectId === project.id ||
-      (itemKey &&
-        (itemKey === projectKey ||
-          (altKey && itemKey === altKey) ||
-          itemKey.includes(projectKey) ||
-          projectKey.includes(itemKey)));
+    const matchesProject = m.projectId
+      ? m.projectId === project.id
+      : !!itemKey && (itemKey === projectKey || itemKey === altKey);
 
     if (!matchesProject) continue;
     if (seenUrls.has(m.url)) continue;
