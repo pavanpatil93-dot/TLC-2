@@ -89,6 +89,7 @@ export type ProjectMediaCategory =
   | 'Building Exterior'
   | 'Elevation'
   | 'Common Entrance'
+  | 'Entrance Lobby'
   | 'Reception Lobby'
   | 'Lifts'
   | 'Common Areas'
@@ -105,13 +106,17 @@ export type TowerMediaCategory =
 
 export type UnitMediaCategory =
   | 'Actual Office Interiors'
+  | 'Office Floor'
   | 'Workstations'
+  | 'Cabin'
   | "Director's Cabin"
   | 'Conference Room'
   | 'Pantry'
+  | 'Washroom'
   | 'Private Washroom'
   | 'Frontage'
   | 'Actual Unit Floor Plan'
+  | 'Balcony'
   | 'Private Balcony or View';
 
 export type LegacyMediaCategory =
@@ -256,6 +261,8 @@ export interface PropertyItem {
   approvalStatus?: ApprovalStatus;
   approvalNote?: string;
   sourceRef?: string;
+  sourceMissingFromMasterSheet?: boolean;
+  sourceMissingDetectedAt?: string;
   submittedById?: string;
   submittedByName?: string;
   submittedByRole?: UserRole;
@@ -521,13 +528,21 @@ export interface PropertyEnquiry {
   kind: EnquiryKind;
   propertyId?: string;
   propertyCode?: string;
+  projectId?: string;
   projectName: string;
   location: string;
   requesterId: string;
   requesterName: string;
+  requesterPhone?: string;
+  requesterEmail?: string;
   requesterRole: UserRole;
   requesterCompany?: string;
   ownerAccountId?: string;
+  referringBrokerId?: string;
+  referringBrokerName?: string;
+  referringBrokerCompany?: string;
+  referringBrokerRera?: string;
+  submissionChannel?: 'Public Share Link' | 'Authenticated Portal';
   preferredDate?: string;
   preferredTime?: string;
   message: string;
@@ -651,6 +666,8 @@ export type AppRoute =
   | 'role-dashboard'
   | 'dashboard'
   | 'explore'
+  | 'property-detail'
+  | 'project-detail'
   | 'reverification'
   | 'upload'
   | 'my-listings'

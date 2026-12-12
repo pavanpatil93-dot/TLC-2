@@ -14,7 +14,11 @@ import {
   VerificationStatus,
 } from '../src/types/tlc';
 import { ServerRuntimeConfig } from './config';
-import type { DuplicateLogRecord, IncompleteInventoryRecord } from './masterSheet';
+import type {
+  ClosedInventoryRecord,
+  DuplicateLogRecord,
+  IncompleteInventoryRecord,
+} from './masterSheet';
 
 try {
   dns.setDefaultResultOrder('ipv4first');
@@ -92,6 +96,7 @@ export interface TlcDataRepository {
   }>;
   inspectSchemaReadOnly(): Promise<SchemaInspectionResult>;
   getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null>;
+  getUserProfileById(userId: string): Promise<UserProfileRecord | null>;
   listUserProfiles(): Promise<UserProfileRecord[]>;
   updateUserProfileAccess(
     userId: string,
@@ -102,6 +107,21 @@ export interface TlcDataRepository {
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
   upsertProperty(item: PropertyItem): Promise<PropertyItem>;
   bulkUpsertProperties(items: PropertyItem[]): Promise<number>;
+  reconcileMasterSheetProperties(
+    syncedItems: PropertyItem[],
+    closedRecords: ClosedInventoryRecord[]
+  ): Promise<{
+    closedUpdatedCount: number;
+    sourceMissingMovedCount: number;
+    reconfirmedCount: number;
+    movedItems: Array<{
+      id: string;
+      propertyCode: string;
+      projectName: string;
+      previousStatus: string;
+      sourceRef?: string;
+    }>;
+  }>;
   updatePropertyVerification(
     id: string,
     patch: {
@@ -118,6 +138,13 @@ export interface TlcDataRepository {
   reconcileMasterSheetProjects(projects: DirectoryProject[]): Promise<number>;
   listCentralMedia(): Promise<PropertyMediaItem[]>;
   upsertCentralMedia(media: PropertyMediaItem): Promise<PropertyMediaItem>;
+  deleteCentralMedia(id: string): Promise<boolean>;
+  reorderCentralMedia(orderedIds: string[]): Promise<number>;
+  setProjectCoverMedia(
+    mediaId: string,
+    projectId: string,
+    projectName: string
+  ): Promise<PropertyMediaItem | null>;
   listBrokerProfiles(): Promise<BrokerProfile[]>;
   getBrokerProfile(id: string): Promise<BrokerProfile | null>;
   upsertBrokerProfile(profile: BrokerProfile): Promise<BrokerProfile>;
@@ -130,6 +157,7 @@ export interface TlcDataRepository {
   createReverificationRequest(req: ReverificationRequest): Promise<ReverificationRequest>;
   resolveReverificationRequestsForProperty(propertyId: string, resolvedBy: string): Promise<void>;
   listEnquiries(): Promise<PropertyEnquiry[]>;
+  getEnquiryById(id: string): Promise<PropertyEnquiry | null>;
   createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry>;
   updateEnquiryStatus(id: string, status: EnquiryStatus): Promise<PropertyEnquiry | null>;
   getIncompleteInventoryState(): Promise<{
@@ -152,6 +180,7 @@ export interface TlcDataRepository {
     propertiesVerifiedUnpublished: number;
     propertiesConfirmedAvailable: number;
     propertiesReverification: number;
+    propertiesSourceMissing: number;
     propertiesClosedOrArchived: number;
     incompleteInventoryCount: number;
     projectsTotal: number;
@@ -468,6 +497,42 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       }
     },
 
+    async getUserProfileById(userId: string): Promise<UserProfileRecord | null> {
+      if (!pool) return null;
+      try {
+        const rows = await safeQuery<{
+          user_id: string;
+          email: string;
+          name: string;
+          phone: string;
+          role: string;
+          status: AccountStatus;
+          company: string | null;
+          rera_number: string | null;
+        }>(
+          `SELECT user_id, email, name, phone, role, status, company, rera_number
+           FROM tlc_user_profiles
+           WHERE user_id = $1
+           LIMIT 1`,
+          [userId]
+        );
+        const r = rows[0];
+        if (!r) return null;
+        return {
+          userId: r.user_id,
+          email: r.email,
+          name: r.name,
+          phone: r.phone || '',
+          role: r.role,
+          status: r.status,
+          company: r.company ?? undefined,
+          reraNumber: r.rera_number ?? undefined,
+        };
+      } catch {
+        return null;
+      }
+    },
+
     async listUserProfiles(): Promise<UserProfileRecord[]> {
       const rows = await safeQuery<{
         user_id: string;
@@ -681,6 +746,104 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       return total;
     },
 
+    async reconcileMasterSheetProperties(
+      syncedItems: PropertyItem[],
+      closedRecords: ClosedInventoryRecord[]
+    ) {
+      const existingAll = await this.listProperties();
+      const syncedIds = new Set(syncedItems.map((i) => i.id));
+      const syncedCodes = new Set(
+        syncedItems.map((i) => i.propertyCode.trim().toLowerCase()).filter(Boolean)
+      );
+      const closedById = new Map<string, ClosedInventoryRecord>();
+      const closedByCode = new Map<string, ClosedInventoryRecord>();
+      for (const c of closedRecords) {
+        closedById.set(c.resolvedId, c);
+        if (c.propertyCode.trim()) {
+          closedByCode.set(c.propertyCode.trim().toLowerCase(), c);
+        }
+      }
+
+      const today = new Date().toISOString().slice(0, 10);
+      let closedUpdatedCount = 0;
+      let sourceMissingMovedCount = 0;
+      let reconfirmedCount = 0;
+      const movedItems: Array<{
+        id: string;
+        propertyCode: string;
+        projectName: string;
+        previousStatus: string;
+        sourceRef?: string;
+      }> = [];
+
+      for (const existing of existingAll) {
+        const isMasterSheetRow =
+          existing.id.startsWith('ms-') || Boolean(existing.sourceRef && existing.sourceRef.trim());
+        if (!isMasterSheetRow) continue;
+        if (existing.archiveStatus === 'Archived') continue;
+
+        const codeKey = (existing.propertyCode || '').trim().toLowerCase();
+        const inActiveSynced = syncedIds.has(existing.id) || (codeKey && syncedCodes.has(codeKey));
+        if (inActiveSynced) {
+          if (existing.sourceMissingFromMasterSheet) {
+            reconfirmedCount += 1;
+          }
+          continue;
+        }
+
+        const matchedClosed = closedById.get(existing.id) || (codeKey ? closedByCode.get(codeKey) : undefined);
+        if (matchedClosed) {
+          if (existing.availabilityStatus !== matchedClosed.availabilityStatus) {
+            await this.upsertProperty({
+              ...existing,
+              availabilityStatus: matchedClosed.availabilityStatus,
+              approvalNote: `Updated to ${matchedClosed.availabilityStatus} from Master Sheet (${matchedClosed.sourceRef}) on ${today}`,
+              sourceMissingFromMasterSheet: false,
+              sourceMissingDetectedAt: undefined,
+              lastUpdated: today,
+            });
+            closedUpdatedCount += 1;
+          }
+          continue;
+        }
+
+        const alreadyClosed =
+          existing.availabilityStatus === AvailabilityStatus.SOLD ||
+          existing.availabilityStatus === AvailabilityStatus.LEASED ||
+          existing.availabilityStatus === AvailabilityStatus.WITHDRAWN ||
+          existing.availabilityStatus === AvailabilityStatus.NOT_AVAILABLE;
+        if (alreadyClosed) continue;
+
+        if (!existing.sourceMissingFromMasterSheet || existing.verificationStatus === VerificationStatus.VERIFIED) {
+          await this.upsertProperty({
+            ...existing,
+            verificationStatus: VerificationStatus.PENDING,
+            availabilityStatus: AvailabilityStatus.NOT_CONFIRMED,
+            approvalStatus: 'Pending Review',
+            approvalNote: `Moved to Admin Review on ${today}: absent from latest eligible Master Sheet snapshot.`,
+            sourceMissingFromMasterSheet: true,
+            sourceMissingDetectedAt: existing.sourceMissingDetectedAt || today,
+            lastUpdated: today,
+          });
+          sourceMissingMovedCount += 1;
+          movedItems.push({
+            id: existing.id,
+            propertyCode: existing.propertyCode,
+            projectName: existing.projectName,
+            previousStatus: `${existing.verificationStatus} / ${existing.availabilityStatus}`,
+            sourceRef: existing.sourceRef,
+          });
+        }
+      }
+
+      return {
+        closedUpdatedCount,
+        sourceMissingMovedCount,
+        reconfirmedCount,
+        movedItems,
+      };
+    },
+
     async updatePropertyVerification(id, patch) {
       const existing = await this.getPropertyByIdOrCode(id);
       if (!existing) return null;
@@ -690,6 +853,8 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         availabilityStatus: patch.availabilityStatus,
         approvalStatus:
           patch.verificationStatus === VerificationStatus.VERIFIED ? 'Approved' : existing.approvalStatus,
+        sourceMissingFromMasterSheet: false,
+        sourceMissingDetectedAt: undefined,
         verifiedBy: patch.verifiedBy,
         lastVerifiedDate: patch.lastVerifiedDate,
         priceOrRent: patch.priceOrRent ?? existing.priceOrRent,
@@ -784,7 +949,11 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
 
     async listCentralMedia(): Promise<PropertyMediaItem[]> {
       const rows = await safeQuery<{ payload: PropertyMediaItem }>(
-        `SELECT payload FROM tlc_central_media ORDER BY updated_at DESC`
+        `SELECT payload FROM tlc_central_media
+         ORDER BY
+           COALESCE((payload->>'isProjectCover')::boolean, false) DESC,
+           COALESCE((payload->>'displayOrder')::int, 999999) ASC,
+           updated_at DESC`
       );
       return rows.map((r) => r.payload);
     },
@@ -800,9 +969,68 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
            approval_status = EXCLUDED.approval_status,
            payload = EXCLUDED.payload,
            updated_at = NOW()`,
-        [media.id, media.projectId || '', media.scope, media.approvalStatus, JSON.stringify(media)]
+        [
+          media.id,
+          media.projectId || '',
+          media.scope || 'PROJECT',
+          media.approvalStatus || (media.approvedForPublic ? 'Approved' : 'Pending Review'),
+          JSON.stringify(media),
+        ]
       );
       return media;
+    },
+
+    async deleteCentralMedia(id: string): Promise<boolean> {
+      const rows = await safeQuery<{ id: string }>(
+        `DELETE FROM tlc_central_media WHERE id = $1 RETURNING id`,
+        [id]
+      );
+      return rows.length > 0;
+    },
+
+    async reorderCentralMedia(orderedIds: string[]): Promise<number> {
+      if (orderedIds.length === 0) return 0;
+      let updated = 0;
+      for (let i = 0; i < orderedIds.length; i += 1) {
+        const id = orderedIds[i];
+        const rows = await safeQuery<{ id: string }>(
+          `UPDATE tlc_central_media
+           SET payload = jsonb_set(payload, '{displayOrder}', to_jsonb($2::int)),
+               updated_at = NOW()
+           WHERE id = $1
+           RETURNING id`,
+          [id, i]
+        );
+        if (rows.length > 0) updated += 1;
+      }
+      return updated;
+    },
+
+    async setProjectCoverMedia(
+      mediaId: string,
+      projectId: string,
+      projectName: string
+    ): Promise<PropertyMediaItem | null> {
+      const all = await this.listCentralMedia();
+      const target = all.find((m) => m.id === mediaId);
+      if (!target) return null;
+
+      const normName = (projectName || '').trim().toLowerCase();
+      for (const m of all) {
+        const sameProject =
+          (projectId && m.projectId === projectId) ||
+          (normName && (m.projectName || '').trim().toLowerCase() === normName);
+        if (!sameProject) continue;
+        const shouldBeCover = m.id === mediaId;
+        if (Boolean(m.isProjectCover) !== shouldBeCover) {
+          await this.upsertCentralMedia({
+            ...m,
+            isProjectCover: shouldBeCover,
+            displayOrder: shouldBeCover ? 0 : m.displayOrder,
+          });
+        }
+      }
+      return { ...target, isProjectCover: true, displayOrder: 0 };
     },
 
     async listBrokerProfiles(): Promise<BrokerProfile[]> {
@@ -1047,11 +1275,25 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       return rows.map((r) => r.payload);
     },
 
+    async getEnquiryById(id: string): Promise<PropertyEnquiry | null> {
+      const rows = await safeQuery<{ payload: PropertyEnquiry }>(
+        `SELECT payload FROM tlc_enquiries WHERE id = $1 LIMIT 1`,
+        [id]
+      );
+      return rows[0]?.payload ?? null;
+    },
+
     async createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry> {
       await safeQuery(
         `INSERT INTO tlc_enquiries (id, property_id, requester_id, status, payload, created_at)
          VALUES ($1, $2, $3, $4, $5::jsonb, NOW())`,
-        [enquiry.id, enquiry.propertyId, enquiry.requesterId, enquiry.status, JSON.stringify(enquiry)]
+        [
+          enquiry.id,
+          enquiry.propertyId || enquiry.projectId || 'GENERAL',
+          enquiry.requesterId,
+          enquiry.status,
+          JSON.stringify(enquiry),
+        ]
       );
       return enquiry;
     },
@@ -1217,30 +1459,56 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             published: string;
             verified_unpublished: string;
             reverification: string;
+            source_missing: string;
             closed: string;
           }>(
             `SELECT
                COUNT(*)::text AS total,
                COUNT(*) FILTER (
                  WHERE verification_status = 'Verified'
-                   AND COALESCE(payload->>'approvalStatus', 'Approved') = 'Approved'
+                   AND COALESCE(payload->>'approvalStatus', '') = 'Approved'
                    AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
                    AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+                   AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
+                   AND property_code !~* '^TEST[-_\\s]'
+                   AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
+                   AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
+                   AND COALESCE(TRIM(payload->>'projectName'), '') != ''
+                   AND COALESCE(TRIM(payload->>'location'), '') != ''
+                   AND (
+                     COALESCE((payload->>'carpetAreaSqFt')::numeric, 0) > 0
+                     OR COALESCE((payload->>'builtUpAreaSqFt')::numeric, 0) > 0
+                     OR COALESCE((payload->>'saleableAreaSqFt')::numeric, 0) > 0
+                   )
+                   AND COALESCE((payload->>'priceOrRent')::numeric, 0) > 0
                )::text AS published,
                COUNT(*) FILTER (
                  WHERE verification_status = 'Verified'
                    AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
                    AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+                   AND property_code !~* '^TEST[-_\\s]'
+                   AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
+                   AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
                    AND NOT (
-                     COALESCE(payload->>'approvalStatus', 'Approved') = 'Approved'
+                     COALESCE(payload->>'approvalStatus', '') = 'Approved'
                      AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
+                     AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
                    )
                )::text AS verified_unpublished,
                COUNT(*) FILTER (
                  WHERE verification_status != 'Verified'
                    AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
                    AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+                   AND COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = false
+                   AND property_code !~* '^TEST[-_\\s]'
+                   AND COALESCE(payload->>'projectName', '') !~* '^\\s*TEST\\s+SAMPLE\\y'
+                   AND COALESCE(payload->>'remarks', '') !~* '(DUMMY\\s+TEST\\s+LISTING|SAFE\\s+TO\\s+DELETE)'
                )::text AS reverification,
+               COUNT(*) FILTER (
+                 WHERE COALESCE((payload->>'sourceMissingFromMasterSheet')::boolean, false) = true
+                   AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
+                   AND availability_status NOT IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
+               )::text AS source_missing,
                COUNT(*) FILTER (
                  WHERE availability_status IN ('Sold', 'Leased', 'Withdrawn', 'Not Available')
                     OR COALESCE(payload->>'archiveStatus', 'Active') = 'Archived'
@@ -1299,6 +1567,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         published: '0',
         verified_unpublished: '0',
         reverification: '0',
+        source_missing: '0',
         closed: '0',
       };
       const prj = projStats[0] || { total: '0', commercial: '0', residential: '0' };
@@ -1322,6 +1591,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         propertiesVerifiedUnpublished: Number(p.verified_unpublished) || 0,
         propertiesConfirmedAvailable: publishedCount,
         propertiesReverification: Number(p.reverification) || 0,
+        propertiesSourceMissing: Number(p.source_missing) || 0,
         propertiesClosedOrArchived: Number(p.closed) || 0,
         incompleteInventoryCount: incompleteState.incompleteRecords.length,
         projectsTotal: Number(prj.total) || 0,

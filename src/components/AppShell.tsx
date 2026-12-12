@@ -298,6 +298,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           ? 'Enquiries & Site Visits'
           : 'Enquiries',
     projects: 'Projects & Developments',
+    'property-detail': 'Property Profile',
+    'project-detail': 'Project Profile',
     calls: 'Calls',
     crm: 'CRM Workspace',
     pipeline: 'Deal Pipeline',

@@ -1,4 +1,4 @@
-import { AreaRateBasis, InventoryTab, PropertyItem } from '../types/tlc';
+import { AreaRateBasis, DirectoryProject, InventoryTab, PropertyItem } from '../types/tlc';
 import {
   formatIndianCurrency,
   formatNumber,
@@ -13,10 +13,11 @@ import {
  * - Owner Name & Contact Number
  * - Broker Name & Contact Number
  * - Exact Unit / Shop / Office Number
- * - Internal Remarks / Source
+ * - Builder POC Phones / Internal Remarks / Source
  */
 export interface ShareSenderIdentity {
   accountId?: string;
+  refToken?: string;
   name?: string;
   phone?: string;
   company?: string;
@@ -24,11 +25,29 @@ export interface ShareSenderIdentity {
   role?: string;
 }
 
-export function getCanonicalPropertyUrl(property: PropertyItem, refAccountId?: string): string {
+export function resolveShareOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin;
+  }
+  return 'https://theleasingcompany.in';
+}
+
+export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: string): string {
+  const origin = resolveShareOrigin();
   const slug = encodeURIComponent(property.propertyCode.toLowerCase());
-  const base = `https://theleasingcompany.in/properties/${slug}`;
-  if (refAccountId && refAccountId !== 'GUEST') {
-    return `${base}?ref=${encodeURIComponent(refAccountId)}`;
+  const base = `${origin}/properties/${slug}`;
+  if (refToken && refToken.trim()) {
+    return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
+  }
+  return base;
+}
+
+export function getCanonicalProjectUrl(project: DirectoryProject, refToken?: string): string {
+  const origin = resolveShareOrigin();
+  const identifier = encodeURIComponent(project.id);
+  const base = `${origin}/projects/${identifier}`;
+  if (refToken && refToken.trim()) {
+    return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
   return base;
 }
@@ -68,7 +87,7 @@ export function formatPropertyForWhatsApp(
   lines.push(`*${headerType}*`);
   lines.push(`*Ref Code:* ${property.propertyCode}`);
   lines.push(`*Building:* ${property.projectName || 'Prime Commercial Tower'}`);
-  lines.push(`*Micro-Market:* ${property.location}`);
+  lines.push(`*Micro-Market:* ${property.location}, Pune`);
 
   if (property.floor && property.floor !== '-') {
     lines.push(`*Floor:* ${property.floor}`);
@@ -123,9 +142,68 @@ export function formatPropertyForWhatsApp(
     lines.push(`*Parking:* ${property.parking}`);
   }
 
-  lines.push(`*Listing Link:* ${getCanonicalPropertyUrl(property, sender?.accountId)}`);
+  lines.push(`*View Details & Schedule Visit:* ${getCanonicalPropertyUrl(property, sender?.refToken)}`);
 
-  if (sender && sender.accountId && sender.accountId !== 'GUEST' && sender.name) {
+  if (sender && sender.refToken && sender.name) {
+    lines.push('');
+    const orgLine = sender.company ? ` (${sender.company})` : '';
+    const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
+    lines.push(`*Shared by:* ${sender.name}${orgLine}${reraLine}`);
+    if (sender.phone) {
+      lines.push(`*Contact:* +91 ${sender.phone.replace(/\D/g, '').slice(-10)}`);
+    }
+  }
+
+  if (includeCompanyFooter) {
+    lines.push('');
+    lines.push('_Shared via The Leasing Company (TLC) — Pune Real Estate Advisory_');
+  }
+
+  return lines.join('\n');
+}
+
+export function formatProjectForWhatsApp(
+  project: DirectoryProject,
+  options: {
+    verifiedUnitsCount?: number;
+    includeCompanyFooter?: boolean;
+    customIntro?: string;
+    sender?: ShareSenderIdentity;
+  } = {}
+): string {
+  const {
+    verifiedUnitsCount = 0,
+    includeCompanyFooter = true,
+    customIntro,
+    sender,
+  } = options;
+  const lines: string[] = [];
+
+  if (customIntro?.trim()) {
+    lines.push(customIntro.trim());
+    lines.push('');
+  }
+
+  lines.push(`*${project.officialName}* (${project.division} Project)`);
+  lines.push(`*Developer:* ${project.developerName}`);
+  lines.push(`*Micro-Market:* ${project.locality}, Pune`);
+  lines.push(`*Status:* ${project.constructionStatus} · Possession: ${project.expectedPossession || 'Active'}`);
+  if (project.areaRange) {
+    lines.push(`*Configurations / Area:* ${project.areaRange}`);
+  }
+  if (project.priceRange) {
+    lines.push(`*Indicative Pricing:* ${project.priceRange}`);
+  }
+  if (project.reraNumber && project.reraNumber !== 'On Request') {
+    lines.push(`*MahaRERA:* ${project.reraNumber}`);
+  }
+  if (verifiedUnitsCount > 0) {
+    lines.push(`*TLC Verified Units Live:* ${verifiedUnitsCount}`);
+  }
+
+  lines.push(`*Project Overview & Units:* ${getCanonicalProjectUrl(project, sender?.refToken)}`);
+
+  if (sender && sender.refToken && sender.name) {
     lines.push('');
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
@@ -161,17 +239,17 @@ export function formatShortlistForWhatsApp(
       `   Area: ${formatNumber(p.carpetAreaSqFt)} sq.ft. Carpet${p.builtUpAreaSqFt ? ` / ${formatNumber(p.builtUpAreaSqFt)} sq.ft. BUA` : ''}`,
       `   ${isRental ? 'Rent' : 'Price'}: ${formatIndianCurrency(amount, isRental)}${rate !== 'Not Available' ? ` (${rate}/sq.ft. ${effectiveBasis})` : ''}`,
       `   Condition: ${p.furnishing} · Possession: ${p.possession || 'Immediate'}`,
-      `   Link: ${getCanonicalPropertyUrl(p, sender?.accountId)}`,
+      `   Link: ${getCanonicalPropertyUrl(p, sender?.refToken)}`,
     ];
     return parts.join('\n');
   });
 
   const footerLines: string[] = [];
-  if (sender && sender.accountId && sender.accountId !== 'GUEST' && sender.name) {
+  if (sender && sender.refToken && sender.name) {
     const orgLine = sender.company ? ` (${sender.company})` : '';
     footerLines.push(`*Shared by:* ${sender.name}${orgLine}${sender.phone ? ` · +91 ${sender.phone}` : ''}`);
   }
-  footerLines.push('_Reply with the Ref Code(s) to schedule a guided site visit._');
+  footerLines.push('_Open any link above or reply with Ref Code(s) to schedule a guided site visit._');
 
   return [
     intro,

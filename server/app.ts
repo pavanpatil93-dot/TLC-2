@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import express, { Express, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
@@ -7,13 +9,18 @@ import {
   AvailabilityStatus,
   BrokerProfile,
   BrokerRequirement,
+  DirectoryProject,
   EnquiryStatus,
+  MediaCategory,
+  MediaScope,
   PropertyEnquiry,
   PropertyItem,
+  PropertyMediaItem,
   ReverificationRequest,
   UserRole,
   VerificationStatus,
 } from '../src/types/tlc';
+import { matchProjectForProperty, suggestScopeForCategory } from '../src/utils/projectMedia';
 import {
   AUTHORIZED_MASTER_SHEET_ID,
   getSafeIntegrationStatus,
@@ -24,6 +31,15 @@ import {
 import { AuthService, createAuthMiddlewares } from './auth';
 import { DatabaseUnavailableError, TlcDataRepository } from './db';
 import { MasterSheetService } from './masterSheet';
+import {
+  buildOgMetadataForRoutePath,
+  findProjectBySlugOrId,
+  injectOgMetaIntoHtml,
+  isSafePublicImageUrl,
+  resolveBinaryCoverImage,
+  resolveRequestOrigin,
+} from './og';
+import { issueReferralTokenForPrincipal, verifyAndResolveReferral } from './referrals';
 import {
   canAccessBrokerNetworks,
   canAccessReverification,
@@ -111,11 +127,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // Security headers for API responses
-  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+  // Security headers for API responses (allow public cache on OG image routes)
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    if (req.path.startsWith('/og/')) {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+    } else {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    }
     next();
   });
 
@@ -136,7 +156,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     })
   );
 
-  app.use('/api', express.json({ limit: '2mb' }));
+  app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
 
   // =========================================================================
@@ -1079,6 +1099,452 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   // =========================================================================
+  // 5B. CENTRALIZED PROJECT MEDIA LIBRARY (PERSISTENT DB + STAFF PERMISSIONS)
+  // =========================================================================
+  app.get(
+    '/api/admin/central-media',
+    requirePermission(
+      (p) => isStaffRole(p.role),
+      'Centralized Media Library governance is restricted to authorized TLC staff.'
+    ),
+    async (_req, res) => {
+      try {
+        const items = await db.listCentralMedia();
+        res.json({ ok: true, count: items.length, items });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/central-media',
+    requirePermission(
+      (p) => canSubmitProperty(p.role, p.status),
+      'Authentication required to upload project or tower photographs.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const body = (req.body ?? {}) as Partial<PropertyMediaItem>;
+        const rawUrl = String(body.url || '').trim();
+        const isValidRasterDataUrl = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(
+          rawUrl
+        );
+        const isValidPublicHttpUrl = isSafePublicImageUrl(rawUrl);
+        if (!rawUrl || (!isValidRasterDataUrl && !isValidPublicHttpUrl)) {
+          res.status(400).json({
+            ok: false,
+            message:
+              'A valid raster image data URL (PNG/JPEG/WebP/GIF) or public HTTP(S) image URL is required.',
+          });
+          return;
+        }
+        if (!body.projectName?.trim() && !body.projectId?.trim()) {
+          res.status(400).json({
+            ok: false,
+            message: 'Project Name or Project ID is required.',
+          });
+          return;
+        }
+
+        const isApprover = isApprovalRole(principal.role);
+        const category = (body.category || 'Building Elevation') as MediaCategory;
+        const scope = (body.scope || suggestScopeForCategory(category)) as MediaScope;
+        if (scope === 'UNIT' && !isApprover) {
+          res.status(400).json({
+            ok: false,
+            message: 'Unit-level interior photos must remain attached strictly to their individual unit listing.',
+          });
+          return;
+        }
+
+        const today = new Date().toISOString().slice(0, 10);
+        const approveNow = isApprover && Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
+
+        const record: PropertyMediaItem = {
+          id: body.id?.trim() || `cm-${crypto.randomUUID().slice(0, 12)}`,
+          url: rawUrl,
+          category,
+          caption: body.caption?.trim() || undefined,
+          displayOrder: typeof body.displayOrder === 'number' ? body.displayOrder : 999,
+          scope,
+          projectId: body.projectId?.trim() || undefined,
+          projectName: body.projectName?.trim() || undefined,
+          towerName: body.towerName?.trim() || undefined,
+          propertyId: body.propertyId?.trim() || undefined,
+          propertyCode: body.propertyCode?.trim() || undefined,
+          isCover: Boolean(body.isCover),
+          isProjectCover: isApprover ? Boolean(body.isProjectCover) : false,
+          approvedForPublic: approveNow,
+          approvalStatus: approveNow ? 'Approved' : 'Pending Review',
+          watermarked: body.watermarked ?? true,
+          fileName: body.fileName?.trim() || undefined,
+          sizeBytes: typeof body.sizeBytes === 'number' ? body.sizeBytes : undefined,
+          checksum: body.checksum?.trim() || undefined,
+          uploadedBy: principal.name,
+          uploadedByRole: principal.role,
+          sourceAttribution: body.sourceAttribution?.trim() || principal.name,
+          usageRights: body.usageRights || (isApprover ? 'TLC Field Team Verified' : 'Owner Authorized'),
+          addedAt: body.addedAt || today,
+          approvedAt: approveNow ? today : undefined,
+          approvedBy: approveNow ? principal.name : undefined,
+        };
+
+        const saved = await db.upsertCentralMedia(record);
+        if (saved.isProjectCover && isApprover) {
+          await db.setProjectCoverMedia(saved.id, saved.projectId || '', saved.projectName || '');
+        }
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'UPSERT_CENTRAL_MEDIA',
+          resourceType: 'central_media',
+          resourceId: saved.id,
+          metadata: {
+            projectId: saved.projectId || null,
+            projectName: saved.projectName || null,
+            category: saved.category,
+            scope: saved.scope,
+            approvalStatus: saved.approvalStatus,
+          },
+        });
+        res.status(201).json({ ok: true, item: saved });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.patch(
+    '/api/admin/central-media/:id',
+    requirePermission(
+      (p) => isApprovalRole(p.role),
+      'Only authorized TLC Admins and Managers can moderate or update Centralized Project Media.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const id = String(req.params.id || '').trim();
+        const all = await db.listCentralMedia();
+        const existing = all.find((m) => m.id === id);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Central media item not found.' });
+          return;
+        }
+
+        const patch = (req.body ?? {}) as Partial<PropertyMediaItem>;
+        const today = new Date().toISOString().slice(0, 10);
+        const nextCategory = (patch.category ?? existing.category) as MediaCategory;
+        const nextScope = (patch.scope ?? existing.scope ?? suggestScopeForCategory(nextCategory)) as MediaScope;
+        const nextApproval = patch.approvalStatus ?? existing.approvalStatus ?? 'Pending Review';
+        const nextApprovedForPublic =
+          patch.approvedForPublic !== undefined
+            ? Boolean(patch.approvedForPublic) && nextApproval === 'Approved'
+            : nextApproval === 'Approved';
+
+        const updated: PropertyMediaItem = {
+          ...existing,
+          category: nextCategory,
+          scope: nextScope,
+          caption: patch.caption !== undefined ? patch.caption.trim() || undefined : existing.caption,
+          projectId: patch.projectId !== undefined ? patch.projectId.trim() || undefined : existing.projectId,
+          projectName: patch.projectName !== undefined ? patch.projectName.trim() || undefined : existing.projectName,
+          towerName: patch.towerName !== undefined ? patch.towerName.trim() || undefined : existing.towerName,
+          usageRights: patch.usageRights ?? existing.usageRights,
+          displayOrder: typeof patch.displayOrder === 'number' ? patch.displayOrder : existing.displayOrder,
+          isProjectCover:
+            patch.isProjectCover !== undefined ? Boolean(patch.isProjectCover) : existing.isProjectCover,
+          approvalStatus: nextApproval,
+          approvedForPublic: nextApprovedForPublic,
+          approvedAt: nextApprovedForPublic ? existing.approvedAt || today : existing.approvedAt,
+          approvedBy: nextApprovedForPublic ? existing.approvedBy || principal.name : existing.approvedBy,
+        };
+
+        const saved = await db.upsertCentralMedia(updated);
+        if (patch.isProjectCover === true) {
+          await db.setProjectCoverMedia(saved.id, saved.projectId || '', saved.projectName || '');
+        }
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'UPDATE_CENTRAL_MEDIA',
+          resourceType: 'central_media',
+          resourceId: saved.id,
+          metadata: {
+            approvalStatus: saved.approvalStatus,
+            approvedForPublic: saved.approvedForPublic,
+            category: saved.category,
+            scope: saved.scope,
+            isProjectCover: Boolean(saved.isProjectCover),
+          },
+        });
+        res.json({ ok: true, item: saved });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/central-media/reorder',
+    requirePermission(
+      (p) => isApprovalRole(p.role),
+      'Only authorized TLC Admins and Managers can reorder Centralized Project Media.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const { orderedIds } = (req.body ?? {}) as { orderedIds?: string[] };
+        if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+          res.status(400).json({ ok: false, message: 'orderedIds array is required.' });
+          return;
+        }
+        const updatedCount = await db.reorderCentralMedia(
+          orderedIds.map((x) => String(x || '').trim()).filter(Boolean)
+        );
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'REORDER_CENTRAL_MEDIA',
+          resourceType: 'central_media',
+          resourceId: orderedIds[0] || 'batch',
+          metadata: { count: updatedCount },
+        });
+        res.json({ ok: true, updatedCount });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/central-media/:id',
+    requirePermission(
+      (p) => isApprovalRole(p.role),
+      'Only authorized TLC Admins and Managers can delete Centralized Project Media.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const id = String(req.params.id || '').trim();
+        const deleted = await db.deleteCentralMedia(id);
+        if (!deleted) {
+          res.status(404).json({ ok: false, message: 'Central media item not found.' });
+          return;
+        }
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'DELETE_CENTRAL_MEDIA',
+          resourceType: 'central_media',
+          resourceId: id,
+          metadata: {},
+        });
+        res.json({ ok: true, deletedId: id });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  // =========================================================================
+  // 5C. SHAREABLE PUBLIC PROPERTY & PROJECT PAGES + OG IMAGE / HTML PREVIEWS
+  // =========================================================================
+  app.get('/api/public/properties/:codeOrId', async (req, res) => {
+    try {
+      const codeOrId = decodeURIComponent(String(req.params.codeOrId || '')).trim();
+      const prop = await db.getPropertyByIdOrCode(codeOrId);
+      if (!prop) {
+        res.status(404).json({ ok: false, message: 'Property listing not found.' });
+        return;
+      }
+
+      const staffViewer = Boolean(req.principal && isStaffRole(req.principal.role));
+      if (!staffViewer && !isVerifiedPublicAvailable(prop)) {
+        res.status(404).json({
+          ok: false,
+          code: 'PROPERTY_NOT_PUBLICLY_AVAILABLE',
+          message: 'This property is not currently available for public viewing.',
+        });
+        return;
+      }
+
+      const [projectsDb, mediaAll] = await Promise.all([
+        db.listProjects().catch(() => [] as DirectoryProject[]),
+        db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+      ]);
+      const matchedProject = matchProjectForProperty(prop, projectsDb);
+      const approvedCentral = mediaAll.filter(
+        (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
+      );
+
+      res.json({
+        ok: true,
+        property: projectPublicProperty(prop),
+        project: matchedProject,
+        centralMediaLibrary: approvedCentral,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.get('/api/public/projects/:idOrSlug', async (req, res) => {
+    try {
+      const idOrSlug = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
+      let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
+      if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+        const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
+        if (live) projects = live.projects;
+      }
+      const project = findProjectBySlugOrId(projects, idOrSlug);
+      if (!project) {
+        res.status(404).json({ ok: false, message: 'Project not found.' });
+        return;
+      }
+
+      const [allProps, mediaAll] = db.isConfigured()
+        ? await Promise.all([
+            db.listProperties().catch(() => [] as PropertyItem[]),
+            db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+          ])
+        : [[] as PropertyItem[], [] as PropertyMediaItem[]];
+
+      const publicUnits = allProps
+        .filter((p) => {
+          if (!isVerifiedPublicAvailable(p)) return false;
+          const m = matchProjectForProperty(p, [project]);
+          return m !== null;
+        })
+        .map(projectPublicProperty);
+
+      const approvedCentral = mediaAll.filter((m) => {
+        if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
+        if ((m.scope || 'PROJECT') === 'UNIT') return false;
+        if (m.projectId && m.projectId === project.id) return true;
+        return matchProjectForProperty({ projectId: m.projectId, projectName: m.projectName || '' }, [project]) !== null;
+      });
+
+      res.json({
+        ok: true,
+        project,
+        centralMedia: approvedCentral,
+        properties: publicUnits,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.get('/api/og/image/property/:codeOrId', async (req, res) => {
+    try {
+      const codeOrId = String(req.params.codeOrId || '').trim();
+      const img = await resolveBinaryCoverImage('property', codeOrId, db, masterSheet);
+      res.setHeader('Content-Type', img.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(img.buffer);
+    } catch {
+      res.status(404).end();
+    }
+  });
+
+  app.get('/api/og/image/project/:idOrSlug', async (req, res) => {
+    try {
+      const idOrSlug = String(req.params.idOrSlug || '').trim();
+      const img = await resolveBinaryCoverImage('project', idOrSlug, db, masterSheet);
+      res.setHeader('Content-Type', img.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(img.buffer);
+    } catch {
+      res.status(404).end();
+    }
+  });
+
+  app.get('/api/og/page', async (req, res) => {
+    try {
+      const rawPath = String(req.query.path || req.originalUrl || '/');
+      const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+      const ogMeta = await buildOgMetadataForRoutePath(cleanPath, req, config, db, masterSheet);
+
+      const candidateHtmlPaths = [
+        path.resolve(process.cwd(), 'dist/index.html'),
+        path.resolve(process.cwd(), 'index.html'),
+      ];
+      let html = '';
+      for (const candidate of candidateHtmlPaths) {
+        if (fs.existsSync(candidate)) {
+          html = fs.readFileSync(candidate, 'utf8');
+          break;
+        }
+      }
+      if (!html) {
+        const origin = resolveRequestOrigin(req, config);
+        const indexResp = await fetch(`${origin}/index.html`).catch(() => null);
+        if (indexResp && indexResp.ok) {
+          html = await indexResp.text();
+        }
+      }
+      if (!html) {
+        html = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company (TLC)</title><meta name="description" content="Pune Commercial & Residential Real Estate" /></head><body><div id="root"></div></body></html>`;
+      }
+
+      const finalHtml = ogMeta ? injectOgMetaIntoHtml(html, ogMeta) : html;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.send(finalHtml);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // =========================================================================
+  // 5D. SERVER-SIGNED BROKER REFERRAL ATTRIBUTION
+  // =========================================================================
+  app.get('/api/referrals/my-token', requireAuth, async (req, res) => {
+    try {
+      const principal = req.principal!;
+      const attribution = await issueReferralTokenForPrincipal(principal, config, db);
+      if (!attribution) {
+        res.status(403).json({
+          ok: false,
+          message: 'Personalized broker referral links require an active Broker or TLC staff account.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        refToken: attribution.refToken,
+        attribution,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.get('/api/referrals/resolve', async (req, res) => {
+    try {
+      const rawRef = String(req.query.ref || '').trim();
+      if (!rawRef) {
+        res.json({ ok: true, valid: false, attribution: null });
+        return;
+      }
+      const attribution = await verifyAndResolveReferral(rawRef, config, db);
+      if (!attribution) {
+        res.json({ ok: true, valid: false, attribution: null });
+        return;
+      }
+      res.json({ ok: true, valid: true, attribution });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // =========================================================================
   // 6. TLC CONNECT — BROKER DIRECTORY & REQUIREMENTS (SERVER-SIDE PRIVACY GATE)
   // =========================================================================
   app.get(
@@ -1699,7 +2165,302 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Enquiry not found.' });
           return;
         }
-        res.json({ ok: true, enquiry: updated });
+      res.json({ ok: true, enquiry: updated });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // Unauthenticated Public Site Visit / Enquiry Endpoint (with IP rate limiting + server-verified referral)
+  const publicEnquiryRateBuckets = new Map<string, number[]>();
+  app.post('/api/enquiries/public', async (req, res) => {
+    try {
+      const clientIp =
+        String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+        req.ip ||
+        'unknown';
+      const nowMs = Date.now();
+      const windowMs = 10 * 60 * 1000;
+      const recentHits = (publicEnquiryRateBuckets.get(clientIp) || []).filter(
+        (ts) => nowMs - ts < windowMs
+      );
+      if (recentHits.length >= 12) {
+        res.status(429).json({
+          ok: false,
+          message: 'Too many enquiries submitted recently. Please wait a few minutes and try again.',
+        });
+        return;
+      }
+      recentHits.push(nowMs);
+      publicEnquiryRateBuckets.set(clientIp, recentHits);
+
+      const body = (req.body ?? {}) as {
+        kind?: PropertyEnquiry['kind'];
+        propertyId?: string;
+        propertyCode?: string;
+        projectId?: string;
+        projectName?: string;
+        location?: string;
+        requesterName?: string;
+        requesterPhone?: string;
+        requesterEmail?: string;
+        preferredDate?: string;
+        preferredTime?: string;
+        message?: string;
+        refToken?: string;
+      };
+
+      const requesterName = String(body.requesterName || '').trim();
+      const requesterPhoneDigits = String(body.requesterPhone || '').replace(/\D/g, '').slice(-10);
+      if (requesterName.length < 2) {
+        res.status(400).json({ ok: false, message: 'Please enter your full name.' });
+        return;
+      }
+      if (requesterPhoneDigits.length < 10) {
+        res.status(400).json({ ok: false, message: 'Please provide a valid 10-digit mobile number.' });
+        return;
+      }
+
+      let resolvedProperty: PropertyItem | null = null;
+      const lookupCodeOrId = (body.propertyId || body.propertyCode || '').trim();
+      if (lookupCodeOrId) {
+        resolvedProperty = await db.getPropertyByIdOrCode(lookupCodeOrId);
+        if (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty)) {
+          res.status(404).json({
+            ok: false,
+            message: 'The selected property is not currently available for public enquiries.',
+          });
+          return;
+        }
+      }
+
+      let resolvedProject: DirectoryProject | null = null;
+      if (!resolvedProperty && body.projectId?.trim()) {
+        const projects = await db.listProjects().catch(() => []);
+        resolvedProject = findProjectBySlugOrId(projects, body.projectId.trim());
+      }
+
+      const verifiedReferral = body.refToken?.trim()
+        ? await verifyAndResolveReferral(body.refToken.trim(), config, db)
+        : null;
+
+      const today = new Date().toISOString().slice(0, 10);
+      const enquiryId = `ENQ-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+      const projectName =
+        resolvedProperty?.projectName ||
+        resolvedProject?.officialName ||
+        body.projectName?.trim() ||
+        'TLC Pune Portfolio';
+      const location =
+        resolvedProperty?.location ||
+        resolvedProject?.locality ||
+        body.location?.trim() ||
+        'Pune';
+
+      const kind: PropertyEnquiry['kind'] =
+        body.kind === 'Site Visit' ? 'Site Visit' : 'Property Enquiry';
+
+      const defaultMsg =
+        kind === 'Site Visit'
+          ? `Public site visit request for ${resolvedProperty ? `${resolvedProperty.propertyCode} · ` : ''}${projectName}.`
+          : `Public enquiry for ${resolvedProperty ? `${resolvedProperty.propertyCode} · ` : ''}${projectName}.`;
+
+      const record: PropertyEnquiry = {
+        id: enquiryId,
+        kind,
+        propertyId: resolvedProperty?.id,
+        propertyCode: resolvedProperty?.propertyCode,
+        projectId: resolvedProperty?.projectId || resolvedProject?.id || body.projectId?.trim() || undefined,
+        projectName,
+        location,
+        requesterId: verifiedReferral ? `REF:${verifiedReferral.brokerId}` : 'PUBLIC-WEB',
+        requesterName,
+        requesterPhone: requesterPhoneDigits,
+        requesterEmail: body.requesterEmail?.trim() || undefined,
+        requesterRole: UserRole.GUEST,
+        requesterCompany: undefined,
+        ownerAccountId: resolvedProperty?.submittedById,
+        referringBrokerId: verifiedReferral?.brokerId,
+        referringBrokerName: verifiedReferral?.name,
+        referringBrokerCompany: verifiedReferral?.company,
+        referringBrokerRera: verifiedReferral?.reraNumber,
+        submissionChannel: 'Public Share Link',
+        preferredDate: body.preferredDate?.trim() || undefined,
+        preferredTime: body.preferredTime?.trim() || undefined,
+        message: body.message?.trim() || defaultMsg,
+        status: kind === 'Site Visit' ? 'Site Visit Scheduled' : 'New',
+        createdAt: today,
+        updatedAt: today,
+      };
+
+      const saved = await db.createEnquiry(record);
+      await db.recordAuditLog({
+        actorId: verifiedReferral?.brokerId || 'PUBLIC-WEB',
+        actorEmail: body.requesterEmail?.trim() || 'public-visitor',
+        actorRole: 'Public Visitor',
+        action: 'PUBLIC_ENQUIRY_SUBMITTED',
+        resourceType: 'enquiry',
+        resourceId: saved.id,
+        metadata: {
+          propertyCode: saved.propertyCode || null,
+          projectName: saved.projectName,
+          referringBrokerId: saved.referringBrokerId || null,
+        },
+      });
+
+      res.status(201).json({
+        ok: true,
+        enquiryId: saved.id,
+        status: saved.status,
+        referringBroker: verifiedReferral
+          ? {
+              name: verifiedReferral.name,
+              company: verifiedReferral.company,
+              reraNumber: verifiedReferral.reraNumber,
+            }
+          : null,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // Admin-Only Visit & Deal Coordination Helper (Manual wa.me links, strictly audited & never public)
+  app.get(
+    '/api/admin/enquiries/:id/coordination',
+    requirePermission(
+      (p) => isStaffRole(p.role),
+      'Enquiry & site-visit coordination details are restricted to authorized TLC staff.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const id = String(req.params.id || '').trim();
+        const enquiry = await db.getEnquiryById(id);
+        if (!enquiry) {
+          res.status(404).json({ ok: false, message: 'Enquiry not found.' });
+          return;
+        }
+
+        const property =
+          enquiry.propertyId || enquiry.propertyCode
+            ? await db.getPropertyByIdOrCode(enquiry.propertyId || enquiry.propertyCode || '')
+            : null;
+
+        const cleanWaDigits = (phone?: string) => {
+          const digits = String(phone || '').replace(/\D/g, '');
+          if (digits.length === 10) return `91${digits}`;
+          if (digits.length >= 11) return digits;
+          return '';
+        };
+
+        const ownerDigits = cleanWaDigits(property?.ownerPhone);
+        const sourceBrokerDigits = cleanWaDigits(property?.brokerPhone);
+        const clientDigits = cleanWaDigits(enquiry.requesterPhone);
+
+        const propLabel = property
+          ? `${property.propertyCode} · ${property.projectName} (${property.location})`
+          : `${enquiry.projectName} (${enquiry.location})`;
+
+        const ownerMsg = [
+          `Hello ${property?.ownerName || 'Owner'},`,
+          `This is ${principal.name} from The Leasing Company (TLC).`,
+          `We have a ${enquiry.kind.toLowerCase()} request for ${propLabel}${property?.unitNumber ? ` [Unit ${property.unitNumber}]` : ''}.`,
+          enquiry.preferredDate
+            ? `Requested Schedule: ${enquiry.preferredDate}${enquiry.preferredTime ? ` at ${enquiry.preferredTime}` : ''}`
+            : '',
+          'Please confirm availability and convenient timing for inspection.',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const sourceBrokerMsg = [
+          `Hello ${property?.brokerName || 'Partner'},`,
+          `This is ${principal.name} from TLC Desk regarding ${propLabel}.`,
+          `We have an active client ${enquiry.kind.toLowerCase()} enquiry.`,
+          enquiry.preferredDate
+            ? `Preferred Date: ${enquiry.preferredDate}${enquiry.preferredTime ? ` (${enquiry.preferredTime})` : ''}`
+            : '',
+          'Please confirm current availability so we can coordinate the visit.',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const clientMsg = [
+          `Hello ${enquiry.requesterName},`,
+          `Thank you for your ${enquiry.kind.toLowerCase()} on ${propLabel} with The Leasing Company (TLC).`,
+          enquiry.referringBrokerName
+            ? `Coordinating alongside your Channel Partner: ${enquiry.referringBrokerName}${enquiry.referringBrokerCompany ? ` (${enquiry.referringBrokerCompany})` : ''}.`
+            : '',
+          'Our advisory team is confirming slot availability and will share visit details shortly.',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'VIEW_ENQUIRY_COORDINATION',
+          resourceType: 'enquiry',
+          resourceId: enquiry.id,
+          metadata: {
+            propertyCode: property?.propertyCode || null,
+            referringBrokerId: enquiry.referringBrokerId || null,
+          },
+        });
+
+        res.json({
+          ok: true,
+          coordination: {
+            enquiryId: enquiry.id,
+            kind: enquiry.kind,
+            status: enquiry.status,
+            propertySummary: propLabel,
+            unitNumber: property?.unitNumber || '',
+            sourceRef: property?.sourceRef || '',
+            ownerContact: property
+              ? {
+                  name: property.ownerName || 'TLC Protected Owner',
+                  phone: property.ownerPhone || '',
+                  whatsappUrl: ownerDigits
+                    ? `https://wa.me/${ownerDigits}?text=${encodeURIComponent(ownerMsg)}`
+                    : null,
+                  messagePreview: ownerMsg,
+                }
+              : null,
+            sourceBrokerContact:
+              property && (property.brokerName || property.brokerPhone)
+                ? {
+                    name: property.brokerName || 'Source Broker',
+                    phone: property.brokerPhone || '',
+                    whatsappUrl: sourceBrokerDigits
+                      ? `https://wa.me/${sourceBrokerDigits}?text=${encodeURIComponent(sourceBrokerMsg)}`
+                      : null,
+                    messagePreview: sourceBrokerMsg,
+                  }
+                : null,
+            referringBroker: enquiry.referringBrokerName
+              ? {
+                  id: enquiry.referringBrokerId,
+                  name: enquiry.referringBrokerName,
+                  company: enquiry.referringBrokerCompany,
+                  reraNumber: enquiry.referringBrokerRera,
+                }
+              : null,
+            clientContact: {
+              name: enquiry.requesterName,
+              phone: enquiry.requesterPhone || '',
+              email: enquiry.requesterEmail || '',
+              preferredDate: enquiry.preferredDate,
+              preferredTime: enquiry.preferredTime,
+              whatsappUrl: clientDigits
+                ? `https://wa.me/${clientDigits}?text=${encodeURIComponent(clientMsg)}`
+                : null,
+              messagePreview: clientMsg,
+            },
+          },
+        });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -1948,6 +2709,133 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  // =========================================================================
+  // 8B. ADMIN SOURCE-MISSING INVENTORY LIFECYCLE REVIEW & RECONFIRMATION
+  // =========================================================================
+  app.get(
+    '/api/admin/properties/source-missing',
+    requirePermission(
+      (p) => isStaffRole(p.role),
+      'Source-missing inventory review is restricted to authorized TLC staff.'
+    ),
+    async (_req, res) => {
+      try {
+        const all = await db.listProperties();
+        const items = all.filter(
+          (p) =>
+            p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+            Boolean(p.sourceMissingFromMasterSheet)
+        );
+        res.json({ ok: true, count: items.length, items });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/properties/:id/reconfirm',
+    requirePermission(
+      (p) => isApprovalRole(p.role),
+      'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const id = String(req.params.id || '').trim();
+        const existing = await db.getPropertyByIdOrCode(id);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Property not found.' });
+          return;
+        }
+        const body = (req.body ?? {}) as {
+          action?: 'publish' | 'reverification' | 'closed' | 'archive';
+          availabilityStatus?: AvailabilityStatus;
+          priceOrRent?: number;
+          remarks?: string;
+        };
+        const today = new Date().toISOString().slice(0, 10);
+        const mode = body.action || 'reverification';
+
+        let updated: PropertyItem = {
+          ...existing,
+          sourceMissingFromMasterSheet: false,
+          sourceMissingDetectedAt: undefined,
+          priceOrRent: typeof body.priceOrRent === 'number' && body.priceOrRent > 0 ? body.priceOrRent : existing.priceOrRent,
+          remarks: typeof body.remarks === 'string' ? body.remarks : existing.remarks,
+          lastUpdated: today,
+        };
+
+        if (mode === 'publish') {
+          const nextAvail = body.availabilityStatus || AvailabilityStatus.AVAILABLE;
+          if (
+            nextAvail === AvailabilityStatus.SOLD ||
+            nextAvail === AvailabilityStatus.LEASED ||
+            nextAvail === AvailabilityStatus.WITHDRAWN ||
+            nextAvail === AvailabilityStatus.NOT_AVAILABLE ||
+            nextAvail === AvailabilityStatus.NOT_CONFIRMED ||
+            nextAvail === AvailabilityStatus.VERIFICATION_PENDING
+          ) {
+            res.status(400).json({
+              ok: false,
+              message: 'Select a confirmed live availability status before publishing.',
+            });
+            return;
+          }
+          updated = {
+            ...updated,
+            verificationStatus: VerificationStatus.VERIFIED,
+            availabilityStatus: nextAvail,
+            approvalStatus: 'Approved',
+            verifiedBy: principal.name,
+            lastVerifiedDate: today,
+            approvalNote: `Reconfirmed & published by ${principal.name} on ${today}`,
+          };
+        } else if (mode === 'closed') {
+          updated = {
+            ...updated,
+            availabilityStatus: body.availabilityStatus || AvailabilityStatus.WITHDRAWN,
+            approvalStatus: 'Pending Review',
+            approvalNote: `Marked closed (${body.availabilityStatus || AvailabilityStatus.WITHDRAWN}) by ${principal.name} on ${today}`,
+          };
+        } else if (mode === 'archive') {
+          updated = {
+            ...updated,
+            archiveStatus: ArchiveStatus.ARCHIVED,
+            approvalNote: `Archived by ${principal.name} on ${today}`,
+          };
+        } else {
+          updated = {
+            ...updated,
+            verificationStatus: VerificationStatus.PENDING,
+            availabilityStatus: AvailabilityStatus.NOT_CONFIRMED,
+            approvalStatus: 'Pending Review',
+            approvalNote: `Moved to Reverification Required by ${principal.name} on ${today}`,
+          };
+        }
+
+        const saved = await db.upsertProperty(updated);
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'ADMIN_RECONFIRM_SOURCE_MISSING_PROPERTY',
+          resourceType: 'property',
+          resourceId: saved.id,
+          metadata: {
+            propertyCode: saved.propertyCode,
+            mode,
+            availabilityStatus: saved.availabilityStatus,
+            verificationStatus: saved.verificationStatus,
+          },
+        });
+        res.json({ ok: true, item: saved });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
   app.post(
     '/api/admin/sync/master-sheet',
     requirePermission(
@@ -1982,6 +2870,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const synced = await masterSheet.syncAll(existingProperties, existingBrokers);
 
         const propertiesUpserted = await db.bulkUpsertProperties(synced.properties);
+        const reconciliation = await db.reconcileMasterSheetProperties(
+          synced.properties,
+          synced.closedRecords
+        );
         const projectsUpserted = await db.reconcileMasterSheetProjects(synced.projects);
         const brokersUpserted = await db.reconcileMasterSheetBrokers(synced.brokers);
 
@@ -2019,6 +2911,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             verifiedProperties: synced.stats.verifiedProperties,
             reverificationProperties: synced.stats.reverificationProperties,
             excludedClosedProperties: synced.stats.excludedClosedProperties,
+            closedUpdatedCount: reconciliation.closedUpdatedCount,
+            sourceMissingMovedCount: reconciliation.sourceMissingMovedCount,
+            reconfirmedCount: reconciliation.reconfirmedCount,
             projectsUpserted,
             commercialProjectsCount: synced.stats.commercialProjectsCount,
             residentialProjectsCount: synced.stats.residentialProjectsCount,
@@ -2032,11 +2927,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           ok: true,
           syncedAt: synced.syncedAt,
           tabsScanned: synced.tabsScanned,
+          reconciliation,
           stats: {
             ...synced.stats,
             propertiesUpserted,
             projectsUpserted,
             brokersUpserted,
+            closedUpdatedCount: reconciliation.closedUpdatedCount,
+            sourceMissingMovedCount: reconciliation.sourceMissingMovedCount,
+            reconfirmedCount: reconciliation.reconfirmedCount,
           },
         });
       } catch (err) {

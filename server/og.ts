@@ -1,0 +1,419 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Request } from 'express';
+import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc';
+import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../src/utils/calculations';
+import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/projectMedia';
+import { ServerRuntimeConfig } from './config';
+import { TlcDataRepository } from './db';
+import { MasterSheetService } from './masterSheet';
+import { isVerifiedPublicAvailable } from './projections';
+
+export interface OgPageMetadata {
+  title: string;
+  description: string;
+  imageUrl: string;
+  canonicalUrl: string;
+  type: 'website' | 'article';
+}
+
+export function slugifyText(input: string): string {
+  return String(input || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 96);
+}
+
+export function isSafePublicImageUrl(rawUrl: string): boolean {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (parsed.username || parsed.password) return false;
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal'
+  ) {
+    return false;
+  }
+
+  // Block IPv6 loopback, link-local, unique-local, and IPv4-mapped addresses
+  if (host.includes(':')) {
+    if (
+      host === '::1' ||
+      host === '::' ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe8') ||
+      host.startsWith('fe9') ||
+      host.startsWith('fea') ||
+      host.startsWith('feb') ||
+      host.startsWith('::ffff:')
+    ) {
+      return false;
+    }
+    return false;
+  }
+
+  // Block private, loopback, link-local, CGNAT, and reserved IPv4 literals
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map((n) => Number(n));
+    if (octets.some((n) => n < 0 || n > 255)) return false;
+    const [a, b] = octets;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function resolveRequestOrigin(req: Request, config: ServerRuntimeConfig): string {
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const rawHost = fwdHost || req.get('host') || '';
+
+  if (rawHost && !rawHost.includes('://') && !rawHost.includes('/') && !rawHost.includes('@')) {
+    const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost);
+    const proto = fwdProto === 'http' || fwdProto === 'https' ? fwdProto : isLocalHost ? 'http' : 'https';
+    try {
+      const candidate = new URL(`${proto}://${rawHost}`).origin.toLowerCase();
+      if (config.resolvedAllowedOrigins.includes(candidate)) {
+        return candidate;
+      }
+      if (!config.isProduction && isLocalHost) {
+        return candidate;
+      }
+    } catch {
+      // Fall through to canonical public hostname
+    }
+  }
+
+  return config.publicHostname;
+}
+
+export function findProjectBySlugOrId(
+  projects: DirectoryProject[],
+  identifier: string
+): DirectoryProject | null {
+  const clean = decodeURIComponent(String(identifier || '')).trim().toLowerCase();
+  if (!clean) return null;
+
+  const byId = projects.find((p) => p.id.toLowerCase() === clean);
+  if (byId) return byId;
+
+  const byExactSlug = projects.find(
+    (p) => `${slugifyText(p.officialName)}-${slugifyText(p.locality)}` === clean
+  );
+  if (byExactSlug) return byExactSlug;
+
+  const byNameSlug = projects.find((p) => slugifyText(p.officialName) === clean);
+  if (byNameSlug) return byNameSlug;
+
+  const strippedPrj = clean.replace(/^prj-/, '');
+  return (
+    projects.find(
+      (p) =>
+        p.id.toLowerCase().replace(/^prj-/, '') === strippedPrj ||
+        slugifyText(p.officialName) === strippedPrj
+    ) ?? null
+  );
+}
+
+function escapeHtmlAttr(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string {
+  const safeTitle = escapeHtmlAttr(meta.title);
+  const safeDesc = escapeHtmlAttr(meta.description);
+  const safeImg = escapeHtmlAttr(meta.imageUrl);
+  const safeUrl = escapeHtmlAttr(meta.canonicalUrl);
+
+  let out = html
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace(
+      /<meta\s+name="description"[^>]*>/i,
+      `<meta name="description" content="${safeDesc}" />`
+    )
+    .replace(
+      /<meta\s+property="og:title"[^>]*>/i,
+      `<meta property="og:title" content="${safeTitle}" />`
+    )
+    .replace(
+      /<meta\s+property="og:description"[^>]*>/i,
+      `<meta property="og:description" content="${safeDesc}" />`
+    )
+    .replace(/<meta\s+property="og:image"[^>]*>/i, '')
+    .replace(/<meta\s+property="og:url"[^>]*>/i, '')
+    .replace(/<meta\s+property="og:type"[^>]*>/i, '')
+    .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, '');
+
+  const extraTags = [
+    `<meta property="og:type" content="${meta.type}" />`,
+    `<meta property="og:site_name" content="The Leasing Company (TLC)" />`,
+    `<meta property="og:url" content="${safeUrl}" />`,
+    `<meta property="og:image" content="${safeImg}" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${safeTitle}" />`,
+    `<meta name="twitter:description" content="${safeDesc}" />`,
+    `<meta name="twitter:image" content="${safeImg}" />`,
+  ].join('\n    ');
+
+  return out.replace('</head>', `    ${extraTags}\n  </head>`);
+}
+
+function decodeDataImageUrl(dataUrl: string): { buffer: Buffer; contentType: string } | null {
+  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/i);
+  if (!match) return null;
+  const contentType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0) return null;
+  return { buffer, contentType };
+}
+
+function readFallbackBrandAsset(): { buffer: Buffer; contentType: string } {
+  const candidates = [
+    path.resolve(process.cwd(), 'public/assets/aistudio/6959.png_f92cc478.png'),
+    path.resolve(process.cwd(), 'dist/assets/aistudio/6959.png_f92cc478.png'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return {
+        buffer: fs.readFileSync(p),
+        contentType: 'image/png',
+      };
+    }
+  }
+  // Minimal 1x1 warm neutral PNG fallback if brand file is absent
+  return {
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8+eXLfwAJqwP1P6W4nAAAAABJRU5ErkJggg==',
+      'base64'
+    ),
+    contentType: 'image/png',
+  };
+}
+
+export async function resolveBinaryCoverImage(
+  kind: 'property' | 'project',
+  identifier: string,
+  db: TlcDataRepository,
+  masterSheet: MasterSheetService
+): Promise<{ buffer: Buffer; contentType: string; isBrandFallback: boolean }> {
+  try {
+    if (!db.isConfigured()) {
+      return { ...readFallbackBrandAsset(), isBrandFallback: true };
+    }
+
+    const [centralMedia, projectsFromDb] = await Promise.all([
+      db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+      db.listProjects().catch(() => [] as DirectoryProject[]),
+    ]);
+
+    let projects = projectsFromDb;
+    if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+      const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
+      if (live) projects = live.projects;
+    }
+
+    const approvedCentral = centralMedia.filter(
+      (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
+    );
+
+    let chosenUrl: string | undefined;
+
+    if (kind === 'property') {
+      const prop = await db.getPropertyByIdOrCode(decodeURIComponent(identifier));
+      if (prop && isVerifiedPublicAvailable(prop)) {
+        const resolved = resolvePropertyMedia(prop, approvedCentral, projects, false);
+        chosenUrl = resolved.whatsappThumbnail?.url || resolved.coverPhoto?.url;
+      }
+    } else {
+      const prj = findProjectBySlugOrId(projects, identifier);
+      if (prj) {
+        const fakeProp = {
+          projectId: prj.id,
+          projectName: prj.officialName,
+          towerName: '',
+          unitNumber: '',
+        };
+        const projectMatches = approvedCentral.filter((m) => {
+          const scope = m.scope || 'PROJECT';
+          if (scope === 'UNIT') return false;
+          if (m.projectId && m.projectId === prj.id) return true;
+          return matchProjectForProperty({ projectId: m.projectId, projectName: m.projectName || '' }, [prj]) !== null;
+        });
+        const coverFirst = [...projectMatches].sort((a, b) => {
+          if (a.isProjectCover && !b.isProjectCover) return -1;
+          if (!a.isProjectCover && b.isProjectCover) return 1;
+          return (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
+        });
+        chosenUrl = coverFirst[0]?.url || prj.coverImageUrl;
+        void fakeProp;
+      }
+    }
+
+    if (chosenUrl) {
+      if (chosenUrl.startsWith('data:image/')) {
+        const decoded = decodeDataImageUrl(chosenUrl);
+        if (decoded) {
+          return { ...decoded, isBrandFallback: false };
+        }
+      } else if (isSafePublicImageUrl(chosenUrl)) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 4000);
+        try {
+          const imgResp = await fetch(chosenUrl, {
+            redirect: 'error',
+            signal: controller.signal,
+          });
+          if (imgResp.ok) {
+            const rawCt = (imgResp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+            if (/^image\/(png|jpeg|jpg|webp|gif)$/.test(rawCt)) {
+              const contentLength = Number(imgResp.headers.get('content-length') || 0);
+              const MAX_OG_IMAGE_BYTES = 5 * 1024 * 1024;
+              if (!contentLength || contentLength <= MAX_OG_IMAGE_BYTES) {
+                const arrayBuf = await imgResp.arrayBuffer();
+                if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= MAX_OG_IMAGE_BYTES) {
+                  return {
+                    buffer: Buffer.from(arrayBuf),
+                    contentType: rawCt === 'image/jpg' ? 'image/jpeg' : rawCt,
+                    isBrandFallback: false,
+                  };
+                }
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+    }
+  } catch {
+    // Fall back cleanly to official TLC asset
+  }
+
+  return { ...readFallbackBrandAsset(), isBrandFallback: true };
+}
+
+export async function buildOgMetadataForRoutePath(
+  pathname: string,
+  req: Request,
+  config: ServerRuntimeConfig,
+  db: TlcDataRepository,
+  masterSheet: MasterSheetService
+): Promise<OgPageMetadata | null> {
+  const origin = resolveRequestOrigin(req, config);
+  const propMatch = pathname.match(/^\/properties\/([^/?#]+)\/?$/i);
+  if (propMatch && propMatch[1]) {
+    const codeOrId = decodeURIComponent(propMatch[1]).trim();
+    const canonicalUrl = `${origin}/properties/${encodeURIComponent(codeOrId)}`;
+    const imageUrl = `${origin}/api/og/image/property/${encodeURIComponent(codeOrId)}`;
+
+    try {
+      const prop: PropertyItem | null = db.isConfigured()
+        ? await db.getPropertyByIdOrCode(codeOrId).catch(() => null)
+        : null;
+      if (prop && isVerifiedPublicAvailable(prop)) {
+        const isRental = isRentalTab(prop.tab);
+        const amount = primaryAmountForProperty(prop);
+        const priceLabel = amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
+        const areaText = prop.carpetAreaSqFt > 0 ? `${formatNumber(prop.carpetAreaSqFt)} sq.ft Carpet` : '';
+        const title = `${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`;
+        const desc = [
+          `${prop.location}, Pune`,
+          prop.transactionType,
+          areaText,
+          prop.furnishing,
+          priceLabel,
+          'TLC Verified Listing',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        return {
+          title,
+          description: desc,
+          imageUrl,
+          canonicalUrl,
+          type: 'website',
+        };
+      }
+    } catch {
+      // Fallback safely without leaking private property metadata
+    }
+
+    return {
+      title: `Verified Property (${codeOrId.toUpperCase()}) | The Leasing Company Pune`,
+      description: 'Explore verified commercial & residential properties in Pune by The Leasing Company (TLC).',
+      imageUrl,
+      canonicalUrl,
+      type: 'website',
+    };
+  }
+
+  const projMatch = pathname.match(/^\/projects\/([^/?#]+)\/?$/i);
+  if (projMatch && projMatch[1]) {
+    const slugOrId = decodeURIComponent(projMatch[1]).trim();
+    const canonicalUrl = `${origin}/projects/${encodeURIComponent(slugOrId)}`;
+    const imageUrl = `${origin}/api/og/image/project/${encodeURIComponent(slugOrId)}`;
+
+    try {
+      let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
+      if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+        const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
+        if (live) projects = live.projects;
+      }
+      const prj = findProjectBySlugOrId(projects, slugOrId);
+      if (prj) {
+        return {
+          title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
+          description: `${prj.division} Project by ${prj.developerName} in ${prj.locality}, Pune · ${prj.constructionStatus} · ${prj.areaRange} · ${prj.priceRange}`,
+          imageUrl,
+          canonicalUrl,
+          type: 'website',
+        };
+      }
+    } catch {
+      // Fallback cleanly
+    }
+
+    return {
+      title: `Pune Project Directory | The Leasing Company (TLC)`,
+      description: 'Discover active commercial and residential projects in Pune curated by The Leasing Company.',
+      imageUrl,
+      canonicalUrl,
+      type: 'website',
+    };
+  }
+
+  return null;
+}

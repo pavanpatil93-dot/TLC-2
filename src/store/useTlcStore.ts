@@ -92,10 +92,48 @@ import {
   IncompleteInventoryRecord,
   MasterSheetDryRunPreview,
   ServerPrincipal,
+  VerifiedReferralAttribution,
   tlcApi,
 } from '../lib/apiClient';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
+const ACTIVE_REFERRAL_STORAGE_KEY = 'tlc_active_referral_v1';
+
+function parseBrowserLocationState(): {
+  route: AppRoute;
+  propertySlug: string | null;
+  projectSlug: string | null;
+  urlRef: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return { route: 'dashboard', propertySlug: null, projectSlug: null, urlRef: null };
+  }
+  const pathname = window.location.pathname || '/';
+  const params = new URLSearchParams(window.location.search || '');
+  const urlRef = params.get('ref')?.trim() || null;
+
+  const propMatch = pathname.match(/^\/properties\/([^/?#]+)/i);
+  if (propMatch?.[1]) {
+    return {
+      route: 'property-detail',
+      propertySlug: decodeURIComponent(propMatch[1]).trim(),
+      projectSlug: null,
+      urlRef,
+    };
+  }
+
+  const projMatch = pathname.match(/^\/projects\/([^/?#]+)/i);
+  if (projMatch?.[1]) {
+    return {
+      route: 'project-detail',
+      propertySlug: null,
+      projectSlug: decodeURIComponent(projMatch[1]).trim(),
+      urlRef,
+    };
+  }
+
+  return { route: 'dashboard', propertySlug: null, projectSlug: null, urlRef };
+}
 
 export interface ProjectDirectoryStats {
   total: number;
@@ -232,6 +270,12 @@ function principalToUserAccount(p: ServerPrincipal): UserAccount {
 interface TlcContextValue {
   route: AppRoute;
   setRoute: (route: AppRoute) => void;
+  selectedPropertySlug: string | null;
+  selectedProjectSlug: string | null;
+  openPropertyPage: (propertyOrCode: PropertyItem | string) => void;
+  openProjectPage: (projectOrId: DirectoryProject | string) => void;
+  activeReferral: VerifiedReferralAttribution | null;
+  myReferralToken: string | null;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   filter: SmartFilterCriteria;
@@ -239,19 +283,19 @@ interface TlcContextValue {
   resetFilter: () => void;
   properties: PropertyItem[];
   centralMediaLibrary: PropertyMediaItem[];
-  upsertCentralMedia: (item: PropertyMediaItem) => void;
-  deleteCentralMedia: (mediaId: string) => void;
-  reorderCentralMedia: (draggedId: string, targetId: string) => void;
-  approveOrRejectMedia: (mediaId: string, decision: 'Approved' | 'Rejected') => void;
+  upsertCentralMedia: (item: PropertyMediaItem) => Promise<void>;
+  deleteCentralMedia: (mediaId: string) => Promise<void>;
+  reorderCentralMedia: (draggedId: string, targetId: string) => Promise<void>;
+  approveOrRejectMedia: (mediaId: string, decision: 'Approved' | 'Rejected') => Promise<void>;
   reclassifyCentralMedia: (mediaId: string, patch: Partial<PropertyMediaItem>) => void;
-  setProjectCoverMedia: (mediaId: string, projectNameOrId: string) => void;
+  setProjectCoverMedia: (mediaId: string, projectNameOrId: string) => Promise<void>;
   recoverUnitExteriorToCentralLibrary: (
     mediaItem: PropertyMediaItem,
     sourceProperty: PropertyItem,
     targetScope: 'PROJECT' | 'TOWER',
     targetCategory: MediaCategory,
     towerName?: string
-  ) => void;
+  ) => Promise<void>;
   leads: CrmLead[];
   deals: CrmDealItem[];
   calls: CrmCallRecord[];
@@ -344,6 +388,20 @@ interface TlcContextValue {
   dailyReports: DailyReportRecord[];
   enquiries: PropertyEnquiry[];
   addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => Promise<void>;
+  submitPublicEnquiry: (payload: {
+    kind: 'Site Visit' | 'Property Enquiry';
+    propertyId?: string;
+    propertyCode?: string;
+    projectId?: string;
+    projectName?: string;
+    location?: string;
+    requesterName: string;
+    requesterPhone: string;
+    requesterEmail?: string;
+    preferredDate?: string;
+    preferredTime?: string;
+    message?: string;
+  }) => Promise<{ ok: boolean; message: string; enquiryId?: string }>;
   updateEnquiryStatus: (id: string, status: EnquiryStatus) => Promise<void>;
   reverificationRequests: ReverificationRequest[];
   requestPropertyReverification: (
@@ -356,6 +414,17 @@ interface TlcContextValue {
   ) => Promise<{ ok: boolean; missing?: string[]; message?: string }>;
   refreshLiveWorkspace: (forceRefreshProjects?: boolean) => Promise<void>;
   adminSummary: AdminDashboardSummaryPayload | null;
+  sourceMissingProperties: PropertyItem[];
+  loadSourceMissingProperties: () => Promise<void>;
+  reconfirmSourceMissingProperty: (
+    id: string,
+    payload: {
+      action: 'publish' | 'reverification' | 'closed' | 'archive';
+      availabilityStatus?: AvailabilityStatus;
+      priceOrRent?: number;
+      remarks?: string;
+    }
+  ) => Promise<{ ok: boolean; message: string }>;
   incompleteInventory: IncompleteInventoryRecord[];
   duplicateExclusions: DuplicateLogRecord[];
   incompleteResolvedCount: number;
@@ -473,8 +542,17 @@ interface TlcContextValue {
 const TlcContext = createContext<TlcContextValue | null>(null);
 
 export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialLocation = useMemo(() => parseBrowserLocationState(), []);
   const [state, setState] = useState<PersistedWorkspace>(() => loadState());
-  const [route, setRouteRaw] = useState<AppRoute>('dashboard');
+  const [route, setRouteRaw] = useState<AppRoute>(initialLocation.route);
+  const [selectedPropertySlug, setSelectedPropertySlug] = useState<string | null>(
+    initialLocation.propertySlug
+  );
+  const [selectedProjectSlug, setSelectedProjectSlug] = useState<string | null>(
+    initialLocation.projectSlug
+  );
+  const [activeReferral, setActiveReferral] = useState<VerifiedReferralAttribution | null>(null);
+  const [myReferralToken, setMyReferralToken] = useState<string | null>(null);
   const [filter, setFilter] = useState<SmartFilterCriteria>(DEFAULT_FILTER);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
@@ -489,11 +567,69 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetchedAt: null,
   });
   const [adminSummary, setAdminSummary] = useState<AdminDashboardSummaryPayload | null>(null);
+  const [sourceMissingProperties, setSourceMissingProperties] = useState<PropertyItem[]>([]);
   const [dryRunPreview, setDryRunPreview] = useState<MasterSheetDryRunPreview | null>(null);
   const [incompleteInventory, setIncompleteInventory] = useState<IncompleteInventoryRecord[]>([]);
   const [duplicateExclusions, setDuplicateExclusions] = useState<DuplicateLogRecord[]>([]);
   const [incompleteResolvedCount, setIncompleteResolvedCount] = useState<number>(0);
   const [incompleteSyncedAt, setIncompleteSyncedAt] = useState<string | null>(null);
+
+  // Sync browser back/forward navigation for shareable property/project URLs
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseBrowserLocationState();
+      setRouteRaw(parsed.route);
+      setSelectedPropertySlug(parsed.propertySlug);
+      setSelectedProjectSlug(parsed.projectSlug);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Verify any ?ref= referral token strictly on the server (never trust raw client IDs)
+  useEffect(() => {
+    let active = true;
+    const verifyRef = async () => {
+      const parsed = parseBrowserLocationState();
+      let candidateToken = parsed.urlRef;
+      if (!candidateToken) {
+        try {
+          const cached = sessionStorage.getItem(ACTIVE_REFERRAL_STORAGE_KEY);
+          if (cached) {
+            const obj = JSON.parse(cached) as { refToken?: string };
+            if (obj?.refToken) candidateToken = obj.refToken;
+          }
+        } catch {
+          // ignore invalid session cache
+        }
+      }
+      if (!candidateToken) return;
+      const res = await tlcApi.resolveReferral(candidateToken);
+      if (!active) return;
+      if (res.ok && res.data?.valid && res.data.attribution) {
+        setActiveReferral(res.data.attribution);
+        try {
+          sessionStorage.setItem(
+            ACTIVE_REFERRAL_STORAGE_KEY,
+            JSON.stringify(res.data.attribution)
+          );
+        } catch {
+          // ignore storage quota
+        }
+      } else {
+        setActiveReferral(null);
+        try {
+          sessionStorage.removeItem(ACTIVE_REFERRAL_STORAGE_KEY);
+        } catch {
+          // ignore storage errors
+        }
+      }
+    };
+    void verifyRef();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Persist strictly non-sensitive UI preferences (never auth tokens, accounts, or confidential records)
   useEffect(() => {
@@ -541,12 +677,65 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isAuthenticated = activeAccount.role !== UserRole.GUEST;
   const isStaffSession = isInternalStaffRole(activeAccount.role);
 
+  const resetRootBrowserPathIfDetail = () => {
+    if (typeof window === 'undefined') return;
+    if (/^\/(properties|projects)\//i.test(window.location.pathname)) {
+      const suffix = activeReferral?.refToken
+        ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
+        : '/';
+      window.history.pushState(null, '', suffix);
+    }
+  };
+
+  const openPropertyPage = (propertyOrCode: PropertyItem | string) => {
+    const slug =
+      typeof propertyOrCode === 'string'
+        ? propertyOrCode.trim()
+        : (propertyOrCode.propertyCode || propertyOrCode.id).trim();
+    if (!slug) return;
+    setSelectedPropertySlug(slug);
+    setSelectedProjectSlug(null);
+    setRouteRaw('property-detail');
+    if (typeof window !== 'undefined') {
+      const refQuery = activeReferral?.refToken
+        ? `?ref=${encodeURIComponent(activeReferral.refToken)}`
+        : '';
+      window.history.pushState(
+        null,
+        '',
+        `/properties/${encodeURIComponent(slug.toLowerCase())}${refQuery}`
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const openProjectPage = (projectOrId: DirectoryProject | string) => {
+    const slug =
+      typeof projectOrId === 'string' ? projectOrId.trim() : projectOrId.id.trim();
+    if (!slug) return;
+    setSelectedProjectSlug(slug);
+    setSelectedPropertySlug(null);
+    setRouteRaw('project-detail');
+    if (typeof window !== 'undefined') {
+      const refQuery = activeReferral?.refToken
+        ? `?ref=${encodeURIComponent(activeReferral.refToken)}`
+        : '';
+      window.history.pushState(
+        null,
+        '',
+        `/projects/${encodeURIComponent(slug)}${refQuery}`
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const setPortalView = (view: 'public' | 'admin') => {
     if (view === 'admin' && !isStaffSession) {
       openAuthModal('team');
       return;
     }
     setPortalViewRaw(view);
+    resetRootBrowserPathIfDetail();
     if (view === 'public') {
       setRouteRaw('dashboard');
     } else {
@@ -566,6 +755,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       setAuthModalOpen(true);
       return;
+    }
+    if (nextRoute !== 'property-detail' && nextRoute !== 'project-detail') {
+      resetRootBrowserPathIfDetail();
     }
     setRouteRaw(nextRoute);
   };
@@ -741,12 +933,55 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, message: 'Dismissed.' };
   };
 
+  const loadSourceMissingProperties = async () => {
+    if (!isInternalStaffRole(activeAccount.role)) return;
+    const res = await tlcApi.getSourceMissingProperties();
+    if (res.ok && res.data?.items) {
+      setSourceMissingProperties(res.data.items);
+    }
+  };
+
+  const reconfirmSourceMissingProperty: TlcContextValue['reconfirmSourceMissingProperty'] = async (
+    id,
+    payload
+  ) => {
+    if (!canApprovePublish(activeAccount.role)) {
+      notify('Only authorized TLC Admins or Managers can reconfirm source-missing properties.', 'warning');
+      return { ok: false, message: 'Unauthorized role.' };
+    }
+    const res = await tlcApi.reconfirmSourceMissingProperty(id, payload);
+    if (!res.ok || !res.data?.item) {
+      const msg = res.message || 'Unable to reconfirm property status.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const saved = res.data.item;
+    setSourceMissingProperties((prev) => prev.filter((p) => p.id !== saved.id));
+    setState((s) => ({
+      ...s,
+      properties: s.properties.some((p) => p.id === saved.id)
+        ? s.properties.map((p) => (p.id === saved.id ? saved : p))
+        : [saved, ...s.properties],
+    }));
+    notify(
+      payload.action === 'publish'
+        ? `${saved.propertyCode} reconfirmed and published live.`
+        : payload.action === 'reverification'
+          ? `${saved.propertyCode} moved to Reverification Required.`
+          : `${saved.propertyCode} updated (${saved.availabilityStatus}).`,
+      'success'
+    );
+    void refreshAdminSummary();
+    return { ok: true, message: 'Updated.' };
+  };
+
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
     const canSeeBrokerData =
       canAccessReverificationInventory(principal.role) ||
       canAccessTlcConnect(principal.role, principal.status);
     const isStaff = isInternalStaffRole(principal.role);
     const canAdminUsers = canApprovePublish(principal.role);
+    const canSignReferral = principal.role === UserRole.BROKER || isStaff;
 
     const [
       pubRes,
@@ -759,6 +994,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       summaryRes,
       usersRes,
       incRes,
+      adminMediaRes,
+      sourceMissingRes,
+      refTokenRes,
     ] = await Promise.all([
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(),
@@ -770,6 +1008,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isStaff ? tlcApi.getAdminDashboardSummary() : Promise.resolve(null),
       canAdminUsers ? tlcApi.getAdminUsers() : Promise.resolve(null),
       canAdminUsers ? tlcApi.getIncompleteInventory() : Promise.resolve(null),
+      isStaff ? tlcApi.getAdminCentralMedia() : Promise.resolve(null),
+      isStaff ? tlcApi.getSourceMissingProperties() : Promise.resolve(null),
+      canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
     ]);
 
     if (projRes.ok) {
@@ -788,6 +1029,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIncompleteResolvedCount(incRes.data.resolvedCount || 0);
       setIncompleteSyncedAt(incRes.data.syncedAt || null);
     }
+    if (sourceMissingRes?.ok && Array.isArray(sourceMissingRes.data?.items)) {
+      setSourceMissingProperties(sourceMissingRes.data.items);
+    }
+    if (refTokenRes?.ok && refTokenRes.data?.refToken) {
+      setMyReferralToken(refTokenRes.data.refToken);
+    } else {
+      setMyReferralToken(null);
+    }
 
     setState((s) => {
       const mergedPropsMap = new Map<string, PropertyItem>();
@@ -801,16 +1050,19 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         usersRes?.ok && Array.isArray(usersRes.data?.users)
           ? usersRes.data.users.map(managedUserToAccount)
           : s.accounts;
+      const nextCentralMedia =
+        adminMediaRes?.ok && Array.isArray(adminMediaRes.data?.items)
+          ? adminMediaRes.data.items
+          : projRes.ok && Array.isArray(projRes.data?.centralMediaLibrary)
+            ? projRes.data.centralMediaLibrary
+            : s.centralMediaLibrary;
 
       return {
         ...s,
         accounts: nextAccounts,
         properties: mergedPropsMap.size > 0 || pubRes.ok ? Array.from(mergedPropsMap.values()) : s.properties,
         projects: projRes.ok && Array.isArray(projRes.data?.projects) ? projRes.data.projects : s.projects,
-        centralMediaLibrary:
-          projRes.ok && Array.isArray(projRes.data?.centralMediaLibrary)
-            ? projRes.data.centralMediaLibrary
-            : s.centralMediaLibrary,
+        centralMediaLibrary: nextCentralMedia,
         enquiries: enqRes.ok && Array.isArray(enqRes.data?.items) ? enqRes.data.items : s.enquiries,
         reverificationRequests:
           revReqRes?.ok && Array.isArray(revReqRes.data?.items)
@@ -993,6 +1245,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOut = async () => {
     await tlcApi.logout();
     setAdminSummary(null);
+    setSourceMissingProperties([]);
+    setMyReferralToken(null);
     setDryRunPreview(null);
     setIncompleteInventory([]);
     setDuplicateExclusions([]);
@@ -1009,6 +1263,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       enquiries: [],
     }));
     setPortalViewRaw('public');
+    resetRootBrowserPathIfDetail();
     setRouteRaw('dashboard');
     notify('Signed out', 'info');
     void refreshLiveWorkspace(false);
@@ -1049,8 +1304,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, message: msg };
     }
     const stats = res.data?.stats;
+    const missingNote =
+      stats?.sourceMissingMovedCount && stats.sourceMissingMovedCount > 0
+        ? ` · ${stats.sourceMissingMovedCount} absent from sheet moved to Admin Review`
+        : '';
     const msg = stats
-      ? `Synced Master Sheet: ${stats.verifiedProperties} confirmed, ${stats.reverificationProperties} reverification, ${stats.projectsCount} projects, ${stats.brokersCount} brokers.`
+      ? `Synced Master Sheet: ${stats.verifiedProperties} confirmed, ${stats.reverificationProperties} reverification, ${stats.projectsCount} projects, ${stats.brokersCount} brokers${missingNote}.`
       : 'Master Sheet synchronized successfully.';
     notify(msg, 'success');
     setDryRunPreview(null);
@@ -1202,32 +1461,49 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void refreshAdminSummary();
   };
 
-  const upsertCentralMedia = (media: PropertyMediaItem) => {
+  const upsertCentralMedia = async (media: PropertyMediaItem) => {
+    let persisted = media;
+    if (isAuthenticated) {
+      const res = await tlcApi.upsertCentralMedia(media);
+      if (!res.ok || !res.data?.item) {
+        notify(res.message || 'Unable to save photograph to centralized media storage.', 'warning');
+        return;
+      }
+      persisted = res.data.item;
+    }
+
     setState((s) => {
       const exists = s.centralMediaLibrary.some(
         (m) =>
-          m.id === media.id ||
-          m.url === media.url ||
-          (media.checksum && m.checksum && m.checksum === media.checksum)
+          m.id === persisted.id ||
+          m.url === persisted.url ||
+          (persisted.checksum && m.checksum && m.checksum === persisted.checksum)
       );
       const next = exists
         ? s.centralMediaLibrary.map((m) =>
-            m.id === media.id ||
-            m.url === media.url ||
-            (media.checksum && m.checksum && m.checksum === media.checksum)
-              ? { ...m, ...media }
+            m.id === persisted.id ||
+            m.url === persisted.url ||
+            (persisted.checksum && m.checksum && m.checksum === persisted.checksum)
+              ? { ...m, ...persisted }
               : m
           )
-        : [{ ...media, displayOrder: media.displayOrder ?? 0 }, ...s.centralMediaLibrary];
+        : [{ ...persisted, displayOrder: persisted.displayOrder ?? 0 }, ...s.centralMediaLibrary];
       return { ...s, centralMediaLibrary: next };
     });
-    notify(`Media saved to Centralized Project Library (${media.scope || 'PROJECT'})`, 'success');
+    notify(`Media saved to Centralized Project Library (${persisted.scope || 'PROJECT'})`, 'success');
   };
 
-  const deleteCentralMedia = (mediaId: string) => {
+  const deleteCentralMedia = async (mediaId: string) => {
     if (!canApprovePublish(activeAccount.role)) {
       notify('Only Managers or Admins can delete centralized project media.', 'warning');
       return;
+    }
+    if (isAuthenticated) {
+      const res = await tlcApi.deleteCentralMedia(mediaId);
+      if (!res.ok) {
+        notify(res.message || 'Unable to delete centralized photograph.', 'warning');
+        return;
+      }
     }
     setState((s) => ({
       ...s,
@@ -1244,8 +1520,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify('Removed photograph from Centralized Library & synced all linked listings', 'info');
   };
 
-  const reorderCentralMedia = (draggedId: string, targetId: string) => {
+  const reorderCentralMedia = async (draggedId: string, targetId: string) => {
     if (!draggedId || !targetId || draggedId === targetId) return;
+    let nextIds: string[] = [];
     setState((s) => {
       const list = [...s.centralMediaLibrary];
       const fromIdx = list.findIndex((m) => m.id === draggedId);
@@ -1254,17 +1531,56 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const [moved] = list.splice(fromIdx, 1);
       list.splice(toIdx, 0, moved);
       const normalized = list.map((item, idx) => ({ ...item, displayOrder: idx }));
+      nextIds = normalized.map((item) => item.id);
       return { ...s, centralMediaLibrary: normalized };
     });
+    if (isAuthenticated && nextIds.length > 0 && canApprovePublish(activeAccount.role)) {
+      await tlcApi.reorderCentralMedia(nextIds);
+    }
     notify('Reordered project gallery — updated order synced across all linked listings', 'success');
   };
 
-  const approveOrRejectMedia = (mediaId: string, decision: 'Approved' | 'Rejected') => {
+  const approveOrRejectMedia = async (mediaId: string, decision: 'Approved' | 'Rejected') => {
     if (!canApprovePublish(activeAccount.role)) {
       notify('Only Managers or Admins can approve/reject media.', 'warning');
       return;
     }
     const today = new Date().toISOString().slice(0, 10);
+    const isCentral = state.centralMediaLibrary.some((m) => m.id === mediaId);
+
+    if (isAuthenticated && isCentral) {
+      const res = await tlcApi.patchCentralMedia(mediaId, {
+        approvalStatus: decision,
+        approvedForPublic: decision === 'Approved',
+        approvedAt: decision === 'Approved' ? today : undefined,
+        approvedBy: decision === 'Approved' ? activeAccount.name : undefined,
+      });
+      if (!res.ok) {
+        notify(res.message || 'Unable to update photograph approval status.', 'warning');
+        return;
+      }
+    }
+
+    if (isAuthenticated) {
+      const owningProp = state.properties.find((p) =>
+        (p.mediaItems || []).some((m) => m.id === mediaId)
+      );
+      if (owningProp) {
+        const updatedUnitItems = (owningProp.mediaItems || []).map((m) =>
+          m.id === mediaId
+            ? {
+                ...m,
+                approvalStatus: decision,
+                approvedForPublic: decision === 'Approved',
+                approvedAt: decision === 'Approved' ? today : undefined,
+                approvedBy: decision === 'Approved' ? activeAccount.name : undefined,
+              }
+            : m
+        );
+        await tlcApi.updateProperty(owningProp.id, { mediaItems: updatedUnitItems });
+      }
+    }
+
     setState((s) => ({
       ...s,
       centralMediaLibrary: s.centralMediaLibrary.map((m) =>
@@ -1305,6 +1621,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const reclassifyTimersRef = React.useRef<Record<string, number>>({});
+
   const reclassifyCentralMedia = (mediaId: string, patch: Partial<PropertyMediaItem>) => {
     setState((s) => ({
       ...s,
@@ -1322,11 +1640,38 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : p
       ),
     }));
-    notify('Media scope & category updated', 'success');
+
+    if (isAuthenticated && canApprovePublish(activeAccount.role)) {
+      const isCentral = state.centralMediaLibrary.some((m) => m.id === mediaId);
+      if (isCentral) {
+        const keys = Object.keys(patch);
+        const isTypingOnly = keys.length === 1 && keys[0] === 'caption';
+        if (reclassifyTimersRef.current[mediaId]) {
+          window.clearTimeout(reclassifyTimersRef.current[mediaId]);
+        }
+        reclassifyTimersRef.current[mediaId] = window.setTimeout(() => {
+          void tlcApi.patchCentralMedia(mediaId, patch);
+        }, isTypingOnly ? 550 : 80);
+      }
+    }
+    if (!('caption' in patch) || Object.keys(patch).length > 1) {
+      notify('Media scope & category updated', 'success');
+    }
   };
 
-  const setProjectCoverMedia = (mediaId: string, projectNameOrId: string) => {
+  const setProjectCoverMedia = async (mediaId: string, projectNameOrId: string) => {
     const targetKey = normalizeProjectKey(projectNameOrId);
+    if (isAuthenticated && canApprovePublish(activeAccount.role)) {
+      const res = await tlcApi.patchCentralMedia(mediaId, {
+        isProjectCover: true,
+        approvalStatus: 'Approved',
+        approvedForPublic: true,
+      });
+      if (!res.ok) {
+        notify(res.message || 'Unable to set canonical project cover.', 'warning');
+        return;
+      }
+    }
     setState((s) => ({
       ...s,
       centralMediaLibrary: s.centralMediaLibrary.map((m) => {
@@ -1337,13 +1682,15 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           ...m,
           isProjectCover: m.id === mediaId,
+          approvalStatus: m.id === mediaId ? 'Approved' : m.approvalStatus,
+          approvedForPublic: m.id === mediaId ? true : m.approvedForPublic,
         };
       }),
     }));
     notify('Updated canonical Project Cover Photograph', 'success');
   };
 
-  const recoverUnitExteriorToCentralLibrary = (
+  const recoverUnitExteriorToCentralLibrary = async (
     mediaItem: PropertyMediaItem,
     sourceProperty: PropertyItem,
     targetScope: 'PROJECT' | 'TOWER',
@@ -1351,25 +1698,48 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     towerName?: string
   ) => {
     const today = new Date().toISOString().slice(0, 10);
-    setState((s) => {
-      const matchedProj = matchProjectForProperty(sourceProperty, s.projects);
-      const recovered: PropertyMediaItem = {
-        ...mediaItem,
-        id: `RECOVERED-${mediaItem.id}`,
-        scope: targetScope,
-        category: targetCategory,
-        projectId: matchedProj?.id || sourceProperty.projectId,
-        projectName: matchedProj?.officialName || sourceProperty.projectName,
-        towerName: targetScope === 'TOWER' ? towerName || mediaItem.towerName || 'Tower 2' : undefined,
-        propertyId: sourceProperty.id,
-        propertyCode: sourceProperty.propertyCode,
-        approvedForPublic: true,
-        approvalStatus: 'Approved',
-        approvedAt: today,
-        approvedBy: activeAccount.name,
-        sourceAttribution: `Recovered from ${sourceProperty.propertyCode} (${sourceProperty.projectName})`,
-      };
+    const matchedProj = matchProjectForProperty(sourceProperty, state.projects);
+    const recovered: PropertyMediaItem = {
+      ...mediaItem,
+      id: `RECOVERED-${mediaItem.id}`,
+      scope: targetScope,
+      category: targetCategory,
+      projectId: matchedProj?.id || sourceProperty.projectId,
+      projectName: matchedProj?.officialName || sourceProperty.projectName,
+      towerName: targetScope === 'TOWER' ? towerName || mediaItem.towerName || 'Tower 2' : undefined,
+      propertyId: sourceProperty.id,
+      propertyCode: sourceProperty.propertyCode,
+      approvedForPublic: true,
+      approvalStatus: 'Approved',
+      approvedAt: today,
+      approvedBy: activeAccount.name,
+      sourceAttribution: `Recovered from ${sourceProperty.propertyCode} (${sourceProperty.projectName})`,
+    };
 
+    if (isAuthenticated) {
+      const centralRes = await tlcApi.upsertCentralMedia(recovered);
+      if (!centralRes.ok) {
+        notify(centralRes.message || 'Unable to save recovered exterior photograph.', 'warning');
+        return;
+      }
+      if (sourceProperty.mediaItems) {
+        const nextUnitMedia = sourceProperty.mediaItems.map((m) =>
+          m.id === mediaItem.id
+            ? {
+                ...m,
+                scope: targetScope,
+                category: targetCategory,
+                projectId: recovered.projectId,
+                projectName: recovered.projectName,
+                towerName: recovered.towerName,
+              }
+            : m
+        );
+        await tlcApi.updateProperty(sourceProperty.id, { mediaItems: nextUnitMedia });
+      }
+    }
+
+    setState((s) => {
       const exists = s.centralMediaLibrary.some((c) => c.url === recovered.url);
       const nextCentral = exists
         ? s.centralMediaLibrary.map((c) => (c.url === recovered.url ? recovered : c))
@@ -2181,6 +2551,37 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void refreshAdminSummary();
   };
 
+  const submitPublicEnquiry: TlcContextValue['submitPublicEnquiry'] = async (payload) => {
+    const res = await tlcApi.submitPublicEnquiry({
+      ...payload,
+      refToken: activeReferral?.refToken,
+    });
+    if (!res.ok || !res.data?.ok) {
+      const msg = res.message || 'Unable to submit enquiry. Please try again.';
+      notify(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    notify(
+      payload.kind === 'Site Visit'
+        ? 'Site visit request submitted — TLC Advisory Desk will coordinate shortly.'
+        : 'Enquiry submitted — TLC Advisory Desk will respond shortly.',
+      'success'
+    );
+    if (isInternalStaffRole(activeAccount.role)) {
+      void refreshAdminSummary();
+      void tlcApi.getEnquiries().then((enqRes) => {
+        if (enqRes.ok && enqRes.data?.items) {
+          setState((s) => ({ ...s, enquiries: enqRes.data!.items }));
+        }
+      });
+    }
+    return {
+      ok: true,
+      message: 'Enquiry logged successfully.',
+      enquiryId: res.data.enquiryId,
+    };
+  };
+
   const updateEnquiryStatus = async (id: string, status: EnquiryStatus) => {
     const today = new Date().toISOString().slice(0, 10);
     if (isAuthenticated) {
@@ -2320,6 +2721,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value: {
         route,
         setRoute,
+        selectedPropertySlug,
+        selectedProjectSlug,
+        openPropertyPage,
+        openProjectPage,
+        activeReferral,
+        myReferralToken,
         theme: state.theme,
         toggleTheme,
         filter,
@@ -2360,12 +2767,16 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dailyReports: state.dailyReports,
         enquiries: state.enquiries,
         addEnquiry,
+        submitPublicEnquiry,
         updateEnquiryStatus,
         reverificationRequests: state.reverificationRequests,
         requestPropertyReverification,
         approveReverificationAndPublish,
         refreshLiveWorkspace,
         adminSummary,
+        sourceMissingProperties,
+        loadSourceMissingProperties,
+        reconfirmSourceMissingProperty,
         incompleteInventory,
         duplicateExclusions,
         incompleteResolvedCount,

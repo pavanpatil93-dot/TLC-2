@@ -150,7 +150,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
           approvedAt: shouldApprove ? today : undefined,
           approvedBy: shouldApprove ? activeAccount.name : undefined,
         };
-        upsertCentralMedia(newMedia);
+        await upsertCentralMedia(newMedia);
         addedCount += 1;
         totalSavedKb += Math.max(0, Math.round((compressed.originalSizeBytes - compressed.sizeBytes) / 1024));
       } catch (err) {
@@ -559,7 +559,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
             {currentScope === 'PROJECT' && m.projectName && !m.isProjectCover && (
               <button
                 type="button"
-                onClick={() => setProjectCoverMedia(m.id, m.projectName || '')}
+                onClick={() => setProjectCoverMedia(m.id, m.projectId || m.projectName || '')}
                 className="text-[11px] font-semibold text-[#E96932] hover:underline"
               >
                 Set Cover

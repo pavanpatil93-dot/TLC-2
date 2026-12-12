@@ -1,14 +1,27 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, MessageSquare, Plus, Search } from 'lucide-react';
+import {
+  Award,
+  Building2,
+  Calendar,
+  ExternalLink,
+  MessageSquare,
+  Phone,
+  Plus,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
 import {
   ArchiveStatus,
   EnquiryKind,
   EnquiryStatus,
   PropertyItem,
 } from '../types/tlc';
+import { EnquiryCoordinationPayload, tlcApi } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
 import { getPrimaryRoleCategory } from '../utils/permissions';
 import { getListingsForAccount } from './RoleDashboardScreen';
+import { WhatsAppIcon } from '../components/WhatsAppIcon';
 
 interface RoleEnquiriesScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
@@ -27,13 +40,16 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
 }) => {
   const {
     activeAccount,
+    isStaffSession,
     properties,
     enquiries,
     addEnquiry,
     updateEnquiryStatus,
+    notify,
   } = useTlcStore();
 
   const roleCategory = getPrimaryRoleCategory(activeAccount.role);
+  const canOpenCoordination = roleCategory === 'admin' && isStaffSession;
   const [statusFilter, setStatusFilter] = useState<'All' | EnquiryStatus>('All');
   const [query, setQuery] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -45,6 +61,22 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
   const [preferredDate, setPreferredDate] = useState('');
   const [preferredTime, setPreferredTime] = useState('11:00 AM');
   const [message, setMessage] = useState('');
+
+  const [coordinationLoadingId, setCoordinationLoadingId] = useState<string | null>(null);
+  const [coordinationData, setCoordinationData] = useState<EnquiryCoordinationPayload | null>(
+    null
+  );
+
+  const handleOpenCoordination = async (enquiryId: string) => {
+    setCoordinationLoadingId(enquiryId);
+    const res = await tlcApi.getEnquiryCoordination(enquiryId);
+    setCoordinationLoadingId(null);
+    if (!res.ok || !res.data?.coordination) {
+      notify(res.message || 'Unable to load coordination workspace.', 'warning');
+      return;
+    }
+    setCoordinationData(res.data.coordination);
+  };
 
   const activeProperties = useMemo(
     () => properties.filter((p) => p.archiveStatus === ArchiveStatus.ACTIVE),
@@ -322,12 +354,17 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                           · {enq.propertyCode}
                         </span>
                       )}
+                      {enq.submissionChannel && (
+                        <span className="px-2 py-0.5 rounded bg-[#F4F2EE] dark:bg-[#20272C] text-[10px] font-semibold text-[#525A5F] dark:text-[#C5CDD2]">
+                          {enq.submissionChannel}
+                        </span>
+                      )}
                     </div>
 
                     <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
                       {enq.kind} · {enq.location}
                       {roleCategory === 'admin'
-                        ? ` · ${enq.requesterName} (${enq.requesterRole})`
+                        ? ` · ${enq.requesterName} (${enq.requesterRole})${enq.requesterPhone ? ` · ${enq.requesterPhone}` : ''}`
                         : roleCategory === 'owner'
                           ? ` · Verified ${enq.requesterRole}`
                           : ''}
@@ -335,12 +372,39 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       {enq.preferredTime ? ` at ${enq.preferredTime}` : ''}
                     </div>
 
+                    {enq.referringBrokerName && (
+                      <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#B84514] dark:text-[#F48A5D]">
+                        <Award className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Referred by Partner: {enq.referringBrokerName}
+                          {enq.referringBrokerCompany ? ` (${enq.referringBrokerCompany})` : ''}
+                          {enq.referringBrokerRera ? ` · RERA ${enq.referringBrokerRera}` : ''}
+                        </span>
+                      </div>
+                    )}
+
                     <p className="text-xs text-[#444D52] dark:text-[#C5CDD2] pt-0.5">
                       {enq.message}
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {canOpenCoordination && (
+                      <button
+                        type="button"
+                        disabled={coordinationLoadingId === enq.id}
+                        onClick={() => void handleOpenCoordination(enq.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>
+                          {coordinationLoadingId === enq.id
+                            ? 'Loading...'
+                            : 'Visit Coordination'}
+                        </span>
+                      </button>
+                    )}
+
                     {linkedProp && (
                       <button
                         type="button"
@@ -377,6 +441,191 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
           </div>
         )}
       </div>
+
+      {/* Admin Visit Coordination Desk Modal */}
+      {coordinationData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
+          <div
+            className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+            onClick={() => setCoordinationData(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#14191D] shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 px-5 py-4 border-b border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#E96932]">
+                  Admin Site Visit &amp; Deal Coordination Desk
+                </div>
+                <h3 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2] mt-0.5">
+                  {coordinationData.propertySummary}
+                </h3>
+                <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  <span className="font-mono-num">
+                    Unit: <strong>{coordinationData.unitNumber || '—'}</strong>
+                  </span>
+                  <span className="font-mono-num">
+                    Source: {coordinationData.sourceRef || 'Master Sheet'}
+                  </span>
+                  <span>Status: {coordinationData.status}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCoordinationData(null)}
+                aria-label="Close coordination desk"
+                className="p-2 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#232A30]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {/* Owner Contact */}
+              <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-sm text-[#202629] dark:text-[#F5F5F2]">
+                    <Building2 className="w-4 h-4 text-[#E96932]" />
+                    <span>Property Owner Contact</span>
+                  </div>
+                  {coordinationData.ownerContact?.whatsappUrl && (
+                    <a
+                      href={coordinationData.ownerContact.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
+                    >
+                      <WhatsAppIcon className="w-3.5 h-3.5" />
+                      <span>WhatsApp Owner</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+                {coordinationData.ownerContact ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
+                      <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                        {coordinationData.ownerContact.name}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                        <Phone className="w-3 h-3" />
+                        {coordinationData.ownerContact.phone || 'Not on file'}
+                      </span>
+                    </div>
+                    <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
+                      {coordinationData.ownerContact.messagePreview}
+                    </pre>
+                  </>
+                ) : (
+                  <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                    No direct owner phone available on this property record.
+                  </div>
+                )}
+              </div>
+
+              {/* Source Broker Contact */}
+              {coordinationData.sourceBrokerContact && (
+                <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-sm text-[#202629] dark:text-[#F5F5F2]">
+                      <Users className="w-4 h-4 text-[#E96932]" />
+                      <span>Source Listing Broker</span>
+                    </div>
+                    {coordinationData.sourceBrokerContact.whatsappUrl && (
+                      <a
+                        href={coordinationData.sourceBrokerContact.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
+                      >
+                        <WhatsAppIcon className="w-3.5 h-3.5" />
+                        <span>WhatsApp Source Broker</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span className="font-semibold">
+                      {coordinationData.sourceBrokerContact.name}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                      <Phone className="w-3 h-3" />
+                      {coordinationData.sourceBrokerContact.phone || 'Not on file'}
+                    </span>
+                  </div>
+                  <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
+                    {coordinationData.sourceBrokerContact.messagePreview}
+                  </pre>
+                </div>
+              )}
+
+              {/* Referring Partner Attribution */}
+              {coordinationData.referringBroker && (
+                <div className="rounded-xl border border-[#E96932]/35 bg-[#FFF8F5] dark:bg-[#1F1815] p-4 space-y-1">
+                  <div className="flex items-center gap-2 font-bold text-sm text-[#202629] dark:text-[#F5F5F2]">
+                    <Award className="w-4 h-4 text-[#E96932]" />
+                    <span>HMAC-Verified Referring Channel Partner</span>
+                  </div>
+                  <div className="text-xs text-[#444D52] dark:text-[#C5CDD2]">
+                    <strong>{coordinationData.referringBroker.name}</strong>
+                    {coordinationData.referringBroker.company
+                      ? ` · ${coordinationData.referringBroker.company}`
+                      : ''}
+                    {coordinationData.referringBroker.reraNumber
+                      ? ` · RERA ${coordinationData.referringBroker.reraNumber}`
+                      : ''}
+                  </div>
+                </div>
+              )}
+
+              {/* Client Contact */}
+              <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-sm text-[#202629] dark:text-[#F5F5F2]">
+                    <Calendar className="w-4 h-4 text-[#E96932]" />
+                    <span>Enquiring Client</span>
+                  </div>
+                  {coordinationData.clientContact.whatsappUrl && (
+                    <a
+                      href={coordinationData.clientContact.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
+                    >
+                      <WhatsAppIcon className="w-3.5 h-3.5" />
+                      <span>WhatsApp Client</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="font-semibold">{coordinationData.clientContact.name}</span>
+                  {coordinationData.clientContact.phone && (
+                    <span className="inline-flex items-center gap-1 font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                      <Phone className="w-3 h-3" />
+                      {coordinationData.clientContact.phone}
+                    </span>
+                  )}
+                  {coordinationData.clientContact.email && (
+                    <span className="text-[#646D72] dark:text-[#9AA3A8]">
+                      {coordinationData.clientContact.email}
+                    </span>
+                  )}
+                  {(coordinationData.clientContact.preferredDate ||
+                    coordinationData.clientContact.preferredTime) && (
+                    <span className="text-[#B84514] dark:text-[#F48A5D] font-medium">
+                      Visit: {coordinationData.clientContact.preferredDate || 'Flexible'}{' '}
+                      {coordinationData.clientContact.preferredTime || ''}
+                    </span>
+                  )}
+                </div>
+                <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
+                  {coordinationData.clientContact.messagePreview}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

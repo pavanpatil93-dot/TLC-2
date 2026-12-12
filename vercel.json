@@ -5,7 +5,9 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
-      "maxDuration": 30
+      "memory": 1024,
+      "maxDuration": 30,
+      "includeFiles": "{dist/index.html,public/assets/**}"
     }
   },
   "headers": [
@@ -18,14 +20,22 @@
       ]
     },
     {
-      "source": "/api/(.*)",
+      "source": "/api/og/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    },
+    {
+      "source": "/api/((?!og/).*)",
       "headers": [
         { "key": "Cache-Control", "value": "no-store, max-age=0" }
       ]
     }
   ],
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.ts" },
+    { "source": "/api/:path*", "destination": "/api/index.ts?__api_path=:path*" },
+    { "source": "/properties/:slug", "destination": "/api/index.ts?__og_path=/properties/:slug" },
+    { "source": "/projects/:slug", "destination": "/api/index.ts?__og_path=/projects/:slug" },
     { "source": "/((?!api/|assets/|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)", "destination": "/index.html" }
   ]
 }

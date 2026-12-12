@@ -108,7 +108,7 @@ async function buildPrincipalFromSupabaseUser(
 
   return {
     id: user.id,
-    email: email || `user.${phoneDigits || user.id.slice(0, 6)}@theleasingcompany.in`,
+    email: email || `user.${phoneDigits || user.id.slice(0, 6)}@otp.theleasingcompany.local`,
     name:
       dbProfile?.name ||
       String(userMeta.full_name || userMeta.name || '').trim() ||

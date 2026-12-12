@@ -79,6 +79,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     enquiries,
     shortlistIds,
     adminSummary,
+    sourceMissingProperties,
+    reconfirmSourceMissingProperty,
     incompleteInventory,
     duplicateExclusions,
     incompleteResolvedCount,
@@ -97,6 +99,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [syncLoading, setSyncLoading] = useState(false);
   const [confirmCommitOpen, setConfirmCommitOpen] = useState(false);
+  const [reconfirmBusyId, setReconfirmBusyId] = useState<string | null>(null);
+  const [closedStatusByProp, setClosedStatusByProp] = useState<
+    Record<string, AvailabilityStatus>
+  >({});
   const [editingIncomplete, setEditingIncomplete] = useState<IncompleteInventoryRecord | null>(null);
   const [incompleteSaving, setIncompleteSaving] = useState(false);
   const [showDuplicatesLog, setShowDuplicatesLog] = useState(false);
@@ -830,11 +836,24 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     setDryRunLoading(false);
   };
 
+  const sourceMissingCount =
+    adminSummary?.stats.propertiesSourceMissing ?? sourceMissingProperties.length;
+
   const handleCommitSync = async () => {
     setSyncLoading(true);
     setConfirmCommitOpen(false);
     await syncMasterSheetFromServer();
     setSyncLoading(false);
+  };
+
+  const handleReconfirmAction = async (
+    id: string,
+    action: 'publish' | 'reverification' | 'closed' | 'archive',
+    availabilityStatus?: AvailabilityStatus
+  ) => {
+    setReconfirmBusyId(id);
+    await reconfirmSourceMissingProperty(id, { action, availabilityStatus });
+    setReconfirmBusyId(null);
   };
 
   return (
@@ -892,7 +911,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           {
             label: 'Reverification Required',
             value: reverificationCount,
-            sub: 'Hidden until reconfirmed',
+            sub:
+              sourceMissingCount > 0
+                ? `${sourceMissingCount} absent from sheet review`
+                : 'Hidden until reconfirmed',
             action: () => setRoute('reverification'),
           },
           {
@@ -1135,6 +1157,166 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           </div>
         )}
       </section>
+
+      {/* Source-Missing Properties Admin Review (Absent from Latest Master Sheet) */}
+      {canApprove && (
+        <section
+          id="source-missing-review"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24]" />
+                <h3 className="text-sm font-semibold">
+                  Absent from Master Sheet — Admin Review ({sourceMissingProperties.length})
+                </h3>
+              </div>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                Historical listings absent from the latest eligible Master Sheet snapshot are held here off public &amp; broker views without deletion. Reconfirm live availability, return to reverification, or mark sold/leased/withdrawn.
+              </p>
+            </div>
+          </div>
+
+          {sourceMissingProperties.length === 0 ? (
+            <div className="py-4 text-center text-xs text-[#15803D] dark:text-[#4ADE80]">
+              All historical listings match the latest Master Sheet lifecycle state.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8] border-b border-[#ECE9E3] dark:border-[#252C32]">
+                  <tr>
+                    <th className="py-2 px-3 font-semibold">Code &amp; Tab</th>
+                    <th className="py-2 px-3 font-semibold">Project &amp; Location</th>
+                    <th className="py-2 px-3 font-semibold">Source Ref</th>
+                    <th className="py-2 px-3 font-semibold">Last Availability</th>
+                    <th className="py-2 px-3 font-semibold text-right">Reconfirm Lifecycle</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                  {sourceMissingProperties.map((prop) => {
+                    const isBusy = reconfirmBusyId === prop.id;
+                    const chosenClosedStatus =
+                      closedStatusByProp[prop.id] || AvailabilityStatus.WITHDRAWN;
+                    return (
+                      <tr
+                        key={prop.id}
+                        className="hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                      >
+                        <td className="py-2.5 px-3">
+                          <div className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {prop.propertyCode}
+                          </div>
+                          <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                            {prop.tab}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <button
+                            type="button"
+                            onClick={() => onOpenProperty(prop)}
+                            className="font-medium text-left hover:text-[#E96932]"
+                          >
+                            {prop.projectName}
+                          </button>
+                          <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                            {prop.location} · {formatNumber(prop.carpetAreaSqFt)} sq.ft ·{' '}
+                            {formatIndianCurrency(primaryAmountForProperty(prop))}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono-num text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                          <div>{prop.sourceRef || 'Master Sheet'}</div>
+                          {prop.sourceMissingDetectedAt && (
+                            <div>Detected {prop.sourceMissingDetectedAt.slice(0, 10)}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium">{prop.availabilityStatus}</div>
+                          <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                            {prop.verificationStatus}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleReconfirmAction(
+                                  prop.id,
+                                  'publish',
+                                  AvailabilityStatus.AVAILABLE
+                                )
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-semibold disabled:opacity-50"
+                            >
+                              {isBusy ? 'Saving...' : 'Reconfirm & Publish'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleReconfirmAction(
+                                  prop.id,
+                                  'reverification',
+                                  AvailabilityStatus.NOT_CONFIRMED
+                                )
+                              }
+                              className="px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+                            >
+                              Move to Reverification
+                            </button>
+                            <select
+                              aria-label={`Closed status for ${prop.propertyCode}`}
+                              value={chosenClosedStatus}
+                              disabled={isBusy}
+                              onChange={(e) =>
+                                setClosedStatusByProp((prev) => ({
+                                  ...prev,
+                                  [prop.id]: e.target.value as AvailabilityStatus,
+                                }))
+                              }
+                              className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
+                            >
+                              <option value={AvailabilityStatus.WITHDRAWN}>Withdrawn</option>
+                              <option value={AvailabilityStatus.SOLD}>Sold</option>
+                              <option value={AvailabilityStatus.LEASED}>Leased</option>
+                              <option value={AvailabilityStatus.NOT_AVAILABLE}>Not Available</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleReconfirmAction(
+                                  prop.id,
+                                  'closed',
+                                  chosenClosedStatus
+                                )
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-semibold disabled:opacity-50"
+                            >
+                              Mark Closed
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleReconfirmAction(prop.id, 'archive')}
+                              className="px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#2B1618] disabled:opacity-50"
+                            >
+                              Archive
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Incomplete Inventory Recovery Queue & Duplicate Exclusion Log (Admin Only) */}
       {canApprove && (

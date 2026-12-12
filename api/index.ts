@@ -7,8 +7,20 @@ import { getServerRuntime } from '../server/runtime';
  * frontend and full Express backend deploy together on Vercel (never static-only).
  */
 export default function handler(req: IncomingMessage, res: ServerResponse): void {
-  // Ensure rewritten paths preserve the `/api` prefix expected by Express routes
-  if (req.url && !req.url.startsWith('/api')) {
+  const rawUrl = req.url || '/';
+  const parsedUrl = new URL(rawUrl, 'http://localhost');
+  const ogPath = parsedUrl.searchParams.get('__og_path');
+  const apiPath = parsedUrl.searchParams.get('__api_path');
+
+  if (ogPath) {
+    req.url = `/api/og/page?path=${encodeURIComponent(ogPath)}`;
+  } else if (apiPath !== null) {
+    parsedUrl.searchParams.delete('__api_path');
+    const qs = parsedUrl.searchParams.toString();
+    const cleanSubPath = apiPath.replace(/^\/+/, '');
+    req.url = `/api/${cleanSubPath}${qs ? `?${qs}` : ''}`;
+  } else if (req.url && !req.url.startsWith('/api')) {
+    // Ensure rewritten paths preserve the `/api` prefix expected by Express routes
     req.url = `/api${req.url.startsWith('/') ? '' : '/'}${req.url}`;
   }
 

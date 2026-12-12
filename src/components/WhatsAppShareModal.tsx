@@ -1,18 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Building2, Check, Copy, ShieldCheck, X } from 'lucide-react';
-import { AreaRateBasis, PropertyItem } from '../types/tlc';
+import { AreaRateBasis, DirectoryProject, PropertyItem } from '../types/tlc';
 import {
   buildWhatsAppUrl,
+  formatProjectForWhatsApp,
   formatPropertyForWhatsApp,
   formatShortlistForWhatsApp,
 } from '../utils/whatsapp';
-import { resolvePropertyMedia } from '../utils/projectMedia';
+import { resolveProjectPageMedia, resolvePropertyMedia } from '../utils/projectMedia';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface WhatsAppShareModalProps {
   open: boolean;
   properties: PropertyItem[];
+  project?: DirectoryProject | null;
+  projectUnitsCount?: number;
   areaBasis?: AreaRateBasis;
   onClose: () => void;
 }
@@ -20,41 +23,93 @@ interface WhatsAppShareModalProps {
 export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   open,
   properties,
+  project = null,
+  projectUnitsCount = 0,
   areaBasis = AreaRateBasis.CARPET,
   onClose,
 }) => {
-  const { notify, activeAccount, isAuthenticated, centralMediaLibrary, projects } = useTlcStore();
+  const {
+    notify,
+    activeAccount,
+    isAuthenticated,
+    myReferralToken,
+    activeReferral,
+    centralMediaLibrary,
+    projects,
+  } = useTlcStore();
   const [text, setText] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [copied, setCopied] = useState(false);
 
   const primaryProperty = properties[0] ?? null;
   const resolvedThumbnail = useMemo(() => {
+    if (project) {
+      const projMedia = resolveProjectPageMedia(project, centralMediaLibrary, false);
+      if (projMedia.coverPhoto) {
+        return {
+          url: projMedia.coverPhoto.url,
+          category: projMedia.coverPhoto.category,
+          projectName: project.officialName,
+          isInherited: true,
+        };
+      }
+      return null;
+    }
     if (!primaryProperty) return null;
     return resolvePropertyMedia(primaryProperty, centralMediaLibrary, projects, false).whatsappThumbnail;
-  }, [primaryProperty, centralMediaLibrary, projects]);
+  }, [project, primaryProperty, centralMediaLibrary, projects]);
 
   useEffect(() => {
-    if (!open || !properties.length) return;
-    const sender = isAuthenticated
-      ? {
-          accountId: activeAccount.id,
-          name: activeAccount.name,
-          phone: activeAccount.phone,
-          company: activeAccount.company,
-          reraNumber: activeAccount.reraNumber,
-          role: activeAccount.role,
-        }
-      : undefined;
-    if (properties.length === 1) {
+    if (!open || (!properties.length && !project)) return;
+    const verifiedToken = myReferralToken || activeReferral?.refToken || undefined;
+    const sender =
+      isAuthenticated && myReferralToken
+        ? {
+            accountId: activeAccount.id,
+            refToken: verifiedToken,
+            name: activeAccount.name,
+            phone: activeAccount.phone,
+            company: activeAccount.company,
+            reraNumber: activeAccount.reraNumber,
+            role: activeAccount.role,
+          }
+        : verifiedToken && activeReferral
+          ? {
+              refToken: verifiedToken,
+              name: activeReferral.name,
+              phone: activeReferral.contactSharingEnabled ? activeReferral.phone : undefined,
+              company: activeReferral.company,
+              reraNumber: activeReferral.reraNumber,
+              role: activeReferral.roleLabel,
+            }
+          : undefined;
+
+    if (project) {
+      setText(
+        formatProjectForWhatsApp(project, {
+          verifiedUnitsCount: projectUnitsCount,
+          sender,
+        })
+      );
+    } else if (properties.length === 1) {
       setText(formatPropertyForWhatsApp(properties[0], { areaBasis, sender }));
     } else {
       setText(formatShortlistForWhatsApp(properties, areaBasis, sender));
     }
     setCopied(false);
-  }, [open, properties, areaBasis, isAuthenticated, activeAccount]);
+  }, [
+    open,
+    properties,
+    project,
+    projectUnitsCount,
+    areaBasis,
+    isAuthenticated,
+    activeAccount,
+    myReferralToken,
+    activeReferral,
+  ]);
 
-  if (!open || !properties.length) return null;
+  if (!open || (!properties.length && !project)) return null;
 
   const handleCopy = async () => {
     try {
@@ -72,7 +127,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
       <div className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
           <div>
-            <h2 className="text-base font-bold">Executive WhatsApp Share</h2>
+            <h2 className="text-base font-bold">
+              {project ? 'Executive Project WhatsApp Share' : 'Executive WhatsApp Share'}
+            </h2>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] flex items-center gap-1 mt-0.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
               Owner contacts, unit numbers &amp; internal remarks stripped automatically
@@ -88,14 +145,13 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           </button>
         </div>
 
-        {/* WhatsApp Link Thumbnail Preview (Actual Property Photo Priority -> Approved Project Fallback) */}
-        {primaryProperty && (
+        {(primaryProperty || project) && (
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-2.5 flex items-center gap-3">
             <div className="w-20 h-14 rounded-md overflow-hidden border border-[#DCD8D0] dark:border-[#2C343A] bg-[#ECE9E3] dark:bg-[#20272C] shrink-0 flex items-center justify-center">
               {resolvedThumbnail ? (
                 <img
                   src={resolvedThumbnail.url}
-                  alt={primaryProperty.projectName}
+                  alt={project ? project.officialName : primaryProperty?.projectName || 'Property'}
                   loading="lazy"
                   decoding="async"
                   className="w-full h-full object-cover"
@@ -107,19 +163,23 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             <div className="min-w-0 flex-1 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
-                  WhatsApp Preview Thumbnail
+                  WhatsApp Link Preview Cover
                 </span>
                 {resolvedThumbnail ? (
                   <span
                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                      resolvedThumbnail.isInherited
-                        ? 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2E2310] dark:text-[#FCD34D]'
-                        : 'bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC]'
+                      project
+                        ? 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                        : resolvedThumbnail.isInherited
+                          ? 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2E2310] dark:text-[#FCD34D]'
+                          : 'bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC]'
                     }`}
                   >
-                    {resolvedThumbnail.isInherited
-                      ? 'Project Photo Fallback'
-                      : 'Actual Property Photo'}
+                    {project
+                      ? 'Project Cover Photo'
+                      : resolvedThumbnail.isInherited
+                        ? 'Project Photo Fallback'
+                        : 'Actual Property Photo'}
                   </span>
                 ) : (
                   <span className="px-1.5 py-0.5 rounded bg-[#ECE9E3] dark:bg-[#252C32] text-[#525A5F] dark:text-[#A5AEB4] text-[10px] font-medium">
@@ -129,10 +189,12 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
               </div>
               <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
                 {resolvedThumbnail
-                  ? resolvedThumbnail.isInherited
-                    ? `Fallback to approved ${resolvedThumbnail.category} (${resolvedThumbnail.projectName}) — never represented as unit interior.`
-                    : `Using verified actual unit cover photo (${resolvedThumbnail.category}).`
-                  : 'No approved unit or project photo yet — link uses TLC neutral cover.'}
+                  ? project
+                    ? `Using approved ${resolvedThumbnail.category} for ${project.officialName}.`
+                    : resolvedThumbnail.isInherited
+                      ? `Fallback to approved ${resolvedThumbnail.category} (${resolvedThumbnail.projectName}) — never represented as unit interior.`
+                      : `Using verified actual unit cover photo (${resolvedThumbnail.category}).`
+                  : 'No approved unit or project photo yet — link uses TLC official brand preview.'}
               </p>
             </div>
           </div>

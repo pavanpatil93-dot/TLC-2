@@ -34,6 +34,8 @@ const PUBLIC_SAFE_ROUTES = new Set<AppRoute>([
   'dashboard',
   'explore',
   'projects',
+  'property-detail',
+  'project-detail',
   'matcher',
   'compare',
   'saved',

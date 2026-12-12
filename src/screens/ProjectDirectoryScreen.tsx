@@ -39,12 +39,14 @@ import { WhatsAppIcon } from '../components/WhatsAppIcon';
 
 interface ProjectDirectoryScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
+  onShareProject?: (project: DirectoryProject, verifiedUnitsCount: number) => void;
 }
 
 const TLC_DESK_WHATSAPP = '919766880099';
 
 export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   onOpenProperty,
+  onShareProject,
 }) => {
   const {
     projects,
@@ -54,6 +56,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     centralMediaLibrary,
     upsertProject,
     upsertLead,
+    openProjectPage,
     setFilter,
     setRoute,
     isStaffSession,
@@ -433,11 +436,36 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex items-center justify-between text-xs">
-                  <span className="font-medium text-[#16A34A]">{prj.verificationStatus}</span>
-                  <span className="font-mono-num font-semibold text-[#B84514] dark:text-[#F48A5D]">
-                    {stats.totalUnits} units ({stats.leaseCount} lease · {stats.saleCount} sale) →
+                <div className="px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono-num font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
+                    {stats.totalUnits} units ({stats.leaseCount} lease · {stats.saleCount} sale)
                   </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onShareProject && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onShareProject(prj, stats.verifiedCount);
+                        }}
+                        aria-label={`Share ${prj.officialName} on WhatsApp`}
+                        title="Share project on WhatsApp"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white transition-colors"
+                      >
+                        <WhatsAppIcon className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openProjectPage(prj);
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-semibold hover:opacity-90"
+                    >
+                      Open Page
+                    </button>
+                  </div>
                 </div>
               </article>
             );
@@ -790,16 +818,29 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                     <span>Request Site Visit</span>
                   </button>
 
-                  <a
-                    href={buildWhatsAppUrl(projectWaText, TLC_DESK_WHATSAPP)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="WhatsApp Project Desk"
-                    title="Enquire on WhatsApp (+91 9766880099)"
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white"
+                  {onShareProject && (
+                    <button
+                      type="button"
+                      onClick={() => onShareProject(selectedProject, stats.verifiedCount)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold"
+                    >
+                      <WhatsAppIcon className="w-3.5 h-3.5" />
+                      <span>Share Project</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedProject;
+                      setSelectedProject(null);
+                      openProjectPage(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
                   >
-                    <WhatsAppIcon className="w-4 h-4" />
-                  </a>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Full Page</span>
+                  </button>
 
                   <a
                     href={mapsUrl}

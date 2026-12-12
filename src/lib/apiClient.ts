@@ -134,6 +134,7 @@ export interface AdminDashboardSummaryPayload {
     propertiesVerifiedUnpublished: number;
     propertiesConfirmedAvailable: number;
     propertiesReverification: number;
+    propertiesSourceMissing?: number;
     propertiesClosedOrArchived: number;
     incompleteInventoryCount: number;
     projectsTotal: number;
@@ -159,6 +160,54 @@ export interface AdminDashboardSummaryPayload {
     lastSyncSummary: Record<string, unknown> | null;
     lastDryRunAt: string | null;
     lastDryRunSummary: Record<string, unknown> | null;
+  };
+}
+
+export interface VerifiedReferralAttribution {
+  valid: true;
+  refToken: string;
+  brokerId: string;
+  name: string;
+  company: string;
+  reraNumber?: string;
+  roleLabel: string;
+  phone?: string;
+  contactSharingEnabled: boolean;
+}
+
+export interface EnquiryCoordinationPayload {
+  enquiryId: string;
+  kind: string;
+  status: string;
+  propertySummary: string;
+  unitNumber: string;
+  sourceRef: string;
+  ownerContact: {
+    name: string;
+    phone: string;
+    whatsappUrl: string | null;
+    messagePreview: string;
+  } | null;
+  sourceBrokerContact: {
+    name: string;
+    phone: string;
+    whatsappUrl: string | null;
+    messagePreview: string;
+  } | null;
+  referringBroker: {
+    id?: string;
+    name: string;
+    company?: string;
+    reraNumber?: string;
+  } | null;
+  clientContact: {
+    name: string;
+    phone: string;
+    email: string;
+    preferredDate?: string;
+    preferredTime?: string;
+    whatsappUrl: string | null;
+    messagePreview: string;
   };
 }
 
@@ -603,6 +652,18 @@ export const tlcApi = {
       ok: boolean;
       syncedAt: string;
       tabsScanned: string[];
+      reconciliation?: {
+        closedUpdatedCount: number;
+        sourceMissingMovedCount: number;
+        reconfirmedCount: number;
+        movedItems: Array<{
+          id: string;
+          propertyCode: string;
+          projectName: string;
+          previousStatus: string;
+          sourceRef?: string;
+        }>;
+      };
       stats: {
         totalScannedRows: number;
         totalProperties: number;
@@ -614,6 +675,9 @@ export const tlcApi = {
         verifiedProperties: number;
         reverificationProperties: number;
         excludedClosedProperties: number;
+        closedUpdatedCount?: number;
+        sourceMissingMovedCount?: number;
+        reconfirmedCount?: number;
         projectsCount: number;
         commercialProjectsCount: number;
         residentialProjectsCount: number;
@@ -627,5 +691,138 @@ export const tlcApi = {
     }>('/api/admin/sync/master-sheet', {
       method: 'POST',
     });
+  },
+
+  async getSourceMissingProperties() {
+    return apiRequest<{ ok: boolean; count: number; items: PropertyItem[] }>(
+      '/api/admin/properties/source-missing'
+    );
+  },
+
+  async reconfirmSourceMissingProperty(
+    id: string,
+    payload: {
+      action: 'publish' | 'reverification' | 'closed' | 'archive';
+      availabilityStatus?: AvailabilityStatus;
+      priceOrRent?: number;
+      remarks?: string;
+    }
+  ) {
+    return apiRequest<{ ok: boolean; item: PropertyItem }>(
+      `/api/admin/properties/${encodeURIComponent(id)}/reconfirm`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async getAdminCentralMedia() {
+    return apiRequest<{ ok: boolean; count: number; items: PropertyMediaItem[] }>(
+      '/api/admin/central-media'
+    );
+  },
+
+  async upsertCentralMedia(media: Partial<PropertyMediaItem>) {
+    return apiRequest<{ ok: boolean; item: PropertyMediaItem }>('/api/admin/central-media', {
+      method: 'POST',
+      body: JSON.stringify(media),
+    });
+  },
+
+  async patchCentralMedia(id: string, patch: Partial<PropertyMediaItem>) {
+    return apiRequest<{ ok: boolean; item: PropertyMediaItem }>(
+      `/api/admin/central-media/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    );
+  },
+
+  async reorderCentralMedia(orderedIds: string[]) {
+    return apiRequest<{ ok: boolean; updatedCount: number }>('/api/admin/central-media/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ orderedIds }),
+    });
+  },
+
+  async deleteCentralMedia(id: string) {
+    return apiRequest<{ ok: boolean; deletedId: string }>(
+      `/api/admin/central-media/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  },
+
+  async getPublicPropertyDetail(codeOrId: string) {
+    return apiRequest<{
+      ok: boolean;
+      property: PropertyItem;
+      project: DirectoryProject | null;
+      centralMediaLibrary: PropertyMediaItem[];
+    }>(`/api/public/properties/${encodeURIComponent(codeOrId)}`);
+  },
+
+  async getPublicProjectDetail(idOrSlug: string) {
+    return apiRequest<{
+      ok: boolean;
+      project: DirectoryProject;
+      centralMedia: PropertyMediaItem[];
+      properties: PropertyItem[];
+    }>(`/api/public/projects/${encodeURIComponent(idOrSlug)}`);
+  },
+
+  async getMyReferralToken() {
+    return apiRequest<{
+      ok: boolean;
+      refToken: string;
+      attribution: VerifiedReferralAttribution;
+    }>('/api/referrals/my-token');
+  },
+
+  async resolveReferral(ref: string) {
+    return apiRequest<{
+      ok: boolean;
+      valid: boolean;
+      attribution: VerifiedReferralAttribution | null;
+    }>(`/api/referrals/resolve?ref=${encodeURIComponent(ref)}`);
+  },
+
+  async submitPublicEnquiry(payload: {
+    kind: 'Site Visit' | 'Property Enquiry';
+    propertyId?: string;
+    propertyCode?: string;
+    projectId?: string;
+    projectName?: string;
+    location?: string;
+    requesterName: string;
+    requesterPhone: string;
+    requesterEmail?: string;
+    preferredDate?: string;
+    preferredTime?: string;
+    message?: string;
+    refToken?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      enquiryId: string;
+      status: EnquiryStatus;
+      referringBroker: {
+        name: string;
+        company: string;
+        reraNumber?: string;
+      } | null;
+    }>('/api/enquiries/public', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getEnquiryCoordination(id: string) {
+    return apiRequest<{ ok: boolean; coordination: EnquiryCoordinationPayload }>(
+      `/api/admin/enquiries/${encodeURIComponent(id)}/coordination`
+    );
   },
 };

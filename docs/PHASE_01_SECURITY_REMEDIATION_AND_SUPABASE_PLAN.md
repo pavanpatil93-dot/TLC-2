@@ -64,7 +64,7 @@ Based on repository audit records (`/docs/integration/AI_STUDIO_SOURCE_AUDIT_202
 | **Nested ZIP Archives with XLSX/CSV/JSON** | `public/assets/aistudio/TLC1_GOOGLE_AI_STUDIO_UPDATE_BUNDLE_21e6fa81.zip`<br>`public/assets/aistudio/Tlc-1-property-card-redesign_cbbebdc8.zip`<br>`public/assets/aistudio/tlc1_pune_real_estate_intelligence_v2_422e5eb3.zip` | **CRITICAL** — Contains full Excel workbook and JSON/CSV dumps of CRM + Inventory | **Deleted** & added to `.gitignore` |
 | **Android Raw Asset Dumps** (in GitHub `main` / Android tree) | `app/src/main/assets/actual_crm.json`<br>`app/src/main/assets/actual_inventory.csv`<br>`app/src/main/assets/starter_inventory_120.csv` | **CRITICAL** — Bundled directly inside APK assets in GitHub repository | Added to `.gitignore`; must be removed from GitHub Android branch before APK release |
 | **Client-Bundled Owner Contacts & Unit Numbers** | `src/data/seedInventory.ts`<br>`src/data/seedCrm.ts`<br>`src/data/seedWorkspace.ts` | **HIGH** — Compiled into Vite client JS chunk (`dist/assets/index-*.js`) in earlier preview deployments | **Sanitized & Dev-Isolated** (0 matches in production bundle) |
-| **Firebase Applet Config** | `firebase-applet-config.json` | **MEDIUM** — Public Web API key (`AIzaSyBSuClaqjnPHoqvVyvyWX6gAmZbCvY2GM8`) and OAuth Client ID (`93769886835-...`) committed in repo | Restrict HTTP referrers in GCP Console or rotate if unused |
+| **Firebase Applet Config** | `firebase-applet-config.json` | **MEDIUM** — Legacy public Web API key (`[REDACTED_LEGACY_FIREBASE_API_KEY]`) and OAuth Client ID committed in earlier repo commits | Deleted from working tree; restrict/delete key in GCP Console |
 | **Android Signing Config** | `app/build.gradle.kts` (`debug.keystore` fallback) | **MEDIUM** — Release build fallback to debug keystore in historical commits | Enforce `TLC_UPLOAD_STORE_FILE` CI secret outside repo |
 
 ### 2.2 Containment & Remediation Plan (Staged — No Unapproved Git History Rewrite Executed)
@@ -100,7 +100,7 @@ In compliance with Rule 7 (*"Do not rewrite Git history or modify production per
    - **Internal API & Signing Secrets:**
      - Rotate `TLC_API_KEY`, `TLC_REFERRAL_SIGNING_SECRET`, and `TLC_TURNSTILE_SECRET` in Vercel Environment Variables (`Production` and `Preview`).
    - **GCP / Firebase Key (`gen-lang-client-0363046519`):**
-     - In Google Cloud Console → APIs & Services → Credentials, restrict `AIzaSyBSuClaqjnPHoqvVyvyWX6gAmZbCvY2GM8` by HTTP referrer (`https://theleasingcompany.in/*`) and API scope, or delete the key if Firebase is fully superseded by Supabase (`cphnghmxnylcmpusmnvl`).
+     - In Google Cloud Console → APIs & Services → Credentials, restrict `[REDACTED_LEGACY_FIREBASE_API_KEY]` by HTTP referrer (`https://theleasingcompany.in/*`) and API scope, or delete the key if Firebase is fully superseded by Supabase (`cphnghmxnylcmpusmnvl`).
    - **Staff & Broker Credentials:**
      - All previously hardcoded PINs (`1234`, `2222`, `3333`, `4444`, `5555`) and demo passwords (`broker123`, `owner123`, `gera123`, `client123`) are permanently invalidated. Issue individual Supabase Auth invitations (`@theleasingcompany.in`) with mandatory MFA for Admin accounts.
 

@@ -112,14 +112,17 @@ export function deduplicateIncomingProperties(
 
 export function isReverificationRequiredProperty(property: PropertyItem): boolean {
   if (property.archiveStatus === ArchiveStatus.ARCHIVED) return false;
+  if (property.sourceMissingFromMasterSheet) return false;
   if (isClosedOrArchived(property)) return false;
   return property.verificationStatus !== VerificationStatus.VERIFIED;
 }
 
 export function isConfirmedAvailableProperty(property: PropertyItem): boolean {
   if (property.archiveStatus === ArchiveStatus.ARCHIVED) return false;
+  if (property.sourceMissingFromMasterSheet) return false;
   if (isClosedOrArchived(property)) return false;
   if (property.verificationStatus !== VerificationStatus.VERIFIED) return false;
+  if (property.approvalStatus && property.approvalStatus !== 'Approved') return false;
   return (
     property.availabilityStatus === AvailabilityStatus.AVAILABLE ||
     property.availabilityStatus === AvailabilityStatus.UNDER_NEGOTIATION ||

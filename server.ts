@@ -3,12 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { getServerRuntime } from './server/runtime';
+import { buildOgMetadataForRoutePath, injectOgMetaIntoHtml } from './server/og';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
-  const { config, app } = getServerRuntime();
+  const { config, app, db, masterSheet } = getServerRuntime();
 
   if (!config.isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -16,6 +17,26 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get(['/properties/:slug', '/projects/:slug'], async (req, res, next) => {
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        if (!fs.existsSync(indexPath)) {
+          next();
+          return;
+        }
+        let html = fs.readFileSync(indexPath, 'utf8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        const ogMeta = await buildOgMetadataForRoutePath(req.path, req, config, db, masterSheet);
+        if (ogMeta) {
+          html = injectOgMetaIntoHtml(html, ogMeta);
+        }
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -28,8 +49,8 @@ async function startServer() {
       })
     );
 
-    // SPA fallback with strict path confinement
-    app.get('*', (req, res, next) => {
+    // SPA fallback with server-side Open Graph injection for shareable property/project pages
+    app.get('*', async (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
@@ -37,6 +58,16 @@ async function startServer() {
       if (!fs.existsSync(indexHtmlPath)) {
         res.status(503).send('Production build not found. Run npm run build first.');
         return;
+      }
+      try {
+        const ogMeta = await buildOgMetadataForRoutePath(req.path, req, config, db, masterSheet);
+        if (ogMeta) {
+          const html = injectOgMetaIntoHtml(fs.readFileSync(indexHtmlPath, 'utf8'), ogMeta);
+          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(html);
+          return;
+        }
+      } catch {
+        // Fall through cleanly to SPA index.html
       }
       res.sendFile(indexHtmlPath);
     });

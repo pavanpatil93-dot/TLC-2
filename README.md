@@ -22,9 +22,14 @@ npm install
 npm run dev
 ```
 
-Runs on `http://0.0.0.0:3000`.
+Runs the unified Vite + Express server (`server.ts`) on `http://0.0.0.0:3000`.
 
 ```bash
 npm run lint
 npm run build
 ```
+
+## Production Deployment (Vercel Full-Stack)
+
+- Deploy from the repository root (`.`) using `vercel.json` so both the Vite SPA (`dist/`) and the Node.js `22.x` Serverless API (`api/index.ts` handling `/api/*`, `/properties/:slug`, and `/projects/:slug`) deploy together. Do **not** deploy `dist/` as a static-only site.
+- Configure all required environment variables listed in `.env.example` and `docs/PHASE_06_LAUNCH_READINESS_AND_VERCEL_DEPLOY.md`.

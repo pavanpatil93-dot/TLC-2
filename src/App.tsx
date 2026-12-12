@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PropertyItem } from './types/tlc';
+import { DirectoryProject, PropertyItem } from './types/tlc';
 import { TlcProvider, useTlcStore } from './store/useTlcStore';
 import { AppShell } from './components/AppShell';
 import { PropertyDetailDrawer } from './components/PropertyDetailDrawer';
@@ -26,6 +26,8 @@ import { PuneIntelligenceScreen } from './screens/PuneIntelligenceScreen';
 import { BrokerageCalculatorScreen } from './screens/BrokerageCalculatorScreen';
 import { DailyOpsScreen } from './screens/DailyOpsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { PropertyDetailPage } from './screens/PropertyDetailPage';
+import { ProjectDetailPage } from './screens/ProjectDetailPage';
 
 const TlcWorkspaceRouter: React.FC = () => {
   const { route, filter, properties, startUploadProperty, openAuthModal } = useTlcStore();
@@ -34,8 +36,25 @@ const TlcWorkspaceRouter: React.FC = () => {
   const [addEditOpen, setAddEditOpen] = useState(false);
   const [editingProperty, setEditingProperty] = useState<PropertyItem | null>(null);
   const [shareProperties, setShareProperties] = useState<PropertyItem[]>([]);
+  const [shareProject, setShareProject] = useState<{
+    project: DirectoryProject;
+    verifiedUnitsCount: number;
+  } | null>(null);
 
   const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
+
+  const openShareProperties = (list: PropertyItem[]) => {
+    setShareProject(null);
+    setShareProperties(list);
+  };
+
+  const openShareProjectModal = (
+    project: DirectoryProject,
+    verifiedUnitsCount: number
+  ) => {
+    setShareProperties([]);
+    setShareProject({ project, verifiedUnitsCount });
+  };
 
   const openAddModal = () => {
     openAuthModal('register');
@@ -94,7 +113,21 @@ const TlcWorkspaceRouter: React.FC = () => {
       case 'enquiries':
         return <RoleEnquiriesScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
       case 'projects':
-        return <ProjectDirectoryScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
+        return (
+          <ProjectDirectoryScreen
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onShareProject={openShareProjectModal}
+          />
+        );
+      case 'property-detail':
+        return (
+          <PropertyDetailPage
+            onShareWhatsApp={(p) => openShareProperties([p])}
+            onEditProperty={openEditModal}
+          />
+        );
+      case 'project-detail':
+        return <ProjectDetailPage onShareProject={openShareProjectModal} />;
       case 'calls':
         return <CallIntelligenceScreen />;
       case 'crm':
@@ -156,7 +189,7 @@ const TlcWorkspaceRouter: React.FC = () => {
         areaBasis={filter.areaBasis}
         onClose={() => setDetailPropertyId(null)}
         onEdit={openEditModal}
-        onShareWhatsApp={(p) => setShareProperties([p])}
+        onShareWhatsApp={(p) => openShareProperties([p])}
       />
 
       <AddEditPropertyModal
@@ -169,10 +202,15 @@ const TlcWorkspaceRouter: React.FC = () => {
       />
 
       <WhatsAppShareModal
-        open={shareProperties.length > 0}
+        open={shareProperties.length > 0 || Boolean(shareProject)}
         properties={shareProperties}
+        project={shareProject?.project ?? null}
+        projectUnitsCount={shareProject?.verifiedUnitsCount ?? 0}
         areaBasis={filter.areaBasis}
-        onClose={() => setShareProperties([])}
+        onClose={() => {
+          setShareProperties([]);
+          setShareProject(null);
+        }}
       />
 
       <AuthModal />

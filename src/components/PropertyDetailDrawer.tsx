@@ -69,6 +69,10 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
     projects,
     upsertLead,
     addEnquiry,
+    submitPublicEnquiry,
+    openPropertyPage,
+    myReferralToken,
+    activeReferral,
     fetchConfidentialVault,
     notify,
   } = useTlcStore();
@@ -166,7 +170,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
   const activePhoto = galleryPhotos[safeIdx] ?? null;
   const canonicalUrl = getCanonicalPropertyUrl(
     property,
-    isAuthenticated ? activeAccount.id : undefined
+    myReferralToken || activeReferral?.refToken || undefined
   );
 
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
@@ -253,6 +257,19 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
         requesterRole: activeAccount.role,
         requesterCompany: activeAccount.company,
         ownerAccountId: property.submittedById,
+        preferredDate: visitDate || undefined,
+        message: clientMessage.trim() || `${enquiryType} for ${property.propertyCode}`,
+      });
+    } else {
+      void submitPublicEnquiry({
+        kind: enquiryType === 'Site Visit' ? 'Site Visit' : 'Property Enquiry',
+        propertyId: property.id,
+        propertyCode: property.propertyCode,
+        projectId: property.projectId,
+        projectName: property.projectName,
+        location: property.location,
+        requesterName: clientName.trim(),
+        requesterPhone: cleanPhone,
         preferredDate: visitDate || undefined,
         message: clientMessage.trim() || `${enquiryType} for ${property.propertyCode}`,
       });
@@ -565,20 +582,32 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
           <span className="truncate font-mono text-[#525A5F] dark:text-[#A5AEB4]">
             {canonicalUrl}
           </span>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(canonicalUrl);
-                notify('Canonical property link copied with referral attribution', 'success');
-              } catch {
-                notify('Copy blocked by browser', 'warning');
-              }
-            }}
-            className="px-2 py-0.5 rounded border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-white dark:hover:bg-[#1C2226] shrink-0"
-          >
-            Copy Link
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openPropertyPage(property);
+              }}
+              className="px-2 py-0.5 rounded bg-[#E96932] text-[#121619] font-semibold hover:bg-[#D85A24]"
+            >
+              Open Page ↗
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(canonicalUrl);
+                  notify('Canonical shareable property link copied', 'success');
+                } catch {
+                  notify('Copy blocked by browser', 'warning');
+                }
+              }}
+              className="px-2 py-0.5 rounded border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-white dark:hover:bg-[#1C2226]"
+            >
+              Copy Link
+            </button>
+          </div>
         </div>
 
         {/* Primary Financials & Separate Area Measurements */}

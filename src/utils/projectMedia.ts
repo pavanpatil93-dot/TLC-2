@@ -12,8 +12,9 @@ import {
 export const PROJECT_MEDIA_CATEGORIES: ProjectMediaCategory[] = [
   'Building Elevation',
   'Building Exterior',
-  'Common Entrance',
+  'Entrance Lobby',
   'Reception Lobby',
+  'Common Entrance',
   'Lifts',
   'Common Areas',
   'Common Amenities',
@@ -31,15 +32,19 @@ export const TOWER_MEDIA_CATEGORIES: TowerMediaCategory[] = [
 ];
 
 export const UNIT_MEDIA_CATEGORIES: UnitMediaCategory[] = [
+  'Office Floor',
   'Actual Office Interiors',
   'Workstations',
+  'Cabin',
   "Director's Cabin",
   'Conference Room',
   'Pantry',
+  'Washroom',
   'Private Washroom',
   'Frontage',
-  'Actual Unit Floor Plan',
+  'Balcony',
   'Private Balcony or View',
+  'Actual Unit Floor Plan',
 ];
 
 export const ALL_CANONICAL_MEDIA_CATEGORIES: {

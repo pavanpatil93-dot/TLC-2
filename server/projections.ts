@@ -22,15 +22,45 @@ export function isClosedProperty(item: PropertyItem): boolean {
   return CLOSED_AVAILABILITY.has(item.availabilityStatus);
 }
 
+const CONFIRMED_LIVE_AVAILABILITY = new Set<AvailabilityStatus>([
+  AvailabilityStatus.AVAILABLE,
+  AvailabilityStatus.UNDER_NEGOTIATION,
+  AvailabilityStatus.ON_HOLD,
+  AvailabilityStatus.TOKEN_RECEIVED,
+]);
+
+export function isTestOrDummyListing(
+  item: Pick<PropertyItem, 'propertyCode' | 'projectName' | 'remarks'>
+): boolean {
+  const code = String(item.propertyCode || '').trim();
+  const project = String(item.projectName || '').trim();
+  const remarks = String(item.remarks || '').trim();
+  if (/^TEST[-_\s]/i.test(code)) return true;
+  if (/^\s*TEST\s+SAMPLE\b/i.test(project)) return true;
+  if (/DUMMY\s+TEST\s+LISTING|SAFE\s+TO\s+DELETE/i.test(remarks)) return true;
+  return false;
+}
+
 export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
+  if (isTestOrDummyListing(item)) return false;
   if (isClosedProperty(item)) return false;
+  if (item.sourceMissingFromMasterSheet) return false;
   if (item.verificationStatus !== VerificationStatus.VERIFIED) return false;
-  if (item.approvalStatus && item.approvalStatus !== 'Approved') return false;
+  if (item.approvalStatus !== 'Approved') return false;
+  if (!CONFIRMED_LIVE_AVAILABILITY.has(item.availabilityStatus)) return false;
+  if (!item.projectName?.trim() || !item.location?.trim()) return false;
+  const hasArea =
+    Number(item.carpetAreaSqFt || 0) > 0 ||
+    Number(item.builtUpAreaSqFt || 0) > 0 ||
+    Number(item.saleableAreaSqFt || 0) > 0;
+  if (!hasArea || Number(item.priceOrRent || 0) <= 0) return false;
   return true;
 }
 
 export function isReverificationCandidate(item: PropertyItem): boolean {
+  if (isTestOrDummyListing(item)) return false;
   if (isClosedProperty(item)) return false;
+  if (item.sourceMissingFromMasterSheet) return false;
   return item.verificationStatus !== VerificationStatus.VERIFIED;
 }
 
@@ -51,6 +81,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     brokerName: undefined,
     brokerPhone: undefined,
     tenantName: undefined,
+    remarks: '',
     source: item.source && !/^\+?\d{8,}$/.test(item.source) ? 'TLC Verified Inventory' : 'TLC Verified Inventory',
     mediaItems: publicMedia.length > 0 ? publicMedia : undefined,
   };
@@ -176,14 +207,24 @@ export function filterEnquiriesForPrincipal(
   if (isStaffRole(principal.role)) {
     return enquiries;
   }
-  return enquiries.filter((enq) => {
-    if (enq.requesterId === principal.id) return true;
-    if (
-      (principal.role === UserRole.OWNER || principal.role === UserRole.DEVELOPER) &&
-      enq.ownerAccountId === principal.id
-    ) {
-      return true;
-    }
-    return false;
-  });
+  return enquiries
+    .filter((enq) => {
+      if (enq.requesterId === principal.id) return true;
+      if (
+        (principal.role === UserRole.OWNER || principal.role === UserRole.DEVELOPER) &&
+        enq.ownerAccountId === principal.id
+      ) {
+        return true;
+      }
+      return false;
+    })
+    .map((enq) =>
+      enq.requesterId === principal.id
+        ? enq
+        : {
+            ...enq,
+            requesterPhone: undefined,
+            requesterEmail: undefined,
+          }
+    );
 }

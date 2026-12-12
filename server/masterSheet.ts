@@ -12,6 +12,7 @@ import {
   VerificationStatus,
 } from '../src/types/tlc';
 import { AUTHORIZED_MASTER_SHEET_ID, ServerRuntimeConfig } from './config';
+import { isTestOrDummyListing } from './projections';
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
@@ -40,6 +41,14 @@ export interface DuplicateLogRecord {
   details: string;
 }
 
+export interface ClosedInventoryRecord {
+  resolvedId: string;
+  propertyCode: string;
+  projectName: string;
+  availabilityStatus: AvailabilityStatus;
+  sourceRef: string;
+}
+
 export interface BrokerTabBreakdown {
   sheetTitle: string;
   directorySheet: BrokerDirectorySheet;
@@ -55,6 +64,7 @@ export interface MasterSheetSyncPayload {
   syncedAt: string;
   tabsScanned: string[];
   properties: PropertyItem[];
+  closedRecords: ClosedInventoryRecord[];
   projects: DirectoryProject[];
   brokers: BrokerProfile[];
   incompleteRecords: IncompleteInventoryRecord[];
@@ -631,6 +641,7 @@ interface ParsedInventoryAnalysis {
   issues: MasterSheetDryRunSampleIssue[];
   incompleteRecords: IncompleteInventoryRecord[];
   duplicateRecords: DuplicateLogRecord[];
+  closedRecords: ClosedInventoryRecord[];
   matchedExistingCount: number;
   newEligibleCount: number;
 }
@@ -674,6 +685,7 @@ function parseInventoryTabRows(
       issues: [],
       incompleteRecords: [],
       duplicateRecords: [],
+      closedRecords: [] as ClosedInventoryRecord[],
       matchedExistingCount: 0,
       newEligibleCount: 0,
     };
@@ -684,6 +696,7 @@ function parseInventoryTabRows(
   const issues: MasterSheetDryRunSampleIssue[] = [];
   const incompleteRecords: IncompleteInventoryRecord[] = [];
   const duplicateRecords: DuplicateLogRecord[] = [];
+  const closedRecords: ClosedInventoryRecord[] = [];
   let matchedExistingCount = 0;
   let newEligibleCount = 0;
   const tabPrefix = getTabPrefix(sheetTitle, meta.tab);
@@ -768,6 +781,38 @@ function parseInventoryTabRows(
     availabilityLabels[availLabelKey] = (availabilityLabels[availLabelKey] || 0) + 1;
     const availabilityStatus = inferAvailability(rawAvailability);
 
+    const earlyRemarks = pickCell(row, headerMap, ['remarks', 'notes', 'description']);
+    if (
+      isTestOrDummyListing({
+        propertyCode: code,
+        projectName,
+        remarks: earlyRemarks,
+      })
+    ) {
+      tabBreakdown.closed += 1;
+      recordReason('Excluded: Test / Dummy Listing');
+      const testSlug = code.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      const matchedTestId =
+        (dedupeState?.dbByCode.get(normalizeKey(code))) || `ms-${testSlug}`;
+      closedRecords.push({
+        resolvedId: matchedTestId,
+        propertyCode: code,
+        projectName: projectName || 'Test Listing',
+        availabilityStatus: AvailabilityStatus.WITHDRAWN,
+        sourceRef: `${sheetTitle}!R${i + 1}`,
+      });
+      if (issues.length < 10) {
+        issues.push({
+          sheetTitle,
+          propertyCode: code,
+          projectName: projectName || 'Test Listing',
+          reason: 'Closed',
+          details: 'Excluded test/dummy listing from live inventory',
+        });
+      }
+      continue;
+    }
+
     if (
       availabilityStatus === AvailabilityStatus.SOLD ||
       availabilityStatus === AvailabilityStatus.LEASED ||
@@ -776,6 +821,16 @@ function parseInventoryTabRows(
     ) {
       tabBreakdown.closed += 1;
       recordReason(`Closed: ${availabilityStatus}`);
+      const closedSlug = code.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      const matchedClosedId =
+        (dedupeState?.dbByCode.get(normalizeKey(code))) || `ms-${closedSlug}`;
+      closedRecords.push({
+        resolvedId: matchedClosedId,
+        propertyCode: code,
+        projectName: projectName || 'Unspecified Project',
+        availabilityStatus,
+        sourceRef: `${sheetTitle}!R${i + 1}`,
+      });
       if (issues.length < 10) {
         issues.push({
           sheetTitle,
@@ -1009,6 +1064,8 @@ function parseInventoryTabRows(
       propertyType: rowMeta.propertyType,
       subType: sheetTitle,
       sourceRef: `${sheetTitle}!R${i + 1}`,
+      sourceMissingFromMasterSheet: false,
+      sourceMissingDetectedAt: undefined,
       carpetAreaSqFt,
       builtUpAreaSqFt,
       saleableAreaSqFt,
@@ -1119,6 +1176,7 @@ function parseInventoryTabRows(
     issues,
     incompleteRecords,
     duplicateRecords,
+    closedRecords,
     matchedExistingCount,
     newEligibleCount,
   };
@@ -1467,7 +1525,13 @@ function inferProjectDivision(
   rawCategory: string,
   sheetTitle: string
 ): 'Commercial' | 'Residential' {
-  const combined = `${rawDivision} ${rawCategory} ${sheetTitle}`.toLowerCase();
+  // Authoritative tab assignment takes precedence so mixed-use/township projects
+  // listed in Commercial Projects are not reclassified and dropped as Residential collisions.
+  const tabLower = sheetTitle.toLowerCase();
+  if (tabLower.includes('commercial')) return 'Commercial';
+  if (tabLower.includes('resi')) return 'Residential';
+
+  const combined = `${rawDivision} ${rawCategory}`.toLowerCase();
   if (
     combined.includes('resi') ||
     combined.includes('apartment') ||
@@ -1794,6 +1858,7 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
     const sampleIssues: MasterSheetDryRunSampleIssue[] = [];
     const incompleteRecords: IncompleteInventoryRecord[] = [];
     const duplicateRecords: DuplicateLogRecord[] = [];
+    const closedRecords: ClosedInventoryRecord[] = [];
 
     let matchedExistingCount = 0;
     let newEligibleCount = 0;
@@ -1813,6 +1878,7 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
           tabBreakdown.push(parsed.tabBreakdown);
           incompleteRecords.push(...parsed.incompleteRecords);
           duplicateRecords.push(...parsed.duplicateRecords);
+          closedRecords.push(...parsed.closedRecords);
           matchedExistingCount += parsed.matchedExistingCount;
           newEligibleCount += parsed.newEligibleCount;
           for (const issue of parsed.issues) {
@@ -1877,6 +1943,7 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
       brokerTabBreakdown,
       incompleteRecords,
       duplicateRecords,
+      closedRecords,
       tabBreakdown,
       sampleIssues,
       summary: {
@@ -2099,6 +2166,7 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
         syncedAt: nowIso,
         tabsScanned: analysis.allowedTitles,
         properties: analysis.properties,
+        closedRecords: analysis.closedRecords,
         projects: analysis.allActiveProjects,
         brokers: analysis.brokers,
         incompleteRecords: analysis.incompleteRecords,

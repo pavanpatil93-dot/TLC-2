@@ -9,6 +9,10 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
+/node_modules
+/.vercel
+/.aistudio
+*.log
 /build
 /dist
 /captures
