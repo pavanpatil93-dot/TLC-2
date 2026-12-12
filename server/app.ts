@@ -156,6 +156,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     })
   );
 
+  // Return clean JSON 403 instead of an opaque HTML 500 when CORS blocks an unauthorized origin
+  app.use('/api', (err: Error, _req: Request, res: Response, next: NextFunction) => {
+    if (err?.message === 'Origin not allowed by TLC CORS policy.') {
+      res.status(403).json({
+        ok: false,
+        code: 'CORS_ORIGIN_BLOCKED',
+        message:
+          'This origin is not permitted by TLC CORS policy. Add the exact deployment origin to TLC_ALLOWED_ORIGINS.',
+      });
+      return;
+    }
+    next(err);
+  });
+
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
 
@@ -537,7 +551,42 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post('/api/auth/reset-password', async (req, res) => {
     try {
       const { email } = (req.body ?? {}) as { email?: string };
-      const result = await authService.requestPasswordReset(String(email ?? ''));
+      const redirectOrigin = resolveRequestOrigin(req, config);
+      const result = await authService.requestPasswordReset(String(email ?? ''), redirectOrigin);
+      res.status(result.statusCode).json(result);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.post('/api/auth/reset-password/confirm', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        accessToken?: string;
+        refreshToken?: string;
+        tokenHash?: string;
+        type?: string;
+        newPassword?: string;
+      };
+      const result = await authService.completePasswordReset({
+        accessToken: typeof body.accessToken === 'string' ? body.accessToken : undefined,
+        refreshToken: typeof body.refreshToken === 'string' ? body.refreshToken : undefined,
+        tokenHash: typeof body.tokenHash === 'string' ? body.tokenHash : undefined,
+        type: typeof body.type === 'string' ? body.type : undefined,
+        newPassword: String(body.newPassword ?? ''),
+      });
+      if (result.ok) {
+        await db
+          .recordAuditLog({
+            actorId: 'password-recovery',
+            actorEmail: result.data?.email || 'unknown',
+            actorRole: 'Self-Service Recovery',
+            action: 'PASSWORD_RESET_COMPLETED',
+            resourceType: 'auth_credentials',
+            resourceId: result.data?.email || 'recovery',
+          })
+          .catch(() => undefined);
+      }
       res.status(result.statusCode).json(result);
     } catch (err) {
       handleRouteError(res, err);

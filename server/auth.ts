@@ -55,7 +55,14 @@ export interface AuthService {
   }): Promise<AuthServiceResult<Partial<SessionPayload>>>;
   sendPhoneOtp(phone: string): Promise<AuthServiceResult>;
   verifyPhoneOtp(phone: string, token: string): Promise<AuthServiceResult<SessionPayload>>;
-  requestPasswordReset(email: string): Promise<AuthServiceResult>;
+  requestPasswordReset(email: string, redirectOrigin?: string): Promise<AuthServiceResult>;
+  completePasswordReset(payload: {
+    accessToken?: string;
+    refreshToken?: string;
+    tokenHash?: string;
+    type?: string;
+    newPassword: string;
+  }): Promise<AuthServiceResult<{ email?: string }>>;
   signOut(token?: string): Promise<void>;
 }
 
@@ -130,7 +137,9 @@ export function createSupabaseAuthService(
   config: ServerRuntimeConfig,
   profileLookup?: ProfileLookupFn
 ): AuthService {
-  const configured = Boolean(config.supabaseUrl && config.supabaseAnonKey);
+  const configured = Boolean(
+    config.supabaseUrl && config.supabaseAnonKey && config.supabaseProjectMatchesExpected
+  );
 
   function createStatelessClient(): SupabaseClient | null {
     if (!configured) return null;
@@ -144,6 +153,15 @@ export function createSupabaseAuthService(
   }
 
   function notConfiguredResult(): AuthServiceResult<never> {
+    if (config.supabaseUrl && !config.supabaseProjectMatchesExpected) {
+      return {
+        ok: false,
+        statusCode: 503,
+        code: 'SUPABASE_PROJECT_MISMATCH',
+        message:
+          'Configured Supabase URL does not match authorized TLC2-Staging project cphnghmxnylcmpusmnvl. Verify NEXT_PUBLIC_TLC_SUPABASE_URL and TLC_SUPABASE_URL.',
+      };
+    }
     return {
       ok: false,
       statusCode: 503,
@@ -398,7 +416,7 @@ export function createSupabaseAuthService(
       };
     },
 
-    async requestPasswordReset(email: string) {
+    async requestPasswordReset(email: string, redirectOrigin?: string) {
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
         return {
@@ -411,8 +429,16 @@ export function createSupabaseAuthService(
       const client = createStatelessClient();
       if (!client) return notConfiguredResult();
 
+      const candidateOrigin = (redirectOrigin || '').trim().toLowerCase().replace(/\/+$/, '');
+      const isAllowedRedirectOrigin =
+        Boolean(candidateOrigin) &&
+        (config.resolvedAllowedOrigins.includes(candidateOrigin) ||
+          (!config.isProduction &&
+            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(candidateOrigin)));
+      const safeOrigin = isAllowedRedirectOrigin ? candidateOrigin : config.publicHostname;
+
       const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${config.publicHostname}/auth/reset-callback`,
+        redirectTo: `${safeOrigin}/auth/reset-callback`,
       });
 
       if (error) {
@@ -427,6 +453,141 @@ export function createSupabaseAuthService(
         ok: true,
         statusCode: 200,
         message: 'If an account exists for that email, a verified password reset link has been sent.',
+      };
+    },
+
+    async completePasswordReset(payload) {
+      const newPassword = String(payload.newPassword || '');
+      if (newPassword.length < 8 || newPassword.length > 128) {
+        return {
+          ok: false,
+          statusCode: 400,
+          code: 'WEAK_PASSWORD',
+          message: 'New password must be between 8 and 128 characters.',
+        };
+      }
+
+      const cleanAccessToken = String(payload.accessToken || '').trim();
+      const cleanRefreshToken = String(payload.refreshToken || '').trim();
+      const cleanTokenHash = String(payload.tokenHash || '').trim();
+      const cleanType = String(payload.type || 'recovery').trim().toLowerCase();
+
+      if (cleanType && cleanType !== 'recovery') {
+        return {
+          ok: false,
+          statusCode: 400,
+          code: 'INVALID_RECOVERY_TYPE',
+          message: 'Invalid recovery link type. Please request a new password reset email.',
+        };
+      }
+
+      if (!cleanAccessToken && !cleanTokenHash) {
+        return {
+          ok: false,
+          statusCode: 400,
+          code: 'MISSING_RECOVERY_TOKEN',
+          message: 'Recovery token is missing or expired. Please request a new password reset link.',
+        };
+      }
+
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+
+      let verifiedEmail: string | undefined;
+
+      if (cleanTokenHash) {
+        const { data: verifyData, error: verifyError } = await client.auth.verifyOtp({
+          token_hash: cleanTokenHash,
+          type: 'recovery',
+        });
+        if (verifyError || !verifyData.user || !verifyData.session) {
+          return {
+            ok: false,
+            statusCode: 401,
+            code: 'INVALID_RECOVERY_TOKEN',
+            message: 'This password reset link is invalid or has expired. Please request a new reset link.',
+          };
+        }
+        verifiedEmail = verifyData.user.email || undefined;
+        const { error: updateErr } = await client.auth.updateUser({ password: newPassword });
+        if (updateErr) {
+          return {
+            ok: false,
+            statusCode: 400,
+            code: 'PASSWORD_UPDATE_FAILED',
+            message: updateErr.message || 'Unable to update password. Please choose a different strong password.',
+          };
+        }
+      } else {
+        const { data: userData, error: userErr } = await client.auth.getUser(cleanAccessToken);
+        if (userErr || !userData.user) {
+          return {
+            ok: false,
+            statusCode: 401,
+            code: 'INVALID_RECOVERY_TOKEN',
+            message: 'This password reset link is invalid or has expired. Please request a new reset link.',
+          };
+        }
+        verifiedEmail = userData.user.email || undefined;
+
+        if (cleanRefreshToken) {
+          const { error: sessionErr } = await client.auth.setSession({
+            access_token: cleanAccessToken,
+            refresh_token: cleanRefreshToken,
+          });
+          if (sessionErr) {
+            return {
+              ok: false,
+              statusCode: 401,
+              code: 'INVALID_RECOVERY_SESSION',
+              message: 'Recovery session could not be verified. Please request a new reset link.',
+            };
+          }
+          const { error: updateErr } = await client.auth.updateUser({ password: newPassword });
+          if (updateErr) {
+            return {
+              ok: false,
+              statusCode: 400,
+              code: 'PASSWORD_UPDATE_FAILED',
+              message: updateErr.message || 'Unable to update password. Please choose a different strong password.',
+            };
+          }
+        } else {
+          // Fallback when Supabase delivers only an access_token without a refresh_token
+          const goTrueRes = await fetch(`${config.supabaseUrl}/auth/v1/user`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: config.supabaseAnonKey,
+              Authorization: `Bearer ${cleanAccessToken}`,
+            },
+            body: JSON.stringify({ password: newPassword }),
+          });
+          if (!goTrueRes.ok) {
+            const body = (await goTrueRes.json().catch(() => ({}))) as {
+              msg?: string;
+              message?: string;
+              error_description?: string;
+            };
+            return {
+              ok: false,
+              statusCode: goTrueRes.status === 401 ? 401 : 400,
+              code: 'PASSWORD_UPDATE_FAILED',
+              message:
+                body.msg ||
+                body.message ||
+                body.error_description ||
+                'Unable to update password with this recovery link.',
+            };
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        statusCode: 200,
+        message: 'Password updated successfully. You can now sign in with your new password.',
+        data: { email: verifiedEmail },
       };
     },
 

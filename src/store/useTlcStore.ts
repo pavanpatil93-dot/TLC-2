@@ -99,6 +99,56 @@ import {
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
 const ACTIVE_REFERRAL_STORAGE_KEY = 'tlc_active_referral_v1';
 
+export interface PasswordRecoverySession {
+  accessToken?: string;
+  refreshToken?: string;
+  tokenHash?: string;
+  type?: string;
+  errorDescription?: string;
+}
+
+export type AuthModalTab = 'signin' | 'register' | 'otp' | 'reset' | 'reset-confirm' | 'team';
+
+function extractPasswordRecoveryFromWindow(): PasswordRecoverySession | null {
+  if (typeof window === 'undefined') return null;
+  const pathname = (window.location.pathname || '/').replace(/\/+$/, '');
+  const isResetPath = pathname.toLowerCase() === '/auth/reset-callback';
+  const hashRaw = (window.location.hash || '').replace(/^#/, '');
+  const hashParams = new URLSearchParams(hashRaw);
+  const queryParams = new URLSearchParams(window.location.search || '');
+
+  const accessToken = hashParams.get('access_token')?.trim() || undefined;
+  const refreshToken = hashParams.get('refresh_token')?.trim() || undefined;
+  const tokenHash =
+    queryParams.get('token_hash')?.trim() || hashParams.get('token_hash')?.trim() || undefined;
+  const type = (
+    hashParams.get('type') ||
+    queryParams.get('type') ||
+    (isResetPath ? 'recovery' : '')
+  )
+    .trim()
+    .toLowerCase();
+  const errorDescription =
+    hashParams.get('error_description')?.trim() ||
+    queryParams.get('error_description')?.trim() ||
+    hashParams.get('error')?.trim() ||
+    queryParams.get('error')?.trim() ||
+    undefined;
+
+  const hasRecoveryTokens = Boolean((accessToken && type === 'recovery') || (tokenHash && type === 'recovery'));
+  if (!isResetPath && !hasRecoveryTokens) {
+    return null;
+  }
+
+  return {
+    accessToken,
+    refreshToken,
+    tokenHash,
+    type: type || 'recovery',
+    errorDescription,
+  };
+}
+
 function parseBrowserLocationState(): {
   route: AppRoute;
   propertySlug: string | null;
@@ -459,9 +509,12 @@ interface TlcContextValue {
   portalView: 'public' | 'admin';
   setPortalView: (view: 'public' | 'admin') => void;
   authModalOpen: boolean;
-  authModalTab: 'signin' | 'register' | 'otp' | 'reset' | 'team';
-  openAuthModal: (tab?: 'signin' | 'register' | 'otp' | 'reset' | 'team') => void;
+  authModalTab: AuthModalTab;
+  openAuthModal: (tab?: AuthModalTab) => void;
   closeAuthModal: () => void;
+  passwordRecoverySession: PasswordRecoverySession | null;
+  clearPasswordRecoverySession: () => void;
+  inventoryLoadError: string | null;
   signInWithEmail: (
     email: string,
     passwordOrPin: string,
@@ -479,6 +532,7 @@ interface TlcContextValue {
     passwordOrPin: string;
   }) => Promise<{ ok: boolean; message: string }>;
   resetPassword: (identifier: string, newPassword?: string) => Promise<{ ok: boolean; message: string }>;
+  confirmPasswordReset: (newPassword: string) => Promise<{ ok: boolean; message: string }>;
   switchAccount: (accountId: string) => void;
   updateAccountStatus: (accountId: string, status: AccountStatus) => void;
   updateAccountRole: (accountId: string, role: UserRole) => void;
@@ -557,7 +611,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState<'signin' | 'register' | 'otp' | 'reset' | 'team'>('signin');
+  const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('signin');
+  const [passwordRecoverySession, setPasswordRecoverySession] =
+    useState<PasswordRecoverySession | null>(null);
+  const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
   const [editingUploadProperty, setEditingUploadProperty] = useState<PropertyItem | null>(null);
   const [projectStats, setProjectStats] = useState<ProjectDirectoryStats>({
     total: 0,
@@ -573,6 +630,19 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [duplicateExclusions, setDuplicateExclusions] = useState<DuplicateLogRecord[]>([]);
   const [incompleteResolvedCount, setIncompleteResolvedCount] = useState<number>(0);
   const [incompleteSyncedAt, setIncompleteSyncedAt] = useState<string | null>(null);
+
+  // Detect Supabase password recovery callback (/auth/reset-callback or recovery hash/token_hash)
+  // Keep tokens strictly in memory and immediately scrub them from the browser URL bar.
+  useEffect(() => {
+    const recovery = extractPasswordRecoveryFromWindow();
+    if (!recovery) return;
+    setPasswordRecoverySession(recovery);
+    setAuthModalTab('reset-confirm');
+    setAuthModalOpen(true);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/auth/reset-callback');
+    }
+  }, []);
 
   // Sync browser back/forward navigation for shareable property/project URLs
   useEffect(() => {
@@ -810,9 +880,19 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [portalView, activeAccount.role, state.settings.revealConfidentialPhones]
   );
 
-  const openAuthModal = (tab: 'signin' | 'register' | 'otp' | 'reset' | 'team' = 'signin') => {
+  const openAuthModal = (tab: AuthModalTab = 'signin') => {
     setAuthModalTab(tab);
     setAuthModalOpen(true);
+  };
+
+  const clearPasswordRecoverySession = () => {
+    setPasswordRecoverySession(null);
+    if (
+      typeof window !== 'undefined' &&
+      window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/auth/reset-callback'
+    ) {
+      window.history.replaceState(null, '', '/');
+    }
   };
 
   const closeAuthModal = () => setAuthModalOpen(false);
@@ -1013,6 +1093,15 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
     ]);
 
+    if (pubRes.ok) {
+      setInventoryLoadError(null);
+    } else {
+      setInventoryLoadError(
+        pubRes.message ||
+          'Unable to load live verified inventory from the TLC2-Staging database right now.'
+      );
+    }
+
     if (projRes.ok) {
       applyProjectsResponse(projRes.data);
     }
@@ -1083,6 +1172,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(forceRefreshProjects),
     ]);
+    if (pubRes.ok) {
+      setInventoryLoadError(null);
+    } else {
+      setInventoryLoadError(
+        pubRes.message ||
+          'Unable to load live verified inventory from the TLC2-Staging database right now.'
+      );
+    }
     if (projRes.ok) {
       applyProjectsResponse(projRes.data);
     }
@@ -1183,6 +1280,33 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     notify(res.message || 'Password reset email sent.', 'success');
     return { ok: true, message: res.message || 'Password reset email sent.' };
+  };
+
+  const confirmPasswordReset = async (
+    newPassword: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    if (!passwordRecoverySession || (!passwordRecoverySession.accessToken && !passwordRecoverySession.tokenHash)) {
+      return {
+        ok: false,
+        message: 'Recovery link is missing or expired. Request a new password reset email.',
+      };
+    }
+    const res = await tlcApi.confirmPasswordReset({
+      accessToken: passwordRecoverySession.accessToken,
+      refreshToken: passwordRecoverySession.refreshToken,
+      tokenHash: passwordRecoverySession.tokenHash,
+      type: passwordRecoverySession.type,
+      newPassword,
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: res.message || 'Unable to update password. Please request a fresh reset link.',
+      };
+    }
+    clearPasswordRecoverySession();
+    notify(res.message || 'Password updated successfully.', 'success');
+    return { ok: true, message: res.message || 'Password updated successfully.' };
   };
 
   const switchAccount = (accountId: string) => {
@@ -2801,11 +2925,15 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authModalTab,
         openAuthModal,
         closeAuthModal,
+        passwordRecoverySession,
+        clearPasswordRecoverySession,
+        inventoryLoadError,
         signInWithEmail,
         sendMobileOtp,
         verifyMobileOtp,
         registerAccount,
         resetPassword,
+        confirmPasswordReset,
         switchAccount,
         updateAccountStatus,
         updateAccountRole,

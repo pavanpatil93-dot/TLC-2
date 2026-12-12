@@ -354,6 +354,22 @@ export const tlcApi = {
     });
   },
 
+  async confirmPasswordReset(payload: {
+    accessToken?: string;
+    refreshToken?: string;
+    tokenHash?: string;
+    type?: string;
+    newPassword: string;
+  }) {
+    return apiRequest<{ ok: boolean; message: string; data?: { email?: string } }>(
+      '/api/auth/reset-password/confirm',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
   async logout() {
     await apiRequest('/api/auth/logout', { method: 'POST' });
     setInMemoryAccessToken(null);

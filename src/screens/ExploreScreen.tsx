@@ -60,6 +60,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     activeAccount,
     isStaffSession,
     portalView,
+    inventoryLoadError,
+    refreshLiveWorkspace,
   } = useTlcStore();
 
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
@@ -561,22 +563,40 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
       {/* Empty State / High-Density 4-Column Grid / Table View */}
       {filteredProperties.length === 0 ? (
-        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-10 text-center space-y-2.5">
-          <div className="text-sm font-semibold">No matching inventory found</div>
-          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
-            Try increasing tolerance flexibility, enabling nearby location belts, or clearing active filters.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setTxMode('All');
-              resetFilter();
-            }}
-            className="px-3.5 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
-          >
-            Reset All Filters
-          </button>
-        </div>
+        inventoryLoadError && properties.length === 0 ? (
+          <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-8 text-center space-y-2.5">
+            <div className="text-sm font-semibold text-[#92400E] dark:text-[#FCD34D]">
+              Live inventory database temporarily unavailable
+            </div>
+            <p className="text-xs text-[#92400E]/90 dark:text-[#FCD34D]/90 max-w-lg mx-auto">
+              {inventoryLoadError}
+            </p>
+            <button
+              type="button"
+              onClick={() => void refreshLiveWorkspace(false)}
+              className="px-4 py-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold"
+            >
+              Retry Live Inventory
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-10 text-center space-y-2.5">
+            <div className="text-sm font-semibold">No matching inventory found</div>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
+              Try increasing tolerance flexibility, enabling nearby location belts, or clearing active filters.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setTxMode('All');
+                resetFilter();
+              }}
+              className="px-3.5 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+            >
+              Reset All Filters
+            </button>
+          </div>
+        )
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
           {filteredProperties.map((p) => (

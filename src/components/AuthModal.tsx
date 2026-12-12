@@ -23,6 +23,8 @@ export const AuthModal: React.FC = () => {
     authModalTab,
     closeAuthModal,
     openAuthModal,
+    passwordRecoverySession,
+    clearPasswordRecoverySession,
     accounts,
     activeAccount,
     isAuthenticated,
@@ -32,6 +34,7 @@ export const AuthModal: React.FC = () => {
     verifyMobileOtp,
     registerAccount,
     resetPassword,
+    confirmPasswordReset,
     signOut,
   } = useTlcStore();
 
@@ -54,18 +57,27 @@ export const AuthModal: React.FC = () => {
   const [regPassword, setRegPassword] = useState('');
 
   const [resetIdentifier, setResetIdentifier] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [resetCompleted, setResetCompleted] = useState(false);
 
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   useEffect(() => {
     if (authModalOpen) {
       setFeedback(null);
+      if (authModalTab === 'reset-confirm') {
+        setResetCompleted(false);
+        setNewPassword('');
+        setConfirmNewPassword('');
+      }
     }
   }, [authModalOpen, authModalTab]);
 
   if (!authModalOpen) return null;
 
   const isTeamTab = authModalTab === 'team';
+  const isResetConfirmTab = authModalTab === 'reset-confirm';
 
   const handlePublicEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,6 +134,27 @@ export const AuthModal: React.FC = () => {
     setFeedback({ type: res.ok ? 'success' : 'error', text: res.message });
   };
 
+  const handleConfirmPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      setFeedback({ type: 'error', text: 'New password must be at least 8 characters.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setFeedback({ type: 'error', text: 'New password and confirmation do not match.' });
+      return;
+    }
+    setSubmitting(true);
+    const res = await confirmPasswordReset(newPassword);
+    setSubmitting(false);
+    setFeedback({ type: res.ok ? 'success' : 'error', text: res.message });
+    if (res.ok) {
+      setResetCompleted(true);
+      setNewPassword('');
+      setConfirmNewPassword('');
+    }
+  };
+
   const staffAccounts = accounts.filter((a) => isInternalStaffRole(a.role) && a.status === 'Active');
 
   return (
@@ -140,16 +173,20 @@ export const AuthModal: React.FC = () => {
             <h2 className="mt-0.5 text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
               {isTeamTab
                 ? 'TLC Team & Admin Sign In'
-                : authModalTab === 'register'
-                  ? 'Create Your Account'
-                  : authModalTab === 'reset'
-                    ? 'Reset Account Password'
-                    : 'Sign In to The Leasing Company'}
+                : isResetConfirmTab
+                  ? 'Set Your New Password'
+                  : authModalTab === 'register'
+                    ? 'Create Your Account'
+                    : authModalTab === 'reset'
+                      ? 'Reset Account Password'
+                      : 'Sign In to The Leasing Company'}
             </h2>
             <p className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
               {isTeamTab
                 ? 'Restricted management portal for TLC Admins, Managers, and Sales Executives.'
-                : 'Save shortlists, schedule visits, or list properties as an Owner, Broker, or Developer.'}
+                : isResetConfirmTab
+                  ? 'Complete your verified TLC Supabase password recovery below.'
+                  : 'Save shortlists, schedule visits, or list properties as an Owner, Broker, or Developer.'}
             </p>
           </div>
           <button
@@ -192,8 +229,8 @@ export const AuthModal: React.FC = () => {
           </div>
         )}
 
-        {/* Public Mode Switcher (hidden on Team Portal tab) */}
-        {!isTeamTab && (
+        {/* Public Mode Switcher (hidden on Team Portal & Recovery Callback tabs) */}
+        {!isTeamTab && !isResetConfirmTab && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] text-xs">
             {(
               [
@@ -516,6 +553,106 @@ export const AuthModal: React.FC = () => {
               Send Verified Reset Link
             </button>
           </form>
+        )}
+
+        {/* Password Recovery Callback Tab (/auth/reset-callback) */}
+        {authModalTab === 'reset-confirm' && (
+          <div className="space-y-4 text-xs">
+            {resetCompleted ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-[#86EFAC] bg-[#F0FDF4] dark:bg-[#132A1B] dark:border-[#166534] p-3.5 text-[#166534] dark:text-[#86EFAC]">
+                  Your password has been updated in TLC Supabase Auth. Sign in with your new password below.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('signin')}
+                  className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                >
+                  Continue to Sign In
+                </button>
+              </div>
+            ) : passwordRecoverySession?.errorDescription ||
+              (!passwordRecoverySession?.accessToken && !passwordRecoverySession?.tokenHash) ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#2B1616] dark:border-[#7F1D1D] p-3.5 text-[#B91C1C] dark:text-[#FCA5A5]">
+                  {passwordRecoverySession?.errorDescription
+                    ? `Password recovery link error: ${passwordRecoverySession.errorDescription}`
+                    : 'This password reset link is missing or has expired. Please request a fresh recovery link.'}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearPasswordRecoverySession();
+                      openAuthModal('reset');
+                    }}
+                    className="px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                  >
+                    Request New Reset Link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearPasswordRecoverySession();
+                      openAuthModal('signin');
+                    }}
+                    className="px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+                  >
+                    Back to Sign In
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleConfirmPasswordReset} className="space-y-3">
+                <div>
+                  <label className="block font-medium mb-1">New Password *</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Confirm New Password *</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    placeholder="Re-enter your new password"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{submitting ? 'Updating Password...' : 'Update Password'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearPasswordRecoverySession();
+                      openAuthModal('signin');
+                    }}
+                    className="px-4 py-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         )}
 
         {/* Dedicated Tab 5: TLC Team & Admin Portal */}
