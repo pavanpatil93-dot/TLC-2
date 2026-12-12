@@ -127,7 +127,12 @@ const TlcWorkspaceRouter: React.FC = () => {
           />
         );
       case 'project-detail':
-        return <ProjectDetailPage onShareProject={openShareProjectModal} />;
+        return (
+          <ProjectDetailPage
+            onShareProject={openShareProjectModal}
+            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+          />
+        );
       case 'calls':
         return <CallIntelligenceScreen />;
       case 'crm':

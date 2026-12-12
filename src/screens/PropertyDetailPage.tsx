@@ -1,26 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   Award,
   Building2,
-  Calendar,
   Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   ExternalLink,
-  Layers,
   MapPin,
-  MessageSquare,
   Phone,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import {
-  AreaRateBasis,
   DirectoryProject,
-  InventoryTab,
   PropertyItem,
   PropertyMediaItem,
   VerificationStatus,
@@ -28,26 +22,21 @@ import {
 import { tlcApi } from '../lib/apiClient';
 import {
   calculateGrossYield,
-  calculateLoadingPercentage,
   formatIndianCurrency,
-  formatIndianCurrencyFull,
-  formatNumber,
-  formatRateForBasis,
-  isRentalTab,
   maskPhoneNumber,
-  primaryAmountForProperty,
 } from '../utils/calculations';
 import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
-import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
+import { getCanonicalPropertyUrl } from '../utils/whatsapp';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
+import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
+import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
+import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 
 interface PropertyDetailPageProps {
   onShareWhatsApp: (property: PropertyItem) => void;
   onEditProperty?: (property: PropertyItem) => void;
 }
-
-const TLC_DESK_WHATSAPP = '919766880099';
 
 export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   onShareWhatsApp,
@@ -60,15 +49,12 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     centralMediaLibrary,
     activeReferral,
     myReferralToken,
-    isAuthenticated,
     isStaffSession,
     portalView,
     canRevealPhones,
-    activeAccount,
     filter,
     setRoute,
     openProjectPage,
-    submitPublicEnquiry,
     fetchConfidentialVault,
     notify,
   } = useTlcStore();
@@ -80,20 +66,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const [fetchedCentralMedia, setFetchedCentralMedia] = useState<PropertyMediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
-
-  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
-
-  // Public Enquiry / Site Visit Form State
-  const [enquiryMode, setEnquiryMode] = useState<'Site Visit' | 'Property Enquiry'>('Site Visit');
-  const [requesterName, setRequesterName] = useState('');
-  const [requesterPhone, setRequesterPhone] = useState('');
-  const [requesterEmail, setRequesterEmail] = useState('');
-  const [preferredDate, setPreferredDate] = useState('');
-  const [preferredTime, setPreferredTime] = useState('11:30 AM');
-  const [enquiryMessage, setEnquiryMessage] = useState('');
-  const [submittingEnquiry, setSubmittingEnquiry] = useState(false);
-  const [submittedEnquiryId, setSubmittedEnquiryId] = useState<string | null>(null);
 
   // Staff Confidential Vault
   const [vaultDetails, setVaultDetails] = useState<{
@@ -107,18 +80,8 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      setRequesterName((prev) => prev || activeAccount.name || '');
-      setRequesterPhone((prev) => prev || activeAccount.phone || '');
-      setRequesterEmail((prev) => prev || activeAccount.email || '');
-    }
-  }, [isAuthenticated, activeAccount.name, activeAccount.phone, activeAccount.email]);
-
-  useEffect(() => {
     let active = true;
     const slug = (selectedPropertySlug || '').trim();
-    setActivePhotoIdx(0);
-    setSubmittedEnquiryId(null);
     setNotFoundError(null);
     setVaultDetails(null);
 
@@ -258,11 +221,6 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     );
   }
 
-  const isRental = isRentalTab(property.tab);
-  const amount = primaryAmountForProperty(property);
-  const effectiveBasis =
-    property.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : filter.areaBasis;
-  const loadingPct = calculateLoadingPercentage(property.carpetAreaSqFt, property.builtUpAreaSqFt);
   const computedYield =
     property.rent && property.priceSale
       ? calculateGrossYield(property.rent, property.priceSale)
@@ -274,9 +232,6 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     effectiveProjects,
     isStaff
   );
-  const galleryPhotos = resolvedMedia.gallery;
-  const safeIdx = galleryPhotos.length > 0 ? Math.min(activePhotoIdx, galleryPhotos.length - 1) : 0;
-  const activePhoto = galleryPhotos[safeIdx] ?? null;
 
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
@@ -284,22 +239,6 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
   const mapsUrl =
     property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
-
-  const directDeskWhatsAppText = [
-    `Hi The Leasing Company, I would like to enquire about:`,
-    `*Ref Code:* ${property.propertyCode}`,
-    `*Project:* ${property.projectName || property.propertyType} (${property.location})`,
-    property.carpetAreaSqFt > 0
-      ? `*Carpet Area:* ${formatNumber(property.carpetAreaSqFt)} sq.ft.`
-      : '',
-    amount > 0 ? `*Listed ${isRental ? 'Rent' : 'Price'}:* ${formatIndianCurrency(amount, isRental)}` : '',
-    activeReferral ? `*Referred Partner:* ${activeReferral.name} (${activeReferral.company})` : '',
-    `Link: ${canonicalUrl}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const directDeskWhatsAppUrl = buildWhatsAppUrl(directDeskWhatsAppText, TLC_DESK_WHATSAPP);
 
   const specRows: { label: string; value: string }[] = [];
   if (property.propertyType) specRows.push({ label: 'Property Type', value: property.propertyType });
@@ -366,39 +305,9 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     }
   };
 
-  const handleSubmitPublicEnquiry = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const digits = requesterPhone.replace(/\D/g, '').slice(-10);
-    if (!requesterName.trim() || digits.length !== 10) {
-      notify('Enter your full name and a valid 10-digit mobile number.', 'warning');
-      return;
-    }
-    setSubmittingEnquiry(true);
-    const res = await submitPublicEnquiry({
-      kind: enquiryMode,
-      propertyId: property.id,
-      propertyCode: property.propertyCode,
-      projectId: parentProject?.id || property.projectId,
-      projectName: property.projectName,
-      location: property.location,
-      requesterName: requesterName.trim(),
-      requesterPhone: digits,
-      requesterEmail: requesterEmail.trim() || undefined,
-      preferredDate: preferredDate || undefined,
-      preferredTime: preferredDate ? preferredTime : undefined,
-      message:
-        enquiryMessage.trim() ||
-        `${enquiryMode} requested for ${property.propertyCode} (${property.projectName})`,
-    });
-    setSubmittingEnquiry(false);
-    if (res.ok) {
-      setSubmittedEnquiryId(res.enquiryId || 'CONFIRMED');
-    }
-  };
-
   return (
     <div className="max-w-6xl mx-auto space-y-5">
-      {/* Top Breadcrumb Bar */}
+      {/* Top Navigation & Share Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
@@ -442,7 +351,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
       </div>
 
-      {/* Server-Verified Partner Branding Banner (Only shown when HMAC token verifies cleanly) */}
+      {/* Server-Verified Partner Branding Banner */}
       {activeReferral && (
         <div className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#1E1917] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-3 min-w-0">
@@ -479,11 +388,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
       )}
 
-      {/* Main Layout: 2-Column on Desktop (Left Details & Gallery, Right Schedule Visit / Enquiries) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
-        <div className="lg:col-span-2 space-y-5">
-          {/* Header & Primary Financials */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
+      {/* Editorial 2-Column Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="lg:col-span-8 space-y-5">
+          {/* Property Architectural Masthead */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -517,9 +426,10 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   </span>
                 </div>
 
-                <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
+                <h1 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
                   {property.projectName || property.propertyType}
                 </h1>
+
                 <p className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8] flex flex-wrap items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
                   <span>
@@ -548,229 +458,28 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                 )}
               </div>
             </div>
-
-            {/* Key KPI Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619]">
-              <div>
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  {isRental ? 'Expected Monthly Rent' : 'Asking Price'}
-                </div>
-                <div className="mt-0.5 text-lg font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
-                  {amount > 0 ? formatIndianCurrency(amount, isRental) : 'On Request'}
-                </div>
-                {amount > 0 && (
-                  <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                    {formatIndianCurrencyFull(amount)}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  Indicative Rate ({effectiveBasis})
-                </div>
-                <div className="mt-0.5 text-base font-semibold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
-                  {formatRateForBasis(property, effectiveBasis, false)}
-                </div>
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">per sq.ft.</div>
-              </div>
-
-              <div>
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Carpet Area</div>
-                <div className="mt-0.5 text-base font-semibold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
-                  {property.carpetAreaSqFt > 0 ? `${formatNumber(property.carpetAreaSqFt)} sq.ft.` : '—'}
-                </div>
-                {isStaff && loadingPct != null && (
-                  <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                    +{loadingPct.toFixed(1)}% loading
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  {property.saleableAreaSqFt ? 'Built-up / Saleable' : 'Built-up Area'}
-                </div>
-                <div className="mt-0.5 text-base font-semibold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
-                  {property.builtUpAreaSqFt && property.builtUpAreaSqFt > 0
-                    ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft.`
-                    : '—'}
-                </div>
-                {property.saleableAreaSqFt && property.saleableAreaSqFt > 0 && (
-                  <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                    Saleable: {formatNumber(property.saleableAreaSqFt)} sq.ft.
-                  </div>
-                )}
-              </div>
-            </div>
           </section>
 
-          {/* Photography Section: Strict Separation Between Unit Interiors & Approved Project Media */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-[#E96932]" />
-                <span>Verified Property &amp; Project Photography</span>
-              </h2>
-              <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                {resolvedMedia.actualUnitPhotos.length} Unit Photo(s) ·{' '}
-                {resolvedMedia.projectBuildingPhotos.length} Shared Project Photo(s)
-              </span>
-            </div>
+          {/* Interactive Multi-Photo Gallery + Fullscreen Lightbox */}
+          <ArchitecturalMediaShowcase
+            mode="property"
+            title={property.projectName || property.propertyType}
+            subtitle={`${property.location}, Pune`}
+            propertyCode={property.propertyCode}
+            actualUnitPhotos={resolvedMedia.actualUnitPhotos}
+            projectBuildingPhotos={resolvedMedia.projectBuildingPhotos}
+            aspectClassName="aspect-[16/10] sm:aspect-[16/9]"
+          />
 
-            {activePhoto ? (
-              <div className="space-y-3">
-                <div className="relative h-64 sm:h-80 w-full rounded-xl overflow-hidden border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619]">
-                  <img
-                    src={activePhoto.url}
-                    alt={activePhoto.caption || `${property.projectName} — ${activePhoto.category}`}
-                    className="w-full h-full object-cover"
-                  />
-                  {activePhoto.isInherited ? (
-                    <div className="absolute top-3 left-3 max-w-[85%] px-2.5 py-1 rounded-md bg-black/80 text-white text-xs font-medium backdrop-blur-xs flex flex-wrap items-center gap-1.5">
-                      <span>{activePhoto.inheritedBadgeText}</span>
-                      <span className="opacity-75">· {activePhoto.category}</span>
-                    </div>
-                  ) : (
-                    <div className="absolute top-3 left-3 max-w-[85%] px-2.5 py-1 rounded-md bg-[#16A34A]/90 text-white text-xs font-semibold flex flex-wrap items-center gap-1.5">
-                      <span>Actual Unit Photograph</span>
-                      <span className="opacity-90">· {activePhoto.category}</span>
-                    </div>
-                  )}
+          {/* Interactive Pricing, Rate Per Sq.Ft. & Yield Breakdown */}
+          <FinancialYieldBreakdown
+            property={property}
+            initialAreaBasis={filter.areaBasis}
+            isStaff={isStaff}
+          />
 
-                  {activePhoto.caption && (
-                    <div className="absolute bottom-3 left-3 max-w-[70%] px-2.5 py-1 rounded bg-black/70 text-white text-xs truncate">
-                      {activePhoto.caption}
-                    </div>
-                  )}
-
-                  {galleryPhotos.length > 1 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setActivePhotoIdx((i) => (i - 1 + galleryPhotos.length) % galleryPhotos.length)
-                        }
-                        aria-label="Previous photo"
-                        className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/60 text-white hover:bg-black/80"
-                      >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActivePhotoIdx((i) => (i + 1) % galleryPhotos.length)}
-                        aria-label="Next photo"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/60 text-white hover:bg-black/80"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                      <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded bg-black/70 text-white text-xs font-mono-num">
-                        {safeIdx + 1} / {galleryPhotos.length}
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                {/* Strip A: Actual Unit Photos */}
-                <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4]/70 dark:bg-[#121619]/70 p-3 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="font-bold text-[#15803D] dark:text-[#4ADE80]">
-                      Actual Unit Photographs ({resolvedMedia.actualUnitPhotos.length})
-                    </span>
-                    <span className="text-[#646D72] dark:text-[#9AA3A8]">
-                      Exclusive to {property.propertyCode}
-                    </span>
-                  </div>
-                  {resolvedMedia.actualUnitPhotos.length > 0 ? (
-                    <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-                      {resolvedMedia.actualUnitPhotos.map((item) => {
-                        const globalIdx = galleryPhotos.findIndex((g) => g.id === item.id);
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => setActivePhotoIdx(globalIdx >= 0 ? globalIdx : 0)}
-                            className={`relative h-16 w-28 rounded-lg overflow-hidden border-2 shrink-0 ${
-                              globalIdx === safeIdx
-                                ? 'border-[#16A34A]'
-                                : 'border-transparent opacity-75 hover:opacity-100'
-                            }`}
-                          >
-                            <img
-                              src={item.url}
-                              alt={item.caption || item.category}
-                              className="w-full h-full object-cover"
-                            />
-                            <span className="absolute bottom-0 inset-x-0 bg-[#15803D]/85 text-white text-[9px] px-1 py-0.5 truncate">
-                              {item.category}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                      No actual interior photographs uploaded for {property.propertyCode} yet. Approved project &amp; building exterior photos are shown below as building reference only.
-                    </p>
-                  )}
-                </div>
-
-                {/* Strip B: Inherited Project / Tower Photos */}
-                {resolvedMedia.projectBuildingPhotos.length > 0 && (
-                  <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4]/70 dark:bg-[#121619]/70 p-3 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">
-                        Project &amp; Building Photographs ({resolvedMedia.projectBuildingPhotos.length})
-                      </span>
-                      <span className="text-[#B45309] dark:text-[#FCD34D] font-medium">
-                        Project Photograph — Not Actual Unit Interior
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-                      {resolvedMedia.projectBuildingPhotos.map((item) => {
-                        const globalIdx = galleryPhotos.findIndex((g) => g.id === item.id);
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => setActivePhotoIdx(globalIdx >= 0 ? globalIdx : 0)}
-                            className={`relative h-16 w-28 rounded-lg overflow-hidden border-2 shrink-0 ${
-                              globalIdx === safeIdx
-                                ? 'border-[#E96932]'
-                                : 'border-transparent opacity-75 hover:opacity-100'
-                            }`}
-                          >
-                            <img
-                              src={item.url}
-                              alt={item.caption || item.category}
-                              className="w-full h-full object-cover"
-                            />
-                            <span className="absolute bottom-0 inset-x-0 bg-black/75 text-white text-[9px] px-1 py-0.5 truncate">
-                              {item.towerName ? `${item.towerName} · ` : ''}
-                              {item.category}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F4F2EE] dark:bg-[#121619] p-8 text-center space-y-2">
-                <Building2 className="w-7 h-7 text-[#737C82] mx-auto opacity-70" />
-                <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                  Photograph Pending Verification
-                </div>
-                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
-                  No verified photographs have been uploaded for this unit or project yet. TLC never displays stock images or photos from another unit.
-                </p>
-              </div>
-            )}
-          </section>
-
-          {/* Property Specifications */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3">
+          {/* Verified Specifications Grid */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3.5">
             <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
               Verified Specifications &amp; Commercial Terms
             </h2>
@@ -788,7 +497,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs">
               <div className="flex items-center gap-1.5 text-[#646D72] dark:text-[#9AA3A8]">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
                 <span>
@@ -807,7 +516,34 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             </div>
           </section>
 
-          {/* Staff Confidential Vault (Visible strictly to authenticated TLC Staff in Admin View) */}
+          {/* Parent Building Editorial Summary */}
+          {parentProject && (
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
+                  Parent Project Overview
+                </div>
+                <h3 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">
+                  {parentProject.officialName}
+                </h3>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  {parentProject.developerName} · {parentProject.locality} ·{' '}
+                  {parentProject.constructionStatus}
+                  {parentProject.reraNumber ? ` · RERA ${parentProject.reraNumber}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openProjectPage(parentProject)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold shrink-0 hover:opacity-90"
+              >
+                <span>Open Project Page</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </section>
+          )}
+
+          {/* Staff Confidential Vault */}
           {isStaff && (
             <section className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#1E1917] p-5 space-y-2 text-xs">
               <div className="font-bold text-[#B84514] dark:text-[#F48A5D]">
@@ -828,7 +564,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                 <div>
                   <span className="text-[#646D72]">Source / Broker:</span>{' '}
                   <strong>
-                    {vaultDetails?.brokerName || property.brokerName || vaultDetails?.source || property.source || '—'}
+                    {vaultDetails?.brokerName ||
+                      property.brokerName ||
+                      vaultDetails?.source ||
+                      property.source ||
+                      '—'}
                   </strong>{' '}
                   ({maskPhoneNumber(vaultDetails?.brokerPhone || property.brokerPhone, canRevealPhones)})
                 </div>
@@ -842,172 +582,21 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           )}
         </div>
 
-        {/* Right Sticky Column: Schedule Site Visit / Enquiry + Quick Actions */}
-        <aside className="space-y-4 lg:sticky lg:top-20">
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
-              <div>
-                <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
-                  Arrange Inspection or Enquiry
-                </h2>
-                <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  Direct TLC Advisory coordination — no account required
-                </p>
-              </div>
-            </div>
-
-            {/* Mode Switch */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] text-xs">
-              {(['Site Visit', 'Property Enquiry'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setEnquiryMode(m)}
-                  className={`py-1.5 rounded-md font-semibold transition-colors ${
-                    enquiryMode === m
-                      ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-                      : 'text-[#646D72] dark:text-[#9AA3A8]'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-
-            {submittedEnquiryId ? (
-              <div className="rounded-xl border border-[#16A34A]/40 bg-[#F0FDF4] dark:bg-[#13261A] p-4 space-y-2 text-xs">
-                <div className="flex items-center gap-2 font-bold text-[#15803D] dark:text-[#4ADE80]">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{enquiryMode} Confirmed ({submittedEnquiryId})</span>
-                </div>
-                <p className="text-[#444D52] dark:text-[#C5CDD2] leading-relaxed">
-                  Our TLC coordination desk has received your request for{' '}
-                  <strong>{property.propertyCode}</strong> and will confirm timing with you shortly.
-                  {activeReferral
-                    ? ` Attributed to Partner ${activeReferral.name} (${activeReferral.company}).`
-                    : ''}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setSubmittedEnquiryId(null)}
-                  className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80] hover:underline"
-                >
-                  Submit another request
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmitPublicEnquiry} className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-medium mb-1">Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Your full name"
-                    value={requesterName}
-                    onChange={(e) => setRequesterName(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-medium mb-1">10-Digit Mobile / WhatsApp *</label>
-                  <input
-                    type="tel"
-                    required
-                    placeholder="e.g. 9822012345"
-                    value={requesterPhone}
-                    onChange={(e) => setRequesterPhone(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-medium mb-1">Work Email (optional)</label>
-                  <input
-                    type="email"
-                    placeholder="name@company.com"
-                    value={requesterEmail}
-                    onChange={(e) => setRequesterEmail(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                  />
-                </div>
-
-                {enquiryMode === 'Site Visit' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block font-medium mb-1">Preferred Date</label>
-                      <input
-                        type="date"
-                        value={preferredDate}
-                        onChange={(e) => setPreferredDate(e.target.value)}
-                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Time Slot</label>
-                      <select
-                        value={preferredTime}
-                        onChange={(e) => setPreferredTime(e.target.value)}
-                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-2"
-                      >
-                        <option value="10:30 AM">10:30 AM</option>
-                        <option value="11:30 AM">11:30 AM</option>
-                        <option value="02:30 PM">02:30 PM</option>
-                        <option value="04:00 PM">04:00 PM</option>
-                        <option value="05:30 PM">05:30 PM</option>
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block font-medium mb-1">Requirement / Note</label>
-                  <textarea
-                    rows={2}
-                    placeholder="Share seating needs, move-in timeline, or questions..."
-                    value={enquiryMessage}
-                    onChange={(e) => setEnquiryMessage(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submittingEnquiry}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
-                >
-                  {enquiryMode === 'Site Visit' ? (
-                    <Calendar className="w-4 h-4" />
-                  ) : (
-                    <MessageSquare className="w-4 h-4" />
-                  )}
-                  <span>
-                    {submittingEnquiry
-                      ? 'Submitting Request...'
-                      : enquiryMode === 'Site Visit'
-                        ? 'Request Guided Site Visit'
-                        : 'Submit Property Enquiry'}
-                  </span>
-                </button>
-              </form>
-            )}
-
-            <div className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2">
-              <a
-                href={directDeskWhatsAppUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold"
-              >
-                <WhatsAppIcon className="w-4 h-4" />
-                <span>WhatsApp TLC Advisory Desk</span>
-              </a>
-              <p className="text-[10px] text-center text-[#646D72] dark:text-[#9AA3A8] font-mono">
-                {canonicalUrl}
-              </p>
-            </div>
-          </section>
-        </aside>
+        {/* Sticky Right Enquiry & Site-Visit Column */}
+        <div className="lg:col-span-4 lg:sticky lg:top-20 space-y-3">
+          <StickyEnquiryBookingRail
+            mode="property"
+            property={property}
+            project={parentProject}
+            sticky={false}
+            onShareWhatsApp={() => onShareWhatsApp(property)}
+            mapsUrl={mapsUrl}
+            canonicalUrl={canonicalUrl}
+          />
+          <p className="px-2 text-[10px] text-center text-[#646D72] dark:text-[#9AA3A8] font-mono break-all">
+            {canonicalUrl}
+          </p>
+        </div>
       </div>
     </div>
   );
