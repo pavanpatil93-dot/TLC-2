@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { getServerRuntime } from './server/runtime';
-import { buildOgMetadataForRoutePath, injectOgMetaIntoHtml } from './server/og';
+import { getServerRuntime } from './server/runtime.js';
+import { buildOgMetadataForRoutePath, injectOgMetaIntoHtml } from './server/og.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

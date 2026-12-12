@@ -1,14 +1,15 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import type { NextFunction, Request, Response } from 'express';
-import { AccountStatus, UserRole } from '../src/types/tlc';
-import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config';
+import { AccountStatus, UserRole } from '../src/types/tlc.js';
+import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
 import {
   AuthenticatedPrincipal,
   isAllowedPublicRegistrationRole,
   isStaffRole,
   normalizeAccountStatus,
+  normalizeRole,
   resolveAuthoritativeRole,
-} from './roles';
+} from './roles.js';
 
 export interface AuthServiceResult<T = unknown> {
   ok: boolean;
@@ -95,8 +96,9 @@ async function buildPrincipalFromSupabaseUser(
 
   // Role precedence: DB authoritative profile > Supabase app_metadata (server-managed) > restricted user_metadata
   // Never allow a non-@theleasingcompany.in user to receive an internal staff/admin role.
-  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? userMeta.role ?? UserRole.CLIENT;
-  const authoritativeRole = resolveAuthoritativeRole(rawRoleCandidate, email);
+  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? (isStaffRole(normalizeRole(userMeta.role)) ? UserRole.CLIENT : userMeta.role) ?? UserRole.CLIENT;
+  const resolvedRole = resolveAuthoritativeRole(rawRoleCandidate, email);
+  const authoritativeRole = isStaffRole(resolvedRole) && (!user.email_confirmed_at || (!dbProfile && !appMeta.role)) ? UserRole.CLIENT : resolvedRole;
 
   const statusCandidate = dbProfile?.status ?? appMeta.status ?? userMeta.account_status ?? 'Active';
   const status = normalizeAccountStatus(statusCandidate);
@@ -198,7 +200,7 @@ export function createSupabaseAuthService(
           message: 'Email address and password are required.',
         };
       }
-      if (requireStaff && (!config.staffSignInEnabled || !cleanEmail.endsWith(STAFF_EMAIL_DOMAIN))) {
+      if (requireStaff && (!config.staffSignInEnabled || resolveAuthoritativeRole(UserRole.ADMIN, cleanEmail) !== UserRole.ADMIN)) {
         return {
           ok: false,
           statusCode: 403,

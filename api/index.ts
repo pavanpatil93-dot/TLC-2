@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getServerRuntime } from '../server/runtime';
+import { getServerRuntime } from '../server/runtime.js';
 
 /**
  * Vercel Serverless Function entry point for all `/api/*` routes.
