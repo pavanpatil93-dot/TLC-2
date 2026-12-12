@@ -26,10 +26,7 @@ export interface ShareSenderIdentity {
 }
 
 export function resolveShareOrigin(): string {
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return window.location.origin;
-  }
-  return 'https://theleasingcompany.in';
+  return 'https://www.theleasingcompany.in';
 }
 
 export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: string): string {
@@ -104,7 +101,7 @@ export function formatPropertyForWhatsApp(
 
   if (amount > 0) {
     const label = isRental ? 'Expected Monthly Rent' : 'Asking Price';
-    lines.push(`*${label}:* ${formatIndianCurrency(amount, isRental)}`);
+    lines.push(`*${label}:* ${`₹${amount.toLocaleString('en-IN')}${isRental ? '/month' : ''}`}`);
   }
 
   const rateText = formatRateForBasis(property, effectiveBasis, true);
@@ -113,7 +110,7 @@ export function formatPropertyForWhatsApp(
   }
 
   if (isRental && (property.deposit || property.depositText)) {
-    const dep = property.depositText?.trim() || formatIndianCurrency(property.deposit || 0, false);
+    const dep = property.deposit && property.deposit > 0 ? `₹${property.deposit.toLocaleString('en-IN')}` : property.depositText?.trim() || 'On request';
     lines.push(`*Security Deposit:* ${dep}`);
   }
 
@@ -149,13 +146,12 @@ export function formatPropertyForWhatsApp(
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
     lines.push(`*Shared by:* ${sender.name}${orgLine}${reraLine}`);
-    if (sender.phone) {
-      lines.push(`*Contact:* +91 ${sender.phone.replace(/\D/g, '').slice(-10)}`);
-    }
+
   }
 
   if (includeCompanyFooter) {
     lines.push('');
+    lines.push('*Enquiries & Site Visits:* TLC Desk — +91 9766880099');
     lines.push('_Shared via The Leasing Company (TLC) — Pune Real Estate Advisory_');
   }
 
@@ -208,13 +204,12 @@ export function formatProjectForWhatsApp(
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
     lines.push(`*Shared by:* ${sender.name}${orgLine}${reraLine}`);
-    if (sender.phone) {
-      lines.push(`*Contact:* +91 ${sender.phone.replace(/\D/g, '').slice(-10)}`);
-    }
+
   }
 
   if (includeCompanyFooter) {
     lines.push('');
+    lines.push('*Enquiries & Site Visits:* TLC Desk — +91 9766880099');
     lines.push('_Shared via The Leasing Company (TLC) — Pune Real Estate Advisory_');
   }
 
@@ -247,8 +242,9 @@ export function formatShortlistForWhatsApp(
   const footerLines: string[] = [];
   if (sender && sender.refToken && sender.name) {
     const orgLine = sender.company ? ` (${sender.company})` : '';
-    footerLines.push(`*Shared by:* ${sender.name}${orgLine}${sender.phone ? ` · +91 ${sender.phone}` : ''}`);
+    footerLines.push(`*Shared by:* ${sender.name}${orgLine}`);
   }
+  footerLines.push('*Enquiries & Site Visits:* TLC Desk — +91 9766880099');
   footerLines.push('_Open any link above or reply with Ref Code(s) to schedule a guided site visit._');
 
   return [
