@@ -10,9 +10,9 @@ import {
   InventoryTab,
   PropertyItem,
   VerificationStatus,
-} from '../src/types/tlc';
-import { AUTHORIZED_MASTER_SHEET_ID, ServerRuntimeConfig } from './config';
-import { isTestOrDummyListing } from './projections';
+} from '../src/types/tlc.js';
+import { AUTHORIZED_MASTER_SHEET_ID, ServerRuntimeConfig } from './config.js';
+import { isTestOrDummyListing } from './projections.js';
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';

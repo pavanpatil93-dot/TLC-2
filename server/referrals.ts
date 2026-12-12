@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import { UserRole } from '../src/types/tlc';
-import { ServerRuntimeConfig } from './config';
-import { TlcDataRepository } from './db';
-import { isStaffRole, normalizeAccountStatus, normalizeRole } from './roles';
+import { UserRole } from '../src/types/tlc.js';
+import { ServerRuntimeConfig } from './config.js';
+import { TlcDataRepository } from './db.js';
+import { isStaffRole, normalizeAccountStatus, normalizeRole } from './roles.js';
 
 export interface VerifiedReferralAttribution {
   valid: true;
@@ -18,13 +18,8 @@ export interface VerifiedReferralAttribution {
 
 function deriveReferralSecret(config: ServerRuntimeConfig): string {
   const custom = process.env.TLC_REFERRAL_SECRET?.trim();
-  const base =
-    custom ||
-    config.googlePrivateKey?.slice(0, 128) ||
-    config.supabaseAnonKey ||
-    config.masterSheetId ||
-    'tlc-pune-referral-key';
-  return crypto.createHash('sha256').update(`tlc-ref-v2:${base}`).digest('hex');
+  if (!custom || Buffer.byteLength(custom, 'utf8') < 32) throw new Error('Referral signing is not configured');
+  return crypto.createHash('sha256').update(`tlc-ref-v2:${custom}`).digest('hex');
 }
 
 function encodeSubjectId(subjectId: string): string {
@@ -69,6 +64,7 @@ export function verifyReferralTokenSignature(
   rawToken: string,
   config: ServerRuntimeConfig
 ): { kind: 'a' | 'b'; subjectId: string } | null {
+  if (!process.env.TLC_REFERRAL_SECRET || Buffer.byteLength(process.env.TLC_REFERRAL_SECRET.trim(), 'utf8') < 32) return null;
   const token = String(rawToken || '').trim();
   if (!token || token.length > 180) return null;
   const parts = token.split('.');
@@ -112,6 +108,7 @@ export async function issueReferralTokenForPrincipal(
   config: ServerRuntimeConfig,
   db: TlcDataRepository
 ): Promise<VerifiedReferralAttribution | null> {
+  if (!process.env.TLC_REFERRAL_SECRET || Buffer.byteLength(process.env.TLC_REFERRAL_SECRET.trim(), 'utf8') < 32) return null;
   const normalizedStatus = normalizeAccountStatus(principal.status);
   if (normalizedStatus !== 'Active') return null;
 
