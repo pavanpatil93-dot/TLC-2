@@ -96,7 +96,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const isAdmin = canManageBrokerNetwork(activeAccount.role);
   const canAccess = canAccessTlcConnect(activeAccount.role, activeAccount.status);
 
-  const [activeTab, setActiveTab] = useState<ConnectTab>('directory');
+  const [activeTab, setActiveTab] = useState<ConnectTab>('properties');
 
   // Broker Directory filters & pagination
   const [brokerQuery, setBrokerQuery] = useState('');
@@ -167,9 +167,9 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       isAdmin
         ? brokerProfiles
         : brokerProfiles.filter(
-            (b) => b.accessStatus !== 'Suspended' && b.verificationStatus !== 'Suspended'
+            (b) => b.claimedByAccountId === activeAccount.id
           ),
-    [brokerProfiles, isAdmin]
+    [brokerProfiles, isAdmin, activeAccount.id]
   );
 
   // Segment counts for segment selector strip
@@ -474,7 +474,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
             TLC CONNECT — Broker Network
           </h2>
           <p className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Verified Pune broker directory, co-brokerage available properties, and active client requirements with strict confidentiality controls.
+            Explore inventory and requirements. TLC coordinates confidential broker introductions.
           </p>
         </div>
 
@@ -538,7 +538,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
 
       {/* 4-Column Metric Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button
+        {isAdmin && (<button
           type="button"
           onClick={() => setActiveTab('directory')}
           className={`text-left rounded-xl border p-4 transition-colors ${
@@ -554,7 +554,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
             Commercial: {commercialDirectoryCount} · Residential: {residentialDirectoryCount}
           </div>
-        </button>
+        </button>)}
 
         <button
           type="button"
@@ -627,7 +627,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
 
       {/* Section Navigation Tabs */}
       <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34] overflow-x-auto">
-        <button
+        {isAdmin && (<button
           type="button"
           onClick={() => setActiveTab('directory')}
           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
@@ -638,7 +638,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         >
           <Users className="w-3.5 h-3.5" />
           <span>Broker Directory ({visibleBrokers.length})</span>
-        </button>
+        </button>)}
 
         <button
           type="button"
@@ -690,7 +690,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       {/* ===================================================================== */}
       {/* TAB 1: BROKER DIRECTORY                                               */}
       {/* ===================================================================== */}
-      {activeTab === 'directory' && (
+      {isAdmin && activeTab === 'directory' && (
         <div className="space-y-4">
           {/* Segment Categorization Bar */}
           <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
@@ -1228,8 +1228,9 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold whitespace-nowrap shrink-0"
                           >
                             <WhatsAppIcon className="w-3.5 h-3.5" />
-                            <span>WhatsApp</span>
+                            <span>Share property</span>
                           </button>
+                          <a href={`https://wa.me/${TLC_WHATSAPP_NUMBER}?text=${encodeURIComponent(`Hello TLC, I am interested in collaborating on ${item.projectName} (${item.propertyCode}), ${item.location}. Please coordinate availability and next steps. Broker: ${activeAccount.name}${activeAccount.company ? ` (${activeAccount.company})` : ''}`)}`} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg border text-xs font-semibold">Connect with TLC</a>
                         </div>
                       </div>
                     </div>
@@ -1348,7 +1349,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 {filteredRequirements.map((req) => {
                   const isRental = req.transactionType === 'Lease';
                   const directPhone =
-                    req.contactSharingAllowed && req.contactPhone
+                    isAdmin && req.contactSharingAllowed && req.contactPhone
                       ? normalizeIndianPhone(req.contactPhone)
                       : '';
                   const canManageReq =
@@ -1456,7 +1457,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
                           >
                             <Lock className="w-3.5 h-3.5 text-[#737C82]" />
-                            <span>Pitch via TLC Desk</span>
+                            <span>Connect with TLC</span>
                           </a>
                         )}
 

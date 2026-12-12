@@ -173,12 +173,7 @@ export function projectBrokerProfile(
 ): BrokerProfile {
   const isAdmin = isApprovalRole(principal.role);
   const isOwnerOfProfile = profile.claimedByAccountId === principal.id;
-  const allowDirectContact =
-    isAdmin ||
-    isOwnerOfProfile ||
-    (profile.verificationStatus === 'Verified' &&
-      profile.accessStatus === 'Active' &&
-      Boolean(profile.contactSharingEnabled));
+  const allowDirectContact = (isAdmin && principal.status === 'Active') || isOwnerOfProfile;
 
   return {
     ...profile,
@@ -195,11 +190,19 @@ export function projectBrokerRequirement(
 ): BrokerRequirement {
   const isAdmin = isApprovalRole(principal.role);
   const isPoster = req.postedByAccountId === principal.id;
-  const allowContact = isAdmin || isPoster || Boolean(req.contactSharingAllowed);
-
+  if ((isAdmin && principal.status === 'Active') || isPoster) return req;
   return {
     ...req,
-    contactPhone: allowContact ? req.contactPhone : undefined,
+    title: `${req.propertyType} — ${req.transactionType}`,
+    publicBrief: '',
+    postedByBrokerId: undefined,
+    postedByAccountId: '',
+    postedByName: 'TLC Protected Broker',
+    postedByCompany: undefined,
+    contactSharingAllowed: false,
+    contactPhone: undefined,
+    furnishingPreference: undefined,
+    possessionTimeline: undefined,
   };
 }
 

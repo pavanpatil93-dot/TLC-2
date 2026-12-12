@@ -1600,14 +1600,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     '/api/brokers',
     requirePermission(
       (p) => canAccessBrokerNetworks(p.role, p.status),
-      'TLC CONNECT Broker Directory is restricted to registered Brokers and TLC Admins.'
+      'Only TLC staff may access the full directory; brokers may access their own profile.'
     ),
     async (req, res) => {
       try {
         const principal = req.principal!;
         const profiles = await db.listBrokerProfiles();
         const projected = profiles
-          .filter((p) => isApprovalRole(principal.role) || p.accessStatus !== 'Suspended')
+          .filter((p) => (principal.status === 'Active' && isApprovalRole(principal.role)) || p.claimedByAccountId === principal.id)
           .map((p) => projectBrokerProfile(p, principal));
         res.json({ ok: true, count: projected.length, items: projected });
       } catch (err) {
@@ -1666,8 +1666,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/brokers/:id/claim',
     requirePermission(
-      (p) => canAccessBrokerNetworks(p.role, p.status),
-      'Only registered Brokers and TLC Admins can claim broker directory profiles.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Contact TLC to request a confidential profile claim.'
     ),
     async (req, res) => {
       try {

@@ -125,7 +125,6 @@ export async function issueReferralTokenForPrincipal(
     if (claimedProfile.accessStatus === 'Suspended' || claimedProfile.verificationStatus === 'Suspended') {
       return null;
     }
-    const shareEnabled = Boolean(claimedProfile.contactSharingEnabled);
     const refToken = signReferralToken('a', principal.id, config);
     return {
       valid: true,
@@ -135,8 +134,8 @@ export async function issueReferralTokenForPrincipal(
       company: claimedProfile.company || principal.company || 'Registered Channel Partner',
       reraNumber: claimedProfile.reraNumber || principal.reraNumber,
       roleLabel: 'Verified Channel Partner',
-      phone: shareEnabled ? claimedProfile.whatsappPhone || claimedProfile.phone : undefined,
-      contactSharingEnabled: shareEnabled,
+      phone: undefined,
+      contactSharingEnabled: false,
     };
   }
 
@@ -176,8 +175,8 @@ export async function verifyAndResolveReferral(
       company: bp.company || 'Registered Channel Partner',
       reraNumber: bp.reraNumber,
       roleLabel: 'Verified Channel Partner',
-      phone: bp.contactSharingEnabled ? bp.whatsappPhone || bp.phone : undefined,
-      contactSharingEnabled: Boolean(bp.contactSharingEnabled),
+      phone: undefined,
+      contactSharingEnabled: false,
     };
   }
 
@@ -204,8 +203,8 @@ export async function verifyAndResolveReferral(
       company: claimed.company || account.company || 'Registered Channel Partner',
       reraNumber: claimed.reraNumber || account.reraNumber,
       roleLabel: 'Verified Channel Partner',
-      phone: claimed.contactSharingEnabled ? claimed.whatsappPhone || claimed.phone : undefined,
-      contactSharingEnabled: Boolean(claimed.contactSharingEnabled),
+      phone: undefined,
+      contactSharingEnabled: false,
     };
   }
 

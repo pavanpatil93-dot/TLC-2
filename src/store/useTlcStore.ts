@@ -1158,11 +1158,11 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? revReqRes.data.items
             : s.reverificationRequests,
         brokerProfiles:
-          brkRes?.ok && Array.isArray(brkRes.data?.items) ? brkRes.data.items : s.brokerProfiles,
+          brkRes?.ok && Array.isArray(brkRes.data?.items) ? brkRes.data.items : [],
         brokerRequirements:
           reqRes?.ok && Array.isArray(reqRes.data?.items)
             ? reqRes.data.items
-            : s.brokerRequirements,
+            : [],
       };
     });
   };
