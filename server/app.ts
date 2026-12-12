@@ -19,18 +19,18 @@ import {
   ReverificationRequest,
   UserRole,
   VerificationStatus,
-} from '../src/types/tlc';
-import { matchProjectForProperty, suggestScopeForCategory } from '../src/utils/projectMedia';
+} from '../src/types/tlc.js';
+import { matchProjectForProperty, suggestScopeForCategory } from '../src/utils/projectMedia.js';
 import {
   AUTHORIZED_MASTER_SHEET_ID,
   getSafeIntegrationStatus,
   inspectDatabaseEnvDiagnosticsSafe,
   OFFICIAL_TLC_WHATSAPP_NUMBER,
   ServerRuntimeConfig,
-} from './config';
-import { AuthService, createAuthMiddlewares } from './auth';
-import { DatabaseUnavailableError, TlcDataRepository } from './db';
-import { MasterSheetService } from './masterSheet';
+} from './config.js';
+import { AuthService, createAuthMiddlewares } from './auth.js';
+import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
+import { MasterSheetService } from './masterSheet.js';
 import {
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
@@ -38,8 +38,8 @@ import {
   isSafePublicImageUrl,
   resolveBinaryCoverImage,
   resolveRequestOrigin,
-} from './og';
-import { issueReferralTokenForPrincipal, verifyAndResolveReferral } from './referrals';
+} from './og.js';
+import { issueReferralTokenForPrincipal, verifyAndResolveReferral } from './referrals.js';
 import {
   canAccessBrokerNetworks,
   canAccessReverification,
@@ -50,7 +50,7 @@ import {
   normalizeAccountStatus,
   normalizeRole,
   resolveAuthoritativeRole,
-} from './roles';
+} from './roles.js';
 import {
   filterEnquiriesForPrincipal,
   isReverificationCandidate,
@@ -60,7 +60,7 @@ import {
   projectConfidentialPropertyVault,
   projectPublicProperty,
   projectReverificationProperty,
-} from './projections';
+} from './projections.js';
 
 export interface TlcServerDeps {
   config: ServerRuntimeConfig;

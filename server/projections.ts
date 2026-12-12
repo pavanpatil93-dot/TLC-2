@@ -7,8 +7,8 @@ import {
   PropertyItem,
   UserRole,
   VerificationStatus,
-} from '../src/types/tlc';
-import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles';
+} from '../src/types/tlc.js';
+import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles.js';
 
 const CLOSED_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.LEASED,

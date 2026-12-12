@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import { UserRole } from '../src/types/tlc';
-import { ServerRuntimeConfig } from './config';
-import { TlcDataRepository } from './db';
-import { isStaffRole, normalizeAccountStatus, normalizeRole } from './roles';
+import { UserRole } from '../src/types/tlc.js';
+import { ServerRuntimeConfig } from './config.js';
+import { TlcDataRepository } from './db.js';
+import { isStaffRole, normalizeAccountStatus, normalizeRole } from './roles.js';
 
 export interface VerifiedReferralAttribution {
   valid: true;

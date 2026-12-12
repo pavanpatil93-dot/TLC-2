@@ -1,5 +1,5 @@
-import { AccountStatus, UserRole } from '../src/types/tlc';
-import { STAFF_EMAIL_DOMAIN } from './config';
+import { AccountStatus, UserRole } from '../src/types/tlc.js';
+import { STAFF_EMAIL_DOMAIN } from './config.js';
 
 export type ServerRoleCategory = 'guest' | 'client' | 'owner' | 'broker' | 'admin';
 

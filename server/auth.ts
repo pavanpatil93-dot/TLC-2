@@ -1,14 +1,14 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import type { NextFunction, Request, Response } from 'express';
-import { AccountStatus, UserRole } from '../src/types/tlc';
-import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config';
+import { AccountStatus, UserRole } from '../src/types/tlc.js';
+import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
 import {
   AuthenticatedPrincipal,
   isAllowedPublicRegistrationRole,
   isStaffRole,
   normalizeAccountStatus,
   resolveAuthoritativeRole,
-} from './roles';
+} from './roles.js';
 
 export interface AuthServiceResult<T = unknown> {
   ok: boolean;
