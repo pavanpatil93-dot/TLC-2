@@ -171,3 +171,42 @@ BEGIN
       USING (auth.uid()::text = user_id);
   END IF;
 END $$;
+
+-- 10. Project image discovery (operator-reviewed additive DDL; paused by default).
+CREATE TABLE IF NOT EXISTS public.tlc_project_image_discovery_state (
+  project_id TEXT PRIMARY KEY REFERENCES public.tlc_projects(id),
+  status TEXT NOT NULL DEFAULT 'Never Searched',
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  last_searched_at TIMESTAMPTZ,
+  next_retry_at TIMESTAMPTZ,
+  last_error TEXT,
+  cover_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_tlc_discovery_retry
+  ON public.tlc_project_image_discovery_state (next_retry_at);
+CREATE TABLE IF NOT EXISTS public.tlc_image_discovery_runs (
+  id UUID PRIMARY KEY,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ,
+  status TEXT NOT NULL DEFAULT 'Running',
+  counters JSONB NOT NULL DEFAULT '{}'::jsonb,
+  error TEXT
+);
+CREATE TABLE IF NOT EXISTS public.tlc_image_discovery_control (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  paused BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO public.tlc_image_discovery_control (id) VALUES (1)
+  ON CONFLICT (id) DO NOTHING;
+ALTER TABLE public.tlc_project_image_discovery_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tlc_image_discovery_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tlc_image_discovery_control ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.tlc_project_image_discovery_state,
+  public.tlc_image_discovery_runs, public.tlc_image_discovery_control
+  FROM PUBLIC, anon, authenticated;
+-- Execution lock contract: hold pg_try_advisory_lock(741920, 1) on one
+-- dedicated PostgreSQL session throughout a run; release in finally.
+-- Requires direct or session-mode connection, NOT transaction-mode pooling.
+-- All entry points must share the lock and check paused after acquiring it.
