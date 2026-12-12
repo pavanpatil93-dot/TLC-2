@@ -1514,9 +1514,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
-  app.get('/api/og/page', async (req, res) => {
+  app.get(['/api/og/page', '/api/og/page/:kind/:slug'], async (req, res) => {
     try {
-      const rawPath = String(req.query.path || req.originalUrl || '/');
+      const rawPath = req.params.kind && req.params.slug ? `/${req.params.kind}/${encodeURIComponent(req.params.slug)}` : String(req.query.path || req.originalUrl || '/');
       const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
       const ogMeta = await buildOgMetadataForRoutePath(cleanPath, req, config, db, masterSheet);
 
