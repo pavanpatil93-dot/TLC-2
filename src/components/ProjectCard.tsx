@@ -1,3 +1,4 @@
+import { CardPhotos } from './CardPhotos';
 import React, { useState } from 'react';
 import { Building2, MapPin } from 'lucide-react';
 import { DirectoryProject, PropertyMediaItem } from '../types/tlc';
@@ -40,6 +41,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   return (
     <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
       <div>
+        <div className="relative">
         {/* Full-bleed 16:10 Project Cover */}
         <button
           type="button"
@@ -82,6 +84,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           )}
         </button>
 
+          <CardPhotos project={project} />
+        </div>
         {/* Body */}
         <div className="p-4 space-y-3">
           {/* Unboxed Metadata Line */}
