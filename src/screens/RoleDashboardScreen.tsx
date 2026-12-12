@@ -94,6 +94,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     reviewPropertySubmission,
     updatePropertyAvailability,
     toggleShortlist,
+    inventoryLoadError,
+    refreshLiveWorkspace,
   } = useTlcStore();
 
   const [dryRunLoading, setDryRunLoading] = useState(false);
@@ -261,6 +263,26 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </button>
           </div>
         </div>
+
+        {inventoryLoadError && verifiedInventory.length === 0 && (
+          <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5 text-[#92400E] dark:text-[#FCD34D]">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold">Live inventory database temporarily unavailable</div>
+                <p className="mt-0.5 text-[11px] opacity-90">{inventoryLoadError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshLiveWorkspace(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#F59E0B]/50 bg-white dark:bg-[#171C20] text-[#92400E] dark:text-[#FCD34D] font-semibold hover:bg-[#FEF3C7] dark:hover:bg-[#352A17]"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
 
         {/* 4-column KPI strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

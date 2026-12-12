@@ -32,6 +32,15 @@ export interface ServerRuntimeConfig {
   allowedOrigins: string[];
   resolvedAllowedOrigins: string[];
   supabaseUrl: string;
+  supabaseProjectRef: string;
+  supabaseProjectMatchesExpected: boolean;
+  supabaseUrlSource: 'TLC_SUPABASE_URL' | 'NEXT_PUBLIC_TLC_SUPABASE_URL' | 'default';
+  supabaseKeySource:
+    | 'TLC_SUPABASE_ANON_KEY'
+    | 'NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY'
+    | 'TLC_SUPABASE_PUBLISHABLE_KEY'
+    | 'NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY'
+    | 'none';
   supabaseAnonKey: string;
   databaseUrl: string;
   authJwksUrl: string;
@@ -118,6 +127,25 @@ function isValidHttpUrl(value: string): boolean {
   return normalizeExactOrigin(value) !== null;
 }
 
+export function extractSupabaseProjectRef(supabaseUrl: string): string {
+  try {
+    const parsed = new URL(supabaseUrl);
+    const match = parsed.hostname.toLowerCase().match(/^([a-z0-9-]+)\.supabase\.co$/);
+    if (match?.[1]) return match[1];
+  } catch {
+    // fall through
+  }
+  return 'unknown';
+}
+
+function normalizeExactHostnameToOrigin(rawHost: string | undefined): string | null {
+  if (!rawHost) return null;
+  const cleaned = rawHost.trim().replace(/^["']|["']$/g, '').trim();
+  if (!cleaned || cleaned.includes('*') || cleaned.includes('/')) return null;
+  const withScheme = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+  return normalizeExactOrigin(withScheme);
+}
+
 function unwrapPgEnvInput(raw: string | undefined, keyNames: string[]): string {
   let cleaned = cleanEnvValue(raw, keyNames);
   if (!cleaned) return '';
@@ -192,25 +220,46 @@ export function loadServerConfig(): ServerRuntimeConfig {
   const nodeEnv = process.env.NODE_ENV || 'development';
   const isVercel = Boolean(process.env.VERCEL);
 
-  const rawSupabaseUrl =
-    cleanEnvValue(process.env.TLC_SUPABASE_URL, ['TLC_SUPABASE_URL']) ||
-    cleanEnvValue(process.env.NEXT_PUBLIC_TLC_SUPABASE_URL, ['NEXT_PUBLIC_TLC_SUPABASE_URL']) ||
-    DEFAULT_SUPABASE_URL;
+  const tlcSupabaseUrl = cleanEnvValue(process.env.TLC_SUPABASE_URL, ['TLC_SUPABASE_URL']);
+  const nextPublicSupabaseUrl = cleanEnvValue(process.env.NEXT_PUBLIC_TLC_SUPABASE_URL, [
+    'NEXT_PUBLIC_TLC_SUPABASE_URL',
+  ]);
+  const supabaseUrlSource: ServerRuntimeConfig['supabaseUrlSource'] = tlcSupabaseUrl
+    ? 'TLC_SUPABASE_URL'
+    : nextPublicSupabaseUrl
+      ? 'NEXT_PUBLIC_TLC_SUPABASE_URL'
+      : 'default';
+  const rawSupabaseUrl = tlcSupabaseUrl || nextPublicSupabaseUrl || DEFAULT_SUPABASE_URL;
   const supabaseUrl = (isValidHttpUrl(rawSupabaseUrl) ? rawSupabaseUrl : DEFAULT_SUPABASE_URL).replace(
     /\/+$/,
     ''
   );
+  const supabaseProjectRef = extractSupabaseProjectRef(supabaseUrl);
+  const supabaseProjectMatchesExpected = supabaseProjectRef === EXPECTED_SUPABASE_PROJECT_REF;
 
   // Supports both anon key and Supabase's newer publishable key naming
+  const tlcAnonKey = cleanEnvValue(process.env.TLC_SUPABASE_ANON_KEY, ['TLC_SUPABASE_ANON_KEY']);
+  const nextPublicAnonKey = cleanEnvValue(process.env.NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY, [
+    'NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY',
+  ]);
+  const tlcPublishableKey = cleanEnvValue(process.env.TLC_SUPABASE_PUBLISHABLE_KEY, [
+    'TLC_SUPABASE_PUBLISHABLE_KEY',
+  ]);
+  const nextPublicPublishableKey = cleanEnvValue(
+    process.env.NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY,
+    ['NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY']
+  );
+  const supabaseKeySource: ServerRuntimeConfig['supabaseKeySource'] = tlcAnonKey
+    ? 'TLC_SUPABASE_ANON_KEY'
+    : nextPublicAnonKey
+      ? 'NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY'
+      : tlcPublishableKey
+        ? 'TLC_SUPABASE_PUBLISHABLE_KEY'
+        : nextPublicPublishableKey
+          ? 'NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY'
+          : 'none';
   const supabaseAnonKey =
-    cleanEnvValue(process.env.TLC_SUPABASE_ANON_KEY, ['TLC_SUPABASE_ANON_KEY']) ||
-    cleanEnvValue(process.env.NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY, [
-      'NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY',
-    ]) ||
-    cleanEnvValue(process.env.TLC_SUPABASE_PUBLISHABLE_KEY, ['TLC_SUPABASE_PUBLISHABLE_KEY']) ||
-    cleanEnvValue(process.env.NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY, [
-      'NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY',
-    ]);
+    tlcAnonKey || nextPublicAnonKey || tlcPublishableKey || nextPublicPublishableKey;
 
   // Explicit pooler override lets a newly injected secret supersede a stale legacy URI.
   // If supplied (non-empty) but invalid, fail closed rather than silently using the legacy connection.
@@ -246,10 +295,20 @@ export function loadServerConfig(): ServerRuntimeConfig {
     normalizeExactOrigin(rawHostname) || 'https://theleasingcompany.in';
 
   const allowedOrigins = parseAllowedOriginsEnv(process.env.TLC_ALLOWED_ORIGINS);
+  // Allow exact runtime deployment hostnames injected by Vercel (single exact origins only, never wildcards)
+  const vercelExactOrigins = isVercel
+    ? [
+        normalizeExactHostnameToOrigin(process.env.VERCEL_URL),
+        normalizeExactHostnameToOrigin(process.env.VERCEL_BRANCH_URL),
+        normalizeExactHostnameToOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL),
+      ].filter((origin): origin is string => Boolean(origin))
+    : [];
+
   const resolvedAllowedOrigins = Array.from(
     new Set<string>([
       ...AUTHORIZED_DEFAULT_ORIGINS,
       publicHostname,
+      ...vercelExactOrigins,
       ...allowedOrigins,
     ])
   );
@@ -274,6 +333,10 @@ export function loadServerConfig(): ServerRuntimeConfig {
     allowedOrigins,
     resolvedAllowedOrigins,
     supabaseUrl,
+    supabaseProjectRef,
+    supabaseProjectMatchesExpected,
+    supabaseUrlSource,
+    supabaseKeySource,
     supabaseAnonKey,
     databaseUrl,
     authJwksUrl: (
@@ -393,22 +456,59 @@ export function inspectDatabaseEnvDiagnosticsSafe() {
       };
     });
 
+  const supabaseEnvKeys = Object.keys(process.env)
+    .filter((k) => /SUPABASE/i.test(k))
+    .sort()
+    .map((key) => {
+      const cleaned = cleanEnvValue(process.env[key], [key.trim()]);
+      const isUrlKey = /URL$/i.test(key.trim());
+      const parsedRef = isUrlKey && cleaned ? extractSupabaseProjectRef(cleaned) : null;
+      return {
+        key,
+        hasValue: Boolean(cleaned),
+        isUrlKey,
+        ...(isUrlKey
+          ? {
+              projectRefMatchesExpected: parsedRef === EXPECTED_SUPABASE_PROJECT_REF,
+            }
+          : {
+              keyFormat: !cleaned
+                ? 'empty'
+                : cleaned.startsWith('sb_publishable_')
+                  ? 'sb-publishable'
+                  : cleaned.split('.').length === 3
+                    ? 'jwt'
+                    : 'other',
+            }),
+      };
+    });
+
   return {
     processPid: process.pid,
     processStartedAt: PROCESS_STARTED_AT,
     databaseEnvKeys: dbKeys,
+    supabaseEnvKeys,
   };
 }
 
 export function getSafeIntegrationStatus(config: ServerRuntimeConfig) {
   const dbSafe = classifyDatabaseUrlSafe(config.databaseUrl);
   return {
-    supabaseProjectRef: EXPECTED_SUPABASE_PROJECT_REF,
+    supabaseProjectRef: config.supabaseProjectRef,
+    expectedSupabaseProjectRef: EXPECTED_SUPABASE_PROJECT_REF,
+    supabaseProjectMatchesExpected: config.supabaseProjectMatchesExpected,
     supabaseUrlConfigured: Boolean(config.supabaseUrl),
-    supabaseAuthConfigured: Boolean(config.supabaseUrl && config.supabaseAnonKey),
+    supabaseUrlSource: config.supabaseUrlSource,
+    supabaseKeySource: config.supabaseKeySource,
+    supabaseAuthConfigured: Boolean(
+      config.supabaseUrl && config.supabaseAnonKey && config.supabaseProjectMatchesExpected
+    ),
     supabaseAuthMode: 'anon-publishable-key',
     databaseConfigured: Boolean(config.databaseUrl),
-    databaseConfigSource: process.env.TLC_DATABASE_POOLER_URL !== undefined ? 'TLC_DATABASE_POOLER_URL' : 'TLC_DATABASE_URL',
+    databaseConfigSource:
+      process.env.TLC_DATABASE_POOLER_URL !== undefined
+        ? 'TLC_DATABASE_POOLER_URL'
+        : 'TLC_DATABASE_URL',
     databaseHostType: dbSafe.hostType,
     databasePort: dbSafe.port,
     databasePoolerUserScoped: dbSafe.poolerUserScoped,

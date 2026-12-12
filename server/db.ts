@@ -307,13 +307,16 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           'SCHEMA_NOT_INITIALIZED'
         );
       }
+      const errMsg = String(pgErr.message || '');
       if (
         pgErr.code === 'ECONNREFUSED' ||
         pgErr.code === 'ENETUNREACH' ||
         pgErr.code === 'EHOSTUNREACH' ||
         pgErr.code === 'ETIMEDOUT' ||
         pgErr.code === 'ENOTFOUND' ||
-        pgErr.code === '28P01'
+        pgErr.code === '28P01' ||
+        pgErr.code === 'XX000' ||
+        /password authentication failed|tenant or user not found|circuit breaker|SASL/i.test(errMsg)
       ) {
         const classified = classifyPgError(err);
         throw new DatabaseUnavailableError(classified.message, classified.issue);
@@ -462,39 +465,36 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null> {
-      if (!pool) return null;
-      try {
-        const rows = await safeQuery<{
-          user_id: string;
-          email: string;
-          name: string;
-          phone: string;
-          role: string;
-          status: AccountStatus;
-          company: string | null;
-          rera_number: string | null;
-        }>(
-          `SELECT user_id, email, name, phone, role, status, company, rera_number
-           FROM tlc_user_profiles
-           WHERE user_id = $1 OR LOWER(email) = LOWER($2)
-           LIMIT 1`,
-          [userId, email]
-        );
-        const r = rows[0];
-        if (!r) return null;
-        return {
-          userId: r.user_id,
-          email: r.email,
-          name: r.name,
-          phone: r.phone || '',
-          role: r.role,
-          status: r.status,
-          company: r.company ?? undefined,
-          reraNumber: r.rera_number ?? undefined,
-        };
-      } catch {
-        return null;
-      }
+      // Fail closed on missing or broken DB connection so role lookup can never silently downgrade a user
+      requirePool();
+      const rows = await safeQuery<{
+        user_id: string;
+        email: string;
+        name: string;
+        phone: string;
+        role: string;
+        status: AccountStatus;
+        company: string | null;
+        rera_number: string | null;
+      }>(
+        `SELECT user_id, email, name, phone, role, status, company, rera_number
+         FROM tlc_user_profiles
+         WHERE user_id = $1 OR LOWER(email) = LOWER($2)
+         LIMIT 1`,
+        [userId, email]
+      );
+      const r = rows[0];
+      if (!r) return null;
+      return {
+        userId: r.user_id,
+        email: r.email,
+        name: r.name,
+        phone: r.phone || '',
+        role: r.role,
+        status: r.status,
+        company: r.company ?? undefined,
+        reraNumber: r.rera_number ?? undefined,
+      };
     },
 
     async getUserProfileById(userId: string): Promise<UserProfileRecord | null> {
