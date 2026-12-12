@@ -75,6 +75,13 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
 
   return {
     ...item,
+    sourceRef: undefined,
+    approvalNote: undefined,
+    submittedById: undefined,
+    submittedByName: undefined,
+    submittedByRole: undefined,
+    sourceMissingDetectedAt: undefined,
+    verifiedBy: 'TLC',
     unitNumber: '',
     ownerName: 'TLC Protected Owner',
     ownerPhone: '',
@@ -83,7 +90,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     tenantName: undefined,
     remarks: '',
     source: item.source && !/^\+?\d{8,}$/.test(item.source) ? 'TLC Verified Inventory' : 'TLC Verified Inventory',
-    mediaItems: publicMedia.length > 0 ? publicMedia : undefined,
+    mediaItems: publicMedia.length > 0 ? publicMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media) : undefined,
   };
 }
 
