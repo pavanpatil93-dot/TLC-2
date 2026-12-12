@@ -1,3 +1,4 @@
+import { CardPhotos } from './CardPhotos';
 import React, { useState } from 'react';
 import {
   Bookmark,
@@ -149,6 +150,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               </div>
             )}
           </button>
+          <CardPhotos property={property} />
 
           <button
             type="button"
