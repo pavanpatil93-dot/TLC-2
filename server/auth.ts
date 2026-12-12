@@ -200,7 +200,7 @@ export function createSupabaseAuthService(
           message: 'Email address and password are required.',
         };
       }
-      if (requireStaff && (!config.staffSignInEnabled || !cleanEmail.endsWith(STAFF_EMAIL_DOMAIN))) {
+      if (requireStaff && (!config.staffSignInEnabled || resolveAuthoritativeRole(UserRole.ADMIN, cleanEmail) !== UserRole.ADMIN)) {
         return {
           ok: false,
           statusCode: 403,
