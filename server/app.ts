@@ -361,8 +361,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/users/:userId',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Updating user roles and statuses is restricted to authorized TLC Admins and Managers.'
+      (p) => p.role === UserRole.SUPER_ADMIN && p.status === 'Active',
+      'Updating user access is restricted to active Super Admins.'
     ),
     async (req, res) => {
       try {
@@ -380,10 +380,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        if (targetUserId === principal.id && body.status === 'Suspended') {
+        if (targetUserId === principal.id && ((body.status !== undefined && body.status !== 'Active') || (body.role !== undefined && normalizeRole(body.role) !== UserRole.SUPER_ADMIN))) {
           res.status(400).json({
             ok: false,
-            message: 'You cannot suspend your own active administrator account.',
+            message: 'You cannot remove your own active Super Admin access.',
           });
           return;
         }
