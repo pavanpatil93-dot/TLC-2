@@ -245,7 +245,8 @@ export function resolvePropertyMedia(
           addedAt: property.lastUpdated,
         }));
 
-  const eligibleOwnUnit = ownMediaItems.filter((m) => {
+  const cardUploads = centralMediaLibrary.filter(m => m.scope === 'UNIT' && !!property.id && m.propertyId === property.id && (!m.propertyCode || m.propertyCode === property.propertyCode) && !ownMediaItems.some(i => i.url === m.url));
+  const eligibleOwnUnit = [...ownMediaItems, ...cardUploads].filter((m) => {
     const okApproval = includePendingForStaff || isMediaApproved(m);
     if (!okApproval) return false;
     const effectiveScope = m.scope || suggestScopeForCategory(m.category);
