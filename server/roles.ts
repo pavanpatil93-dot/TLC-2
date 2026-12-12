@@ -132,6 +132,8 @@ export function resolveAuthoritativeRole(
 ): UserRole {
   const normalized = normalizeRole(candidateRole);
   const cleanEmail = email.trim().toLowerCase();
+  const authorizedPersonalAdmins = (process.env.TLC_AUTHORIZED_PERSONAL_ADMINS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+  if (normalized === UserRole.ADMIN && authorizedPersonalAdmins.includes(cleanEmail)) return normalized;
   if (INTERNAL_STAFF_ROLES.has(normalized) && !cleanEmail.endsWith(STAFF_EMAIL_DOMAIN)) {
     return UserRole.CLIENT;
   }

@@ -7,6 +7,7 @@ import {
   isAllowedPublicRegistrationRole,
   isStaffRole,
   normalizeAccountStatus,
+  normalizeRole,
   resolveAuthoritativeRole,
 } from './roles.js';
 
@@ -95,8 +96,9 @@ async function buildPrincipalFromSupabaseUser(
 
   // Role precedence: DB authoritative profile > Supabase app_metadata (server-managed) > restricted user_metadata
   // Never allow a non-@theleasingcompany.in user to receive an internal staff/admin role.
-  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? userMeta.role ?? UserRole.CLIENT;
-  const authoritativeRole = resolveAuthoritativeRole(rawRoleCandidate, email);
+  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? (isStaffRole(normalizeRole(userMeta.role)) ? UserRole.CLIENT : userMeta.role) ?? UserRole.CLIENT;
+  const resolvedRole = resolveAuthoritativeRole(rawRoleCandidate, email);
+  const authoritativeRole = isStaffRole(resolvedRole) && (!user.email_confirmed_at || (!dbProfile && !appMeta.role)) ? UserRole.CLIENT : resolvedRole;
 
   const statusCandidate = dbProfile?.status ?? appMeta.status ?? userMeta.account_status ?? 'Active';
   const status = normalizeAccountStatus(statusCandidate);
