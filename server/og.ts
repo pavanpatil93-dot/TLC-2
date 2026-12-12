@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Request } from 'express';
-import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc';
-import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../src/utils/calculations';
-import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/projectMedia';
-import { ServerRuntimeConfig } from './config';
-import { TlcDataRepository } from './db';
-import { MasterSheetService } from './masterSheet';
-import { isVerifiedPublicAvailable } from './projections';
+import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc.js';
+import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../src/utils/calculations.js';
+import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/projectMedia.js';
+import { ServerRuntimeConfig } from './config.js';
+import { TlcDataRepository } from './db.js';
+import { MasterSheetService } from './masterSheet.js';
+import { isVerifiedPublicAvailable } from './projections.js';
 
 export interface OgPageMetadata {
   title: string;

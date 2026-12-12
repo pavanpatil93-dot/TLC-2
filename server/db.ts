@@ -12,13 +12,13 @@ import {
   PropertyMediaItem,
   ReverificationRequest,
   VerificationStatus,
-} from '../src/types/tlc';
-import { ServerRuntimeConfig } from './config';
+} from '../src/types/tlc.js';
+import { ServerRuntimeConfig } from './config.js';
 import type {
   ClosedInventoryRecord,
   DuplicateLogRecord,
   IncompleteInventoryRecord,
-} from './masterSheet';
+} from './masterSheet.js';
 
 try {
   dns.setDefaultResultOrder('ipv4first');

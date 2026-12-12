@@ -1,5 +1,5 @@
-import { AccountStatus, UserRole } from '../src/types/tlc';
-import { STAFF_EMAIL_DOMAIN } from './config';
+import { AccountStatus, UserRole } from '../src/types/tlc.js';
+import { STAFF_EMAIL_DOMAIN } from './config.js';
 
 export type ServerRoleCategory = 'guest' | 'client' | 'owner' | 'broker' | 'admin';
 
@@ -100,8 +100,8 @@ export function canViewConfidentialVault(role: UserRole, status: AccountStatus):
 }
 
 export function canAccessBrokerNetworks(role: UserRole, status: AccountStatus): boolean {
-  if (status === 'Suspended') return false;
-  return role === UserRole.BROKER || INTERNAL_STAFF_ROLES.has(role);
+  if (status !== 'Active') return false;
+  return APPROVAL_ROLES.has(role);
 }
 
 export function canAccessReverification(role: UserRole, status: AccountStatus): boolean {
@@ -132,6 +132,8 @@ export function resolveAuthoritativeRole(
 ): UserRole {
   const normalized = normalizeRole(candidateRole);
   const cleanEmail = email.trim().toLowerCase();
+  const authorizedPersonalAdmins = (process.env.TLC_AUTHORIZED_PERSONAL_ADMINS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+  if (normalized === UserRole.ADMIN && authorizedPersonalAdmins.includes(cleanEmail)) return normalized;
   if (INTERNAL_STAFF_ROLES.has(normalized) && !cleanEmail.endsWith(STAFF_EMAIL_DOMAIN)) {
     return UserRole.CLIENT;
   }

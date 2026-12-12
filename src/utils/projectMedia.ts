@@ -7,7 +7,7 @@ import {
   PropertyMediaItem,
   TowerMediaCategory,
   UnitMediaCategory,
-} from '../types/tlc';
+} from '../types/tlc.js';
 
 export const PROJECT_MEDIA_CATEGORIES: ProjectMediaCategory[] = [
   'Building Elevation',

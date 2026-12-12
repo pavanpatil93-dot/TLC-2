@@ -7,8 +7,8 @@ import {
   PropertyItem,
   UserRole,
   VerificationStatus,
-} from '../src/types/tlc';
-import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles';
+} from '../src/types/tlc.js';
+import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles.js';
 
 const CLOSED_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.LEASED,
@@ -75,6 +75,13 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
 
   return {
     ...item,
+    sourceRef: undefined,
+    approvalNote: undefined,
+    submittedById: undefined,
+    submittedByName: undefined,
+    submittedByRole: undefined,
+    sourceMissingDetectedAt: undefined,
+    verifiedBy: 'TLC',
     unitNumber: '',
     ownerName: 'TLC Protected Owner',
     ownerPhone: '',
@@ -83,7 +90,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     tenantName: undefined,
     remarks: '',
     source: item.source && !/^\+?\d{8,}$/.test(item.source) ? 'TLC Verified Inventory' : 'TLC Verified Inventory',
-    mediaItems: publicMedia.length > 0 ? publicMedia : undefined,
+    mediaItems: publicMedia.length > 0 ? publicMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media) : undefined,
   };
 }
 
@@ -166,12 +173,7 @@ export function projectBrokerProfile(
 ): BrokerProfile {
   const isAdmin = isApprovalRole(principal.role);
   const isOwnerOfProfile = profile.claimedByAccountId === principal.id;
-  const allowDirectContact =
-    isAdmin ||
-    isOwnerOfProfile ||
-    (profile.verificationStatus === 'Verified' &&
-      profile.accessStatus === 'Active' &&
-      Boolean(profile.contactSharingEnabled));
+  const allowDirectContact = (isAdmin && principal.status === 'Active') || isOwnerOfProfile;
 
   return {
     ...profile,
@@ -188,11 +190,19 @@ export function projectBrokerRequirement(
 ): BrokerRequirement {
   const isAdmin = isApprovalRole(principal.role);
   const isPoster = req.postedByAccountId === principal.id;
-  const allowContact = isAdmin || isPoster || Boolean(req.contactSharingAllowed);
-
+  if ((isAdmin && principal.status === 'Active') || isPoster) return req;
   return {
     ...req,
-    contactPhone: allowContact ? req.contactPhone : undefined,
+    title: `${req.propertyType} — ${req.transactionType}`,
+    publicBrief: '',
+    postedByBrokerId: undefined,
+    postedByAccountId: '',
+    postedByName: 'TLC Protected Broker',
+    postedByCompany: undefined,
+    contactSharingAllowed: false,
+    contactPhone: undefined,
+    furnishingPreference: undefined,
+    possessionTimeline: undefined,
   };
 }
 

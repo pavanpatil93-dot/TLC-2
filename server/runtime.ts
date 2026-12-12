@@ -1,9 +1,9 @@
 import type { Express } from 'express';
-import { loadServerConfig, ServerRuntimeConfig } from './config';
-import { createPostgresRepository, TlcDataRepository } from './db';
-import { AuthService, createSupabaseAuthService } from './auth';
-import { createMasterSheetService, MasterSheetService } from './masterSheet';
-import { createTlcApiApp } from './app';
+import { loadServerConfig, ServerRuntimeConfig } from './config.js';
+import { createPostgresRepository, TlcDataRepository } from './db.js';
+import { AuthService, createSupabaseAuthService } from './auth.js';
+import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
+import { createTlcApiApp } from './app.js';
 
 export interface TlcServerRuntime {
   config: ServerRuntimeConfig;

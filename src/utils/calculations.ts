@@ -8,7 +8,7 @@ import {
   StandardTransactionType,
   VerificationAgeState,
   VerificationStatus,
-} from '../types/tlc';
+} from '../types/tlc.js';
 
 export const TAB_METADATA: Record<
   InventoryTab,

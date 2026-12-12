@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getServerRuntime } from '../server/runtime';
+import { getServerRuntime } from '../server/runtime.js';
 
 /**
  * Vercel Serverless Function entry point for all `/api/*` routes.
@@ -13,7 +13,7 @@ export default function handler(req: IncomingMessage, res: ServerResponse): void
   const apiPath = parsedUrl.searchParams.get('__api_path');
 
   if (ogPath) {
-    req.url = `/api/og/page?path=${encodeURIComponent(ogPath)}`;
+    req.url = `/api/og/page${ogPath.startsWith('/') ? ogPath : `/${ogPath}`}`;
   } else if (apiPath !== null) {
     parsedUrl.searchParams.delete('__api_path');
     const qs = parsedUrl.searchParams.toString();

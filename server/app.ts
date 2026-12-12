@@ -19,18 +19,18 @@ import {
   ReverificationRequest,
   UserRole,
   VerificationStatus,
-} from '../src/types/tlc';
-import { matchProjectForProperty, suggestScopeForCategory } from '../src/utils/projectMedia';
+} from '../src/types/tlc.js';
+import { matchProjectForProperty, suggestScopeForCategory } from '../src/utils/projectMedia.js';
 import {
   AUTHORIZED_MASTER_SHEET_ID,
   getSafeIntegrationStatus,
   inspectDatabaseEnvDiagnosticsSafe,
   OFFICIAL_TLC_WHATSAPP_NUMBER,
   ServerRuntimeConfig,
-} from './config';
-import { AuthService, createAuthMiddlewares } from './auth';
-import { DatabaseUnavailableError, TlcDataRepository } from './db';
-import { MasterSheetService } from './masterSheet';
+} from './config.js';
+import { AuthService, createAuthMiddlewares } from './auth.js';
+import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
+import { MasterSheetService } from './masterSheet.js';
 import {
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
@@ -38,8 +38,8 @@ import {
   isSafePublicImageUrl,
   resolveBinaryCoverImage,
   resolveRequestOrigin,
-} from './og';
-import { issueReferralTokenForPrincipal, verifyAndResolveReferral } from './referrals';
+} from './og.js';
+import { issueReferralTokenForPrincipal, verifyAndResolveReferral } from './referrals.js';
 import {
   canAccessBrokerNetworks,
   canAccessReverification,
@@ -50,7 +50,7 @@ import {
   normalizeAccountStatus,
   normalizeRole,
   resolveAuthoritativeRole,
-} from './roles';
+} from './roles.js';
 import {
   filterEnquiriesForPrincipal,
   isReverificationCandidate,
@@ -60,7 +60,7 @@ import {
   projectConfidentialPropertyVault,
   projectPublicProperty,
   projectReverificationProperty,
-} from './projections';
+} from './projections.js';
 
 export interface TlcServerDeps {
   config: ServerRuntimeConfig;
@@ -361,8 +361,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/users/:userId',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Updating user roles and statuses is restricted to authorized TLC Admins and Managers.'
+      (p) => p.role === UserRole.SUPER_ADMIN && p.status === 'Active',
+      'Updating user access is restricted to active Super Admins.'
     ),
     async (req, res) => {
       try {
@@ -380,10 +380,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        if (targetUserId === principal.id && body.status === 'Suspended') {
+        if (targetUserId === principal.id && ((body.status !== undefined && body.status !== 'Active') || (body.role !== undefined && normalizeRole(body.role) !== UserRole.SUPER_ADMIN))) {
           res.status(400).json({
             ok: false,
-            message: 'You cannot suspend your own active administrator account.',
+            message: 'You cannot remove your own active Super Admin access.',
           });
           return;
         }
@@ -1514,9 +1514,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
-  app.get('/api/og/page', async (req, res) => {
+  app.get(['/api/og/page', '/api/og/page/:kind/:slug'], async (req, res) => {
     try {
-      const rawPath = String(req.query.path || req.originalUrl || '/');
+      const rawPath = typeof req.params.kind === 'string' && typeof req.params.slug === 'string' ? `/${req.params.kind}/${encodeURIComponent(req.params.slug)}` : String(req.query.path || req.originalUrl || '/');
       const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
       const ogMeta = await buildOgMetadataForRoutePath(cleanPath, req, config, db, masterSheet);
 
@@ -1600,14 +1600,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     '/api/brokers',
     requirePermission(
       (p) => canAccessBrokerNetworks(p.role, p.status),
-      'TLC CONNECT Broker Directory is restricted to registered Brokers and TLC Admins.'
+      'Only TLC staff may access the full directory; brokers may access their own profile.'
     ),
     async (req, res) => {
       try {
         const principal = req.principal!;
         const profiles = await db.listBrokerProfiles();
         const projected = profiles
-          .filter((p) => isApprovalRole(principal.role) || p.accessStatus !== 'Suspended')
+          .filter((p) => (principal.status === 'Active' && isApprovalRole(principal.role)) || p.claimedByAccountId === principal.id)
           .map((p) => projectBrokerProfile(p, principal));
         res.json({ ok: true, count: projected.length, items: projected });
       } catch (err) {
@@ -1666,8 +1666,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/brokers/:id/claim',
     requirePermission(
-      (p) => canAccessBrokerNetworks(p.role, p.status),
-      'Only registered Brokers and TLC Admins can claim broker directory profiles.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Contact TLC to request a confidential profile claim.'
     ),
     async (req, res) => {
       try {

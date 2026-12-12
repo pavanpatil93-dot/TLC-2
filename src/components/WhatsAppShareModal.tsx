@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Building2, Check, Copy, ShieldCheck, X } from 'lucide-react';
-import { AreaRateBasis, DirectoryProject, PropertyItem } from '../types/tlc';
+import { AreaRateBasis, DirectoryProject, PropertyItem, UserRole } from '../types/tlc';
 import {
   buildWhatsAppUrl,
   formatProjectForWhatsApp,
@@ -9,6 +9,7 @@ import {
 } from '../utils/whatsapp';
 import { resolveProjectPageMedia, resolvePropertyMedia } from '../utils/projectMedia';
 import { useTlcStore } from '../store/useTlcStore';
+import { tlcApi } from '../lib/apiClient';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface WhatsAppShareModalProps {
@@ -40,6 +41,19 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   const [text, setText] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [copied, setCopied] = useState(false);
+  const [freshToken, setFreshToken] = useState<{accountId: string; token: string} | null>(null);
+  const brokerShare = String(activeAccount.role) === UserRole.BROKER && isAuthenticated && import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true';
+  const ownToken = freshToken?.accountId === activeAccount.id ? freshToken.token : undefined;
+  const blocked = brokerShare && !ownToken;
+  useEffect(() => {
+    setFreshToken(null);
+    if (!open || !brokerShare) return;
+    let cancelled = false;
+    void tlcApi.getMyReferralToken().then(r => {
+      if (!cancelled && r.ok && r.data?.refToken) setFreshToken({accountId: activeAccount.id, token: r.data.refToken});
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [open, brokerShare, activeAccount.id]);
 
   const primaryProperty = properties[0] ?? null;
   const resolvedThumbnail = useMemo(() => {
@@ -61,14 +75,14 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
 
   useEffect(() => {
     if (!open || (!properties.length && !project)) return;
-    const verifiedToken = myReferralToken || activeReferral?.refToken || undefined;
+    const verifiedToken = brokerShare ? ownToken : myReferralToken || activeReferral?.refToken || undefined;
     const sender =
-      isAuthenticated && myReferralToken
+      isAuthenticated && verifiedToken && (brokerShare || myReferralToken)
         ? {
             accountId: activeAccount.id,
             refToken: verifiedToken,
             name: activeAccount.name,
-            phone: activeAccount.phone,
+            phone: undefined,
             company: activeAccount.company,
             reraNumber: activeAccount.reraNumber,
             role: activeAccount.role,
@@ -107,11 +121,14 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     activeAccount,
     myReferralToken,
     activeReferral,
+    brokerShare,
+    ownToken,
   ]);
 
   if (!open || (!properties.length && !project)) return null;
 
   const handleCopy = async () => {
+    if (blocked) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -215,7 +232,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
 
         <div>
           <label className="block text-xs font-medium mb-1">Preview Message</label>
+          {blocked && <p role="alert" className="text-xs text-red-600">Signed broker link unavailable or loading. Close and reopen to retry before sharing.</p>}
           <textarea
+            readOnly={brokerShare}
             rows={10}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -226,6 +245,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
         <div className="flex items-center justify-end gap-2 pt-2">
           <button
             type="button"
+            disabled={blocked}
             onClick={handleCopy}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
@@ -233,7 +253,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             <span>{copied ? 'Copied' : 'Copy Message'}</span>
           </button>
           <a
-            href={buildWhatsAppUrl(text, recipientPhone)}
+            href={blocked ? undefined : buildWhatsAppUrl(text, recipientPhone)}
+            aria-disabled={blocked}
+            onClick={e => { if (blocked) e.preventDefault(); }}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Send via WhatsApp"
