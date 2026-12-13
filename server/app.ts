@@ -1,3 +1,4 @@
+import { extractPropertyWithAI } from './propertyAI.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -176,6 +177,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  // AI is opt-in and authenticated; no public unauthenticated model calls.
+  const aiIntakeAttempts = new Map<string, { count: number; until: number }>();
+  app.post('/api/property-intake/extract', requirePermission(
+    p => canSubmitProperty(p.role, p.status)
+  ), async (req,res) => {
+    if(process.env.TLC_AI_INTAKE_ENABLED !== 'true') { res.status(503).json({ok:false,message:'AI extraction is not enabled. Use local extraction.'}); return; }
+    const raw = req.body?.text;
+    if(req.body?.consent!==true || typeof raw!=='string' || !raw.trim() || raw.length>8000) { res.status(400).json({ok:false,message:'Consent and one property message of up to 8000 characters are required.'}); return; }
+    const now=Date.now(), key=req.principal!.id;
+    for(const [id,v] of aiIntakeAttempts) if(v.until<=now) aiIntakeAttempts.delete(id);
+    const entry=aiIntakeAttempts.get(key)||{count:0,until:now+60000};
+    if(entry.count>=3 || aiIntakeAttempts.size>=5000) { res.status(429).json({ok:false,message:'Please use local extraction or retry later.'}); return; }
+    entry.count++;aiIntakeAttempts.set(key,entry);
+    try { const result=await extractPropertyWithAI(raw);res.json({ok:true,...result}); }
+    catch { res.status(503).json({ok:false,message:'AI extraction unavailable. Use local extraction.'}); }
+  });
+
   app.post('/api/traffic', async (req,res) => {
     const values = parseTraffic(req);
     if (!values || (req.principal && isStaffRole(req.principal.role))) { res.sendStatus(204); return; }
