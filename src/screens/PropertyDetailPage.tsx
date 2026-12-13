@@ -24,6 +24,10 @@ import { tlcApi } from '../lib/apiClient';
 import {
   calculateGrossYield,
   formatIndianCurrency,
+  formatNumber,
+  isClosedOrArchived,
+  isRentalTab,
+  primaryAmountForProperty,
   maskPhoneNumber,
 } from '../utils/calculations';
 import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
@@ -56,6 +60,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     filter,
     setRoute,
     openProjectPage,
+    openPropertyPage,
     fetchConfidentialVault,
     notify,
   } = useTlcStore();
@@ -237,6 +242,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
+
+  const similarProperties = properties.filter((p) =>
+    p.id !== property.id && p.tab === property.tab && p.portfolio === property.portfolio &&
+    p.location.trim().toLowerCase() === property.location.trim().toLowerCase() &&
+    p.verificationStatus === VerificationStatus.VERIFIED && !p.sourceMissingFromMasterSheet &&
+    !isClosedOrArchived(p)
+  ).slice(0, 4);
+  const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, I am interested in ${property.propertyCode} - ${property.projectName || property.propertyType}.\n${canonicalUrl}`)}`;
 
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
   const mapsUrl =
@@ -462,6 +475,12 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             </div>
           </section>
 
+          {!isStaff && (
+            <div className="grid grid-cols-2 gap-2 lg:hidden">
+              <a href="#tlc-property-enquiry" className="flex items-center justify-center rounded-lg min-h-11 px-2 bg-[#E96932] text-[#121619] font-semibold text-sm">Request site visit</a>
+              <a href={deskLink} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-1.5 rounded-lg min-h-11 px-2 bg-[#166534] text-white font-semibold text-sm"><WhatsAppIcon className="w-4 h-4"/> Enquire</a>
+            </div>
+          )}
           {/* Interactive Multi-Photo Gallery + Fullscreen Lightbox */}
           <ArchitecturalMediaShowcase
             mode="property"
@@ -585,7 +604,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
 
         {/* Sticky Right Enquiry & Site-Visit Column */}
-        <div className="lg:col-span-4 lg:sticky lg:top-20 space-y-3">
+        <div id="tlc-property-enquiry" className="lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
           <StickyEnquiryBookingRail
             mode="property"
             property={property}
@@ -595,11 +614,23 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             mapsUrl={mapsUrl}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 text-[10px] text-center text-[#646D72] dark:text-[#9AA3A8] font-mono break-all">
-            {canonicalUrl}
-          </p>
+          <p className="px-2 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
         </div>
       </div>
+      {!isStaff && similarProperties.length > 0 && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+          <h2 className="text-base font-bold">Similar properties in {property.location}</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {similarProperties.map((p) => (
+              <button key={p.id} type="button" onClick={() => { openPropertyPage(p); window.scrollTo({ top: 0 }); }} className="text-left rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 hover:border-[#E96932]">
+                <div className="font-semibold text-sm">{p.projectName || p.propertyType}</div>
+                <div className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">{p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft carpet · ` : ''}{p.propertyType}</div>
+                <div className="mt-1 flex justify-between gap-2 text-xs font-semibold"><span>{primaryAmountForProperty(p) > 0 ? formatIndianCurrency(primaryAmountForProperty(p), isRentalTab(p.tab)) : 'Price on request'}</span><span className="text-[#B84514] dark:text-[#F48A5D]">View details →</span></div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 };
