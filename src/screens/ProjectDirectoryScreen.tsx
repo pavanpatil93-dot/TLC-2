@@ -1,3 +1,4 @@
+import { apiRequest } from '../lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   ExternalLink,
@@ -10,6 +11,7 @@ import {
   DirectoryProject,
   PropertyItem,
   VerificationStatus,
+  UserRole,
 } from '../types/tlc';
 import {
   calculateRateForBasis,
@@ -48,6 +50,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     setRoute,
     isStaffSession,
     portalView,
+    activeAccount,
   } = useTlcStore();
 
   const totalProjectCount = projectStats.total || projects.length;
@@ -65,6 +68,10 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(48);
   const [selectedProject, setSelectedProject] = useState<DirectoryProject | null>(null);
+  const [editing, setEditing] = useState<DirectoryProject | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const canEdit = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
   const [addOpen, setAddOpen] = useState(false);
 
   // Add project form state
@@ -150,9 +157,59 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     };
   };
 
-  const handleAddProject = (e: React.FormEvent) => {
+  const openEditor = (project: DirectoryProject) => {
+    setEditing(project);
+    setOfficialName(project.officialName);
+    setDeveloperName(project.developerName);
+    setLocality(project.locality);
+    setReraNumber(project.reraNumber);
+    setConstructionStatus(project.constructionStatus);
+    setAreaRange(project.areaRange);
+    setPriceRange(project.priceRange);
+    setSaveError('');
+    setAddOpen(true);
+  };
+
+  const closeEditor = () => {
+    if (saving) return;
+    setEditing(null);
+    setAddOpen(false);
+    setOfficialName('');
+    setDeveloperName('Panchshil Realty');
+    setLocality('Kharadi');
+    setReraNumber('');
+    setConstructionStatus('Ready to Move');
+    setAreaRange('500 - 5,000 sq.ft carpet');
+    setPriceRange('Price on Request');
+    setSaveError('');
+  };
+
+  const handleAddProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!officialName.trim()) return;
+    if (!officialName.trim() || saving) return;
+    if (editing) {
+      if (!canEdit) return;
+      const fields = { officialName, developerName, locality, reraNumber, constructionStatus, areaRange, priceRange };
+      const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) =>
+        value !== editing[key as keyof typeof fields]));
+      if (!Object.keys(changes).length) { closeEditor(); return; }
+      setSaving(true);
+      setSaveError('');
+      try {
+        const result = await apiRequest<{ project: DirectoryProject }>(
+          '/api/admin/projects/' + encodeURIComponent(editing.id),
+          { method: 'PATCH', body: JSON.stringify(changes) }
+        );
+        const project = result.data?.project;
+        if (!result.ok || project?.id !== editing.id) {
+          setSaveError(result.message || 'Project could not be saved. Try again.');
+          return;
+        }
+        upsertProject(project);
+        closeEditor();
+      } finally { setSaving(false); }
+      return;
+    }
     upsertProject({
       id: `TLC-PRJ-${Date.now().toString().slice(-4)}`,
       officialName: officialName.trim(),
@@ -268,6 +325,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   commonPhotoCount={media.projectGallery.length}
                   towerCount={towerCount}
                   stats={stats}
+                  onEdit={canEdit ? () => openEditor(prj) : undefined}
                   onQuickView={() => setSelectedProject(prj)}
                   onOpenFullPage={() => openProjectPage(prj)}
                   onShareWhatsApp={
@@ -368,14 +426,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       {/* Add Project Modal */}
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
-          <div className="fixed inset-0 bg-black/45" onClick={() => setAddOpen(false)} />
+          <div className="fixed inset-0 bg-black/45" onClick={closeEditor} />
           <form
             onSubmit={handleAddProject}
-            className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
-              <h3 className="text-base font-bold">Add Directory Project</h3>
-              <button type="button" onClick={() => setAddOpen(false)}>
+              <h3 className="text-base font-bold">{editing ? 'Edit project' : 'Add Directory Project'}</h3>
+              <button type="button" onClick={closeEditor}>
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -466,19 +524,21 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
               />
             </div>
+            {saveError && <p role="alert" className="text-red-600">{saveError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setAddOpen(false)}
+                onClick={closeEditor}
                 className="px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
+                disabled={saving}
                 className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
               >
-                Save Project
+                {saving ? 'Saving…' : 'Save Project'}
               </button>
             </div>
           </form>

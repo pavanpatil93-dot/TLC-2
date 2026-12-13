@@ -1125,6 +1125,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // TLC Master Sheet without mandatory project verification (individual
   // property verification & confidential data protections remain enforced).
   // =========================================================================
+  app.patch('/api/admin/projects/:id', requirePermission(
+    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+  ), async (req, res) => {
+    try {
+      const fields = ['officialName', 'developerName', 'locality', 'reraNumber',
+        'constructionStatus', 'areaRange', 'priceRange'] as const;
+      const changes: Partial<DirectoryProject> = {};
+      const body = req.body ?? {};
+      for (const field of fields) {
+        if (!Object.hasOwn(body, field)) continue;
+        const value = body[field];
+        if (typeof value !== 'string' || value.trim().length > 240 ||
+          (['officialName', 'developerName', 'locality'].includes(field) && !value.trim()) ||
+          (field === 'constructionStatus' && !['Ready to Move', 'Completed', 'Under Construction', 'New Launch'].includes(value))) {
+          res.status(400).json({ ok: false, message: 'Check the project details and try again.' });
+          return;
+        }
+        Object.assign(changes, { [field]: value.trim() });
+      }
+      const id = String(req.params.id);
+      const sheet = id.startsWith('prj-') && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet();
+      const projects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
+      const project = projects.find(item => item.id === id && item.division === 'Commercial');
+      if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
+      const saved = await db.saveProjectEdit(project, changes);
+      res.json({ ok: true, project: { ...project, ...saved } });
+    } catch (err) { handleRouteError(res, err); }
+  });
+
   app.get('/api/projects', async (req, res) => {
     try {
       const forceRefresh = req.query.refresh === 'true';
@@ -1157,12 +1186,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const live = await masterSheet.fetchActiveProjects(forceRefresh);
 
           const customProjects = dbProjects.filter((p) => !p.id.startsWith('prj-'));
-          const combinedProjects = (
+          const directory = (
             customProjects.length > 0
               ? [...live.projects, ...customProjects].sort((a, b) =>
                   a.officialName.localeCompare(b.officialName)
                 )
               : live.projects).filter((p) => p.division === 'Commercial');
+          const combinedProjects = dbAvailable ? await db.applyProjectEdits(directory) : directory;
 
           const dbMasterSheetCount = dbProjects.filter((p) => p.id.startsWith('prj-')).length;
           if (dbAvailable && (forceRefresh || dbMasterSheetCount !== live.projects.length)) {
@@ -1211,7 +1241,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           count: dbProjects.length,
           commercialCount,
           residentialCount,
-          projects: dbProjects,
+          projects: await db.applyProjectEdits(dbProjects),
           centralMediaLibrary: approvedMedia,
         });
         return;
@@ -1545,7 +1575,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) projects = live.projects;
       }
-      const project = findProjectBySlugOrId(projects, idOrSlug);
+      const edited = await db.applyProjectEdits(projects).catch(() => projects);
+      const original = findProjectBySlugOrId(projects, idOrSlug);
+      const project = original ? edited.find(item => item.id === original.id) : findProjectBySlugOrId(edited, idOrSlug);
       if (!project) {
         res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
@@ -1558,10 +1590,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           ])
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
+      const matchingProject = projects.find(item => item.id === project.id) ?? project;
       const publicUnits = allProps
         .filter((p) => {
           if (!isVerifiedPublicAvailable(p)) return false;
-          const m = matchProjectForProperty(p, [project]);
+          const m = matchProjectForProperty(p, [matchingProject]);
           return m !== null;
         })
         .map(projectPublicProperty);
@@ -1570,7 +1603,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
         if ((m.scope || 'PROJECT') === 'UNIT') return false;
         if (m.projectId && m.projectId === project.id) return true;
-        return matchProjectForProperty({ projectId: m.projectId, projectName: m.projectName || '' }, [project]) !== null;
+        return matchProjectForProperty({ projectId: m.projectId, projectName: m.projectName || '' }, [matchingProject]) !== null;
       });
 
       res.json({

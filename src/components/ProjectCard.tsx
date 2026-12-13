@@ -1,6 +1,6 @@
 import { CardPhotos } from './CardPhotos';
-import React, { useState } from 'react';
-import { Building2, MapPin } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Building2, MapPin, Pencil } from 'lucide-react';
 import { DirectoryProject, PropertyMediaItem } from '../types/tlc';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -21,6 +21,7 @@ interface ProjectCardProps {
   commonPhotoCount: number;
   towerCount: number;
   stats: ProjectMarketTelemetry;
+  onEdit?: () => void;
   onQuickView: () => void;
   onOpenFullPage: () => void;
   onShareWhatsApp?: () => void;
@@ -33,10 +34,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   towerCount,
   stats,
   onQuickView,
+  onEdit,
   onOpenFullPage,
   onShareWhatsApp,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => setImgFailed(false), [coverPhoto?.url]);
 
   return (
     <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
@@ -85,6 +88,11 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
         </button>
 
           <CardPhotos project={project} />
+          {onEdit && <button type="button" onClick={onEdit}
+            aria-label={`Edit ${project.officialName}`}
+            className="absolute right-2 top-2 z-10 inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-3 text-xs font-semibold text-slate-900 shadow hover:bg-orange-50 focus-visible:ring-2">
+            <Pencil size={15} aria-hidden="true" /> Edit
+          </button>}
         </div>
         {/* Body */}
         <div className="p-4 space-y-3">

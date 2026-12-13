@@ -137,6 +137,9 @@ export interface TlcDataRepository {
     }
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
+  applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
+  saveProjectEdit(project: DirectoryProject, changes: Partial<DirectoryProject>): Promise<Partial<DirectoryProject>>;
+
   bulkUpsertProjects(projects: DirectoryProject[]): Promise<number>;
   reconcileMasterSheetProjects(projects: DirectoryProject[]): Promise<number>;
   listCentralMedia(): Promise<PropertyMediaItem[]>;
@@ -871,6 +874,34 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       };
       await this.upsertProperty(updated);
       return updated;
+    },
+
+    async applyProjectEdits(projects) {
+      const edits = await safeQuery<{project_id: string; source_name: string; source_locality: string; changes: Partial<DirectoryProject>}>(
+        'SELECT project_id, source_name, source_locality, changes FROM tlc_metrics.project_edits'
+      );
+      const byId = new Map(edits.map(edit => [edit.project_id, edit]));
+      return projects.map(project => {
+        const edit = byId.get(project.id);
+        return edit && edit.source_name === project.officialName && edit.source_locality === project.locality
+          ? { ...project, ...edit.changes }
+          : project;
+      });
+    },
+
+    async saveProjectEdit(project, changes) {
+      const rows = await safeQuery<{changes: Partial<DirectoryProject>}>(
+        `INSERT INTO tlc_metrics.project_edits AS existing (project_id, source_name, source_locality, changes)
+         VALUES ($1, $2, $3, $4::jsonb)
+         ON CONFLICT (project_id) DO UPDATE SET
+           changes = CASE WHEN existing.source_name = EXCLUDED.source_name
+                            AND existing.source_locality = EXCLUDED.source_locality
+                          THEN existing.changes || EXCLUDED.changes ELSE EXCLUDED.changes END,
+           source_name = EXCLUDED.source_name, source_locality = EXCLUDED.source_locality
+         RETURNING changes`,
+        [project.id, project.officialName, project.locality, JSON.stringify(changes)]
+      );
+      return rows[0].changes;
     },
 
     async listProjects(): Promise<DirectoryProject[]> {
