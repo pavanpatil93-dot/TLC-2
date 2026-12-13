@@ -1,3 +1,4 @@
+import { tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -185,7 +186,24 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   // Queue Rejection Note State
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
-  const loadPropertyIntoForm = (item: PropertyItem) => {
+  const [saving, setSaving] = useState(false);
+  const [loadingEdit, setLoadingEdit] = useState(false);
+  const [result, setResult] = useState('');
+  const requestId = useRef(0);
+  const loadPropertyIntoForm = async (item: PropertyItem) => {
+    const request = ++requestId.current;
+    setResult('');
+    if (canApprovePublish(activeAccount.role)) {
+      setLoadingEdit(true);
+      const response = await tlcApi.getListingEditor(item.id);
+      if (request !== requestId.current) return;
+      setLoadingEdit(false);
+      if (!response.ok || response.data?.item?.id !== item.id) {
+        notify(response.message || 'Unable to load full listing. Edit cancelled to protect saved details.', 'warning');
+        return;
+      }
+      item = response.data.item;
+    }
     setMode('single');
     setEditingId(item.id);
     setTab(item.tab);
@@ -268,6 +286,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   }, [editingUploadProperty]);
 
   const resetForm = (nextTab: InventoryTab = InventoryTab.OFFICE_LEASE) => {
+    requestId.current++;
+    setLoadingEdit(false);
+    setResult('');
     setEditingId(null);
     setTab(nextTab);
     setPropertyCode(generateNextPropertyCode(nextTab, properties));
@@ -430,7 +451,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       googleMapsUrl: googleMapsUrl.trim() || undefined,
       videoUrl: videoUrl.trim() || undefined,
       brochureName: brochureName.trim() || undefined,
-      images: mediaItems.map((m) => m.url),
+      images: [], // mediaItems carries the photos once, including their approval state
       mediaItems,
       remarks: remarks.trim(),
       submittedById: activeAccount.id,
@@ -736,7 +757,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     });
   };
 
-  const saveListing = (intent: 'draft' | 'review' | 'publish') => {
+  const saveListing = async (intent: 'draft' | 'review' | 'publish') => {
+    if (saving || mediaUploading || loadingEdit) return;
     if (!projectName.trim() || !propertyCode.trim() || exactCodeConflict) {
       notify('Project Name and a unique Property Code are required.', 'warning');
       return;
@@ -771,16 +793,22 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       lastUpdated: today,
     };
 
-    upsertProperty(finalItem);
-    if (intent === 'publish') {
-      notify(`${finalItem.propertyCode} published Verified & Live!`, 'success');
-    } else if (intent === 'review') {
-      notify(`${finalItem.propertyCode} submitted to TLC Review Queue`, 'success');
-    } else {
-      notify(`${finalItem.propertyCode} saved as Draft`, 'info');
-    }
-    if (!editingId) {
-      resetForm(tab);
+    setSaving(true);
+    setResult('');
+    try {
+      const saved = await upsertProperty(finalItem, !!editingId);
+      if (!saved) {
+        setResult('Save not confirmed. Your entries are still here.');
+        return;
+      }
+      const pending = saved.mediaItems?.filter(m => !m.approvedForPublic || m.approvalStatus !== 'Approved').length || 0;
+      const status = intent === 'publish' ? 'published live' : saved.approvalStatus === 'Draft' ? 'saved as draft' : 'submitted for review';
+      const message = `${saved.propertyCode} ${status}.` + (pending ? ` ${pending} photos still need approval.` : '');
+      if (!editingId) resetForm(tab);
+      setResult(message);
+      notify(message, 'success');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -879,7 +907,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const missingPhotosList = useMemo(
     () =>
       properties.filter(
-        (p) => p.archiveStatus === ArchiveStatus.ACTIVE && p.images.length === 0
+        (p) => p.archiveStatus === ArchiveStatus.ACTIVE && !p.images?.length && !p.mediaItems?.length
       ),
     [properties]
   );
@@ -2145,10 +2173,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 )}
 
                 <div className="space-y-2 pt-2">
+                  {result && <p role="status" className="text-sm font-semibold">{result}</p>}
+                  {(saving || loadingEdit) && <p role="status">{saving ? 'Saving listing…' : 'Loading listing…'}</p>}
                   {canApprove && (
                     <button
                       type="button"
-                      disabled={exactCodeConflict || missingForLive.length > 0}
+                      disabled={saving || loadingEdit || mediaUploading || exactCodeConflict || missingForLive.length > 0}
                       onClick={() => saveListing('publish')}
                       className="w-full py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
                     >
@@ -2157,7 +2187,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   )}
                   <button
                     type="button"
-                    disabled={exactCodeConflict}
+                    disabled={saving || loadingEdit || mediaUploading || exactCodeConflict}
                     onClick={() => saveListing('review')}
                     className={`w-full py-2.5 rounded-lg font-semibold disabled:opacity-50 ${
                       canApprove
@@ -2169,7 +2199,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={exactCodeConflict}
+                    disabled={saving || loadingEdit || mediaUploading || exactCodeConflict}
                     onClick={() => saveListing('draft')}
                     className="w-full py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
                   >

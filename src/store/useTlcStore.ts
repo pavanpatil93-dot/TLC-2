@@ -549,7 +549,7 @@ interface TlcContextValue {
   toggleShortlist: (id: string) => void;
   clearShortlist: () => void;
   toggleFavorite: (id: string) => void;
-  upsertProperty: (item: PropertyItem) => Promise<void>;
+  upsertProperty: (item: PropertyItem, editing?: boolean) => Promise<PropertyItem | null>;
   bulkUpsertProperties: (items: PropertyItem[]) => void;
   verifyProperty: (id: string) => Promise<{ ok: boolean; missing: string[] }>;
   reviewPropertySubmission: (
@@ -1528,30 +1528,29 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearShortlist = () => setState((s) => ({ ...s, shortlistIds: [] }));
 
-  const upsertProperty = async (item: PropertyItem) => {
+  const upsertProperty = async (item: PropertyItem, editing = false) => {
     const nowDate = new Date().toISOString().slice(0, 10);
-    const exists = state.properties.some((p) => p.id === item.id);
+    if (!isAuthenticated) {
+      notify('Sign in again to save. Your form is still open.', 'warning');
+      return null;
+    }
+    const exists = editing || state.properties.some(p => p.id === item.id);
     if (!exists) {
       const dup = findDuplicateProperty(item, state.properties);
       if (dup) {
-        notify(
-          `Duplicate blocked: ${item.propertyCode} matches existing listing ${dup.propertyCode} (${dup.projectName}).`,
-          'warning'
-        );
-        return;
+        notify(`Duplicate blocked: ${dup.propertyCode} (${dup.projectName}).`, 'warning');
+        return null;
       }
     }
-
-    let persisted = item;
-    if (isAuthenticated) {
-      const res = exists
-        ? await tlcApi.updateProperty(item.id, item)
-        : await tlcApi.createProperty(item);
-      if (!res.ok || !res.data?.item) {
-        notify(res.message || 'Unable to save property listing to database.', 'warning');
-        return;
-      }
-      persisted = res.data.item;
+    const publish = item.approvalStatus === 'Approved' && item.verificationStatus === VerificationStatus.VERIFIED;
+    const res = exists
+      ? await tlcApi.updateProperty(item.id, item, publish)
+      : await tlcApi.createProperty(item, publish);
+    const persisted = res.data?.item;
+    if (!res.ok || !persisted || (exists && persisted.id !== item.id) ||
+        (publish && (persisted.approvalStatus !== 'Approved' || persisted.verificationStatus !== VerificationStatus.VERIFIED))) {
+      notify(res.message || 'Save was not confirmed. Check the listing before retrying.', 'warning');
+      return null;
     }
 
     setState((s) => {
@@ -1591,8 +1590,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       return { ...s, properties: nextList, centralMediaLibrary: nextCentral };
     });
-    notify(`Saved ${persisted.propertyCode} (${persisted.projectName})`, 'success');
     void refreshAdminSummary();
+    return persisted;
   };
 
   const upsertCentralMedia = async (media: PropertyMediaItem) => {
@@ -2087,7 +2086,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     if (isAuthenticated) {
-      const res = await tlcApi.updateProperty(id, patch);
+      const res = await tlcApi.updateProperty(id, patch, decision === 'Approved');
       if (!res.ok || !res.data?.item) {
         notify(res.message || `Failed to update ${target.propertyCode}.`, 'warning');
         return { ok: false };

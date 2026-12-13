@@ -1,3 +1,4 @@
+import {resolvePropertyMedia} from '../src/utils/projectMedia.ts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createTlcApiApp } from '../server/app.ts';
@@ -67,8 +68,30 @@ try {
   const visible = await listings();
   assert.equal(visible[0].priceOrRent, 26000);
   assert.doesNotMatch(JSON.stringify(visible), /Private|adminFollowUpAt/);
+  const publish = (body: object) => fetch(base + 'properties/abc', {
+    method:'PATCH', headers:{ Authorization:'Bearer admin','Content-Type':'application/json','X-TLC-Publish':'1' },
+    body:JSON.stringify(body)
+  });
+  assert.equal((await publish({availabilityStatus:AvailabilityStatus.SOLD})).status,422);
+  const mediaItems = Array.from({length:13},(_,i)=>({
+    id:'image-'+i, url:'data:image/webp;base64,'+Buffer.from('sample'+i).toString('base64'),
+    projectName:item.projectName, scope:i<9?'PROJECT':'UNIT',category:'Building Exterior',
+    approvedForPublic:i<7,approvalStatus:i<7?'Approved':'Pending Review'
+  }));
+  assert.equal((await publish({mediaItems,images:mediaItems.map(m=>m.url),priceOrRent:27000,rent:27000})).status,200);
+  const [publicItem] = await listings();
+  assert.equal(publicItem.priceOrRent,27000);
+  assert.equal(publicItem.images.length,7);
+  assert.equal(resolvePropertyMedia(publicItem,[],[]).gallery.length,7);
+  assert.doesNotMatch(JSON.stringify(publicItem),/data:image|Pending Review/);
+  assert.equal((await fetch(base+'public/photos/abc/image-7')).status,404);
+  assert.equal((await fetch(base+'public/photos/abc/image-1')).status,200);
+  assert.equal((await fetch(base+'admin/listing-editor/abc')).status,401);
+  const editor = await fetch(base+'admin/listing-editor/abc',{headers:{Authorization:'Bearer admin'}});
+  assert.equal((await editor.json()).item.mediaItems.length,13);
   assert.equal((await card('admin', { availabilityStatus: AvailabilityStatus.LEASED })).status, 200);
   assert.equal((await listings()).length, 0);
+  assert.equal((await fetch(base+'public/photos/abc/image-1')).status,404);
   console.log('Admin card access, audit, public privacy, edit, follow-up and closure passed');
 } finally {
   server.close();

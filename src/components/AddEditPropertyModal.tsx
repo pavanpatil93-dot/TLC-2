@@ -134,7 +134,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       p.id !== editing?.id
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!projectName.trim() || !propertyCode.trim() || duplicateCode) return;
 
@@ -189,8 +189,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       isFavorite: editing?.isFavorite ?? false,
     };
 
-    upsertProperty(nextItem);
-    onClose();
+    if (await upsertProperty(nextItem, !!editing)) onClose();
   };
 
   return (

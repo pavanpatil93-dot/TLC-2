@@ -647,7 +647,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async upsertProperty(item: PropertyItem): Promise<PropertyItem> {
-      await safeQuery(
+      const rows = await safeQuery<{payload: PropertyItem}>(
         `INSERT INTO tlc_properties (id, property_code, verification_status, availability_status, payload, updated_at)
          VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
          ON CONFLICT (id)
@@ -656,7 +656,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
            verification_status = EXCLUDED.verification_status,
            availability_status = EXCLUDED.availability_status,
            payload = EXCLUDED.payload,
-           updated_at = NOW()`,
+           updated_at = NOW() RETURNING payload`,
         [
           item.id,
           item.propertyCode,
@@ -665,7 +665,8 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           JSON.stringify(item),
         ]
       );
-      return item;
+      if (rows[0]?.payload.id !== item.id) throw new Error('Property save was not confirmed.');
+      return rows[0].payload;
     },
 
     async bulkUpsertProperties(items: PropertyItem[]): Promise<number> {

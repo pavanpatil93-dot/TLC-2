@@ -280,12 +280,18 @@ export function resolvePropertyMedia(
   if (projectKey) {
     const seenUrls = new Set<string>(sortedUnitPhotos.map((u) => u.url));
 
-    for (const m of centralMediaLibrary) {
+    // Listing uploads can carry their own project/tower photos without a central copy.
+    const attached = ownMediaItems.filter(m => m.scope === 'PROJECT' || m.scope === 'TOWER');
+    for (const m of [...attached, ...centralMediaLibrary]) {
       if (!(includePendingForStaff || isMediaApproved(m))) continue;
       if (seenUrls.has(m.url)) continue;
 
       const itemProjectKey = normalizeProjectKey(m.projectName);
-      const sameProject = m.projectId && matchedProject
+      const sameProject = attached.includes(m)
+        ? (!m.projectId || !property.projectId || m.projectId === property.projectId) &&
+          (!m.projectName || normalizeProjectKey(m.projectName) === normalizeProjectKey(property.projectName) ||
+            (!!m.projectId && m.projectId === property.projectId))
+        : m.projectId && matchedProject
         ? m.projectId === matchedProject.id
         : itemProjectKey === projectKey && (!m.projectId || projects.length === 0);
 

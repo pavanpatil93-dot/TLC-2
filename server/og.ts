@@ -195,7 +195,7 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
   return out.replace('</head>', `    ${extraTags}\n  </head>`);
 }
 
-function decodeDataImageUrl(dataUrl: string): { buffer: Buffer; contentType: string } | null {
+export function decodeDataImageUrl(dataUrl: string): { buffer: Buffer; contentType: string } | null {
   const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/i);
   if (!match) return null;
   const contentType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();

@@ -235,7 +235,7 @@ export function computeDetailedCompleteness(property: PropertyItem): Completenes
   evaluate('Location', Boolean(property.location.trim()));
   evaluate('Carpet Area', property.carpetAreaSqFt > 0);
   evaluate('Unit Number', Boolean(property.unitNumber.trim() && property.unitNumber.trim() !== '-'));
-  evaluate('Photos', property.images.length > 0);
+  evaluate('Photos', !!property.mediaItems?.length || property.images.length > 0);
 
   const stdTx = resolveStandardTransactionType(property.transactionType, property.tab);
   if (stdTx === StandardTransactionType.LEASE) {

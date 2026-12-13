@@ -40,6 +40,7 @@ import {
   isSafePublicImageUrl,
   resolveBinaryCoverImage,
   resolveRequestOrigin,
+  decodeDataImageUrl,
 } from './og.js';
 import { issueReferralTokenForPrincipal, verifyAndResolveReferral } from './referrals.js';
 import {
@@ -154,7 +155,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       },
       credentials: false,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-TLC-Publish'],
     })
   );
 
@@ -612,6 +613,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
 
   // Tier 1: Public Verified Available Inventory (Strictly Sanitized)
+  app.get('/api/public/photos/:id/:mediaId', async (req, res) => {
+    try {
+      const item = await db.getPropertyByIdOrCode(req.params.id);
+      const media = item?.mediaItems?.find(m => m.id === req.params.mediaId);
+      if (!item || item.id !== req.params.id || !isVerifiedPublicAvailable(item) ||
+          !media?.approvedForPublic || media.approvalStatus !== 'Approved') {
+        res.sendStatus(404);
+        return;
+      }
+      const image = decodeDataImageUrl(media.url);
+      if (!image) { res.sendStatus(404); return; }
+      res.type(image.contentType).send(image.buffer);
+    } catch (err) { handleRouteError(res, err); }
+  });
+
+  app.get('/api/admin/listing-editor/:id', requirePermission(
+    p => p.status === 'Active' && isApprovalRole(p.role) && canViewConfidentialVault(p.role, p.status)
+  ), async (req, res) => {
+    try {
+      const item = await db.getPropertyByIdOrCode(String(req.params.id));
+      if (!item || item.id !== req.params.id) { res.sendStatus(404); return; }
+      const actor = req.principal!;
+      await db.recordAuditLog({actorId:actor.id, actorEmail:actor.email, actorRole:actor.role,
+        action:'VIEW_CONFIDENTIAL_PROPERTY_VAULT', resourceType:'property', resourceId:item.id,
+        metadata:{propertyCode:item.propertyCode}});
+      res.json({ok:true,item:{...item,adminFollowUpAt:undefined,images:item.mediaItems?.length ? [] : item.images}});
+    } catch(err) { handleRouteError(res,err); }
+  });
+
   app.get('/api/properties/public', async (_req, res) => {
     try {
       const all = await db.listProperties();
@@ -726,6 +756,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
         const sanitizedItem: PropertyItem = {
           ...(payload as PropertyItem),
+          mediaItems: isAdmin ? payload.mediaItems : payload.mediaItems?.map(m => ({
+            ...m, approvedForPublic: false, approvalStatus: 'Pending Review'
+          })),
           id: generatedId,
           propertyCode: generatedCode,
           dateAdded: payload.dateAdded || today,
@@ -735,7 +768,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           verificationStatus: isAdmin
             ? payload.verificationStatus ?? VerificationStatus.VERIFIED
             : VerificationStatus.PENDING,
-          approvalStatus: isAdmin ? 'Approved' : 'Pending Review',
+          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Approved' : 'Pending Review',
           availabilityStatus: isAdmin
             ? payload.availabilityStatus ?? AvailabilityStatus.AVAILABLE
             : AvailabilityStatus.NOT_CONFIRMED,
@@ -744,7 +777,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           submittedByRole: principal.role,
         };
 
+        if (isAdmin && req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(sanitizedItem)) {
+          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
+          return;
+        }
         const saved = await db.upsertProperty(sanitizedItem);
+        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {
+          res.status(409).json({ ok:false, message:'Listing saved but public availability was not confirmed. Reopen it to review.' });
+          return;
+        }
         await db.recordAuditLog({
           actorId: principal.id,
           actorEmail: principal.email,
@@ -869,6 +910,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             ...(availabilityOnly ? { availabilityStatus: patch.availabilityStatus } : patch),
             id: existing.id,
             propertyCode: existing.propertyCode,
+            mediaItems: patch.mediaItems?.map(m => ({
+              ...m, approvedForPublic: false, approvalStatus: 'Pending Review'
+            })) ?? existing.mediaItems,
             submittedById: existing.submittedById,
             submittedByName: existing.submittedByName,
             submittedByRole: existing.submittedByRole,
@@ -878,7 +922,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           };
         }
 
+        if (isAdmin && req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(updated)) {
+          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
+          return;
+        }
         const saved = await db.upsertProperty(updated);
+        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {
+          res.status(409).json({ ok:false, message:'Listing saved but public availability was not confirmed. Reopen it to review.' });
+          return;
+        }
         await db.recordAuditLog({
           actorId: principal.id,
           actorEmail: principal.email,

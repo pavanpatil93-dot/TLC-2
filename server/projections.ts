@@ -72,7 +72,9 @@ export function isReverificationCandidate(item: PropertyItem): boolean {
 export function projectPublicProperty(item: PropertyItem): PropertyItem {
   const publicMedia = (item.mediaItems ?? []).filter(
     (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
-  );
+  ).map(m => m.url.startsWith('data:image/') ? {
+    ...m, url: '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id)
+  } : m);
 
   return {
     ...item,
@@ -92,6 +94,8 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     tenantName: undefined,
     remarks: '',
     source: item.source && !/^\+?\d{8,}$/.test(item.source) ? 'TLC Verified Inventory' : 'TLC Verified Inventory',
+    // Never fall back to the raw legacy array when a reviewed gallery exists.
+    images: item.mediaItems?.length ? publicMedia.map(m => m.url) : (item.images ?? []),
     mediaItems: publicMedia.length > 0 ? publicMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media) : undefined,
   };
 }

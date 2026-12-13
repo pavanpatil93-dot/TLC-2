@@ -267,7 +267,7 @@ async function apiRequest<T>(
     return {
       ok: response.ok && json.ok !== false,
       status: response.status,
-      message: typeof json.message === 'string' ? json.message : undefined,
+      message: response.status === 413 ? 'Upload too large. Remove some photos and save in smaller batches.' : typeof json.message === 'string' ? json.message : undefined,
       code: typeof json.code === 'string' ? json.code : undefined,
       data: json as unknown as T,
     };
@@ -409,17 +409,23 @@ export const tlcApi = {
     );
   },
 
-  async createProperty(payload: Partial<PropertyItem>) {
+  async getListingEditor(id: string) {
+    return apiRequest<{item: PropertyItem}>(`/api/admin/listing-editor/${encodeURIComponent(id)}`);
+  },
+
+  async createProperty(payload: Partial<PropertyItem>, publish = false) {
     return apiRequest<{ ok: boolean; item: PropertyItem }>('/api/properties', {
+      headers: publish ? {'X-TLC-Publish':'1'} : {},
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  async updateProperty(id: string, patch: Partial<PropertyItem>) {
+  async updateProperty(id: string, patch: Partial<PropertyItem>, publish = false) {
     return apiRequest<{ ok: boolean; item: PropertyItem }>(
       `/api/properties/${encodeURIComponent(id)}`,
       {
+        headers: publish ? {'X-TLC-Publish':'1'} : {},
         method: 'PATCH',
         body: JSON.stringify(patch),
       }
