@@ -92,7 +92,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   } = useTlcStore();
 
   const [quickSearch, setQuickSearch] = useState('');
-  const [txFilter, setTxFilter] = useState<'All' | 'Lease' | 'Sale'>('All');
+  const [txFilter, setTxFilter] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
   const [portfolioFilter, setPortfolioFilter] = useState<
     'All' | 'Commercial' | 'Residential' | 'Land' | 'Investment'
   >('All');
@@ -206,7 +206,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       }
 
       if (txFilter === 'Lease' && !isRentalTab(p.tab)) return false;
-      if (txFilter === 'Sale' && isRentalTab(p.tab)) {
+      if (txFilter === 'Pre-Leased' && p.tab !== InventoryTab.PRE_LEASED) return false;
+      if (txFilter === 'Sale' && (isRentalTab(p.tab) || p.tab === InventoryTab.PRE_LEASED)) {
         return false;
       }
 
@@ -326,7 +327,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   );
 
   const budgetPresets =
-    txFilter === 'Sale' || portfolioFilter === 'Investment'
+    txFilter === 'Sale' || txFilter === 'Pre-Leased' || portfolioFilter === 'Investment'
       ? SALE_BUDGET_PRESETS
       : LEASE_BUDGET_PRESETS;
 
@@ -660,7 +661,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
             {/* Transaction Selection: Rent/Lease | Buy */}
             <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-              {(['All', 'Lease', 'Sale'] as const).map((tx) => (
+              {(['All', 'Lease', 'Sale', 'Pre-Leased'] as const).map((tx) => (
                 <button
                   key={tx}
                   type="button"
@@ -671,7 +672,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
                   }`}
                 >
-                  {tx === 'All' ? 'All Transactions' : tx === 'Lease' ? 'Rent / Lease' : 'Buy'}
+                  {tx === 'All' ? 'All Transactions' : tx === 'Lease' ? 'Rent / Lease' : tx === 'Sale' ? 'Buy' : 'Pre-leased'}
                 </button>
               ))}
             </div>
@@ -889,9 +890,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-10 text-center space-y-2.5">
           <div className="text-sm font-semibold">No properties match your current filters</div>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
-            Clear one or more filters or open the requirement matcher for adjacent micro-market options.
+            Try clearing a filter, or send TLC your requirement for assistance finding suitable commercial spaces.
           </p>
-          <div className="flex justify-center gap-2 pt-1">
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
             <button
               type="button"
               onClick={resetHomeFilters}
@@ -899,13 +900,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             >
               Reset Filters
             </button>
-            <button
-              type="button"
-              onClick={() => setRoute('matcher')}
-              className="px-3.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium"
+            <a
+              href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, please help me find a commercial property in Pune.\nTransaction: \nLocation: \nArea: \nBudget: ')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold"
             >
-              Requirement Matcher
-            </button>
+              <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
+            </a>
           </div>
         </div>
       ) : (
