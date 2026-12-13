@@ -937,7 +937,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     {editingId ? `Editing ${propertyCode}` : '1. Category & Project Identity'}
                   </h3>
                   <p className="text-[#646D72] dark:text-[#9AA3A8]">
-                    Form adapts automatically for Office, Retail/Shop, Pre-Leased &amp; Residential listings
+                    Form adapts automatically for Office, Retail and Pre-Leased listings
                   </p>
                 </div>
                 {editingId && (
@@ -952,7 +952,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </div>
 
               <div className="flex flex-wrap gap-1.5">
-                {Object.values(InventoryTab).map((t) => (
+                {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((t) => (
                   <button
                     key={t}
                     type="button"

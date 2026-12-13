@@ -637,6 +637,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const principal = req.principal!;
         const all = await db.listProperties();
         const items = all
+          .filter(p => p.portfolio === 'Commercial')
           .filter(isReverificationCandidate)
           .map((item) => projectReverificationProperty(item, principal));
         res.json({
@@ -696,6 +697,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const principal = req.principal!;
         const payload = (req.body ?? {}) as Partial<PropertyItem>;
+        if (payload.portfolio === 'Residential' || ['Resi Rent', 'Resi Resale', 'Und Const'].includes(payload.tab || '')) {
+          res.status(400).json({ ok: false, message: 'Only commercial listings are accepted.' });
+          return;
+        }
         if (!payload.projectName?.trim() || !payload.location?.trim()) {
           res.status(400).json({
             ok: false,
@@ -1064,12 +1069,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const live = await masterSheet.fetchActiveProjects(forceRefresh);
 
           const customProjects = dbProjects.filter((p) => !p.id.startsWith('prj-'));
-          const combinedProjects =
+          const combinedProjects = (
             customProjects.length > 0
               ? [...live.projects, ...customProjects].sort((a, b) =>
                   a.officialName.localeCompare(b.officialName)
                 )
-              : live.projects;
+              : live.projects).filter((p) => p.division === 'Commercial');
 
           const dbMasterSheetCount = dbProjects.filter((p) => p.id.startsWith('prj-')).length;
           if (dbAvailable && (forceRefresh || dbMasterSheetCount !== live.projects.length)) {
@@ -1108,6 +1113,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
       }
 
+      dbProjects = dbProjects.filter((p) => p.division === 'Commercial');
       if (dbProjects.length > 0) {
         const commercialCount = dbProjects.filter((p) => p.division === 'Commercial').length;
         const residentialCount = dbProjects.filter((p) => p.division === 'Residential').length;
@@ -1414,7 +1420,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
 
       const staffViewer = Boolean(req.principal && isStaffRole(req.principal.role));
-      if (!staffViewer && !isVerifiedPublicAvailable(prop)) {
+      if (prop.portfolio !== 'Commercial' || (!staffViewer && !isVerifiedPublicAvailable(prop))) {
         res.status(404).json({
           ok: false,
           code: 'PROPERTY_NOT_PUBLICLY_AVAILABLE',
@@ -1427,7 +1433,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         db.listProjects().catch(() => [] as DirectoryProject[]),
         db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
       ]);
-      const matchedProject = matchProjectForProperty(prop, projectsDb);
+      const matchedProject = matchProjectForProperty(prop, projectsDb.filter(p => p.division === 'Commercial'));
       const approvedCentral = mediaAll.filter(
         (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
       );

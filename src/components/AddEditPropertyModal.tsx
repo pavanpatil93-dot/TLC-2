@@ -218,7 +218,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               Inventory Category
             </label>
             <div className="flex flex-wrap gap-1.5">
-              {Object.values(InventoryTab).map((t) => (
+              {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((t) => (
                 <button
                   key={t}
                   type="button"

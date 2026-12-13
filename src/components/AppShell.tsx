@@ -285,7 +285,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           : effectiveRole === 'owner'
             ? 'Owner Dashboard'
             : 'Client Dashboard',
-    dashboard: 'Pune Commercial & Residential Inventory',
+    dashboard: 'Pune Commercial Inventory',
     explore: effectiveRole === 'broker' || isAdminView ? 'Confirmed Inventory' : 'Explore Properties',
     reverification: 'Reverification Required Inventory',
     upload: isAdminView ? 'Verification & Publication' : 'Post Property',

@@ -57,17 +57,11 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       projects.filter((p) => p.division === 'Commercial').length,
     [projectStats.commercial, projects]
   );
-  const residentialProjectCount = useMemo(
-    () =>
-      projectStats.residential ||
-      projects.filter((p) => p.division === 'Residential').length,
-    [projectStats.residential, projects]
-  );
 
   const isStaff = isStaffSession && portalView === 'admin';
 
   const [tab, setTab] = useState<'projects' | 'developers'>('projects');
-  const [divisionFilter, setDivisionFilter] = useState<'All' | 'Commercial' | 'Residential'>('All');
+  const [divisionFilter, setDivisionFilter] = useState<'All' | 'Commercial' | 'Residential'>('Commercial');
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(48);
   const [selectedProject, setSelectedProject] = useState<DirectoryProject | null>(null);
@@ -215,9 +209,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             <div className="flex items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619]">
               {(
                 [
-                  ['All', totalProjectCount],
                   ['Commercial', commercialProjectCount],
-                  ['Residential', residentialProjectCount],
                 ] as const
               ).map(([div, count]) => (
                 <button
@@ -415,7 +407,6 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                 >
                   <option value="Commercial">Commercial</option>
-                  <option value="Residential">Residential</option>
                 </select>
               </div>
             </div>

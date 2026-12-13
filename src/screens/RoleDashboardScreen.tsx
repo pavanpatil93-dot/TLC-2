@@ -823,12 +823,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const commercialProjectsCount =
     adminSummary?.stats.projectsCommercial ??
     (projectStats.commercial || projects.filter((p) => p.division === 'Commercial').length);
-  const residentialProjectsCount =
-    adminSummary?.stats.projectsResidential ??
-    (projectStats.residential || projects.filter((p) => p.division === 'Residential').length);
-  const totalProjectsCount =
-    adminSummary?.stats.projectsTotal ??
-    (projectStats.total || commercialProjectsCount + residentialProjectsCount);
+  const totalProjectsCount = commercialProjectsCount;
   const brokerDirectoryRecordsCount =
     adminSummary?.stats.brokersDirectoryTotal ?? brokerProfiles.length;
   const registeredBrokersCount =
@@ -951,12 +946,6 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           {
             label: 'Commercial Projects',
             value: commercialProjectsCount,
-            sub: 'Authorized Master Sheet',
-            action: () => setRoute('projects'),
-          },
-          {
-            label: 'Residential Projects',
-            value: residentialProjectsCount,
             sub: 'Authorized Master Sheet',
             action: () => setRoute('projects'),
           },

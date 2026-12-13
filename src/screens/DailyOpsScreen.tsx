@@ -186,7 +186,7 @@ export const DailyOpsScreen: React.FC = () => {
         <div className="pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
           <h2 className="text-base font-semibold">Team Ops Pulse ({dailyReports.length})</h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Chronological POA &amp; EOD activity across commercial and residential teams
+            Chronological POA &amp; EOD activity across the commercial team
           </p>
         </div>
 

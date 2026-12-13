@@ -2840,6 +2840,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify('Workspace reset to starter dataset', 'info');
   };
 
+  const commercialProperties = useMemo(() => state.properties.filter(p => p.portfolio === 'Commercial'), [state.properties]);
+  const commercialProjects = useMemo(() => state.projects.filter(p => p.division === 'Commercial'), [state.projects]);
+
   return React.createElement(
     TlcContext.Provider,
     {
@@ -2857,7 +2860,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         filter,
         setFilter,
         resetFilter,
-        properties: state.properties,
+        properties: commercialProperties,
         centralMediaLibrary: state.centralMediaLibrary,
         upsertCentralMedia,
         deleteCentralMedia,
@@ -2869,7 +2872,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         leads: state.leads,
         deals: state.deals,
         calls: state.calls,
-        projects: state.projects,
+        projects: commercialProjects,
         projectStats,
         developers: SEED_DEVELOPERS,
         microMarkets: SEED_MICRO_MARKETS,

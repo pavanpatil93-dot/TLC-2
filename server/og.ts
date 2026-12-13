@@ -118,6 +118,7 @@ export function findProjectBySlugOrId(
   projects: DirectoryProject[],
   identifier: string
 ): DirectoryProject | null {
+  projects = projects.filter((p) => p.division === 'Commercial');
   const clean = decodeURIComponent(String(identifier || '')).trim().toLowerCase();
   if (!clean) return null;
 
@@ -373,7 +374,7 @@ export async function buildOgMetadataForRoutePath(
 
     return {
       title: `Verified Property (${codeOrId.toUpperCase()}) | The Leasing Company Pune`,
-      description: 'Explore verified commercial & residential properties in Pune by The Leasing Company (TLC).',
+      description: 'Explore verified commercial properties in Pune by The Leasing Company (TLC).',
       imageUrl,
       canonicalUrl,
       type: 'website',
@@ -408,7 +409,7 @@ export async function buildOgMetadataForRoutePath(
 
     return {
       title: `Pune Project Directory | The Leasing Company (TLC)`,
-      description: 'Discover active commercial and residential projects in Pune curated by The Leasing Company.',
+      description: 'Discover active commercial projects in Pune curated by The Leasing Company.',
       imageUrl,
       canonicalUrl,
       type: 'website',

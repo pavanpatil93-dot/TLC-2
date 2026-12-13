@@ -127,7 +127,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   );
 
   const commercialCount = activeProps.filter((p) => p.portfolio === 'Commercial').length;
-  const residentialCount = activeProps.filter((p) => p.portfolio === 'Residential').length;
   const verifiedLiveProps = activeProps.filter((p) => isStrictlyLive(p));
   const verifiedLiveCount = verifiedLiveProps.length;
   const recheckDueCount = activeProps.filter(
@@ -401,7 +400,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
         </section>
 
-        <section className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        <section className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
           <button
             type="button"
             onClick={() => {
@@ -415,18 +414,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Offices &amp; retail</div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setFilter((f) => ({ ...f, portfolio: 'Residential', verificationFilter: 'All Active' }));
-              setRoute('explore');
-            }}
-            className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 hover:border-[#C8C2B8] dark:hover:border-[#3A444C]"
-          >
-            <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Residential Stock</div>
-            <div className="mt-1.5 text-2xl font-bold font-mono-num">{residentialCount}</div>
-            <div className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Rent, resale &amp; UC</div>
-          </button>
 
           <button
             type="button"
@@ -655,7 +642,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {/* Category Portfolio Filter: Commercial | Residential | Land | Investment */}
             <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-              {(['All', 'Commercial', 'Residential', 'Land', 'Investment'] as const).map((pf) => (
+              {(['All', 'Commercial', 'Land', 'Investment'] as const).map((pf) => (
                 <button
                   key={pf}
                   type="button"
@@ -737,7 +724,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <option value="Office">Office Space</option>
             <option value="Retail / Shop">Shop / Showroom</option>
             <option value="Pre-Leased">Pre-Leased Investment</option>
-            <option value="Apartment">Residential Apartment</option>
             <option value="Land / Plot">Land / Commercial Plot</option>
           </select>
 
@@ -949,7 +935,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             The Leasing Company (theleasingcompany.in)
           </span>
           <span aria-hidden="true">·</span>
-          <span>Pune Commercial &amp; Residential Marketplace</span>
+          <span>Pune Commercial Marketplace</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

@@ -119,12 +119,6 @@ export const PuneIntelligenceScreen: React.FC = () => {
                     ₹{m.avgCommercialRentPsf}/sf · ₹{m.avgCommercialSalePsf.toLocaleString('en-IN')}/sf
                   </div>
                 </div>
-                <div>
-                  <div className="text-[#646D72] dark:text-[#9AA3A8]">Residential Rent / Sale</div>
-                  <div className="font-mono-num font-semibold mt-0.5">
-                    ₹{m.avgResidentialRentPsf}/sf · ₹{m.avgResidentialSalePsf.toLocaleString('en-IN')}/sf
-                  </div>
-                </div>
               </div>
               <div className="text-[#646D72] dark:text-[#9AA3A8]">
                 <strong className="text-[#202629] dark:text-[#F5F5F2]">Key Hubs:</strong>{' '}

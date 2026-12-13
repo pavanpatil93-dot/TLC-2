@@ -42,6 +42,7 @@ export function isTestOrDummyListing(
 }
 
 export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
+  if (item.portfolio !== 'Commercial' || ['Resi Rent', 'Resi Resale', 'Und Const'].includes(item.tab)) return false;
   if (isTestOrDummyListing(item)) return false;
   if (isClosedProperty(item)) return false;
   if (item.sourceMissingFromMasterSheet) return false;

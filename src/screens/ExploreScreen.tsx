@@ -234,7 +234,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
             {/* Portfolio Segmented Control */}
             <div className="flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-              {(['All', 'Commercial', 'Residential'] as const).map((p) => (
+              {(['All', 'Commercial'] as const).map((p) => (
                 <button
                   key={p}
                   type="button"
@@ -358,7 +358,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
           >
             <option value="All">All Property Types</option>
-            {Object.values(InventoryTab).map((tab) => (
+            {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((tab) => (
               <option key={tab} value={tab}>
                 {tab}
               </option>
