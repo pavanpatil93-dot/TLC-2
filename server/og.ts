@@ -15,6 +15,7 @@ export interface OgPageMetadata {
   imageUrl: string;
   canonicalUrl: string;
   type: 'website' | 'article';
+  noIndex?: boolean;
 }
 
 export function slugifyText(input: string): string {
@@ -143,7 +144,7 @@ export function findProjectBySlugOrId(
   );
 }
 
-function escapeHtmlAttr(str: string): string {
+export function escapeHtmlAttr(str: string): string {
   return str
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
@@ -177,6 +178,8 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, '');
 
   const extraTags = [
+    meta.noIndex ? '<meta name="robots" content="noindex" />' : '',
+    `<link rel="canonical" href="${safeUrl}" />`,
     `<meta property="og:type" content="${meta.type}" />`,
     `<meta property="og:site_name" content="The Leasing Company (TLC)" />`,
     `<meta property="og:url" content="${safeUrl}" />`,
@@ -333,7 +336,7 @@ export async function buildOgMetadataForRoutePath(
   db: TlcDataRepository,
   masterSheet: MasterSheetService
 ): Promise<OgPageMetadata | null> {
-  const origin = resolveRequestOrigin(req, config);
+  const origin = 'https://www.theleasingcompany.in';
   const propMatch = pathname.match(/^\/properties\/([^/?#]+)\/?$/i);
   if (propMatch && propMatch[1]) {
     const codeOrId = decodeURIComponent(propMatch[1]).trim();
@@ -364,7 +367,7 @@ export async function buildOgMetadataForRoutePath(
           title,
           description: desc,
           imageUrl,
-          canonicalUrl,
+          canonicalUrl: origin + "/properties/" + encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase()),
           type: 'website',
         };
       }
@@ -377,6 +380,7 @@ export async function buildOgMetadataForRoutePath(
       description: 'Explore verified commercial properties in Pune by The Leasing Company (TLC).',
       imageUrl,
       canonicalUrl,
+      noIndex: true,
       type: 'website',
     };
   }
@@ -397,9 +401,9 @@ export async function buildOgMetadataForRoutePath(
       if (prj) {
         return {
           title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
-          description: `${prj.division} Project by ${prj.developerName} in ${prj.locality}, Pune · ${prj.constructionStatus} · ${prj.areaRange} · ${prj.priceRange}`,
+          description: [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '),
           imageUrl,
-          canonicalUrl,
+          canonicalUrl: origin + "/projects/" + encodeURIComponent(prj.id),
           type: 'website',
         };
       }
@@ -412,6 +416,7 @@ export async function buildOgMetadataForRoutePath(
       description: 'Discover active commercial projects in Pune curated by The Leasing Company.',
       imageUrl,
       canonicalUrl,
+      noIndex: true,
       type: 'website',
     };
   }

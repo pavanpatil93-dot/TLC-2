@@ -30,11 +30,13 @@ import {
 } from './config.js';
 import { AuthService, createAuthMiddlewares } from './auth.js';
 import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
+import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
 import {
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
   injectOgMetaIntoHtml,
+  escapeHtmlAttr,
   isSafePublicImageUrl,
   resolveBinaryCoverImage,
   resolveRequestOrigin,
@@ -1520,11 +1522,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
-  app.get(['/api/og/page', '/api/og/page/:kind/:slug'], async (req, res) => {
+  app.get('/api/sitemap.xml', async (_req, res) => {
+    try {
+      const xml = await sitemap(db);
+      res.type('application/xml').set('Cache-Control', 'public, max-age=300').send(xml);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.get(['/api/og/page', '/api/og/page/:kind', '/api/og/page/:kind/:slug'], async (req, res) => {
     try {
       const rawPath = typeof req.params.kind === 'string' && typeof req.params.slug === 'string' ? `/${req.params.kind}/${encodeURIComponent(req.params.slug)}` : String(req.query.path || req.originalUrl || '/');
       const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-      const ogMeta = await buildOgMetadataForRoutePath(cleanPath, req, config, db, masterSheet);
+      const kind = req.params.kind;
+      let ogMeta = await buildOgMetadataForRoutePath(cleanPath, req, config, db, masterSheet);
+      let links = '';
+      if (!req.params.slug && (kind === 'properties' || kind === 'projects')) {
+        const properties = kind === 'properties';
+        ogMeta = {
+          title: (properties ? 'Commercial Properties for Rent and Sale in Pune' : 'Commercial Projects in Pune') + ' | The Leasing Company',
+          description: properties ? 'Compare offices, retail spaces and pre-leased properties in Pune by location, area and price.' : 'Explore commercial buildings and business parks across Pune by project and locality.',
+          canonicalUrl: site + '/' + kind,
+          imageUrl: site + '/assets/aistudio/6959.png_f92cc478.png',
+          type: 'website'
+        };
+        const rows = await directoryLinks(db, kind).catch(() => []);
+        links = rows.map(row => '<li><a href="' + escapeHtmlAttr(row.path) + '">' + escapeHtmlAttr(row.label) + '</a></li>').join('');
+      }
 
       const candidateHtmlPaths = [
         path.resolve(process.cwd(), 'dist/index.html'),
@@ -1545,9 +1570,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
       }
       if (!html) {
-        html = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company (TLC)</title><meta name="description" content="Pune Commercial & Residential Real Estate" /></head><body><div id="root"></div></body></html>`;
+        html = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company (TLC)</title><meta name="description" content="Pune Commercial Real Estate" /></head><body><div id="root"></div></body></html>`;
       }
 
+      if (ogMeta) {
+        const content = '<div id="root"><main><h1>' + escapeHtmlAttr(ogMeta.title) +
+          '</h1><p>' + escapeHtmlAttr(ogMeta.description) +
+          '</p><a href="/properties">Properties</a> · <a href="/projects">Projects</a><ul>' + links + '</ul></main></div>';
+        html = html.replace(/<div id="root">[\s\S]*?<\/div>/, () => content);
+      }
       const finalHtml = ogMeta ? injectOgMetaIntoHtml(html, ogMeta) : html;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=60');

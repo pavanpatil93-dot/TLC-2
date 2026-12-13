@@ -182,7 +182,9 @@ function parseBrowserLocationState(): {
     };
   }
 
-  return { route: 'dashboard', propertySlug: null, projectSlug: null, urlRef };
+  const page = pathname.replace(/\/$/, '').toLowerCase();
+  const route = page === '/properties' ? 'explore' : page === '/projects' ? 'projects' : 'dashboard';
+  return { route, propertySlug: null, projectSlug: null, urlRef };
 }
 
 export interface ProjectDirectoryStats {
@@ -749,7 +751,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects)\//i.test(window.location.pathname)) {
+    if (/^\/(properties|projects)(?:\/|$)/i.test(window.location.pathname)) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -827,7 +829,15 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     if (nextRoute !== 'property-detail' && nextRoute !== 'project-detail') {
-      resetRootBrowserPathIfDetail();
+      if (nextRoute === 'explore' || nextRoute === 'projects') {
+        const path = nextRoute === 'explore' ? '/properties' : '/projects';
+        const ref = activeReferral?.refToken;
+        if (window.location.pathname !== path) {
+          window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
+        }
+      } else {
+        resetRootBrowserPathIfDetail();
+      }
     }
     setRouteRaw(nextRoute);
   };
