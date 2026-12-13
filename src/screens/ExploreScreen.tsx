@@ -220,7 +220,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 <button
                   key={tx}
                   type="button"
-                  onClick={() => setTxMode(tx)}
+                  onClick={() => { setTxMode(tx); setFilter((f) => ({ ...f, minBudget: null, maxBudget: null })); }}
                   className={`px-2 py-1 rounded-md text-xs font-semibold whitespace-nowrap ${
                     txMode === tx
                       ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'

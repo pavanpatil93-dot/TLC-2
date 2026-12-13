@@ -57,7 +57,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   onToggleFavorite,
   onShareWhatsApp,
 }) => {
-  const { activeAccount, isStaffSession, portalView, centralMediaLibrary, projects } = useTlcStore();
+  const { activeAccount, isStaffSession, portalView, centralMediaLibrary, projects, openPropertyPage } = useTlcStore();
   const superAdmin = isStaffSession && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === "Active";
 
   const isStaff = isStaffSession && portalView === 'admin';
@@ -70,6 +70,11 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   const rateVal = calculateRateForBasis(property, effectiveBasis);
   const ageState = getVerificationAgeState(property);
   const isVerified = property.verificationStatus === VerificationStatus.VERIFIED;
+
+  const openListing = () => {
+    if (!isStaff && isVerified) openPropertyPage(property);
+    else onOpenDetail();
+  };
 
   // 5-Step Media Resolution Hierarchy
   const resolvedMedia = resolvePropertyMedia(property, centralMediaLibrary, projects, isStaff);
@@ -100,7 +105,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       <div>
         {/* Full-bleed 16:10 Cover Photograph */}
         <div className="relative aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden">
-          <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={onOpenDetail}/>
+          <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={openListing}/>
           <CardPhotos property={property} />
 
           <button
@@ -164,11 +169,11 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           {/* Primary Title, Price & Location + Rate */}
           <button
             type="button"
-            onClick={onOpenDetail}
+            onClick={openListing}
             className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
           >
-            <div className="flex items-baseline justify-between gap-2.5">
-              <h3 className="text-[16px] font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors truncate">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-1">
+              <h3 className="text-[16px] font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words min-w-0">
                 {property.projectName || property.propertyType}
               </h3>
               <span className="text-[16px] font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap shrink-0">
@@ -176,7 +181,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               </span>
             </div>
 
-            <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">
               <span className="inline-flex items-center gap-1 min-w-0 truncate">
                 <MapPin className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
                 <span className="truncate">{property.location}</span>
@@ -239,7 +244,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       </div>
 
       {/* Footer Action Bar */}
-      <div className="px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex items-center justify-between gap-2">
+      <div className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-[#525A5F] dark:text-[#A5AEB4] truncate">
           {property.availabilityStatus}
         </span>
@@ -283,10 +288,10 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
 
           <button
             type="button"
-            onClick={onOpenDetail}
+            onClick={openListing}
             className="px-2.5 py-1 rounded-md bg-[#202629] hover:bg-[#333B40] dark:bg-[#F5F5F2] dark:hover:bg-[#E2E0DC] text-[11px] font-semibold text-white dark:text-[#121619] transition-colors whitespace-nowrap"
           >
-            Quick View
+            {!isStaff && isVerified ? 'View details' : 'Quick View'}
           </button>
         </div>
       </div>
