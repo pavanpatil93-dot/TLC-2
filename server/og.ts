@@ -175,10 +175,13 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     .replace(/<meta\s+property="og:image"[^>]*>/i, '')
     .replace(/<meta\s+property="og:url"[^>]*>/i, '')
     .replace(/<meta\s+property="og:type"[^>]*>/i, '')
+    .replace(/<link\s+rel="canonical"[^>]*>/gi, '')
+    .replace(/<meta\s+name="robots"[^>]*>/gi, '')
+    .replace(/<meta\s+property="og:site_name"[^>]*>/gi, '')
     .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, '');
 
   const extraTags = [
-    meta.noIndex ? '<meta name="robots" content="noindex" />' : '',
+    meta.noIndex ? '<meta name="robots" content="noindex, follow" />' : '<meta name="robots" content="index, follow" />',
     `<link rel="canonical" href="${safeUrl}" />`,
     `<meta property="og:type" content="${meta.type}" />`,
     `<meta property="og:site_name" content="The Leasing Company (TLC)" />`,
@@ -352,7 +355,7 @@ export async function buildOgMetadataForRoutePath(
         const amount = primaryAmountForProperty(prop);
         const priceLabel = amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
         const areaText = prop.carpetAreaSqFt > 0 ? `${formatNumber(prop.carpetAreaSqFt)} sq.ft Carpet` : '';
-        const title = `${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`;
+        const title = `${prop.propertyType || prop.tab} ${isRental ? 'for Lease' : 'for Sale'} in ${prop.location}, Pune – ${prop.projectName} | TLC`;
         const desc = [
           `${prop.location}, Pune`,
           prop.transactionType,

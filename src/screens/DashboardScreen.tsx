@@ -632,7 +632,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       <header className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Offices, showrooms and pre-leased investments.</p>
+          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Offices, showrooms and pre-leased investments. <a href="/locations" className="font-semibold text-[#B84514] dark:text-[#F48A5D] underline">Browse by location</a></p>
         </div>
         <a href="https://wa.me/919766880099?text=Hi%20TLC%2C%20I%20need%20help%20finding%20a%20commercial%20property%20in%20Pune."
           target="_blank" rel="noopener noreferrer"
