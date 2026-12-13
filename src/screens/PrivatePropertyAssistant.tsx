@@ -1,6 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { useTlcStore } from '../store/useTlcStore';
-import { tlcApi } from '../lib/apiClient';
+import { tlcApi, apiRequest } from '../lib/apiClient';
+import { parseBrokerMessage } from '../utils/brokerMessageParser';
+import { Sparkles, ShieldCheck, ClipboardPaste, Camera } from 'lucide-react';
 import { ArchiveStatus, AvailabilityStatus, FurnishingType, InventoryTab, PropertyItem, PropertyMediaItem, UserRole, VerificationStatus } from '../types/tlc';
 import { computeDetailedCompleteness, generateNextPropertyCode, minimumRequiredMissingFields } from '../utils/calculations';
 import { canSubmitUpload } from '../utils/permissions';
@@ -41,8 +43,8 @@ function questions(a:Answers):Question[] {
     {key:'available',label:'Is the property currently available for this transaction?',options:['Available','Not confirmed']},
     {key:'parking',label:'How many parking spaces are included?',optional:true},
     {key:'maintenance',label:'What are the maintenance charges?',optional:true},
-    ...(a.transaction!=='Sale'?[{key:'lockin',label:'What is the lock-in period in months?',optional:true,valid:(v:string)=>Number.isFinite(number(v))&&number(v)>=0},{key:'escalation',label:'What is the rent escalation?',optional:true}]:[]),
-    ...(a.type==='Office'?[{key:'seats',label:'How many workstations are provided?',optional:true,valid:(v:string)=>Number.isInteger(number(v))&&number(v)>=0},{key:'cabins',label:'How many cabins?',optional:true,valid:(v:string)=>Number.isInteger(number(v))&&number(v)>=0}]:[]),
+    ...(a.transaction!=='Sale'?[{key:'lockin',label:'What is the lock-in period in months?',optional:true,valid:(v:string)=>Number.isFinite(number(v))&&number(v)>=0},{key:'escalation',label:'What is the rent escalation?',optional:true},{key:'leaseTenure',label:'What is the agreement tenure in months?',optional:true,valid:positive},{key:'fitout',label:'How many rent-free fit-out days are offered?',optional:true,valid:(v:string)=>Number.isInteger(number(v))&&number(v)>=0}]:[]),
+    ...(a.type==='Office'?[{key:'seats',label:'How many workstations are provided?',optional:true,valid:(v:string)=>Number.isInteger(number(v))&&number(v)>=0},{key:'cabins',label:'How many cabins?',optional:true,valid:(v:string)=>Number.isInteger(number(v))&&number(v)>=0},{key:'conference',label:'How many conference rooms?',optional:true,valid:(v:string)=>Number.isInteger(number(v))&&number(v)>=0}]:[]),
   ];
 }
 function suggestions(raw:string):Answers {
@@ -63,6 +65,7 @@ function suggestions(raw:string):Answers {
 export function PrivatePropertyAssistant(){
   const {activeAccount,isAuthenticated,openAuthModal,properties,upsertProperty}=useTlcStore();
   const [raw,setRaw]=useState(''); const [started,setStarted]=useState(false);
+  const [aiConsent,setAiConsent]=useState(false);const [extracting,setExtracting]=useState(false);const [extractionNote,setExtractionNote]=useState('');
   const [answers,setAnswers]=useState<Answers>({});const [skipped,setSkipped]=useState<string[]>([]);
   const [value,setValue]=useState('');const [error,setError]=useState('');
   const [photos,setPhotos]=useState<PropertyMediaItem[]>([]);const [busy,setBusy]=useState(false);
@@ -71,6 +74,31 @@ export function PrivatePropertyAssistant(){
   const [checking,setChecking]=useState(false);const lock=useRef(false);
   const qs=questions(answers);const q=qs.find(x=>!answers[x.key]&&!skipped.includes(x.key));
   const authorized=isAuthenticated&&canSubmitUpload(activeAccount.role,activeAccount.status);
+  async function begin(useAI:boolean){
+    if(extracting)return;
+    setError('');setExtractionNote('');
+    if(/\b(?:\d+(?:\.\d+)?\s*bhk|residential apartment|residential flat)\b/i.test(raw)){setError('This assistant accepts commercial property only. Please paste one commercial listing.');return;}
+    const initial={...suggestions(raw),...parseBrokerMessage(raw)};
+    let detected=initial;
+    if(useAI){
+      if(!authorized||!aiConsent||!raw.trim())return;
+      setExtracting(true);
+      try{
+        const result=await apiRequest<{answers?:Answers;classification?:string}>('/api/property-intake/extract',{method:'POST',body:JSON.stringify({text:raw,consent:true})});
+        if(result.ok&&result.data?.answers){
+          if(result.data.classification==='residential'||result.data.classification==='multiple'){setError(result.data.classification==='multiple'?'Please submit one property at a time.':'Only commercial properties are accepted.');return;}
+          if(result.data.classification==='commercial'){detected=result.data.answers;setExtractionNote('AI extracted the suggested details. Review and edit anything that is incorrect.');}
+          else setExtractionNote('The AI could not confidently classify this message. Review local suggestions and complete missing details.');
+        }else setExtractionNote('AI unavailable or disabled. Local extraction used instead.');
+      }finally{setExtracting(false);}
+    }else setExtractionNote('Local extraction used. Review suggestions before submitting.');
+    const checked:Answers={};
+    for(const q of questions(detected)){
+      const v=detected[q.key]?.trim();
+      if(v&&v.length<=200&&(!q.options||q.options.includes(v))&&(!q.valid||q.valid(v)))checked[q.key]=v;
+    }
+    setAnswers(checked);setStarted(true);setRaw('');
+  }
   function answer(v:string){if(!q)return;const clean=v.trim();if(!clean||(q.valid&&!q.valid(clean))){setError('Please enter a valid value.');return;}setAnswers(p=>({...p,[q.key]:clean}));setValue('');setError('');}
   function edit(key:string){setAnswers(p=>{const next={...p};delete next[key];if(key==='transaction'){delete next.amount;delete next.rent;}return next;});setSkipped(p=>p.filter(x=>x!==key));setValue('');setError('');setConsent(false);}
   const isLease=answers.transaction==='Lease', pre=answers.transaction==='Pre-Leased Sale', shop=answers.type==='Shop / Showroom';
@@ -85,7 +113,7 @@ export function PrivatePropertyAssistant(){
     ownerName:activeAccount.role===UserRole.OWNER?activeAccount.name:'',ownerPhone:activeAccount.role===UserRole.OWNER?activeAccount.phone:'',
     brokerName:activeAccount.role===UserRole.BROKER?activeAccount.name:undefined,brokerPhone:activeAccount.role!==UserRole.OWNER?activeAccount.phone:undefined,
     source:activeAccount.role===UserRole.OWNER?'Direct Owner':activeAccount.role===UserRole.BROKER?'Broker ('+activeAccount.name+')':activeAccount.role+' ('+activeAccount.name+')',
-    remarks:'',parking:answers.parking||undefined,maintenanceText:answers.maintenance||undefined,lockInMonths:answers.lockin?number(answers.lockin):undefined,escalationText:answers.escalation||undefined,workstations:answers.seats?number(answers.seats):undefined,cabins:answers.cabins?number(answers.cabins):undefined,images:[],mediaItems:photos,approvalStatus:'Pending Review',
+    remarks:'',parking:answers.parking||undefined,maintenanceText:answers.maintenance||undefined,lockInMonths:answers.lockin?number(answers.lockin):undefined,escalationText:answers.escalation||undefined,workstations:answers.seats?number(answers.seats):undefined,cabins:answers.cabins?number(answers.cabins):undefined,conferenceRooms:answers.conference?number(answers.conference):undefined,leaseTenureMonths:answers.leaseTenure?number(answers.leaseTenure):null,rentFreeDays:answers.fitout?number(answers.fitout):null,images:[],mediaItems:photos,approvalStatus:'Pending Review',
     submittedById:activeAccount.id,submittedByName:activeAccount.name,submittedByRole:activeAccount.role,lastUpdated:date};
   const completeness=computeDetailedCompleteness(item);
   async function addPhotos(files:FileList|null){
@@ -117,30 +145,28 @@ export function PrivatePropertyAssistant(){
       if(res.ok&&p&&p.verificationStatus===VerificationStatus.VERIFIED&&p.approvalStatus==='Approved'&&p.archiveStatus===ArchiveStatus.ACTIVE&&p.availabilityStatus===AvailabilityStatus.AVAILABLE){setLiveLink('/properties/'+encodeURIComponent(p.propertyCode));setTrackMessage('Published and publicly available.');}else{setTrackMessage('A public listing could not be confirmed yet. Sign in to My Listings for your submission status.');}
     }catch{setTrackMessage('Unable to check publication right now.');}finally{setChecking(false);}
   }
-  return <main className="min-h-screen bg-slate-50 text-slate-900">
-    <div className="mx-auto max-w-xl px-4 py-8">
-      <header className="mb-6 flex items-center justify-between"><a href="/" className="font-bold tracking-wide">THE LEASING COMPANY</a><a href="/" className="text-sm underline">Website</a></header>
+  return <main className="min-h-screen bg-[#f4f6f8] text-slate-900">
+    <div className="mx-auto max-w-2xl px-4 py-6 sm:py-10">
+      <header className="mb-6 flex items-center justify-between gap-3"><a href="/" className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-xl bg-slate-900 text-sm font-bold text-white">TLC</span><span className="text-sm font-bold tracking-wide">THE LEASING COMPANY<br/><span className="text-xs font-normal text-slate-500">Pune · Commercial real estate</span></span></a><a href="/" className="text-sm underline">Website</a></header>
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <p className="text-xs font-semibold tracking-widest text-slate-500">COMMERCIAL PROPERTY • PUNE</p>
-        <h1 className="mt-2 text-2xl font-bold">List your property for free</h1>
-        <p className="mt-2 text-sm text-slate-600">Private guided submission. No shared chat history. Sign in only when ready to submit. Your contact details are for TLC verification.</p>
+        <div className="flex items-center gap-2 text-xs font-semibold tracking-widest text-slate-500"><Sparkles size={16}/> SMART PROPERTY INTAKE</div><h1 className="mt-2 text-3xl font-bold tracking-tight">List your commercial property</h1><p className="mt-2 text-sm text-slate-600">Paste a WhatsApp message, check extracted details, add photos and submit for TLC verification.</p><div className="mt-4 flex items-center gap-2 rounded-xl bg-slate-100 p-3 text-xs text-slate-700"><ShieldCheck size={18} className="shrink-0"/> Private submission · Free listing · No shared conversation history</div><div className="mt-5 grid grid-cols-3 gap-2 text-xs font-semibold"><span className="rounded-lg bg-slate-900 p-2 text-center text-white">1 · Details</span><span className="rounded-lg bg-slate-100 p-2 text-center">2 · Review</span><span className="rounded-lg bg-slate-100 p-2 text-center">3 · Submit</span></div>
         {!started&&!saved&&<div className="mt-5 space-y-3">
-          <label className="block text-sm font-semibold">Paste an existing property message (optional)</label>
+          <label className="flex items-center gap-2 text-sm font-semibold"><ClipboardPaste size={18}/> Paste WhatsApp property details</label>
           <textarea maxLength={8000} rows={5} className={fieldClass} value={raw} onChange={e=>setRaw(e.target.value)} placeholder="Project: ...&#10;Location: ...&#10;Carpet: ...&#10;Rent: ..."/>
-          <p className="text-xs text-slate-500">Labelled English fields can be detected. Other details can be entered manually. Do not paste identity documents or third-party private information.</p>
-          <button className={buttonClass+' w-full'} onClick={()=>{setAnswers(suggestions(raw));setStarted(true);setRaw('');}}>Start property submission</button>
+          <p className="text-xs text-slate-500">Paste one property only. Local extraction recognizes common Pune locations, rental terms, area units and Indian price formats. Do not paste identity documents or third-party private information.</p>
+          <div className="rounded-xl border border-slate-200 p-3 space-y-3"><label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" checked={aiConsent} onChange={e=>setAiConsent(e.target.checked)}/>I agree to send this property text to the AI provider for extraction. Do not include personal or confidential details.</label>{authorized?<button className={buttonClass+' w-full flex items-center justify-center gap-2'} disabled={!raw.trim()||!aiConsent||extracting} onClick={()=>void begin(true)}><Sparkles size={18}/>{extracting?'Analyzing property…':'Extract with AI'}</button>:<button className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold" disabled={!raw.trim()||extracting} onClick={()=>openAuthModal('signin')}>Sign in to use AI extraction</button>}<button className="w-full rounded-xl border border-slate-300 px-4 py-3 font-semibold" disabled={extracting} onClick={()=>void begin(false)}>{raw.trim()?'Extract locally (no AI)':'Enter property manually'}</button></div>{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
         </div>}
         {started&&!saved&&<div className="mt-5 space-y-4">
-          <div className="rounded-xl bg-slate-100 p-3 text-sm">{Math.min(qs.length,qs.filter(x=>answers[x.key]||skipped.includes(x.key)).length)} / {qs.length} questions completed</div>
+          <div className="rounded-xl bg-slate-100 p-3 text-sm"><div className="flex justify-between gap-2"><span>Property details</span><strong>{qs.filter(x=>answers[x.key]||skipped.includes(x.key)).length} / {qs.length}</strong></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-slate-900" style={{width:(100*qs.filter(x=>answers[x.key]||skipped.includes(x.key)).length/Math.max(1,qs.length))+'%'}}/></div></div>{extractionNote&&<div className="rounded-xl border border-slate-200 p-3 text-sm text-slate-600">{extractionNote}</div>}
           {q&&<div className="rounded-xl border border-slate-200 p-4">
-            <p className="mb-3 font-semibold">{q.label}</p>
+            <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-slate-500"><Sparkles size={16}/> TLC ASSISTANT</div><p className="mb-3 text-lg font-semibold">{q.label}</p>
             {q.options?<div className="grid gap-2">{q.options.map(o=><button key={o} className="rounded-xl border border-slate-300 px-4 py-3 text-left hover:bg-slate-100" onClick={()=>answer(o)}>{o}</button>)}</div>:<form onSubmit={e=>{e.preventDefault();answer(value);}} className="flex flex-col gap-2"><input className={fieldClass} maxLength={200} value={value} onChange={e=>setValue(e.target.value)} placeholder="Your answer"/><button className={buttonClass} type="submit">Continue</button></form>}
             {q.optional&&<button className="mt-3 text-sm underline" onClick={()=>{setSkipped(p=>[...p,q.key]);setValue('');setError('');}}>Skip for now</button>}
           </div>}
           {!!Object.keys(answers).length&&<details open={!q} className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer font-semibold">Review detected / entered details</summary><div className="mt-3 divide-y">{qs.filter(x=>answers[x.key]).map(x=><div key={x.key} className="flex items-center justify-between gap-2 py-2 text-sm"><span>{x.key}: <strong className="break-all">{answers[x.key]}</strong></span><button onClick={()=>edit(x.key)} className="underline">Edit</button></div>)}</div>{pre&&item.roiPercent&&<p className="mt-2 text-sm">Gross annual yield: {item.roiPercent.toFixed(2)}%</p>}{total>0&&<p className="text-sm">Total: {money(total)}{isLease?' / month':''}</p>}</details>}
-          {!q&&<><div><label className="block font-semibold">Property photographs (up to 3)</label><input className="mt-2 block w-full text-sm" type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy||photos.length>=3} onChange={e=>{void addPhotos(e.target.files);e.target.value='';}}/><div className="mt-2 grid grid-cols-3 gap-2">{photos.map(p=><div key={p.id}><img src={p.url} alt="Property preview" className="aspect-square w-full rounded-lg object-cover"/><button className="text-sm underline" onClick={()=>setPhotos(old=>old.filter(x=>x.id!==p.id))}>Remove</button></div>)}</div></div>
+          {!q&&<><div><label className="flex items-center gap-2 font-semibold"><Camera size={18}/> Property photographs (up to 3)</label><input className="mt-2 block w-full text-sm" type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy||photos.length>=3} onChange={e=>{void addPhotos(e.target.files);e.target.value='';}}/><div className="mt-2 grid grid-cols-3 gap-2">{photos.map(p=><div key={p.id}><img src={p.url} alt="Property preview" className="aspect-square w-full rounded-lg object-cover"/><button className="text-sm underline" onClick={()=>setPhotos(old=>old.filter(x=>x.id!==p.id))}>Remove</button></div>)}</div></div>
           <p className="text-sm">Data completeness: {completeness.percent}% (minimum 70%). Publication is subject to verification.</p>
-          {!authorized?<div className="space-y-2"><p className="text-sm">Sign in or register as owner, broker or developer to submit securely.</p><button className={buttonClass+' w-full'} onClick={()=>openAuthModal('register')}>Sign in / register</button><button className="w-full text-sm underline" onClick={()=>openAuthModal('signin')}>Already registered? Sign in</button></div>:<><p className="text-sm">Submitting as {activeAccount.name} ({activeAccount.role}).</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>I confirm the details are accurate, I am authorized to submit this property and photographs, and TLC may contact me for verification.</label><button className={buttonClass+' w-full'} disabled={!consent||busy||completeness.percent<70} onClick={()=>void submit()}>{busy?'Processing…':'Submit for TLC verification'}</button></>}
+          {!authorized?<div className="space-y-2"><p className="text-sm">Sign in or register as owner, broker or developer to submit securely.</p><button className={buttonClass+' w-full'} onClick={()=>openAuthModal('register')}>Sign in / register</button><button className="w-full text-sm underline" onClick={()=>openAuthModal('signin')}>Already registered? Sign in</button></div>:<><p className="text-sm">Submitting as {activeAccount.name} ({activeAccount.role}).</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>I have reviewed all detected and entered details, confirm they are accurate, am authorized to submit this property and photographs, and agree that TLC may contact me for verification.</label><button className={buttonClass+' w-full'} disabled={!consent||busy||completeness.percent<70} onClick={()=>void submit()}>{busy?'Processing…':'Submit for TLC verification'}</button></>}
           </>}
           {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
         </div>}
