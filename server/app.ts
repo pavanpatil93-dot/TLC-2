@@ -653,9 +653,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  // Keep the card shortcuts separate from the existing staff workflows.
+  app.use('/api/admin/cards', requirePermission(
+    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+  ));
+
   // Tier 3: Confidential Owner / Unit / Source Vault (Active TLC Staff/Admins Only, Audit Logged)
   app.get(
-    '/api/properties/:idOrCode/confidential',
+    ['/api/properties/:idOrCode/confidential', '/api/admin/cards/:idOrCode'],
     requirePermission(
       (p) => canViewConfidentialVault(p.role, p.status),
       'Confidential owner, broker source, and unit details are restricted to authorized TLC staff.'
@@ -663,6 +668,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     async (req, res) => {
       try {
         const principal = req.principal!;
+        res.set('Cache-Control', 'private, no-store');
         const idOrCode = String(req.params.idOrCode || '').trim();
         const property = await db.getPropertyByIdOrCode(idOrCode);
         if (!property) {
@@ -761,7 +767,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   // Update Property Listing (Admin Verify/Publish/Edit/Archive or Owner/Broker Availability/Edit)
   app.patch(
-    '/api/properties/:id',
+    ['/api/properties/:id', '/api/admin/cards/:id'],
     requirePermission(
       (p) => canSubmitProperty(p.role, p.status),
       'Only authenticated Owners, Brokers, Developers, and TLC Admins can update property listings.'
@@ -786,6 +792,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const patch = (req.body ?? {}) as Partial<PropertyItem>;
+        res.set('Cache-Control', 'private, no-store');
+        if (patch.adminFollowUpAt !== undefined) {
+          if (principal.role !== UserRole.SUPER_ADMIN || principal.status !== 'Active') {
+            res.status(403).json({ok:false,message:'Super Admin required for follow-ups.'});
+            return;
+          }
+          if (typeof patch.adminFollowUpAt !== 'string' ||
+              (patch.adminFollowUpAt && !Number.isFinite(Date.parse(patch.adminFollowUpAt)))) {
+            res.status(400).json({ok:false,message:'Invalid follow-up date.'});
+            return;
+          }
+        }
         const today = new Date().toISOString().slice(0, 10);
 
         let updated: PropertyItem;
@@ -836,7 +854,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                 : patch.verifiedBy ?? existing.verifiedBy,
             lastVerifiedDate:
               nextVerification === VerificationStatus.VERIFIED
-                ? patch.lastVerifiedDate || today
+                ? patch.lastVerifiedDate || (patch.verificationStatus ? today : existing.lastVerifiedDate)
                 : existing.lastVerifiedDate,
             lastUpdated: today,
           };

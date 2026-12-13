@@ -1,3 +1,4 @@
+import { SlidingPhoto, usePlayback } from './PhotoSlider';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -211,6 +212,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
     setActiveIndex((i) => (i + 1) % filteredSlides.length);
   };
 
+  const playback = usePlayback(filteredSlides.length, safeIndex, goNext, lightboxOpen || touchStartX != null);
   return (
     <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
       {/* Header & Scope Filter Switcher */}
@@ -258,6 +260,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
         {activeSlide ? (
           <>
             <div
+              {...playback.stage}
               onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
               onTouchEnd={(e) => {
                 if (touchStartX == null || filteredSlides.length <= 1) return;
@@ -269,8 +272,9 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
               }}
               className={`relative w-full ${aspectClassName} rounded-xl overflow-hidden border border-[#E6E3DD] dark:border-[#272E34] bg-[#F4F2EE] dark:bg-[#121619] group select-none touch-pan-y`}
             >
+              <div className="absolute right-0 top-10 z-10">{playback.control}</div>
               {!failedUrls[activeSlide.url] ? (
-                <img
+                <SlidingPhoto
                   src={activeSlide.url}
                   alt={activeSlide.caption || `${title} — ${activeSlide.category}`}
                   referrerPolicy="no-referrer"

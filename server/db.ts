@@ -737,7 +737,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
                  COALESCE(tlc_properties.payload->'archiveStatus', '"Active"'::jsonb)
                )
                ELSE EXCLUDED.payload
-             END,
+             END || CASE WHEN tlc_properties.payload ? 'adminFollowUpAt'
+               THEN jsonb_build_object('adminFollowUpAt', tlc_properties.payload->'adminFollowUpAt')
+               ELSE '{}'::jsonb END,
              updated_at = NOW()`,
           [ids, codes, verifs, avails, payloads, chunk.map(() => new Date().toISOString())]
         );

@@ -234,6 +234,7 @@ export interface PropertyItem {
   mediaItems?: PropertyMediaItem[];
   brochureName?: string;
   videoUrl?: string;
+  adminFollowUpAt?: string;
   projectId?: string;
   towerName?: string;
   developerName?: string;

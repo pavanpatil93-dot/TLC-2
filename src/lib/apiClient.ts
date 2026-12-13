@@ -27,6 +27,7 @@ export interface ServerPrincipal {
 }
 
 export interface ConfidentialVaultPayload {
+  adminFollowUpAt?: string;
   propertyId: string;
   propertyCode: string;
   projectName: string;
@@ -387,6 +388,19 @@ export const tlcApi = {
       items: Array<PropertyItem & { availabilityRequiresReconfirmation: true }>;
       count: number;
     }>('/api/properties/reverification');
+  },
+
+  async getAdminCard(id: string) {
+    return apiRequest<{ ok: boolean; vault: ConfidentialVaultPayload }>(
+      `/api/admin/cards/${encodeURIComponent(id)}`
+    );
+  },
+
+  async saveAdminCard(id: string, patch: Partial<PropertyItem>) {
+    return apiRequest<{ ok: boolean; item: PropertyItem }>(
+      `/api/admin/cards/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) }
+    );
   },
 
   async getConfidentialVault(idOrCode: string) {

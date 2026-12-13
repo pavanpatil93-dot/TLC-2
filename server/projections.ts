@@ -76,6 +76,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
 
   return {
     ...item,
+    adminFollowUpAt: undefined,
     sourceRef: undefined,
     approvalNote: undefined,
     submittedById: undefined,
@@ -123,6 +124,7 @@ export function projectReverificationProperty(
  * Strictly restricted to verified active TLC internal staff (excluding READ_ONLY).
  */
 export interface ConfidentialPropertyVaultRecord {
+  adminFollowUpAt?: string;
   propertyId: string;
   propertyCode: string;
   projectName: string;
@@ -156,6 +158,7 @@ export function projectConfidentialPropertyVault(
     brokerPhone: item.brokerPhone,
     source: item.source || '',
     remarks: item.remarks || '',
+    adminFollowUpAt: principal.role === UserRole.SUPER_ADMIN ? item.adminFollowUpAt : undefined,
     accessedBy: principal.email,
     accessedAt: new Date().toISOString(),
   };

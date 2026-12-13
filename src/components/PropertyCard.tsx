@@ -1,5 +1,8 @@
 import { CardPhotos } from './CardPhotos';
-import React, { useState } from 'react';
+import { PhotoSlider } from './PhotoSlider';
+import { AdminCard } from './AdminCard';
+import { UserRole } from '../types/tlc';
+import React from 'react';
 import {
   Bookmark,
   Building2,
@@ -54,8 +57,8 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   onToggleFavorite,
   onShareWhatsApp,
 }) => {
-  const { isStaffSession, portalView, centralMediaLibrary, projects } = useTlcStore();
-  const [coverImgFailed, setCoverImgFailed] = useState(false);
+  const { activeAccount, isStaffSession, portalView, centralMediaLibrary, projects } = useTlcStore();
+  const superAdmin = isStaffSession && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === "Active";
 
   const isStaff = isStaffSession && portalView === 'admin';
   const isRental = isRentalTab(property.tab);
@@ -70,7 +73,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
 
   // 5-Step Media Resolution Hierarchy
   const resolvedMedia = resolvePropertyMedia(property, centralMediaLibrary, projects, isStaff);
-  const coverPhoto = resolvedMedia.coverPhoto;
+
 
   const hasCarpet = Number.isFinite(property.carpetAreaSqFt) && property.carpetAreaSqFt > 0;
   const hasBuiltUp =
@@ -97,59 +100,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       <div>
         {/* Full-bleed 16:10 Cover Photograph */}
         <div className="relative aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden">
-          <button
-            type="button"
-            onClick={onOpenDetail}
-            aria-label={`Open ${property.projectName || property.propertyType} quick view`}
-            className="block w-full h-full text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
-          >
-            {coverPhoto && !coverImgFailed ? (
-              <>
-                <img
-                  src={coverPhoto.url}
-                  alt={
-                    coverPhoto.caption ||
-                    `${property.projectName || property.propertyType} — ${coverPhoto.category}`
-                  }
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => setCoverImgFailed(true)}
-                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-                <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/25 to-transparent"
-                  aria-hidden="true"
-                />
-                <span
-                  className={`absolute bottom-2.5 left-3 px-2 py-0.5 rounded text-[10px] font-semibold ${
-                    coverPhoto.isInherited
-                      ? 'bg-black/75 text-white backdrop-blur-xs'
-                      : 'bg-[#15803D]/90 text-white'
-                  }`}
-                >
-                  {coverPhoto.isInherited
-                    ? coverPhoto.inheritedBadgeText
-                    : 'Actual Unit Photograph'}
-                </span>
-                {resolvedMedia.gallery.length > 1 && (
-                  <span className="absolute bottom-2.5 right-3 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono-num">
-                    1/{resolvedMedia.gallery.length}
-                  </span>
-                )}
-              </>
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center px-4 text-center bg-gradient-to-br from-[#F4F2EE] to-[#EAE6DF] dark:from-[#161B20] dark:to-[#111518] text-[#737C82] dark:text-[#8E989E]">
-                <Building2 className="w-6 h-6 mb-1.5 opacity-60 text-[#E96932]" />
-                <span className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                  Photograph Pending Verification
-                </span>
-                <span className="text-[11px] mt-0.5 opacity-85 truncate max-w-full">
-                  {property.projectName || property.location}
-                </span>
-              </div>
-            )}
-          </button>
+          <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={onOpenDetail}/>
           <CardPhotos property={property} />
 
           <button
@@ -274,7 +225,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           </div>
 
           {/* Staff-only POC line */}
-          {isStaff && (
+          {superAdmin ? <AdminCard key={activeAccount.id+":"+property.id} property={property}/> : isStaff && (
             <div className="pt-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] flex items-center justify-between gap-2 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
               <span className="truncate">
                 POC: {property.ownerName || property.source || 'TLC Desk'}
