@@ -439,7 +439,7 @@ interface TlcContextValue {
   ) => Promise<void>;
   dailyReports: DailyReportRecord[];
   enquiries: PropertyEnquiry[];
-  addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => Promise<void>;
+  addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => Promise<{ ok: boolean; enquiryId?: string }>;
   submitPublicEnquiry: (payload: {
     kind: 'Site Visit' | 'Property Enquiry';
     propertyId?: string;
@@ -2668,7 +2668,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await tlcApi.createEnquiry(payload);
       if (!res.ok || !res.data?.enquiry) {
         notify(res.message || 'Unable to save enquiry.', 'warning');
-        return;
+        return { ok: false };
       }
       saved = res.data.enquiry;
     }
@@ -2683,6 +2683,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'success'
     );
     void refreshAdminSummary();
+    return { ok: true, enquiryId: saved.id };
   };
 
   const submitPublicEnquiry: TlcContextValue['submitPublicEnquiry'] = async (payload) => {

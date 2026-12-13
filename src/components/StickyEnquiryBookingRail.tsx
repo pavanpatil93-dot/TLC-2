@@ -46,11 +46,13 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState('');
 
   const entityKey = mode === 'property' ? property?.id : project?.id;
 
   useEffect(() => {
     setConfirmedId(null);
+    setSubmitError('');
     setPreferredDate('');
     setMessage('');
   }, [entityKey]);
@@ -98,14 +100,22 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const digits = requesterPhone.replace(/\D/g, '').slice(-10);
+    if (submitting) return;
+    setSubmitError('');
+    const rawDigits = requesterPhone.replace(/\D/g, '');
+    const digits = rawDigits.length === 12 && rawDigits.startsWith('91') ? rawDigits.slice(2) : rawDigits;
     if (!requesterName.trim() || digits.length !== 10) {
       notify('Enter your full name and a valid 10-digit mobile number.', 'warning');
       return;
     }
 
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    if (enquiryMode === 'Site Visit' && preferredDate && preferredDate < today) {
+      setSubmitError('Please select today or a future date.');
+      return;
+    }
     setSubmitting(true);
-    const today = new Date().toISOString().slice(0, 10);
+    try {
 
     // Sync local CRM lead state cleanly for immediate desk responsiveness
     const lead: CrmLead = {
@@ -158,10 +168,8 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
         },
       ],
     };
-    upsertLead(lead);
-
     if (isAuthenticated) {
-      await addEnquiry({
+      const res = await addEnquiry({
         kind: enquiryMode,
         propertyId: property?.id,
         propertyCode: property?.propertyCode,
@@ -181,7 +189,8 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           message.trim() ||
           `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
       });
-      setConfirmedId(`REQ-${Date.now().toString().slice(-4)}`);
+      if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
+      setConfirmedId(res.enquiryId || 'RECEIVED');
     } else {
       const res = await submitPublicEnquiry({
         kind: enquiryMode,
@@ -199,12 +208,15 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           message.trim() ||
           `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
       });
-      if (res.ok) {
-        setConfirmedId(res.enquiryId || 'CONFIRMED');
-      }
+      if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
+      setConfirmedId(res.enquiryId || 'RECEIVED');
     }
-
-    setSubmitting(false);
+    upsertLead(lead);
+    } catch {
+      setSubmitError('Unable to submit your request. Please retry or contact TLC on WhatsApp.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -232,7 +244,8 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             <button
               key={item.value}
               type="button"
-              onClick={() => setEnquiryMode(item.value)}
+              disabled={submitting || Boolean(confirmedId)}
+              onClick={() => { setEnquiryMode(item.value); setSubmitError(''); }}
               className={`py-1.5 px-2 rounded-md font-semibold transition-colors ${
                 enquiryMode === item.value
                   ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
@@ -248,11 +261,11 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           <div className="rounded-xl border border-[#16A34A]/40 bg-[#F0FDF4] dark:bg-[#13261A] p-4 space-y-2.5 text-xs">
             <div className="flex items-center gap-2 font-bold text-[#15803D] dark:text-[#4ADE80]">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{enquiryMode} Confirmed ({confirmedId})</span>
+              <span>{enquiryMode} request received ({confirmedId})</span>
             </div>
             <p className="text-[#444D52] dark:text-[#C5CDD2] leading-relaxed">
               Our TLC coordination desk has logged your request for{' '}
-              <strong>{property?.propertyCode || title}</strong> and will confirm timing shortly.
+              <strong>{property?.propertyCode || title}</strong> and will contact you to confirm availability and timing. A visit is not booked until TLC confirms it.
               {activeReferral
                 ? ` Attributed to Partner ${activeReferral.name}${
                     activeReferral.company ? ` (${activeReferral.company})` : ''
@@ -318,7 +331,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
                   </label>
                   <input
                     type="date"
-                    min={new Date().toISOString().slice(0, 10)}
+                    min={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}
                     value={preferredDate}
                     onChange={(e) => setPreferredDate(e.target.value)}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-[#202629] dark:text-[#F5F5F2]"
@@ -360,6 +373,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
               />
             </div>
 
+            {submitError && <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">{submitError}</p>}
             <button
               type="submit"
               disabled={submitting}
