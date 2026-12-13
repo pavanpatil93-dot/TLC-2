@@ -1,3 +1,4 @@
+import { useTraffic } from './lib/traffic';
 import React, { useState } from 'react';
 import { DirectoryProject, PropertyItem } from './types/tlc';
 import { TlcProvider, useTlcStore } from './store/useTlcStore';
@@ -42,6 +43,8 @@ const TlcWorkspaceRouter: React.FC = () => {
   } | null>(null);
 
   const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
+  const {isStaffSession,selectedProjectSlug}=useTlcStore();
+  useTraffic(detailProperty ? "property-detail" : ["dashboard","explore","projects","project-detail","compare","saved"].includes(route) ? route : "", isStaffSession,detailProperty?.id,selectedProjectSlug||"");
 
   const openShareProperties = (list: PropertyItem[]) => {
     setShareProject(null);

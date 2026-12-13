@@ -243,7 +243,7 @@ export function getInMemoryAccessToken(): string | null {
   return inMemoryAccessToken;
 }
 
-async function apiRequest<T>(
+export async function apiRequest<T>(
   url: string,
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> {

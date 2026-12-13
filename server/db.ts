@@ -1,3 +1,4 @@
+import { recordTraffic, trafficReport } from './traffic.js';
 import dns from 'dns';
 import { Pool } from 'pg';
 import {
@@ -86,6 +87,8 @@ export interface SchemaInspectionResult {
 }
 
 export interface TlcDataRepository {
+  recordTraffic(values:(string|number)[]):Promise<void>;
+  trafficReport(days:number):Promise<unknown>;
   isConfigured(): boolean;
   ping(): Promise<{
     ok: boolean;
@@ -326,6 +329,8 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
   }
 
   return {
+    recordTraffic: values => recordTraffic(requirePool(),values),
+    trafficReport: days => trafficReport(requirePool(),days),
     isConfigured() {
       return Boolean(pool);
     },

@@ -1,3 +1,4 @@
+import { VisitorAnalytics } from '../components/VisitorAnalytics';
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -875,6 +876,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   return (
     <div className="space-y-6">
+      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics />}
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
         <div>
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">

@@ -1,3 +1,4 @@
+import { useTraffic } from '../lib/traffic';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -136,6 +137,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     );
     return isStaff ? local ?? null : null;
   }, [fetchedProperty, selectedPropertySlug, properties, isStaff]);
+  useTraffic(property ? "property-detail" : "",isStaffSession,property?.id);
 
   useEffect(() => {
     let active = true;

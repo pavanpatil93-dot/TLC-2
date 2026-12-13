@@ -1,3 +1,4 @@
+import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -175,6 +176,21 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  app.post('/api/traffic', async (req,res) => {
+    const values = parseTraffic(req);
+    if (!values || (req.principal && isStaffRole(req.principal.role))) { res.sendStatus(204); return; }
+    try { await db.recordTraffic(values); res.sendStatus(204); }
+    catch { res.sendStatus(503); }
+  });
+  app.get('/api/admin/traffic', requirePermission(
+    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+  ), async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    const days=Number(req.query.days);
+    if (![1,7,30].includes(days)) { res.sendStatus(400); return; }
+    try { res.json({ok:true,report:await db.trafficReport(days)}); }
+    catch { res.status(503).json({ok:false}); }
+  });
 
   // =========================================================================
   // 1. HEALTH & INTEGRATION READINESS (NEVER EXPOSES SECRET VALUES)
