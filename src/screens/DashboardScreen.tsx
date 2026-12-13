@@ -126,6 +126,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     [properties]
   );
 
+  const browsableProps = useMemo(
+    () => activeProps.filter((p) => canSeeReverification || p.verificationStatus === VerificationStatus.VERIFIED),
+    [activeProps, canSeeReverification]
+  );
+
   const commercialCount = activeProps.filter((p) => p.portfolio === 'Commercial').length;
   const verifiedLiveProps = activeProps.filter((p) => isStrictlyLive(p));
   const verifiedLiveCount = verifiedLiveProps.length;
@@ -327,9 +332,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   );
 
   const budgetPresets =
-    txFilter === 'Sale' || txFilter === 'Pre-Leased' || portfolioFilter === 'Investment'
+    txFilter === 'Sale' || txFilter === 'Pre-Leased' || portfolioFilter === 'Investment' || typeFilter === 'Pre-Leased'
       ? SALE_BUDGET_PRESETS
       : LEASE_BUDGET_PRESETS;
+
+  const budgetEnabled = txFilter !== 'All' || portfolioFilter === 'Investment' || typeFilter === 'Pre-Leased';
 
   const featuredLive = activeProps
     .filter((p) => p.availabilityStatus === AvailabilityStatus.AVAILABLE)
@@ -622,6 +629,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   // ============================================================================
   return (
     <div className="space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
+          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Offices, showrooms and pre-leased investments.</p>
+        </div>
+        <a href="https://wa.me/919766880099?text=Hi%20TLC%2C%20I%20need%20help%20finding%20a%20commercial%20property%20in%20Pune."
+          target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-lg border border-[#166534] text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC] text-xs font-semibold">
+          <WhatsAppIcon className="w-4 h-4" /> Send requirement
+        </a>
+      </header>
       {/* Compact Inventory Command Bar */}
       <section
         aria-label="Property Search and Filters"
@@ -629,11 +647,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       >
         {/* Row 1: Search Input + Transaction Purpose + Category + Verification Toggle */}
         <div className="flex flex-col lg:flex-row lg:items-center gap-2">
-          <div className="relative flex-1 min-w-[220px]">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
-              placeholder="Search project (WTC, Gera Imperium), location (Kharadi, Viman Nagar), or code (LO-028)..."
+              aria-label="Search commercial properties"
+              placeholder="Search project, location or property code"
               value={quickSearch}
               onChange={(e) => setQuickSearch(e.target.value)}
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs focus:outline-2 focus:outline-[#E96932]"
@@ -647,7 +666,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <button
                   key={pf}
                   type="button"
-                  onClick={() => setPortfolioFilter(pf)}
+                  onClick={() => { setPortfolioFilter(pf); setMaxBudget(null); }}
                   className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                     portfolioFilter === pf
                       ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
@@ -665,7 +684,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <button
                   key={tx}
                   type="button"
-                  onClick={() => setTxFilter(tx)}
+                  onClick={() => { setTxFilter(tx); setMaxBudget(null); }}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                     txFilter === tx
                       ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs font-semibold'
@@ -705,7 +724,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             aria-label="Filter by location"
             value={selectedLocation}
             onChange={(e) => setSelectedLocation(e.target.value)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
           >
             <option value="All">All Locations</option>
             {CANONICAL_PUNE_LOCATIONS.map((loc) => (
@@ -718,8 +737,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <select
             aria-label="Filter by property type"
             value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+            onChange={(e) => { setTypeFilter(e.target.value); setMaxBudget(null); }}
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
           >
             <option value="All">All Property Types</option>
             <option value="Office">Office Space</option>
@@ -730,13 +749,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           <select
             aria-label="Filter by budget"
+            disabled={!budgetEnabled}
             value={maxBudget ?? ''}
             onChange={(e) => setMaxBudget(e.target.value ? Number(e.target.value) : null)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
           >
             {budgetPresets.map((bp) => (
               <option key={bp.label} value={bp.value ?? ''}>
-                {bp.value ? `Budget: Up to ${bp.label}` : 'Any Budget'}
+                {bp.value ? `Budget: Up to ${bp.label}` : budgetEnabled ? 'Any Budget' : 'Choose Lease / Buy first'}
               </option>
             ))}
           </select>
@@ -745,7 +765,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             aria-label="Filter by carpet area"
             value={areaRangeKey}
             onChange={(e) => setAreaRangeKey(e.target.value)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
           >
             {AREA_PRESETS.map((ap) => (
               <option key={ap.label} value={`${ap.min ?? ''}-${ap.max ?? ''}`}>
@@ -758,7 +778,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             aria-label="Filter by furnishing"
             value={furnishingFilter}
             onChange={(e) => setFurnishingFilter(e.target.value as FurnishingType | 'All')}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
           >
             <option value="All">Any Furnishing</option>
             {Object.values(FurnishingType).map((ft) => (
@@ -772,7 +792,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             aria-label="Sort properties"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
           >
             <option value="Newest">Sort: Verified First</option>
             <option value="PriceLowHigh">Price: Low to High</option>
@@ -793,11 +813,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
               }`}
             >
-              All Pune ({activeProps.length})
+              All Pune ({browsableProps.length})
             </button>
             {PRIORITY_LOCATIONS.map((loc) => {
-              const count = activeProps.filter(
-                (p) => p.location.toLowerCase() === loc.toLowerCase()
+              const count = browsableProps.filter(
+                (p) => classifyLocationMatch(p.location, [loc], false) === 'EXACT'
               ).length;
               if (count === 0) return null;
               const active = selectedLocation === loc;
@@ -839,7 +859,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">
               {homeFilteredProperties.length}
             </strong>{' '}
-            of {activeProps.length} properties
+            of {browsableProps.length} properties
           </span>
           {compareIds.length > 0 && (
             <>
