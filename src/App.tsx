@@ -15,6 +15,7 @@ import { TlcConnectScreen } from './screens/TlcConnectScreen';
 import { ReverificationRequiredScreen } from './screens/ReverificationRequiredScreen';
 import { ExploreScreen } from './screens/ExploreScreen';
 import { PropertyUploadScreen } from './screens/PropertyUploadScreen';
+import { PrivatePropertyAssistant } from './screens/PrivatePropertyAssistant';
 import { CompareScreen } from './screens/CompareScreen';
 import { ClientMatcherScreen } from './screens/ClientMatcherScreen';
 import { SavedScreen } from './screens/SavedScreen';
@@ -229,9 +230,10 @@ const TlcWorkspaceRouter: React.FC = () => {
 };
 
 export function App() {
+  const privateIntake = typeof window !== 'undefined' && /^\/submit\/?$/i.test(window.location.pathname);
   return (
     <TlcProvider>
-      <TlcWorkspaceRouter />
+      {privateIntake ? <><PrivatePropertyAssistant /><AuthModal /></> : <TlcWorkspaceRouter />}
     </TlcProvider>
   );
 }
