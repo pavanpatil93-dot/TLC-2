@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Phone, Pencil, CalendarClock } from 'lucide-react';
+import { Phone, Pencil, CalendarClock, BadgeCheck, CircleCheck } from 'lucide-react';
 import { WhatsAppIcon } from './WhatsAppIcon';
 import { useVisible } from './PhotoSlider';
 import { tlcApi, type ConfidentialVaultPayload } from '../lib/apiClient';
@@ -28,6 +28,9 @@ const field =
   'mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-slate-900';
 const action =
   'flex items-center justify-center gap-1 rounded-lg border border-slate-300 p-2 font-semibold disabled:opacity-50';
+const iconAction =
+  'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 hover:bg-slate-200 focus-visible:ring-2 focus-visible:ring-orange-500 disabled:opacity-50';
+
 export function AdminCard({ property: p }: { property: PropertyItem }) {
   const { ref, visible } = useVisible<HTMLDivElement>();
   const { refreshLiveWorkspace, notify, activeAccount } = useTlcStore();
@@ -179,43 +182,28 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
       ref={ref}
       className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800"
     >
-      <div className="flex items-center justify-between gap-2">
-        <strong>
-          Unit {vault.unitNumber || '—'} · {name || 'Owner missing'}
-        </strong>
-        <button
-          className={action}
-          title="Edit property"
-          aria-label={'Edit ' + p.propertyCode}
-          onClick={() => show()}
-        >
-          <Pencil size={15} />
-        </button>
-      </div>
-      <div className="break-words">
-        {vault.ownerPhone || 'No owner number'} · {vault.source || 'Source unknown'}
-      </div>
-      <div>Last verified · {p.lastVerifiedDate || 'Pending'}</div>
-      {phone && (
-        <div className="grid grid-cols-2 gap-2">
-          <a
-            className={action + ' bg-emerald-700 text-white'}
-            target="_blank"
-            rel="noopener noreferrer"
-            href={'https://wa.me/' + phone}
-          >
-            <WhatsAppIcon className="size-4" />
-            WhatsApp owner
-          </a>
-          <a className={action} href={'tel:+' + phone}>
-            <Phone size={14} />
-            Call owner
-          </a>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-1">
-        <button
-          className={action}
+      <strong className="block break-words">
+        Unit {vault.unitNumber || '—'} · {name || 'Owner missing'}
+      </strong>
+      <p className="break-words text-slate-600">
+        {vault.source || 'Source unknown'} · Verified {p.lastVerifiedDate || 'pending'}
+      </p>
+      <div role="group" aria-label="Owner and property actions" className="flex items-center gap-1">
+        {phone ? (
+          <>
+            <a className={iconAction + ' bg-emerald-700 text-white hover:bg-emerald-800'}
+              target="_blank" rel="noopener noreferrer" href={'https://wa.me/' + phone}
+              aria-label="WhatsApp owner" title="WhatsApp owner">
+              <WhatsAppIcon className="size-4" />
+            </a>
+            <a className={iconAction} href={'tel:+' + phone} aria-label="Call owner" title="Call owner">
+              <Phone size={16} />
+            </a>
+          </>
+        ) : (
+          <span className="mr-1 text-slate-600">No owner contact</span>
+        )}
+        <button type="button" className={iconAction} title="Mark verified" aria-label="Mark verified"
           disabled={busy}
           onClick={() => {
             if (confirm('Confirm verification of ' + p.propertyCode + '?'))
@@ -224,16 +212,22 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
                 verifiedBy: activeAccount.name,
                 lastVerifiedDate: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }),
               });
-          }}
-        >
-          Mark verified
+          }}>
+          <BadgeCheck size={17} />
         </button>
-        <button className={action} disabled={busy} onClick={() => save({ availabilityStatus: closed })}>
-          Mark {closed}
+        <button type="button" className={iconAction + (date ? ' bg-orange-100' : '')}
+          title={date ? 'Follow-up · ' + date.replace('T', ' ') : 'Schedule follow-up'}
+          aria-label={date ? 'Edit scheduled follow-up · ' + date.replace('T', ' ') : 'Schedule follow-up'}
+          onClick={() => show(true)}>
+          <CalendarClock size={16} />
         </button>
-        <button className={action} onClick={() => show(true)}>
-          <CalendarClock size={14} />
-          {date.replace('T', ' ') || 'Follow-up'}
+        <button type="button" className={iconAction} title="Edit property"
+          aria-label={'Edit ' + p.propertyCode} onClick={() => show()}>
+          <Pencil size={16} />
+        </button>
+        <button type="button" className={iconAction} title={'Mark ' + closed}
+          aria-label={'Mark ' + closed} disabled={busy} onClick={() => save({ availabilityStatus: closed })}>
+          <CircleCheck size={16} />
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
