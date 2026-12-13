@@ -111,18 +111,21 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [builtUpArea, setBuiltUpArea] = useState('');
   const [saleableArea, setSaleableArea] = useState('');
   const [amountStr, setAmountStr] = useState('');
-  const [depositText, setDepositText] = useState('6 Months Rent');
+  const [depositText, setDepositText] = useState('');
   const [maintenanceText, setMaintenanceText] = useState('');
-  const [leaseTenureMonths, setLeaseTenureMonths] = useState('36');
-  const [lockInMonths, setLockInMonths] = useState('12');
-  const [rentFreeDays, setRentFreeDays] = useState('30');
-  const [escalationText, setEscalationText] = useState('5% p.a.');
+  const [leaseTenureMonths, setLeaseTenureMonths] = useState('');
+  const [lockInMonths, setLockInMonths] = useState('');
+  const [rentFreeDays, setRentFreeDays] = useState('');
+  const [escalationText, setEscalationText] = useState('');
   const [roiStr, setRoiStr] = useState('');
+  const [preLeasedRent, setPreLeasedRent] = useState('');
+  const [savedDeposit, setSavedDeposit] = useState<number | null>(null);
+  const [savedDepositText, setSavedDepositText] = useState('');
   const [tenantName, setTenantName] = useState('');
-  const [possession, setPossession] = useState('Immediate');
+  const [possession, setPossession] = useState('');
   const [furnishing, setFurnishing] = useState<FurnishingType>(FurnishingType.BARE_SHELL);
   const [availability, setAvailability] = useState<AvailabilityStatus>(
-    AvailabilityStatus.AVAILABLE
+    AvailabilityStatus.NOT_CONFIRMED
   );
   const [workstations, setWorkstations] = useState('');
   const [cabins, setCabins] = useState('');
@@ -225,15 +228,18 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ? item.rent ?? item.priceOrRent
       : item.priceSale ?? item.priceOrRent;
     setAmountStr(amt ? String(amt) : '');
-    setDepositText(item.depositText || '6 Months Rent');
+    setDepositText(item.depositText || '');
+    setSavedDeposit(item.deposit ?? null);
+    setSavedDepositText(item.depositText || '');
+    setPreLeasedRent(item.tab === InventoryTab.PRE_LEASED && item.rent ? String(item.rent) : '');
     setMaintenanceText(item.maintenanceText || '');
-    setLeaseTenureMonths(item.leaseTenureMonths ? String(item.leaseTenureMonths) : '36');
-    setLockInMonths(item.lockInMonths ? String(item.lockInMonths) : '12');
-    setRentFreeDays(item.rentFreeDays ? String(item.rentFreeDays) : '30');
-    setEscalationText(item.escalationText || '5% p.a.');
+    setLeaseTenureMonths(item.leaseTenureMonths != null ? String(item.leaseTenureMonths) : '');
+    setLockInMonths(item.lockInMonths != null ? String(item.lockInMonths) : '');
+    setRentFreeDays(item.rentFreeDays != null ? String(item.rentFreeDays) : '');
+    setEscalationText(item.escalationText || '');
     setRoiStr(item.roiPercent ? String(item.roiPercent) : '');
     setTenantName(item.tenantName || '');
-    setPossession(item.possession || 'Immediate');
+    setPossession(item.possession || '');
     setFurnishing(item.furnishing);
     setAvailability(item.availabilityStatus);
     setWorkstations(item.workstations ? String(item.workstations) : '');
@@ -295,6 +301,20 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setProjectSearch('');
     setSelectedProjectId('');
     setProjectName('');
+    setTowerName('');
+    setDepositText('');
+    setSavedDeposit(null);
+    setSavedDepositText('');
+    setPreLeasedRent('');
+    setMaintenanceText('');
+    setLeaseTenureMonths('');
+    setLockInMonths('');
+    setRentFreeDays('');
+    setEscalationText('');
+    setPossession('');
+    setAvailability(AvailabilityStatus.NOT_CONFIRMED);
+    setFurnishing(FurnishingType.BARE_SHELL);
+    setPropertyType(nextTab === InventoryTab.SHOP_LEASE || nextTab === InventoryTab.SHOP_OUTRIGHT ? 'Showroom / Retail Shop' : TAB_METADATA[nextTab].portfolio === 'Residential' ? 'Apartment' : 'Office');
     setDeveloperName('');
     setUnitNumber('');
     setFloor('');
@@ -345,8 +365,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const rateCarpet = carpetNum > 0 && amountNum > 0 ? amountNum / carpetNum : null;
   const rateBua = buaNum && buaNum > 0 && amountNum > 0 ? amountNum / buaNum : null;
   const autoYield =
-    tab === InventoryTab.PRE_LEASED && roiStr
-      ? Number(roiStr) || null
+    tab === InventoryTab.PRE_LEASED
+      ? Number(preLeasedRent) > 0 && amountNum > 0 ? calculateGrossYield(Number(preLeasedRent), amountNum) : Number(roiStr) || null
       : null;
 
   const projectSuggestions = useMemo(() => {
@@ -410,13 +430,21 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       saleableAreaSqFt: saleableArea ? Number(saleableArea) || null : null,
       priceOrRent: amountNum,
       priceSale: isRental ? null : amountNum,
-      rent: isRental ? amountNum : null,
-      deposit: isRental && amountNum > 0 ? amountNum * 3 : null,
+      rent: isRental ? amountNum : tab === InventoryTab.PRE_LEASED && Number(preLeasedRent) > 0 ? Number(preLeasedRent) : null,
+      deposit: (() => {
+        if (!isRental && tab !== InventoryTab.PRE_LEASED) return null;
+        const text = depositText.trim();
+        const months = text.match(/^(\d+(?:\.\d+)?)\s*months?(?:\s*rent)?$/i);
+        const monthly = isRental ? amountNum : Number(preLeasedRent);
+        if (months && monthly > 0) return Number(months[1]) * monthly;
+        if (text === savedDepositText) return savedDeposit;
+        return null;
+      })(),
       depositText: depositText.trim() || undefined,
       maintenanceText: maintenanceText.trim() || undefined,
       roiPercent: autoYield,
       tenantName: tenantName.trim() || undefined,
-      possession: possession.trim() || 'Immediate',
+      possession: possession.trim(),
       furnishing,
       availabilityStatus: availability,
       verificationStatus: VerificationStatus.PENDING,
@@ -477,6 +505,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     buaNum,
     saleableArea,
     amountNum,
+    preLeasedRent,
+    savedDeposit,
+    savedDepositText,
     depositText,
     maintenanceText,
     autoYield,
@@ -583,13 +614,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     const key = normalizeProjectKey(projectName);
     if (!key) return [];
     return centralMediaLibrary.filter((m) => {
-      if (!m.approvedForPublic && m.approvalStatus !== 'Approved') return false;
+      if (!m.approvedForPublic || (m.approvalStatus && m.approvalStatus !== 'Approved')) return false;
       const sc = m.scope || suggestScopeForCategory(m.category);
       if (sc === 'UNIT') return false;
       const mKey = normalizeProjectKey(m.projectName);
       return (
-        (selectedProjectId && m.projectId === selectedProjectId) ||
-        (mKey && (mKey === key || mKey.includes(key) || key.includes(mKey)))
+        m.projectId && selectedProjectId ? m.projectId === selectedProjectId : Boolean(mKey && mKey === key)
       );
     });
   }, [centralMediaLibrary, projectName, selectedProjectId]);
@@ -620,7 +650,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const handleProcessPhotoFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
-    if (arr.length === 0) return;
+    if (arr.length === 0 || mediaUploading) return;
+    if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
     setMediaUploading(true);
     setMediaUploadError(null);
     const today = new Date().toISOString().slice(0, 10);
@@ -664,7 +695,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           scope: defaultMediaScope,
           projectId: selectedProjectId || undefined,
           projectName: projectName.trim() || undefined,
-          towerName: defaultMediaScope === 'TOWER' ? towerName.trim() || 'Tower 1' : undefined,
+          towerName: defaultMediaScope === 'TOWER' ? towerName.trim() : undefined,
           propertyId: editingId || undefined,
           propertyCode: propertyCode.trim().toUpperCase(),
           isCover: mediaItems.length === 0 && added.length === 0,
@@ -706,7 +737,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const handleAddPhotoUrl = () => {
     const clean = photoUrlInput.trim();
-    if (!clean) return;
+    if (!clean || mediaUploading) return;
+    if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
+    try { const parsed = new URL(clean); if (!['https:', 'http:'].includes(parsed.protocol)) throw new Error(); } catch { notify('Enter a valid HTTP or HTTPS image URL.', 'warning'); return; }
     if (
       mediaItems.some((m) => m.url === clean) ||
       centralMediaLibrary.some((m) => m.url === clean)
@@ -723,7 +756,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         scope: defaultMediaScope,
         projectId: selectedProjectId || undefined,
         projectName: projectName.trim() || undefined,
-        towerName: defaultMediaScope === 'TOWER' ? towerName.trim() || 'Tower 1' : undefined,
+        towerName: defaultMediaScope === 'TOWER' ? towerName.trim() : undefined,
         propertyCode: propertyCode.trim().toUpperCase(),
         isCover: prev.length === 0,
         approvedForPublic: false,
@@ -862,8 +895,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   // WhatsApp Extractor Handler
   const handleExtractWhatsApp = () => {
-    if (!waText.trim()) return;
+    if (!waText.trim() || saving || mediaUploading || loadingEdit) return;
+    if (editingId && !window.confirm('Start a new listing from this message? Unsaved changes to the current form will be discarded.')) return;
     const parsed = parseWhatsAppPropertyText(waText);
+    resetForm(parsed.tab);
     setWaHighlights(parsed.detectedHighlights);
     setTab(parsed.tab);
     setPropertyCode(generateNextPropertyCode(parsed.tab, properties));
@@ -1430,11 +1465,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               {tab === InventoryTab.PRE_LEASED && (
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
+                    <label className="block font-medium mb-1">Actual Monthly Rent (₹)</label>
+                    <input type="number" min="0" value={preLeasedRent} onChange={(e) => setPreLeasedRent(e.target.value)} placeholder="As per current lease" className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num" />
+                  </div>
+                  <div>
                     <label className="block font-medium mb-1">Gross Rental Yield %</label>
                     <input
                       type="number"
                       step="0.01"
-                      value={roiStr}
+                      value={Number(preLeasedRent) > 0 && amountNum > 0 ? (autoYield ?? 0).toFixed(2) : roiStr}
+                      readOnly={Number(preLeasedRent) > 0 && amountNum > 0}
                       onChange={(e) => setRoiStr(e.target.value)}
                       placeholder="e.g. 7.8"
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
