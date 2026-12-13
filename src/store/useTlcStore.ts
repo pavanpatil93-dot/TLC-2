@@ -550,7 +550,7 @@ interface TlcContextValue {
   clearShortlist: () => void;
   toggleFavorite: (id: string) => void;
   upsertProperty: (item: PropertyItem, editing?: boolean) => Promise<PropertyItem | null>;
-  bulkUpsertProperties: (items: PropertyItem[]) => void;
+  bulkUpsertProperties: (items: PropertyItem[]) => Promise<{ results: { code: string; status: 'saved' | 'skipped' | 'failed'; message: string }[] }>;
   verifyProperty: (id: string) => Promise<{ ok: boolean; missing: string[] }>;
   reviewPropertySubmission: (
     id: string,
@@ -1911,36 +1911,43 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const bulkUpsertProperties = (items: PropertyItem[]) => {
-    if (items.length === 0) return;
-    const nowDate = new Date().toISOString().slice(0, 10);
-    const { uniqueItems, duplicateCodes, closedExcludedCount } = deduplicateIncomingProperties(
-      items,
-      state.properties
-    );
-    if (uniqueItems.length === 0) {
-      notify(
-        `Import skipped: ${duplicateCodes.length} duplicate(s) and ${closedExcludedCount} closed/unavailable unit(s) filtered out.`,
-        'warning'
-      );
-      return;
+  const bulkImportLock = React.useRef(false);
+  const bulkUpsertProperties: TlcContextValue['bulkUpsertProperties'] = async (items) => {
+    const results: { code: string; status: 'saved' | 'skipped' | 'failed'; message: string }[] = [];
+    if (!isAuthenticated || bulkImportLock.current) {
+      return { results: items.map(item => ({ code: item.propertyCode, status: 'failed' as const, message: 'Sign in or wait for the active import.' })) };
     }
-    setState((s) => ({
-      ...s,
-      properties: [
-        ...uniqueItems.map((item) => ({
-          ...item,
-          dateAdded: item.dateAdded || nowDate,
-          lastUpdated: nowDate,
-        })),
-        ...s.properties,
-      ],
-    }));
-    const skippedInfo =
-      duplicateCodes.length > 0 || closedExcludedCount > 0
-        ? ` (${duplicateCodes.length} duplicates, ${closedExcludedCount} closed excluded)`
-        : '';
-    notify(`Imported ${uniqueItems.length} listings into Reverification Required${skippedInfo}`, 'success');
+    bulkImportLock.current = true;
+    const pool = [...state.properties];
+    try {
+      for (const item of items) {
+        const code = item.propertyCode;
+        if (item.portfolio !== 'Commercial') { results.push({ code, status: 'skipped', message: 'Commercial inventory only.' }); continue; }
+        const check = deduplicateIncomingProperties([item], pool);
+        if (!check.uniqueItems.length || pool.some(p => p.id === item.id)) {
+          results.push({ code, status: 'skipped', message: 'Duplicate or closed inventory; existing record unchanged.' });
+          continue;
+        }
+        const candidate: PropertyItem = { ...item, approvalStatus: 'Pending Review', verificationStatus: VerificationStatus.PENDING, lastVerifiedDate: '', verifiedBy: '' };
+        try {
+          const res = await tlcApi.createProperty(candidate, false);
+          const saved = res.data?.item;
+          if (!res.ok || !saved || saved.verificationStatus !== VerificationStatus.PENDING || saved.approvalStatus === 'Approved') {
+            results.push({ code, status: 'failed', message: res.message || 'Server did not confirm pending-review storage. Check inventory before retry.' });
+            continue;
+          }
+          pool.push(saved);
+          setState(s => ({ ...s, properties: [saved, ...s.properties.filter(p => p.id !== saved.id)] }));
+          results.push({ code, status: 'saved', message: 'Saved on server for verification.' });
+        } catch {
+          results.push({ code, status: 'failed', message: 'Server request failed. Check inventory before retry.' });
+        }
+      }
+      void refreshAdminSummary();
+      return { results };
+    } finally {
+      bulkImportLock.current = false;
+    }
   };
 
   const requestPropertyReverification: TlcContextValue['requestPropertyReverification'] = async (

@@ -180,6 +180,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   // Bulk CSV State
   const [csvText, setCsvText] = useState('');
   const [csvPreviews, setCsvPreviews] = useState<BulkCsvRowPreview[]>([]);
+  const [csvImporting, setCsvImporting] = useState(false);
+  const [csvSample, setCsvSample] = useState(false);
+  const [csvResults, setCsvResults] = useState<{code: string; status: 'saved' | 'skipped' | 'failed'; message: string}[]>([]);
+  const csvLock = useRef(false);
   const csvFileRef = useRef<HTMLInputElement | null>(null);
 
   // WhatsApp Intake State
@@ -846,7 +850,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   };
 
   // Bulk CSV Handlers
-  const handleParseCsv = (raw: string) => {
+  const handleParseCsv = (raw: string, sample = false) => {
+    if (csvLock.current) return;
+    setCsvSample(sample);
+    setCsvResults([]);
     setCsvText(raw);
     const rows = parseBulkPropertyCsv(raw, properties, {
       id: activeAccount.id,
@@ -879,18 +886,21 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleImportValidCsv = () => {
-    const validItems = csvPreviews
-      .filter((r) => r.isValidForImport && !r.duplicates.some((d) => d.reason === 'Exact Property Code'))
-      .map((r) => r.property);
-    if (validItems.length === 0) {
-      notify('No valid unique rows found to import.', 'warning');
-      return;
+  const handleImportValidCsv = async () => {
+    if (csvLock.current || csvSample) return;
+    const candidates = csvPreviews.filter(r => r.isValidForImport && r.property.portfolio === 'Commercial' && !r.duplicates.some(d => d.reason !== 'Similar Floor & Carpet Area') && !csvResults.some(result => result.code === r.property.propertyCode && result.status === 'saved'));
+    if (!candidates.length) { notify('No eligible commercial rows to import.', 'warning'); return; }
+    csvLock.current = true;
+    setCsvImporting(true);
+    try {
+      const result = await bulkUpsertProperties(candidates.map(r => r.property));
+      setCsvResults(prev => [...prev.filter(r => r.status === 'saved'), ...result.results]);
+      const saved = result.results.filter(r => r.status === 'saved').length;
+      notify(`${saved} of ${candidates.length} submitted to the server for review. Check the row results.`, saved === candidates.length ? 'success' : 'warning');
+    } finally {
+      csvLock.current = false;
+      setCsvImporting(false);
     }
-    bulkUpsertProperties(validItems);
-    setCsvText('');
-    setCsvPreviews([]);
-    setMode('queue');
   };
 
   // WhatsApp Extractor Handler
@@ -2332,7 +2342,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleParseCsv(SAMPLE_UPLOAD_CSV)}
+                disabled={csvImporting}
+                onClick={() => handleParseCsv(SAMPLE_UPLOAD_CSV, true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
               >
                 <Copy className="w-3.5 h-3.5" />
@@ -2340,6 +2351,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </button>
               <button
                 type="button"
+                disabled={csvImporting}
                 onClick={() => csvFileRef.current?.click()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
               >
@@ -2360,6 +2372,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             rows={5}
             placeholder="Or paste CSV / Excel tab-separated rows (header row required)..."
             value={csvText}
+            disabled={csvImporting}
             onChange={(e) => handleParseCsv(e.target.value)}
             className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] p-3 font-mono text-[11px]"
           />
@@ -2369,17 +2382,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">
                   Parsed {csvPreviews.length} rows ·{' '}
-                  {csvPreviews.filter((r) => r.isValidForImport).length} ready to import
+                  {csvPreviews.filter(r => r.isValidForImport && r.property.portfolio === 'Commercial' && !r.duplicates.some(d => d.reason !== 'Similar Floor & Carpet Area') && !csvResults.some(result => result.code === r.property.propertyCode && result.status === 'saved')).length} eligible rows
                 </span>
                 <button
                   type="button"
                   onClick={handleImportValidCsv}
+                  disabled={csvImporting || csvSample}
                   className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
                 >
-                  Import Valid Rows to Review Queue
+                  {csvImporting ? 'Saving to server…' : csvSample ? 'Sample preview only' : 'Save eligible rows to review queue'}
                 </button>
               </div>
 
+              {csvResults.length > 0 && <div role="status" className="space-y-1 rounded-lg border p-3"><strong>{csvResults.filter(r => r.status === 'saved').length} saved · {csvResults.filter(r => r.status === 'skipped').length} skipped · {csvResults.filter(r => r.status === 'failed').length} failed</strong><div className="max-h-44 overflow-auto">{csvResults.map((r,i) => <div key={i} className="text-xs py-1">{r.code} — {r.status}: {r.message}</div>)}</div><button type="button" onClick={() => setMode('queue')} className="font-semibold underline">Open verification queue</button></div>}
               <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
                 <table className="w-full text-left border-collapse text-[11px]">
                   <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8]">
@@ -2413,6 +2428,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           )}
                         </td>
                         <td className="p-2.5">
+                          {!r.isValidForImport && <div className="text-[#B45309]">Excluded: unsupported category or missing required import fields</div>}
                           {r.duplicates.length > 0 && (
                             <div className="text-[#B45309] dark:text-[#FCD34D]">
                               Dup: {r.duplicates[0].property.propertyCode} ({r.duplicates[0].reason})
