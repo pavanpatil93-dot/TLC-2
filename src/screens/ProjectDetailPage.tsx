@@ -12,6 +12,7 @@ import {
 import {
   AreaRateBasis,
   DirectoryProject,
+  InventoryTab,
   PropertyItem,
   PropertyMediaItem,
   VerificationStatus,
@@ -21,6 +22,7 @@ import {
   calculateRateForBasis,
   formatIndianCurrency,
   formatNumber,
+  isClosedOrArchived,
   isRentalTab,
   primaryAmountForProperty,
 } from '../utils/calculations';
@@ -134,21 +136,14 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   const allUnits = useMemo(() => {
     if (!project) return [];
     const map = new Map<string, PropertyItem>();
-    for (const u of fetchedUnits) map.set(u.id, u);
+    const eligible = (p: PropertyItem) => !p.sourceMissingFromMasterSheet &&
+      !isClosedOrArchived(p) && (isStaff || p.verificationStatus === VerificationStatus.VERIFIED);
+    const directory = projects.some((p) => p.id === project.id) ? projects : [...projects, project];
+    for (const u of fetchedUnits) if (eligible(u)) map.set(u.id, u);
     for (const p of properties) {
-      if (p.sourceMissingFromMasterSheet) continue;
-      const matched = matchProjectForProperty(p, projects.length > 0 ? projects : [project]);
-      const pn = p.projectName.toLowerCase();
-      const official = project.officialName.toLowerCase();
-      const alt = (project.alternateName || '').toLowerCase();
-      const isLinked =
-        (matched && matched.id === project.id) ||
-        pn.includes(official) ||
-        official.includes(pn) ||
-        Boolean(alt && (pn.includes(alt) || alt.includes(pn)));
-      if (isLinked && (p.verificationStatus === VerificationStatus.VERIFIED || isStaff)) {
-        if (!map.has(p.id)) map.set(p.id, p);
-      }
+      if (!eligible(p)) continue;
+      const matched = matchProjectForProperty(p, directory);
+      if (matched?.id === project.id && !map.has(p.id)) map.set(p.id, p);
     }
     return Array.from(map.values());
   }, [project, fetchedUnits, properties, projects, isStaff]);
@@ -189,6 +184,10 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
   const leaseUnits = allUnits.filter((u) => isRentalTab(u.tab) && primaryAmountForProperty(u) > 0);
   const saleUnits = allUnits.filter((u) => !isRentalTab(u.tab) && primaryAmountForProperty(u) > 0);
+  const verifiedCount = allUnits.filter((u) => u.verificationStatus === VerificationStatus.VERIFIED).length;
+  const preLeasedCount = allUnits.filter((u) => u.tab === InventoryTab.PRE_LEASED).length;
+  const leaseCount = allUnits.filter((u) => isRentalTab(u.tab)).length;
+  const saleCount = allUnits.length - leaseCount - preLeasedCount;
   const carpets = allUnits.map((u) => u.carpetAreaSqFt).filter((c) => c > 0);
   const leaseRatesCarpet = leaseUnits
     .map((u) => calculateRateForBasis(u, AreaRateBasis.CARPET))
@@ -236,7 +235,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onShareProject(project, allUnits.length)}
+            onClick={() => onShareProject(project, verifiedCount)}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold"
           >
             <WhatsAppIcon className="w-3.5 h-3.5" />
@@ -324,10 +323,10 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               <div className="p-4">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Live Units</div>
                 <div className="mt-0.5 text-lg font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
-                  {allUnits.length}
+                  {verifiedCount}
                 </div>
                 <div className="text-[11px] text-[#15803D] dark:text-[#4ADE80]">
-                  TLC Verified Catalog
+                  Verified listings
                 </div>
               </div>
 
@@ -336,7 +335,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 <div className="mt-0.5 text-sm font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
                   {carpets.length > 0
                     ? `${formatNumber(Math.min(...carpets))}–${formatNumber(Math.max(...carpets))} sq.ft`
-                    : project.areaRange || 'On Request'}
+                    : 'On Request'}
                 </div>
               </div>
 
@@ -364,6 +363,20 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             </div>
           </section>
 
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-3">
+            <div className="grid grid-cols-3 gap-2 text-center">
+              {[{label:'For lease',count:leaseCount},{label:'For sale',count:saleCount},{label:'Pre-leased',count:preLeasedCount}].map((item) => (
+                <div key={item.label} className="rounded-lg bg-[#F4F2EE] dark:bg-[#121619] p-2"><div className="font-bold text-lg">{item.count}</div><div className="text-xs">{item.label}</div></div>
+              ))}
+            </div>
+            <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{isStaff ? 'Active listings, including pending verification.' : 'Verified listings; availability subject to confirmation.'}</p>
+            <div className="flex flex-wrap gap-2">
+              <a href="#tlc-project-units" className="inline-flex items-center justify-center min-h-10 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold">View available properties</a>
+              <a href="#tlc-project-enquiry" className="inline-flex items-center justify-center min-h-10 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold">Enquire / site visit</a>
+              <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"><MapPin className="w-4 h-4"/> Location</a>
+              <a href={`https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, please share the brochure for ${project.officialName} (${project.locality}).\n${canonicalUrl}`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/> Request brochure</a>
+            </div>
+          </section>
           {/* Centralized Project & Tower Gallery with Lightbox */}
           <ArchitecturalMediaShowcase
             mode="project"
@@ -415,6 +428,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           </section>
 
           {/* Filterable & Sortable Available Unit Matrix */}
+          <div id="tlc-project-units" className="scroll-mt-24">
           <ProjectUnitMatrix
             project={project}
             units={allUnits}
@@ -426,21 +440,20 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               setRoute('explore');
             }}
           />
+          </div>
         </div>
 
         {/* Sticky Right Enquiry & Site-Visit Column */}
-        <div className="lg:col-span-4 lg:sticky lg:top-20 space-y-3">
+        <div id="tlc-project-enquiry" className="lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
           <StickyEnquiryBookingRail
             mode="project"
             project={project}
             sticky={false}
-            onShareWhatsApp={() => onShareProject(project, allUnits.length)}
+            onShareWhatsApp={() => onShareProject(project, verifiedCount)}
             mapsUrl={mapsUrl}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 text-[10px] text-center text-[#646D72] dark:text-[#9AA3A8] font-mono break-all">
-            {canonicalUrl}
-          </p>
+          <p className="px-2 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Visit timing and property availability are subject to confirmation.</p>
         </div>
       </div>
     </div>

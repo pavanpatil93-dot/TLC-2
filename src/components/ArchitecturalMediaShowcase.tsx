@@ -262,8 +262,9 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
             <div
               {...playback.stage}
               onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
+              onTouchCancel={() => setTouchStartX(null)}
               onTouchEnd={(e) => {
-                if (touchStartX == null || filteredSlides.length <= 1) return;
+                if (touchStartX == null || filteredSlides.length <= 1) { setTouchStartX(null); return; }
                 const endX = e.changedTouches[0]?.clientX ?? touchStartX;
                 const delta = endX - touchStartX;
                 if (delta > 40) goPrev();
@@ -600,8 +601,9 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
           {/* Center Image Stage */}
           <div
             onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
-            onTouchEnd={(e) => {
-              if (touchStartX == null || filteredSlides.length <= 1) return;
+            onTouchCancel={() => setTouchStartX(null)}
+              onTouchEnd={(e) => {
+              if (touchStartX == null || filteredSlides.length <= 1) { setTouchStartX(null); return; }
               const endX = e.changedTouches[0]?.clientX ?? touchStartX;
               const delta = endX - touchStartX;
               if (delta > 40) goPrev();

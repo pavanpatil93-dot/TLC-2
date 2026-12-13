@@ -389,7 +389,8 @@ export function resolveProjectPageMedia(
     if (!(includePendingForStaff || isMediaApproved(m))) continue;
     const scope = m.scope || suggestScopeForCategory(m.category);
     // Never leak UNIT-scoped photographs onto a public project gallery
-    if (scope === 'UNIT') continue;
+    if (scope === 'UNIT' || (scope === 'TOWER' && !m.towerName?.trim())) continue;
+    if (!m.url?.trim()) continue;
 
     const itemKey = normalizeProjectKey(m.projectName);
     const matchesProject = m.projectId
@@ -415,6 +416,9 @@ export function resolveProjectPageMedia(
     return (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
   });
 
+  for (const items of Object.values(towerGalleries)) {
+    items.sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+  }
   const firstTowerPhotos = Object.values(towerGalleries)[0] ?? [];
   const coverPhoto = projectGallery[0] ?? firstTowerPhotos[0] ?? null;
 
