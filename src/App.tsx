@@ -43,7 +43,7 @@ const TlcWorkspaceRouter: React.FC = () => {
   } | null>(null);
 
   const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
-  const {isStaffSession,selectedProjectSlug}=useTlcStore();
+  const {isStaffSession, selectedProjectSlug, selectedPropertySlug, portalView}=useTlcStore();
   useTraffic(detailProperty ? "property-detail" : ["dashboard","explore","projects","project-detail","compare","saved"].includes(route) ? route : "", isStaffSession,detailProperty?.id,selectedProjectSlug||"");
 
   const openShareProperties = (list: PropertyItem[]) => {
@@ -125,6 +125,7 @@ const TlcWorkspaceRouter: React.FC = () => {
       case 'property-detail':
         return (
           <PropertyDetailPage
+            key={`${selectedPropertySlug || ''}:${isStaffSession && portalView === 'admin'}`}
             onShareWhatsApp={(p) => openShareProperties([p])}
             onEditProperty={openEditModal}
           />
@@ -132,6 +133,7 @@ const TlcWorkspaceRouter: React.FC = () => {
       case 'project-detail':
         return (
           <ProjectDetailPage
+            key={`${selectedProjectSlug || ''}:${isStaffSession && portalView === 'admin'}`}
             onShareProject={openShareProjectModal}
             onOpenProperty={(p) => setDetailPropertyId(p.id)}
           />

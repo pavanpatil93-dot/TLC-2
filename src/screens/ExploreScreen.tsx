@@ -595,6 +595,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             >
               Reset All Filters
             </button>
+            {!isStaff && (
+              <a
+                href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, please help me find a commercial property in Pune.\nTransaction: \nLocation: \nArea: \nBudget: ')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ml-2 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold"
+              >
+                <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
+              </a>
+            )}
           </div>
         )
       ) : viewMode === 'grid' ? (
