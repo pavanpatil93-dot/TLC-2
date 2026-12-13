@@ -258,7 +258,7 @@ function resolveTabFromString(raw: string): InventoryTab {
   const v = raw.trim().toLowerCase();
   if (v.includes('pre')) return InventoryTab.PRE_LEASED;
   if (v.includes('off') && (v.includes('out') || v.includes('sale'))) return InventoryTab.OFFICE_OUTRIGHT;
-  if (v.includes('shop') && (v.includes('out') || v.includes('sale'))) return InventoryTab.SHOP_OUTRIGHT;
+  if ((v.includes('shop') || v.includes('showroom') || v.includes('retail')) && (v.includes('out') || v.includes('sale'))) return InventoryTab.SHOP_OUTRIGHT;
   if (v.includes('shop') || v.includes('showroom') || v.includes('retail')) return InventoryTab.SHOP_LEASE;
   if (v.includes('resi') && (v.includes('sale') || v.includes('resale'))) return InventoryTab.RESIDENTIAL_RESALE;
   if (v.includes('resi') || v.includes('rent') && v.includes('flat')) return InventoryTab.RESIDENTIAL_RENT;
@@ -323,7 +323,7 @@ export function parseBulkPropertyCsv(
     const rawCode = get(iCode);
     const propertyCode = rawCode || generateNextPropertyCode(tab, workingPool);
     const projectName = get(iProject);
-    const location = get(iLocation) || 'Kharadi';
+    const location = get(iLocation);
     const carpetAreaSqFt = Number(get(iCarpet).replace(/[^\d.]/g, '')) || 0;
     const builtUpNum = Number(get(iBuiltUp).replace(/[^\d.]/g, ''));
     const builtUpAreaSqFt = builtUpNum > 0 ? builtUpNum : null;
@@ -357,11 +357,11 @@ export function parseBulkPropertyCsv(
       priceOrRent: amountParsed,
       priceSale: isRental ? null : amountParsed,
       rent: isRental ? amountParsed : null,
-      deposit: isRental && amountParsed > 0 ? amountParsed * 3 : null,
+      deposit: null,
       roiPercent: null,
-      possession: get(iPossession) || 'Immediate',
+      possession: get(iPossession),
       furnishing: resolveFurnishingFromString(get(iFurnishing)),
-      availabilityStatus: AvailabilityStatus.AVAILABLE,
+      availabilityStatus: AvailabilityStatus.NOT_CONFIRMED,
       verificationStatus: VerificationStatus.PENDING,
       archiveStatus: ArchiveStatus.ACTIVE,
       lastVerifiedDate: '',
@@ -387,7 +387,7 @@ export function parseBulkPropertyCsv(
       property,
       missingFields,
       duplicates,
-      isValidForImport: Boolean(projectName.trim() && carpetAreaSqFt > 0),
+      isValidForImport: Boolean(meta.portfolio === 'Commercial' && /^(?:off(?:ice)?|shop|showroom|retail|pre\s*-?\s*leased)\b/i.test(get(iTab)) && !/\b(?:flat|apartment|residential|villa|bhk|warehouse|land|plot)\b/i.test(get(iTab)) && projectName.trim() && location.trim() && carpetAreaSqFt > 0 && amountParsed > 0),
     });
   }
 
@@ -398,7 +398,7 @@ export const SAMPLE_UPLOAD_CSV = [
   'Category,Project Name,Location,Unit,Floor,Carpet SqFt,Built-up SqFt,Monthly Rent or Price,Furnishing,Possession,Owner Name,Owner Phone,Source,Remarks',
   'Off Lease,World Trade Centre,Kharadi,,5th,2400,3200,228000,Furnished,Immediate,TLC Owner Desk,,Direct Owner,48 workstations 2 cabins 2 car parks',
   'Shop Lease,Nyati Empress,Viman Nagar,,Ground,1150,1550,185000,Warm Shell,Immediate,TLC Broker Desk,,Broker,High frontage showroom suitable for cafe/clinic',
-  'Resi Rent,Panchshil Towers,Kharadi,,14th,1650,2150,95000,Semi-Furnished,01-Jan-2027,TLC Owner Desk,,Direct Owner,3 BHK family preferred 2 covered parking',
+  'Off Out,Example Commercial Building,Kharadi,,4th,600,850,9500000,Bare Shell,,Example Contact,,Direct Owner,Example sale record only',
 ].join('\n');
 
 async function computeDataChecksum(input: string): Promise<string> {
