@@ -2677,14 +2677,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let saved: PropertyEnquiry = {
       ...payload,
       id: `ENQ-${Date.now().toString().slice(-5)}`,
-      status:
-        payload.status ??
-        (payload.kind === 'Site Visit' ? 'Site Visit Scheduled' : 'New'),
+      status: payload.status ?? 'New',
       createdAt: today,
       updatedAt: today,
     };
     if (isAuthenticated) {
-      const res = await tlcApi.createEnquiry(payload);
+      const res = await tlcApi.createEnquiry({ ...payload, status: payload.status ?? 'New' });
       if (!res.ok || !res.data?.enquiry) {
         notify(res.message || 'Unable to save enquiry.', 'warning');
         return { ok: false };
