@@ -1658,7 +1658,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       res.json({
         ok: true,
-        project,
+        project: { ...project, builderPocName: undefined, builderPocPhone: undefined },
         centralMedia: approvedCentral,
         properties: publicUnits,
       });
