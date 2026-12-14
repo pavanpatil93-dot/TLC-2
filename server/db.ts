@@ -107,6 +107,7 @@ export interface TlcDataRepository {
   ): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
   listProperties(): Promise<PropertyItem[]>;
+  searchPrivatePropertyIds(query: string): Promise<string[]>;
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
   upsertProperty(item: PropertyItem): Promise<PropertyItem>;
   bulkUpsertProperties(items: PropertyItem[]): Promise<number>;
@@ -634,6 +635,20 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       } catch {
         return null;
       }
+    },
+
+    async searchPrivatePropertyIds(query) {
+      const text = query.toLowerCase().replace(/\s+/g, ' ');
+      const digits = /^[+0-9 ().-]+$/.test(query) ? query.replace(/\D/g, '') : '';
+      const phone = digits.replace(/^(?:91|0)(?=\d{10}$)/, '');
+      const rows = await safeQuery<{ id: string }>(
+        `SELECT id FROM tlc_properties
+         WHERE strpos(lower(regexp_replace(coalesce(payload->>'ownerName', ''), '[[:space:]]+', ' ', 'g')), $1) > 0
+            OR strpos(lower(coalesce(payload->>'unitNumber', '')), $1) > 0
+            OR ($2 <> '' AND strpos(regexp_replace(coalesce(payload->>'ownerPhone', ''), '[^0-9]', '', 'g'), $2) > 0)`,
+        [text, phone.length >= 7 ? phone : '']
+      );
+      return rows.map(row => row.id);
     },
 
     async listProperties(): Promise<PropertyItem[]> {

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import { apiRequest } from '../lib/apiClient';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Filter,
   LayoutGrid,
@@ -14,6 +15,7 @@ import {
   InventoryTab,
   PropertyItem,
   VerificationStatus,
+  UserRole,
 } from '../types/tlc';
 import {
   formatIndianCurrency,
@@ -70,6 +72,27 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const isStaff = isStaffSession && portalView === 'admin';
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
+
+  const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
+  const searchQuery = filter.query.trim();
+  const [privateSearch, setPrivateSearch] = useState<{ query: string; ids: Set<string>; failed: boolean }>();
+  const privateResult = canSearchPrivate && privateSearch?.query === searchQuery ? privateSearch : undefined;
+  useEffect(() => {
+    setPrivateSearch(undefined);
+    if (!canSearchPrivate || !searchQuery) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const response = await apiRequest<{ ids: string[] }>('/api/admin/property-search', {
+        method: 'POST',
+        body: JSON.stringify({ query: searchQuery }),
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) {
+        setPrivateSearch({ query: searchQuery, ids: new Set(response.ok ? response.data?.ids : []), failed: !response.ok });
+      }
+    }, 250);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [canSearchPrivate, searchQuery, activeAccount.id]);
 
   const filteredProperties = useMemo(() => {
     const q = filter.query.trim().toLowerCase();
@@ -144,7 +167,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         ]
           .join(' ')
           .toLowerCase();
-        if (!haystack.includes(q)) return false;
+        if (!haystack.includes(q) && !privateResult?.ids.has(p.id)) return false;
       }
 
       return true;
@@ -168,7 +191,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     });
 
     return sorted;
-  }, [properties, filter, txMode, isStaff, canSeeReverification]);
+  }, [properties, filter, txMode, isStaff, canSeeReverification, privateResult]);
 
   const shortlistedItems = useMemo(
     () => properties.filter((p) => shortlistIds.includes(p.id)),
@@ -207,11 +230,18 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
-              placeholder="Search code (LO-028), project (WTC), location..."
+              placeholder={canSearchPrivate ? "Search project, unit, owner or mobile" : "Search code, project or location"}
+              aria-label="Search properties"
+              maxLength={160}
               value={filter.query}
               onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-1.5 text-xs focus:outline-2 focus:outline-[#E96932]"
             />
+            {canSearchPrivate && searchQuery && (
+              <span role="status" className="block pt-1 text-xs text-slate-500">
+                {privateResult?.failed ? 'Owner and unit search is temporarily unavailable.' : !privateResult ? 'Checking private property details…' : ''}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

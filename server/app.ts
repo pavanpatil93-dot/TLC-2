@@ -733,6 +733,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
 
   // Keep the card shortcuts separate from the existing staff workflows.
+  app.post('/api/admin/property-search', requirePermission(
+    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+  ), async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    if (!query || query.length > 160) {
+      res.status(400).json({ ok: false, message: 'Enter a search term up to 160 characters.' });
+      return;
+    }
+    try {
+      const ids = await db.searchPrivatePropertyIds(query);
+      res.json({ ok: true, ids });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
   app.use('/api/admin/cards', requirePermission(
     p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ));
