@@ -1273,7 +1273,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             tabsScanned: live.tabsScanned,
             fetchedAt: live.fetchedAt,
             projects: visibleProjects(combinedProjects),
-            centralMediaLibrary: approvedMedia,
+            centralMediaLibrary: approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
           });
           return;
         } catch (liveErr) {
@@ -1295,7 +1295,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           commercialCount,
           residentialCount,
           projects: visibleProjects(await db.applyProjectEdits(dbProjects)),
-          centralMediaLibrary: approvedMedia,
+          centralMediaLibrary: approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
         });
         return;
       }
@@ -1306,7 +1306,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           code: 'UNAUTHORIZED_MASTER_SHEET',
           message: `Configured TLC_MASTER_SHEET_ID does not match authorized TLC Master Sheet (${AUTHORIZED_MASTER_SHEET_ID}).`,
           projects: [],
-          centralMediaLibrary: approvedMedia,
+          centralMediaLibrary: approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
         });
         return;
       }
@@ -1317,7 +1317,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         message:
           'Configure TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL and TLC_GOOGLE_PRIVATE_KEY on the server to load live active projects.',
         projects: [],
-        centralMediaLibrary: approvedMedia,
+        centralMediaLibrary: approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -1613,7 +1613,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: true,
         property: projectPublicProperty(prop),
         project: matchedProject,
-        centralMediaLibrary: approvedCentral,
+        centralMediaLibrary: approvedCentral.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -1662,7 +1662,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.json({
         ok: true,
         project: { ...project, builderPocName: undefined, builderPocPhone: undefined },
-        centralMedia: approvedCentral,
+        centralMedia: approvedCentral.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
         properties: publicUnits,
       });
     } catch (err) {
