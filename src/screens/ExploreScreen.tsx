@@ -710,6 +710,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               onClick={() => {
                 setTxMode('All');
                 setPublicType('All');
+                setStaffType('All');
                 resetFilter();
               }}
               className="px-3.5 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
