@@ -2372,8 +2372,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const resolvedProject = !resolvedProperty && body.projectId?.trim()
         ? findProjectBySlugOrId(await db.listProjects(), body.projectId.trim())
         : null;
-      if (!resolvedProperty && !resolvedProject) {
-        res.status(404).json({ ok: false, message: 'Project not found.' });
+      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial' || resolvedProject.verificationStatus === 'Needs Review')) {
+        res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
       const today = new Date().toISOString().slice(0, 10);
