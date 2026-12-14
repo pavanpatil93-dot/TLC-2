@@ -171,6 +171,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
         },
       ],
     };
+    let savedEnquiryId: string | undefined;
     if (isAuthenticated) {
       const res = await addEnquiry({
         kind: enquiryMode,
@@ -193,6 +194,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
       });
       if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
+      savedEnquiryId = res.enquiryId;
       setConfirmedId(res.enquiryId || 'RECEIVED');
     } else {
       const res = await submitPublicEnquiry({
@@ -212,9 +214,12 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
       });
       if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
+      savedEnquiryId = res.enquiryId;
       setConfirmedId(res.enquiryId || 'RECEIVED');
     }
-    upsertLead(lead);
+    if (savedEnquiryId) {
+      upsertLead({ ...lead, id: `CRM-WEB-${savedEnquiryId}`, notes: `${lead.notes} Enquiry reference: ${savedEnquiryId}.` });
+    }
     } catch {
       setSubmitError('Unable to submit your request. Please retry or contact TLC on WhatsApp.');
     } finally {
