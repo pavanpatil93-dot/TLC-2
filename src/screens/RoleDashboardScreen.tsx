@@ -875,8 +875,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics />}
+    <div className="space-y-3 sm:space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
         <div>
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -890,7 +889,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           <button
             type="button"
             onClick={() => setRoute('settings')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Users className="w-3.5 h-3.5 text-[#E96932]" />
             <span>Manage Users</span>
@@ -898,7 +897,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           <button
             type="button"
             onClick={() => setRoute('upload')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Verification &amp; Publish</span>
@@ -906,8 +905,49 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </div>
       </div>
 
-      {/* Live 13-Metric Operational KPI Grid (Inventory, Projects, Directory, Accounts, Sync) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {/* Direct Admin Module Shortcuts */}
+      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5">
+        <h3 className="text-sm font-semibold mb-3">Quick management actions</h3>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          {(
+            [
+              ['explore', 'Inventory', Compass],
+              ['projects', 'Projects & Media', Building2],
+              ['upload', 'Verify & Publish', ShieldCheck],
+              ['enquiries', 'Enquiries', MessageSquare],
+              ['settings', 'Users & Roles', Users],
+              ['saved', 'Shortlists', Bookmark],
+            ] as const
+          ).map(([targetRoute, label, Icon]) => (
+            <button
+              key={targetRoute}
+              type="button"
+              onClick={() => setRoute(targetRoute)}
+              className="flex min-h-11 items-center gap-2 px-3 py-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] text-xs font-medium text-left"
+            >
+              <Icon className="w-4 h-4 text-[#E96932] shrink-0" />
+              <span className="min-w-0 break-words">{label}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+      <nav aria-label="Operations sections" className="flex flex-wrap gap-2">
+        {[
+          ['admin-sync', 'Master Sheet sync'],
+          ...(canApprove ? [['source-missing-review', 'Missing listings'], ['incomplete-inventory-recovery', 'Incomplete inventory']] : []),
+          ['admin-verification-queue', 'Verification queue'],
+          ['admin-recent-enquiries', 'Recent enquiries'],
+        ].map(([id, label]) => (
+          <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({block:'start'})}
+            className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]">{label}</button>
+        ))}
+      </nav>
+      {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]">
+        <span>Inventory refresh failed. Displayed figures may be out of date.</span>
+        <button type="button" onClick={() => void refreshLiveWorkspace()} className="min-h-11 rounded-lg border border-current px-3 font-semibold">Retry refresh</button>
+      </div>}
+      {/* Operational KPI Grid (Inventory, Projects, Directory, Accounts, Sync) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
         {[
           {
             label: 'Total Inventory',
@@ -986,20 +1026,20 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             key={stat.label}
             type="button"
             onClick={stat.action}
-            className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 hover:border-[#E96932]/50 transition-colors"
+            className="min-w-0 text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 hover:border-[#E96932]/50 transition-colors focus-visible:outline-2 focus-visible:outline-[#E96932]"
           >
             <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{stat.label}</div>
             <div className="mt-1.5 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
               {stat.value}
             </div>
-            <div className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+            <div className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8] break-words">
               {stat.sub}
             </div>
           </button>
         ))}
 
         {/* Card 13: Last Successful Sync */}
-        <div className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:col-span-3 lg:col-span-3 flex flex-col justify-between">
+        <div className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 col-span-2 sm:col-span-3 lg:col-span-3 flex flex-col justify-between">
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Last Successful Sync</div>
           <div className="mt-1.5 text-sm sm:text-base font-bold text-[#202629] dark:text-[#F5F5F2] truncate">
             {lastSuccessfulSyncDisplay}
@@ -1012,7 +1052,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       </div>
 
       {/* Master Sheet Synchronization & Dry-Run Preview Control */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
+      <section id="admin-sync" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -1058,7 +1098,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 type="button"
                 disabled={dryRunLoading || syncLoading}
                 onClick={() => void handleRunDryRun()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:bg-[#EFECE6] dark:hover:bg-[#20272C] text-xs font-semibold disabled:opacity-60"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:bg-[#EFECE6] dark:hover:bg-[#20272C] text-xs font-semibold disabled:opacity-60"
               >
                 <Eye className="w-3.5 h-3.5 text-[#E96932]" />
                 <span>{dryRunLoading ? 'Scanning Sheet...' : 'Dry-Run Preview'}</span>
@@ -1069,7 +1109,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   type="button"
                   disabled={dryRunLoading || syncLoading}
                   onClick={() => setConfirmCommitOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-60"
+                  className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
                   <span>{syncLoading ? 'Syncing...' : 'Sync & Publish Approved'}</span>
@@ -1179,7 +1219,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       {canApprove && (
         <section
           id="source-missing-review"
-          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
             <div className="space-y-1">
@@ -1266,7 +1306,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                                   AvailabilityStatus.AVAILABLE
                                 )
                               }
-                              className="px-2.5 py-1.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-semibold disabled:opacity-50"
+                              className="min-h-11 px-2.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-semibold disabled:opacity-50"
                             >
                               {isBusy ? 'Saving...' : 'Reconfirm & Publish'}
                             </button>
@@ -1280,7 +1320,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                                   AvailabilityStatus.NOT_CONFIRMED
                                 )
                               }
-                              className="px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+                              className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
                             >
                               Move to Reverification
                             </button>
@@ -1311,7 +1351,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                                   chosenClosedStatus
                                 )
                               }
-                              className="px-2.5 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-semibold disabled:opacity-50"
+                              className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-semibold disabled:opacity-50"
                             >
                               Mark Closed
                             </button>
@@ -1319,7 +1359,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleReconfirmAction(prop.id, 'archive')}
-                              className="px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#2B1618] disabled:opacity-50"
+                              className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#2B1618] disabled:opacity-50"
                             >
                               Archive
                             </button>
@@ -1339,7 +1379,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       {canApprove && (
         <section
           id="incomplete-inventory-recovery"
-          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
             <div className="space-y-1">
@@ -1359,6 +1399,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setShowDuplicatesLog((v) => !v)}
+                aria-expanded={showDuplicatesLog}
                 className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 {showDuplicatesLog
@@ -1432,14 +1473,14 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                           <button
                             type="button"
                             onClick={() => openIncompleteEditor(rec)}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                            className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
                           >
                             Complete
                           </button>
                           <button
                             type="button"
                             onClick={() => void dismissIncompleteProperty(rec.tempId)}
-                            className="px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
+                            className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
                           >
                             Dismiss
                           </button>
@@ -1462,7 +1503,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             onClick={() => setEditingIncomplete(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
+          <div className="relative z-10 w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4">
             <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
@@ -1637,10 +1678,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       )}
 
       {/* Two Actionable Admin Panels */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-5">
         {/* Verification & Publication Queue */}
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-          <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+        <section id="admin-verification-queue" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] min-w-0 scroll-mt-24">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 sm:px-5 py-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
             <div>
               <h3 className="text-sm font-semibold">Verification &amp; Publication Queue</h3>
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -1700,7 +1741,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => startUploadProperty(item)}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                      className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
                     >
                       Review
                     </button>
@@ -1708,7 +1749,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => reviewPropertySubmission(item.id, 'Approved')}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold hover:opacity-90"
+                        className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold hover:opacity-90"
                       >
                         Approve
                       </button>
@@ -1721,8 +1762,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </section>
 
         {/* Recent Enquiries Across Roles */}
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-          <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+        <section id="admin-recent-enquiries" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] min-w-0 scroll-mt-24">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 sm:px-5 py-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
             <div>
               <h3 className="text-sm font-semibold">Recent Enquiries</h3>
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -1775,32 +1816,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </section>
       </div>
 
-      {/* Direct Admin Module Shortcuts */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5">
-        <h3 className="text-sm font-semibold mb-3">Quick Management Actions</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {(
-            [
-              ['explore', 'Inventory', Compass],
-              ['projects', 'Projects & Media', Building2],
-              ['upload', 'Verify & Publish', ShieldCheck],
-              ['enquiries', 'Enquiries', MessageSquare],
-              ['settings', 'Users & Roles', Users],
-              ['saved', 'Shortlists', Bookmark],
-            ] as const
-          ).map(([targetRoute, label, Icon]) => (
-            <button
-              key={targetRoute}
-              type="button"
-              onClick={() => setRoute(targetRoute)}
-              className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] text-xs font-medium text-left"
-            >
-              <Icon className="w-4 h-4 text-[#E96932] shrink-0" />
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
-        </div>
-      </section>
+      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics />}
     </div>
   );
 };
