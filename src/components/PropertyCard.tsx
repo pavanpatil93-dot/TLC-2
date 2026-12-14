@@ -103,7 +103,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
     <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
       <div className={isStaff ? '' : 'max-md:grid max-md:grid-cols-[42%_minmax(0,1fr)] max-md:items-start'}>
         {/* Cover photograph: compact side-by-side mobile discovery */}
-        <div className={`relative aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? "" : "max-md:aspect-[4/3] max-md:rounded-xl max-md:border-0 max-md:mt-2 max-md:ml-2 max-md:w-[calc(100%-8px)]"}`}>
+        <div className={`relative w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? (resolvedMedia.gallery.length ? "h-32" : "h-20") : "aspect-[16/10] max-md:aspect-[4/3] max-md:rounded-xl max-md:border-0 max-md:mt-2 max-md:ml-2 max-md:w-[calc(100%-8px)]"}`}>
           <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={openListing}/>
           <CardPhotos property={property} />
 
@@ -122,7 +122,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
         </div>
 
         {/* Architectural Body */}
-        <div className={`p-4 space-y-3 ${isStaff ? "" : "max-md:p-2.5 max-md:space-y-1.5 max-md:min-w-0"}`}>
+        <div className={`p-4 space-y-3 ${isStaff ? "!p-3 !space-y-2" : "max-md:p-2.5 max-md:space-y-1.5 max-md:min-w-0"}`}>
           {/* Unboxed Kicker Line */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
             <span className="font-mono-num font-bold text-[#202629] dark:text-[#F5F5F2]">
