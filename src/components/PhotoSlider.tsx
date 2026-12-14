@@ -33,7 +33,7 @@ export function usePlayback(count: number, index: number, advance: () => void, b
     if (!visible || paused || hover || blocked || count < 2) return;
     const timer = window.setInterval(() => {
       if (!document.hidden && !document.querySelector('dialog[open]')) latest.current();
-    }, 4000);
+    }, 5500);
     return () => clearInterval(timer);
   }, [count, index, visible, paused, hover, blocked]);
   return {
@@ -99,7 +99,9 @@ export function PhotoSlider({
   const [index, setIndex] = useState(0);
   const start = useRef<number | null>(null);
   const seen = new Set(bad);
-  const list = photos.filter((p) => p.url && !seen.has(p.url) && seen.add(p.url));
+  const available = photos.filter((p) => p.url && !seen.has(p.url) && seen.add(p.url));
+  const unitPhotos = available.filter(photo => !photo.isInherited);
+  const list = unitPhotos.length ? unitPhotos : available.slice(0, 1);
   const count = list.length;
   const current = index % (count || 1);
   const photo = list[current];
@@ -138,7 +140,9 @@ export function PhotoSlider({
               className="size-full object-cover"
             />
             <span className="absolute bottom-2 left-3 rounded bg-black/75 px-2 py-1 text-[10px] text-white">
-              {photo.isInherited ? photo.inheritedBadgeText : 'Actual unit'}{' '}
+              {photo.isInherited
+                ? (photo.inheritedBadgeText?.includes('impression') ? photo.inheritedBadgeText : 'Building photo · Unit photos unavailable')
+                : 'Actual unit'}{' '}
               {count > 1 && ' · ' + (current + 1) + '/' + count}
             </span>
           </>
