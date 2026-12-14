@@ -658,6 +658,12 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         )}
       </div>
 
+      {inventoryLoadError && properties.length > 0 && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          <span>Live inventory refresh failed. Displayed records may not reflect current availability.</span>
+          <button type="button" onClick={() => void refreshLiveWorkspace(false)} className="rounded-md border border-current px-3 py-2 font-semibold">Retry refresh</button>
+        </div>
+      )}
       {/* Empty State / High-Density 4-Column Grid / Table View */}
       {filteredProperties.length === 0 ? (
         inventoryLoadError && properties.length === 0 ? (
@@ -666,7 +672,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               Live inventory database temporarily unavailable
             </div>
             <p className="text-xs text-[#92400E]/90 dark:text-[#FCD34D]/90 max-w-lg mx-auto">
-              {inventoryLoadError}
+              {isStaff ? inventoryLoadError : 'Please retry shortly or contact TLC for assistance.'}
             </p>
             <button
               type="button"
