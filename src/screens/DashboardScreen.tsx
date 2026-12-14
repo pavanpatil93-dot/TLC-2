@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
@@ -44,9 +44,18 @@ import {
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
-import { matchProjectForProperty } from '../utils/projectMedia';
+import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
 
 const HOME_BATCH_SIZE = 12;
+
+function PublicProjectPhoto({ url, name }: { url?: string; name: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const visible = Boolean(url && failedUrl !== url);
+  return <span className="relative block w-full aspect-[16/9] overflow-hidden bg-[#F4F2EE] dark:bg-[#121619]">
+    {visible ? <img src={url} alt={name + ' · approved project photo'} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailedUrl(url || null)}/> : <span className="flex h-full items-center justify-center gap-2 text-[#646D72] dark:text-[#9AA3A8] text-xs"><Building2 className="w-6 h-6" aria-hidden="true"/>Project photo unavailable</span>}
+    {visible && <span className="absolute bottom-2 left-2 rounded bg-black/75 px-2 py-1 text-[10px] font-medium text-white">Project photo</span>}
+  </span>;
+}
 
 interface DashboardScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -76,6 +85,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const {
     properties,
     projects,
+    centralMediaLibrary,
     projectStats,
     leads,
     calls,
@@ -103,6 +113,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   } = useTlcStore();
 
   const [quickSearch, setQuickSearch] = useState('');
+  const deferredSearch = useDeferredValue(quickSearch);
+  const searchPending = quickSearch !== deferredSearch;
+  const [showAllMarkets, setShowAllMarkets] = useState(false);
+  const [refreshingInventory, setRefreshingInventory] = useState(false);
   const [moreFilters, setMoreFilters] = useState(false);
   const [visibleCount, setVisibleCount] = useState(HOME_BATCH_SIZE);
   const [txFilter, setTxFilter] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
@@ -200,7 +214,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     verificationMode !== 'All';
 
   const homeFilteredProperties = useMemo(() => {
-    const q = quickSearch.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const [minAreaStr, maxAreaStr] = areaRangeKey.split('-');
     const minArea = minAreaStr ? Number(minAreaStr) : null;
     const maxArea = maxAreaStr ? Number(maxAreaStr) : null;
@@ -270,7 +284,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         ]
           .join(' ')
           .toLowerCase();
-        if (!haystack.includes(q)) return false;
+        if (!q.split(/\s+/).every(term => haystack.includes(term))) return false;
       }
 
       return true;
@@ -299,7 +313,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     return sorted;
   }, [
     browsableProps,
-    quickSearch,
+    deferredSearch,
     portfolioFilter,
     txFilter,
     typeFilter,
@@ -330,18 +344,32 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     return commercialProjects.map(project => ({ project, count: counts.get(project.id) || 0 }))
       .filter(item => item.count > 0)
       .sort((a, b) => b.count - a.count || a.project.officialName.localeCompare(b.project.officialName))
-      .slice(0, 6);
-  }, [projects, browsableProps]);
+      .slice(0, 6)
+      .map(item => ({...item, photo: resolveProjectPageMedia(item.project, centralMediaLibrary, false).coverPhoto }));
+  }, [projects, browsableProps, centralMediaLibrary]);
 
-  const locationCounts = useMemo(() => PRIORITY_LOCATIONS.map(location => ({
+  const locationCounts = useMemo(() => [...new Set([...PRIORITY_LOCATIONS, ...CANONICAL_PUNE_LOCATIONS])].map(location => ({
     location,
     count: browsableProps.filter(p => classifyLocationMatch(p.location, [location], false) === 'EXACT').length,
-  })), [browsableProps]);
+  })).sort((a,b) => b.count - a.count || a.location.localeCompare(b.location)), [browsableProps]);
+  const visibleMarkets = showAllMarkets ? locationCounts : locationCounts.slice(0, 12);
+
+  const focusResults = () => {
+    const results = document.getElementById('home-property-results');
+    results?.focus({ preventScroll: true });
+    results?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+
+  const retryInventory = async () => {
+    if (refreshingInventory) return;
+    setRefreshingInventory(true);
+    try { await refreshLiveWorkspace(); } finally { setRefreshingInventory(false); }
+  };
 
   const selectMarket = (location: string) => {
     resetHomeFilters();
     setSelectedLocation(location);
-    document.getElementById('home-property-results')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    focusResults();
   };
 
   const budgetPresets =
@@ -659,7 +687,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       </header>
       {/* Public commercial discovery: no internal status controls */}
       <section aria-label="Property search and filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-3 shadow-sm">
-        <form onSubmit={e => { e.preventDefault(); document.getElementById('home-property-results')?.scrollIntoView({block:'nearest', behavior:'smooth'}); }} className="flex gap-2 items-center rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-1.5">
+        <form onSubmit={e => { e.preventDefault(); focusResults(); }} className="flex gap-2 items-center rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-1.5">
           <Search className="ml-2 w-5 h-5 text-[#E96932] shrink-0"/>
           <input type="search" aria-label="Search commercial properties" placeholder="Search project, building or location" value={quickSearch} onChange={e => setQuickSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent px-1 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"/>
           <button type="submit" className="min-h-11 rounded-lg bg-[#E96932] text-[#121619] px-3 sm:px-5 font-semibold text-sm">Search</button>
@@ -713,9 +741,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           {([['Search', quickSearch.trim(), () => setQuickSearch('')], ['Type', typeFilter !== 'All' ? typeFilter : '', () => setTypeFilter('All')], ['Transaction', txFilter !== 'All' ? txFilter : '', () => { setTxFilter('All'); setMaxBudget(null); setSortBy('Newest'); }], ['Location', selectedLocation !== 'All' ? selectedLocation : '', () => setSelectedLocation('All')], ['Fit-out', furnishingFilter !== 'All' ? furnishingFilter : '', () => setFurnishingFilter('All')], ['Budget', maxBudget != null ? 'Up to ₹' + formatNumber(maxBudget) : '', () => setMaxBudget(null)], ['Area', areaRangeKey !== '-' ? AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || areaRangeKey : '', () => setAreaRangeKey('-')]] as [string, string, () => void][]).filter(([,value])=>Boolean(value)).map(([label,value,clear])=><button key={label} type="button" onClick={clear} aria-label={'Remove '+label+' filter: '+value} className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-lg border border-[#E6E3DD] dark:border-[#343D44] px-2 text-left text-[#525A5F] dark:text-[#B4BDC2] focus-visible:outline-2 focus-visible:outline-[#E96932]"><span className="truncate">{value}</span><span aria-hidden="true" className="shrink-0">×</span></button>)}
         </div>}
       </section>
-      {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory could not refresh. Displayed listings may be out of date.</span><button type="button" className="min-h-11 rounded-lg border border-current px-3 font-semibold" onClick={() => void refreshLiveWorkspace()}>Retry</button></div>}
+      {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory could not refresh. Displayed listings may be out of date.</span><button type="button" className="min-h-11 rounded-lg border border-current px-3 font-semibold" onClick={() => void retryInventory()} disabled={refreshingInventory}>{refreshingInventory ? 'Refreshing…' : 'Retry'}</button></div>}
       {/* Results Count + Shortlist / Compare Bar */}
-      <div id="home-property-results" className="flex flex-wrap items-end justify-between gap-2 px-1 text-xs scroll-mt-20">
+      <div id="home-property-results" tabIndex={-1} aria-busy={searchPending} className="flex flex-wrap items-end justify-between gap-2 px-1 text-xs scroll-mt-20 focus-visible:outline-2 focus-visible:outline-[#E96932]">
         <div className="min-w-0">
           <h2 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">{hasActiveFilters ? 'Matching commercial properties' : 'Featured commercial properties'}</h2>
           <div className="flex flex-wrap items-center gap-2 text-[#646D72] dark:text-[#9AA3A8]">
@@ -724,7 +752,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">
               {Math.min(visibleCount, homeFilteredProperties.length)}
             </strong>{' '}
-            of {homeFilteredProperties.length} matching properties
+            of {homeFilteredProperties.length} matching properties{searchPending ? ' · Updating search…' : ''}
           </span>
           {compareIds.length > 0 && (
             <>
@@ -829,15 +857,15 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <div><h2 className="text-lg sm:text-xl font-bold">Commercial projects in Pune</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Developer-verified projects with available published units.</p></div>
           <button type="button" onClick={() => setRoute('projects')} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[#B84514] dark:text-[#F48A5D]">All projects <ArrowRight className="w-4 h-4"/></button>
         </div>
-        {featuredProjects.length ? <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2 sm:gap-3">{featuredProjects.map(({project,count}) => <button key={project.id} type="button" onClick={() => openProjectPage(project)} className="flex items-center gap-3 min-w-0 text-left rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3 hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D]"><Building2 className="w-6 h-6" aria-hidden="true"/></span>
-          <span className="min-w-0 flex-1"><span className="block font-semibold break-words text-sm">{project.officialName}</span><span className="block text-xs text-[#646D72] dark:text-[#9AA3A8]">{project.locality || 'Pune'} · {project.constructionStatus}</span><span className="block mt-1 text-xs font-semibold text-[#166534] dark:text-[#86EFAC]">{count} available {count === 1 ? 'listing' : 'listings'}</span></span>
-          <ArrowRight className="w-4 h-4 shrink-0 text-[#737C82]" aria-hidden="true"/>
+        {featuredProjects.length ? <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">{featuredProjects.map(({project,count,photo}) => <button key={project.id} type="button" onClick={() => openProjectPage(project)} className="group flex flex-col min-w-0 text-left rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] overflow-hidden hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]">
+          <PublicProjectPhoto url={photo?.url} name={project.officialName}/>
+          <span className="flex flex-1 items-start gap-2 p-2.5 sm:p-3 w-full"><span className="min-w-0 flex-1"><span className="block font-semibold break-words text-sm leading-snug">{project.officialName}</span><span className="block mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8] break-words">{project.locality || 'Pune'} · {project.constructionStatus}</span><span className="block mt-1 text-xs font-semibold text-[#166534] dark:text-[#86EFAC]">{count} available {count === 1 ? 'listing' : 'listings'}</span></span><ArrowRight className="w-4 h-4 shrink-0 text-[#737C82] hidden sm:block" aria-hidden="true"/></span>
         </button>)}</div> : <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] p-4 text-sm text-[#646D72] dark:text-[#9AA3A8]">Browse the project directory for commercial developments and available details.</div>}
       </section>
       <section aria-label="Pune micro-markets" className="space-y-3">
         <div className="px-1"><h2 className="text-lg sm:text-xl font-bold">Explore by location</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Find offices, shops and showrooms across Pune's commercial micro-markets.</p></div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">{locationCounts.map(({location,count}) => <button key={location} type="button" onClick={() => selectMarket(location)} className="flex items-center gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3 min-h-14 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"><MapPin className="w-4 h-4 shrink-0 text-[#E96932]" aria-hidden="true"/><span className="min-w-0"><span className="block text-sm font-semibold break-words">{location}</span><span className="block text-xs text-[#646D72] dark:text-[#9AA3A8]">{count} published {count === 1 ? 'listing' : 'listings'}</span></span></button>)}</div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">{visibleMarkets.map(({location,count}) => <button key={location} type="button" onClick={() => selectMarket(location)} aria-label={`Browse all commercial listings in ${location}: ${count} published`} aria-pressed={selectedLocation===location} className="flex items-center gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3 min-h-14 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"><MapPin className="w-4 h-4 shrink-0 text-[#E96932]" aria-hidden="true"/><span className="min-w-0"><span className="block text-sm font-semibold break-words">{location}</span><span className="block text-xs text-[#646D72] dark:text-[#9AA3A8]">{count} published {count === 1 ? 'listing' : 'listings'}</span></span></button>)}</div>
+        {locationCounts.length > 12 && <button type="button" aria-expanded={showAllMarkets} onClick={() => setShowAllMarkets(v=>!v)} className="min-h-11 px-3 text-sm font-semibold text-[#B84514] dark:text-[#F48A5D] focus-visible:outline-2 focus-visible:outline-[#E96932]">{showAllMarkets ? 'Show fewer locations' : 'Explore all ' + locationCounts.length + ' locations'}</button>}
       </section>
       <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3 text-center">
         <div><strong className="block text-lg sm:text-xl font-bold">{browsableProps.length}</strong><span className="text-xs">Published listings</span></div>
