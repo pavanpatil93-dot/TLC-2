@@ -2466,12 +2466,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       };
 
       const requesterName = String(body.requesterName || '').trim();
-      const requesterPhoneDigits = String(body.requesterPhone || '').replace(/\D/g, '').slice(-10);
+      const rawPhoneDigits = String(body.requesterPhone || '').replace(/\D/g, '');
+      const requesterPhoneDigits = rawPhoneDigits.length === 12 && rawPhoneDigits.startsWith('91') ? rawPhoneDigits.slice(2) : rawPhoneDigits;
       if (requesterName.length < 2) {
         res.status(400).json({ ok: false, message: 'Please enter your full name.' });
         return;
       }
-      if (requesterPhoneDigits.length < 10) {
+      if (requesterPhoneDigits.length !== 10) {
         res.status(400).json({ ok: false, message: 'Please provide a valid 10-digit mobile number.' });
         return;
       }
