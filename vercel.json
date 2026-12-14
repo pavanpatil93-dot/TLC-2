@@ -71,6 +71,15 @@
           "value": "no-cache"
         }
       ]
+    },
+    {
+      "source": "/assets/index-:hash([A-Za-z0-9_-]{8,}).:ext(js|css)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
     }
   ],
   "rewrites": [

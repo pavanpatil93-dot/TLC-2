@@ -6,7 +6,8 @@ export function InstallAppButton() {
   const [state, setState] = useState(installState);
   const [showHelp, setShowHelp] = useState(false);
   useEffect(() => subscribeInstall(setState), []);
-  if (state.installed || (!state.prompt && !state.ios && !showHelp)) return null;
+  // Some browsers support manual installation without firing beforeinstallprompt.
+  if (state.installed) return null;
   return <div className="space-y-1">
     <button type="button" onClick={() => {
       if (state.prompt) {
@@ -17,6 +18,6 @@ export function InstallAppButton() {
     }} className="w-full flex items-center gap-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-2 text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]" aria-expanded={showHelp}>
       <Download className="w-4 h-4 shrink-0" /> Install TLC App
     </button>
-    {showHelp && <p role="status" className="text-xs leading-relaxed"> {state.ios ? 'Open this site in Safari, tap Share, then Add to Home Screen. Tap Add to finish.' : 'Use your browser menu to install this site if installation is available.'}</p>}
+    {showHelp && <p role="status" className="text-xs leading-relaxed"> {state.ios ? 'Open this site in Safari, tap Share, then Add to Home Screen. If shown, enable Open as Web App, then tap Add.' : 'In Chrome or Edge, open the browser menu and look for Install app or Add to Home screen. In Safari on Mac, use File > Add to Dock if available. If your browser does not offer installation, use the website normally.'}</p>}
   </div>;
 }

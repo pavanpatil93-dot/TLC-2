@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 const read = path => readFileSync(new URL('../' + path, import.meta.url));
 test('manifest identity and icon dimensions', () => {
   const m = JSON.parse(read('public/manifest.webmanifest'));
@@ -68,4 +69,55 @@ test('worker cache uses anonymous requests and falls back without caching privat
   assert.equal(calls[0].credentials, 'omit');
   assert.equal(calls[1], req);
   assert.equal(writes, 0);
+});
+
+test('immutable response headers are restricted to fingerprinted entry JS/CSS', () => {
+  const config = JSON.parse(read('vercel.json'));
+  const rules = config.headers.filter(rule => rule.headers.some(h => h.key.toLowerCase() === 'cache-control' && /\bimmutable\b/.test(h.value)));
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].source, '/assets/index-:hash([A-Za-z0-9_-]{8,}).:ext(js|css)');
+  assert.equal(rules[0].headers[0].value, 'public, max-age=31536000, immutable');
+  assert.ok(config.headers.some(rule => rule.source.startsWith('/api/') && rule.headers.some(h => /no-store/.test(h.value))));
+});
+function installHarness(nav = {}) {
+  const events = {}, displayEvents = {};
+  const display = { matches: false, addEventListener: (name, fn) => { displayEvents[name] = fn; } };
+  const exports = {};
+  const sandbox = { exports, navigator: { userAgent: 'Chrome', platform: '', maxTouchPoints: 0, ...nav },
+    window: { matchMedia: () => display, addEventListener: (name, fn) => { events[name] = fn; } } };
+  const code = ts.transpileModule(read('src/pwa/install.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, sandbox);
+  return { api: exports, events, display, displayEvents };
+}
+test('install lifecycle captures and consumes native prompt, hides installed state', async () => {
+  const { api, events } = installHarness();
+  let prevented = false, prompts = 0;
+  const states = [];
+  const unsubscribe = api.subscribeInstall(state => states.push(state));
+  events.beforeinstallprompt({ preventDefault: () => { prevented = true; }, prompt: async () => { prompts++; }, userChoice: Promise.resolve({ outcome: 'dismissed' }) });
+  assert.equal(prevented, true);
+  assert.equal(api.installState().prompt, true);
+  assert.equal(await api.requestInstall(), 'dismissed');
+  assert.equal(api.installState().prompt, false);
+  assert.equal(await api.requestInstall(), undefined);
+  assert.equal(prompts, 1);
+  events.appinstalled();
+  assert.equal(api.installState().installed, true);
+  assert.equal(states.at(-1).installed, true);
+  unsubscribe();
+});
+test('install lifecycle detects iPhone, iPadOS and standalone display', () => {
+  assert.equal(installHarness({ userAgent: 'iPhone' }).api.installState().ios, true);
+  assert.equal(installHarness({ platform: 'MacIntel', maxTouchPoints: 5 }).api.installState().ios, true);
+  assert.equal(installHarness({ standalone: true }).api.installState().installed, true);
+  const { api, display, displayEvents } = installHarness();
+  let latest; api.subscribeInstall(s => { latest = s; });
+  display.matches = true; displayEvents.change();
+  assert.equal(latest.installed, true);
+});
+test('manual install guidance remains available without native prompt event', () => {
+  const code = read('src/components/InstallAppButton.tsx').toString();
+  assert.match(code, /if \(state\.installed\) return null;/);
+  assert.match(code, /Add to Home Screen/);
+  assert.match(code, /Add to Dock/);
 });
