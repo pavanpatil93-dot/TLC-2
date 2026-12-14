@@ -75,6 +75,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
 
   const isStaff = isStaffSession && portalView === 'admin';
+  useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
 
   const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
