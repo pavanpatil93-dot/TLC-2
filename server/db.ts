@@ -323,7 +323,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         pgErr.code === 'ENOTFOUND' ||
         pgErr.code === '28P01' ||
         pgErr.code === 'XX000' ||
-        /password authentication failed|tenant or user not found|circuit breaker|SASL/i.test(errMsg)
+        /password authentication failed|tenant or user not found|circuit breaker|SASL|connection terminated due to connection timeout|timeout exceeded when trying to connect/i.test(errMsg)
       ) {
         const classified = classifyPgError(err);
         throw new DatabaseUnavailableError(classified.message, classified.issue);
