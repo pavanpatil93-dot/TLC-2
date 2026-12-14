@@ -192,18 +192,15 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
   return (
     <div
       ref={ref}
-      className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800"
+      className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
     >
-      <strong className="block break-words">Unit {vault.unitNumber || '—'}</strong>
-      <p className="break-words text-slate-600">
-        {vault.source || 'Source unknown'} · Verified {p.lastVerifiedDate || 'pending'}
-      </p>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"><strong>Unit {vault.unitNumber || '—'}</strong><span className="break-words text-slate-600 dark:text-slate-300">{vault.source || 'Source unknown'} · Verified {p.lastVerifiedDate || 'pending'}</span></div>
       {contacts.length ? contacts.map(contact => (
-        <div key={contact.role} className="flex flex-wrap items-center gap-2" role="group" aria-label={contact.role + ' contact'}>
+        <div key={contact.role} className="flex items-center gap-1.5" role="group" aria-label={contact.role + ' contact'}>
           <div className="min-w-0 flex-1">
-            <span className="block text-[10px] text-slate-600">{contact.role}</span>
+            <span className="block text-[10px] text-slate-600 dark:text-slate-300">{contact.role}</span>
             <strong className="block break-words">{contact.name || 'Name not confirmed'}</strong>
-            <span className="block font-mono-num">{contact.phone ? '+91 ' + contact.phone.slice(2) : 'Mobile not available'}</span>
+            {!contact.phone && <span className="block text-slate-600 dark:text-slate-300">Mobile not available</span>}
           </div>
           {contact.phone && <>
             <a className={iconAction + ' bg-emerald-700 text-white hover:bg-emerald-800'}
