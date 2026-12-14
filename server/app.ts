@@ -2358,23 +2358,38 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     try {
       const principal = req.principal!;
       const body = (req.body ?? {}) as Partial<PropertyEnquiry>;
-      if (!body.propertyId?.trim() || !body.message?.trim()) {
-        res.status(400).json({ ok: false, message: 'propertyId and message are required.' });
+      if ((!body.propertyId?.trim() && !body.projectId?.trim()) || !body.message?.trim()) {
+        res.status(400).json({ ok: false, message: 'A property or project ID and message are required.' });
+        return;
+      }
+      const resolvedProperty = body.propertyId?.trim()
+        ? await db.getPropertyByIdOrCode(body.propertyId.trim())
+        : null;
+      if (body.propertyId?.trim() && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
+        res.status(404).json({ ok: false, message: 'Property unavailable for enquiries.' });
+        return;
+      }
+      const resolvedProject = !resolvedProperty && body.projectId?.trim()
+        ? findProjectBySlugOrId(await db.listProjects(), body.projectId.trim())
+        : null;
+      if (!resolvedProperty && !resolvedProject) {
+        res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
       }
       const today = new Date().toISOString().slice(0, 10);
       const enquiry: PropertyEnquiry = {
         id: `ENQ-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         kind: body.kind || 'Property Enquiry',
-        propertyId: body.propertyId.trim(),
-        propertyCode: body.propertyCode?.trim() || '',
-        projectName: body.projectName?.trim() || '',
-        location: body.location?.trim() || '',
+        propertyId: resolvedProperty?.id,
+        propertyCode: resolvedProperty?.propertyCode,
+        projectId: resolvedProperty?.projectId || resolvedProject?.id,
+        projectName: resolvedProperty?.projectName || resolvedProject?.officialName || '',
+        location: resolvedProperty?.location || resolvedProject?.locality || '',
         requesterId: principal.id,
         requesterName: principal.name,
         requesterRole: principal.role,
         requesterCompany: principal.company,
-        ownerAccountId: body.ownerAccountId,
+        ownerAccountId: resolvedProperty?.submittedById,
         preferredDate: body.preferredDate,
         preferredTime: body.preferredTime,
         message: body.message.trim(),
