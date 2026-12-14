@@ -64,7 +64,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   const isRental = isRentalTab(property.tab);
   const amount = primaryAmountForProperty(property);
 
-  const effectiveBasis = !isStaff && property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
+  const effectiveBasis = property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
   const rateVal = calculateRateForBasis(property, effectiveBasis);
   const ageState = getVerificationAgeState(property);
   const isVerified = property.verificationStatus === VerificationStatus.VERIFIED;
@@ -100,8 +100,8 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       : '—';
 
   return (
-    <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
-      <div className={isStaff ? '' : 'max-md:grid max-md:grid-cols-[42%_minmax(0,1fr)] max-md:items-start'}>
+    <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
+      <div className={isStaff ? '' : 'max-md:grid max-md:grid-cols-[38%_minmax(0,1fr)] max-md:items-start'}>
         {/* Cover photograph: compact side-by-side mobile discovery */}
         <div className={`relative w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? (resolvedMedia.gallery.length ? "h-32" : "h-20") : "aspect-[16/10] max-md:aspect-[4/3] max-md:rounded-xl max-md:border-0 max-md:mt-2 max-md:ml-2 max-md:w-[calc(100%-8px)]"}`}>
           <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={openListing}/>
@@ -111,7 +111,8 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             type="button"
             onClick={onToggleFavorite}
             aria-label={property.isFavorite ? 'Remove from saved' : 'Save property'}
-            className={`absolute top-2.5 right-2.5 w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-xs transition-colors ${
+            aria-pressed={Boolean(property.isFavorite)}
+            className={`absolute top-2 right-2 min-h-11 min-w-11 rounded-lg flex items-center justify-center backdrop-blur-xs transition-colors ${
               property.isFavorite
                 ? 'bg-[#E96932] text-[#121619]'
                 : 'bg-black/45 text-white hover:bg-black/70'
@@ -199,7 +200,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           </button>
 
           {/* Clean Hairline Spec Grid */}
-          <div className={`pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-3 gap-2.5 text-xs ${isStaff ? "" : "max-md:grid-cols-2 max-md:gap-1.5 max-md:pt-1.5"}`}>
+          <div className={`pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-3 gap-2.5 text-xs ${isStaff ? "" : "max-md:grid-cols-2 max-md:gap-2 max-md:pt-2"}`}>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                 Carpet Area
@@ -222,7 +223,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               <div className="text-[10px] uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                 {property.bhk ? 'Config / Fit-out' : 'Fit-out'}
               </div>
-              <div className="mt-0.5 font-medium text-[#202629] dark:text-[#F5F5F2] truncate">
+              <div className="mt-0.5 font-medium text-[#202629] dark:text-[#F5F5F2] break-words">
                 {configOrFitout}
               </div>
             </div>
@@ -242,32 +243,34 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
         </div>
       </div>
 
-      {!isStaff && <div className="px-3 pb-2.5"><button type="button" onClick={openListing} className="w-full rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 min-h-10 text-white font-semibold text-sm">View details</button></div>}
       {/* Footer Action Bar */}
-      <div className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 sm:px-4 py-2 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-[#525A5F] dark:text-[#A5AEB4] truncate">
           {property.availabilityStatus}
         </span>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={onToggleCompare}
             aria-label={isCompared ? 'Remove from comparison' : 'Add to compare'}
             title={isCompared ? 'Remove from comparison' : 'Add to compare'}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 border transition-colors ${
+            aria-pressed={isCompared}
+            className={`min-h-11 min-w-11 justify-center px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 border transition-colors ${
               isCompared
                 ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
                 : 'border-[#E2DFD8] dark:border-[#2C343A] bg-white dark:bg-[#171C20] text-[#444D52] dark:text-[#B4BDC2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
             }`}
           >
-            <GitCompare className="w-3 h-3" />
+            <GitCompare className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={onToggleShortlist}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+            aria-pressed={isShortlisted}
+            aria-label={isShortlisted ? 'Remove from shortlist' : 'Add to shortlist'}
+            className={`min-h-11 px-2.5 rounded-md text-[11px] font-medium border transition-colors ${
               isShortlisted
                 ? 'border-[#202629] bg-[#202629] text-white dark:border-[#F5F5F2] dark:bg-[#F5F5F2] dark:text-[#121619]'
                 : 'border-[#E2DFD8] dark:border-[#2C343A] bg-white dark:bg-[#171C20] text-[#444D52] dark:text-[#B4BDC2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
@@ -281,7 +284,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             onClick={onShareWhatsApp}
             aria-label="Share on WhatsApp"
             title="Share or enquire on WhatsApp"
-            className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white transition-colors shrink-0"
+            className="inline-flex items-center justify-center min-h-11 min-w-11 rounded-md bg-[#157A3D] hover:bg-[#116631] text-white transition-colors shrink-0"
           >
             <WhatsAppIcon className="w-4 h-4" />
           </button>
@@ -289,7 +292,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           <button
             type="button"
             onClick={openListing}
-            className="px-2.5 py-1 rounded-md bg-[#202629] hover:bg-[#333B40] dark:bg-[#F5F5F2] dark:hover:bg-[#E2E0DC] text-[11px] font-semibold text-white dark:text-[#121619] transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-none min-h-11 px-3 rounded-md bg-[#202629] hover:bg-[#333B40] dark:bg-[#F5F5F2] dark:hover:bg-[#E2E0DC] text-xs font-semibold text-white dark:text-[#121619] transition-colors whitespace-nowrap focus-visible:ring-2 focus-visible:ring-[#E96932]"
           >
             {!isStaff && (isVerified || isApprovedWhatsApp) ? 'View details' : 'Quick View'}
           </button>
