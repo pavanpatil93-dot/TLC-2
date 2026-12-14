@@ -407,6 +407,12 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
         </div>
       )}
 
+      {!isStaff && tab === 'developers' && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4">
+          <div><h2 className="text-base font-bold">Partner with The Leasing Company</h2><p className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">Commercial developers can discuss project marketing and channel partner collaboration with TLC.</p></div>
+          <a href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to discuss a commercial developer partnership.\nDeveloper / Company: \nProject: \nLocation: \nContact person: ')}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-lg bg-[#166534] px-4 text-sm font-semibold text-white">Discuss partnership on WhatsApp</a>
+        </section>
+      )}
       {/* Project Quick-View UI Modal */}
       {selectedProject &&
         (() => {
