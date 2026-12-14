@@ -2347,6 +2347,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   app.get('/api/enquiries', requireAuth, async (req, res) => {
     try {
+      res.setHeader('Cache-Control', 'private, no-store');
       const principal = req.principal!;
       const all = await db.listEnquiries();
       res.json({
