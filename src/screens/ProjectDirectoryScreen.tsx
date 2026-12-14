@@ -121,7 +121,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   };
 
   /**
-   * Computes actual asking rent, carpet rate/sq.ft., sale price, and carpet area summary
+   * Computes actual asking rent, built-up rate/sq.ft., sale price, and carpet area summary
    * strictly from the real linked inventory records for a project.
    */
   const computeActualProjectMarketStats = (units: PropertyItem[]): ProjectMarketTelemetry => {
@@ -130,8 +130,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     const carpets = units.map((u) => u.carpetAreaSqFt).filter((c) => c > 0);
 
     const leaseRents = leaseUnits.map((u) => primaryAmountForProperty(u));
-    const leaseRatesCarpet = leaseUnits
-      .map((u) => calculateRateForBasis(u, AreaRateBasis.CARPET))
+    const leaseRatesBuiltUp = leaseUnits
+      .map((u) => calculateRateForBasis(u, AreaRateBasis.BUILT_UP))
       .filter((r): r is number => r != null && r > 0);
 
     const salePrices = saleUnits.map((u) => primaryAmountForProperty(u));
@@ -150,8 +150,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           ? `${formatIndianCurrency(Math.min(...leaseRents), true)} – ${formatIndianCurrency(Math.max(...leaseRents), true)}`
           : null,
       leaseCarpetRateRangeText:
-        leaseRatesCarpet.length > 0
-          ? `₹${Math.round(Math.min(...leaseRatesCarpet)).toLocaleString('en-IN')} – ₹${Math.round(Math.max(...leaseRatesCarpet)).toLocaleString('en-IN')}/sq.ft. (Carpet)`
+        leaseRatesBuiltUp.length > 0
+          ? `₹${Math.round(Math.min(...leaseRatesBuiltUp)).toLocaleString('en-IN')} – ₹${Math.round(Math.max(...leaseRatesBuiltUp)).toLocaleString('en-IN')}/sq.ft. (Built-up)`
           : null,
       salePriceRangeText:
         salePrices.length > 0
