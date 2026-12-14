@@ -25,6 +25,9 @@ export async function requestInstall() {
   const event = pending;
   if (!event) return;
   pending = null;
-  try { await event.prompt(); await event.userChoice; }
-  finally { notify(); }
+  notify();
+  try {
+    await event.prompt();
+    return (await event.userChoice).outcome;
+  } finally { notify(); }
 }

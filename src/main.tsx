@@ -10,7 +10,7 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>
 );
 
-// Phase 1: register a network-only worker. Never cache auth, inventory or CRM responses.
+// Register the narrowly scoped public build-asset worker; auth, inventory and CRM remain network-only.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const registerWorker = () => {
     void navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })

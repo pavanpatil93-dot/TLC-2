@@ -6,10 +6,13 @@ export function InstallAppButton() {
   const [state, setState] = useState(installState);
   const [showHelp, setShowHelp] = useState(false);
   useEffect(() => subscribeInstall(setState), []);
-  if (state.installed || (!state.prompt && !state.ios)) return null;
+  if (state.installed || (!state.prompt && !state.ios && !showHelp)) return null;
   return <div className="space-y-1">
     <button type="button" onClick={() => {
-      if (state.prompt) void requestInstall().catch(() => setShowHelp(true));
+      if (state.prompt) {
+        setShowHelp(true);
+        void requestInstall().then(outcome => { if (outcome === 'accepted') setShowHelp(false); }).catch(() => setShowHelp(true));
+      }
       else setShowHelp(v => !v);
     }} className="w-full flex items-center gap-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-2 text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]" aria-expanded={showHelp}>
       <Download className="w-4 h-4 shrink-0" /> Install TLC App
