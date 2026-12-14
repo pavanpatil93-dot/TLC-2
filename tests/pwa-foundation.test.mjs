@@ -121,3 +121,43 @@ test('manual install guidance remains available without native prompt event', ()
   assert.match(code, /Add to Home Screen/);
   assert.match(code, /Add to Dock/);
 });
+
+test('authentication and confidential routes are never intercepted by the worker', () => {
+  const { events } = worker();
+  const paths = ['/api/auth/login', '/api/auth/refresh', '/api/auth/logout', '/api/auth/me', '/api/crm', '/api/admin/properties', '/api/staff/drafts', '/api/owner/contacts', '/properties', '/settings'];
+  for (const path of paths) {
+    for (const method of ['GET', 'POST']) {
+      let intercepted = false;
+      events.fetch({ request: request(path, 'document', method), respondWith: () => { intercepted = true; } });
+      assert.equal(intercepted, false, method + ' ' + path);
+    }
+  }
+});
+test('connectivity status subscribes and unsubscribes without caching data or changing auth', () => {
+  const listeners = new Map(), exports = {}, navigator = { onLine: true };
+  const sandbox = { exports, navigator, window: { addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: (type, fn) => { if (listeners.get(type) === fn) listeners.delete(type); } } };
+  const code = ts.transpileModule(read('src/pwa/connectivity.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, sandbox);
+  const observed = [];
+  const unsub = exports.subscribeOnlineStatus(() => observed.push(exports.getOnlineStatus()));
+  assert.equal(exports.getOnlineStatus(), true);
+  navigator.onLine = false; listeners.get('offline')();
+  navigator.onLine = true; listeners.get('online')();
+  assert.deepEqual(observed, [false, true]);
+  unsub(); assert.equal(listeners.size, 0);
+  assert.match(read('src/components/OfflineNotice.tsx').toString(), /availability may be out of date/);
+  assert.match(read('src/components/AppShell.tsx').toString(), /<OfflineNotice \/>/);
+});
+test('public static cache actually writes eligible responses, reuses hits, and bounds retention', async () => {
+  const { sandbox } = worker();
+  const req = request('/assets/index-Abcd1234.js');
+  sandbox.Request = class { constructor(original, opts) { Object.assign(this, original, opts); } };
+  const response = { status: 200, redirected: false, type: 'basic', headers: new Headers({'content-type':'application/javascript','cache-control':'public, max-age=31536000, immutable'}), clone() { return this; } };
+  let hit, writes = 0, fetches = 0, deleted = [];
+  const cache = { match: async () => hit, put: async (key, value) => { assert.equal(key.credentials, 'omit'); writes++; hit = value; }, keys: async () => Array.from({length: 13}, (_, i) => 'old-' + i), delete: async key => { deleted.push(key); } };
+  sandbox.caches = { open: async () => cache };
+  sandbox.fetch = async () => { fetches++; return response; };
+  assert.equal(await sandbox.publicAsset(req), response);
+  assert.equal(await sandbox.publicAsset(req), response);
+  assert.equal(writes, 1); assert.equal(fetches, 1); assert.deepEqual(deleted, ['old-0']);
+});

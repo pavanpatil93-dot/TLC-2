@@ -36,6 +36,7 @@ import { isReverificationRequiredProperty } from '../utils/masterSheetSync';
 import { getListingsForAccount } from '../screens/RoleDashboardScreen';
 import { TlcLogo } from './TlcLogo';
 import { InstallAppButton } from './InstallAppButton';
+import { OfflineNotice } from './OfflineNotice';
 
 interface NavItem {
   id: AppRoute;
@@ -878,6 +879,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
         {/* Main Viewport */}
         <main className="flex-1 p-3 sm:p-5 pb-20 lg:pb-8 max-w-[1560px] w-full mx-auto">
+          <OfflineNotice />
           {children}
         </main>
       </div>
