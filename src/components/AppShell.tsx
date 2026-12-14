@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   Building2,
@@ -66,6 +66,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     route,
     setRoute,
     setFilter,
+    resetFilter,
     filter,
     theme,
     toggleTheme,
@@ -90,6 +91,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   const effectiveRole: PrimaryRoleCategory =
     rawCategory === 'admin' && portalView === 'public' ? 'guest' : rawCategory;
   const isAdminView = effectiveRole === 'admin';
+  const publicNavigation = effectiveRole === 'guest';
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileOpen(false); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [mobileOpen]);
 
   const savedCount = useMemo(
     () => properties.filter((p) => shortlistIds.includes(p.id) || p.isFavorite).length,
@@ -362,6 +370,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     setMobileOpen(false);
   };
 
+  const openPublicInventory = (preLeased = false) => {
+    resetFilter();
+    setFilter(f => ({ ...f, portfolio: 'Commercial', tab: preLeased ? InventoryTab.PRE_LEASED : 'All' }));
+    handleNav('explore');
+  };
+
   const handleBrandClick = () => {
     if (effectiveRole === 'guest') {
       handleNav('dashboard');
@@ -563,9 +577,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       default:
         return [
           { id: 'dashboard', label: 'Home', icon: LayoutDashboard, onClick: () => handleNav('dashboard'), active: route === 'dashboard' },
-          { id: 'explore', label: 'Properties', icon: Compass, onClick: () => { setFilter(f=>({...f,tab:'All',query:'',minBudget:null,maxBudget:null})); handleNav('explore'); }, active: route === 'explore' && filter.tab !== InventoryTab.PRE_LEASED },
-          { id: 'projects', label: 'Projects', icon: Building2, onClick: () => handleNav('projects'), active: route === 'projects' },
-          { id: 'explore', label: 'Pre-Leased', icon: Handshake, onClick: () => { setFilter(f=>({...f,tab:InventoryTab.PRE_LEASED,query:'',minBudget:null,maxBudget:null})); handleNav('explore'); }, active: route === 'explore' && filter.tab === InventoryTab.PRE_LEASED },
+          { id: 'explore', label: 'Properties', icon: Compass, onClick: () => openPublicInventory(), active: route === 'property-detail' || (route === 'explore' && filter.tab !== InventoryTab.PRE_LEASED) },
+          { id: 'projects', label: 'Projects', icon: Building2, onClick: () => handleNav('projects'), active: route === 'projects' || route === 'project-detail' },
+          { id: 'explore', label: 'Pre-Leased', icon: Handshake, onClick: () => openPublicInventory(true), active: route === 'explore' && filter.tab === InventoryTab.PRE_LEASED },
           { id: 'auth', label: 'More', icon: Menu, onClick: () => setMobileOpen(true), active: mobileOpen },
         ];
     }
@@ -634,7 +648,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => handleNav(item.id)}
+                      onClick={() => publicNavigation && item.id === 'explore' ? openPublicInventory() : handleNav(item.id)}
                       className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                         active
                           ? 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
@@ -728,13 +742,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   return (
     <div className="min-h-screen flex bg-[#F8F7F4] text-[#202629] dark:bg-[#121619] dark:text-[#F5F5F2]">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen no-print">
+      {!publicNavigation && <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen no-print">
         {SidebarContent}
-      </aside>
+      </aside>}
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+        <div className={`fixed inset-0 z-50 flex no-print ${publicNavigation ? "" : "lg:hidden"}`}>
           <div
             className="fixed inset-0 bg-black/40"
             onClick={() => setMobileOpen(false)}
@@ -757,14 +771,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar Contract: 3 clean zones */}
-        <header className="sticky top-0 z-30 h-14 flex items-center justify-between gap-6 px-4 sm:px-6 bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-b border-[#E6E3DD] dark:border-[#272E34] no-print">
+        <header className={`sticky top-0 z-30 h-14 flex items-center justify-between bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-b border-[#E6E3DD] dark:border-[#272E34] no-print ${publicNavigation ? "gap-2 px-2.5 sm:px-5 lg:px-8" : "gap-6 px-4 sm:px-6"}`}>
           {/* Zone 1: Context Breadcrumb */}
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden p-2 -ml-1 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              aria-expanded={mobileOpen}
+              className={`${publicNavigation ? "min-h-11 min-w-11 grid place-items-center" : "lg:hidden p-2 -ml-1"} rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -772,11 +787,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               type="button"
               onClick={handleBrandClick}
               aria-label="The Leasing Company"
-              className="lg:hidden shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]"
+              className={`${publicNavigation ? "" : "lg:hidden"} shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
-              <TlcLogo className="w-24 sm:w-28" />
+              <TlcLogo className={publicNavigation ? "w-20 min-[400px]:w-24 sm:w-32 lg:w-36" : "w-24 sm:w-28"} />
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
+            {!publicNavigation && <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="hidden sm:inline text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">
                 {rolePortalLabel[effectiveRole]}
               </span>
@@ -786,15 +801,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               <h1 className="hidden sm:block font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
                 {routeTitles[route]}
               </h1>
-            </div>
+            </div>}
           </div>
 
           {/* Zone 2: 4 Role-Specific Quick Links */}
           <nav
             aria-label="Primary quick links"
-            className="hidden xl:flex items-center gap-6 text-sm font-medium text-[#525A5F] dark:text-[#A5AEB4]"
+            className={`${publicNavigation ? "hidden lg:flex gap-1 xl:gap-3" : "hidden xl:flex gap-6"} items-center text-sm font-medium text-[#525A5F] dark:text-[#A5AEB4]`}
           >
-            {quickHeaderLinks
+            {publicNavigation ? ([{id:"dashboard",label:"Home",active:route==="dashboard",click:()=>handleNav("dashboard")},{id:"explore",label:"Properties",active:route==="property-detail"||(route==="explore"&&filter.tab!==InventoryTab.PRE_LEASED),click:()=>openPublicInventory()},{id:"projects",label:"Projects",active:route==="projects"||route==="project-detail",click:()=>handleNav("projects")},{id:"explore",label:"Pre-Leased",active:route==="explore"&&filter.tab===InventoryTab.PRE_LEASED,click:()=>openPublicInventory(true)},{id:"saved",label:"Shortlist",active:route==="saved",click:()=>handleNav("saved")}] as {id:AppRoute;label:string;active:boolean;click:()=>void}[]).filter(item=>canAccessRoute(activeAccount.role,item.id)).map(item=><button key={item.label} type="button" onClick={item.click} aria-current={item.active?"page":undefined} className={`min-h-11 rounded-lg px-2 xl:px-3 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${item.active?"bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]":"hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"}`}>{item.label}</button>) : quickHeaderLinks
               .filter(([id]) => canAccessRoute(activeAccount.role, id))
               .map(([id, label]) => (
                 <button
@@ -813,7 +828,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           </nav>
 
           {/* Zone 3: Role / Auth + Theme + 1 Primary Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className={`flex items-center shrink-0 ${publicNavigation ? "gap-1 sm:gap-2" : "gap-2"}`}>
             {isStaffSession ? (
               <button
                 type="button"
@@ -858,7 +873,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               type="button"
               onClick={toggleTheme}
               aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
-              className="p-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-[#444D52] dark:text-[#C5CDD2]"
+              className={`${publicNavigation ? "min-h-11 min-w-11 grid place-items-center" : "p-2"} rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-[#444D52] dark:text-[#C5CDD2]`}
             >
               {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
@@ -866,7 +881,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <button
               type="button"
               onClick={handlePrimaryAction}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${publicNavigation ? "min-h-11 px-2 sm:px-3.5" : "px-3.5 py-2"}`}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{primaryActionLabel}</span>
@@ -892,7 +907,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               key={`${slot.id}-${slot.label}`}
               type="button"
               onClick={slot.onClick}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+              aria-current={slot.active && slot.id !== "auth" ? "page" : undefined}
+              aria-expanded={slot.id === "auth" ? mobileOpen : undefined}
+              className={`flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
                 slot.active
                   ? 'text-[#E96932] font-semibold'
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
