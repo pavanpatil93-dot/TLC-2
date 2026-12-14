@@ -241,8 +241,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         if (furnishingFilter === FurnishingType.FURNISHED ? !['furnished','fully furnished','plug & play','plug and play'].includes(fit) : p.furnishing !== furnishingFilter) return false;
       }
 
-      if (minArea != null && p.carpetAreaSqFt < minArea) return false;
-      if (maxArea != null && p.carpetAreaSqFt > maxArea) return false;
+      const builtUp = p.builtUpAreaSqFt ?? 0;
+      if ((minArea != null || maxArea != null) && (!Number.isFinite(builtUp) || builtUp <= 0)) return false;
+      if (minArea != null && builtUp < minArea) return false;
+      if (maxArea != null && builtUp > maxArea) return false;
 
       const amt = primaryAmountForProperty(p);
       if (maxBudget != null && amt > 0 && amt > maxBudget) return false;
@@ -274,7 +276,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         return primaryAmountForProperty(b) - primaryAmountForProperty(a);
       }
       if (sortBy === 'AreaHighLow') {
-        return b.carpetAreaSqFt - a.carpetAreaSqFt;
+        return (b.builtUpAreaSqFt ?? 0) - (a.builtUpAreaSqFt ?? 0);
       }
       // Prioritize TLC Verified and Available records first
       const aVer = a.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
@@ -662,7 +664,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {moreFilters && <div className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3 space-y-3">
           <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)} onClick={()=>setSelectedLocation(selectedLocation===loc?'All':loc)}>{loc}</button>)}</div></div>
           <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{budgetEnabled?<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={maxBudget===bp.value} className={chipClass(maxBudget===bp.value)} onClick={()=>setMaxBudget(bp.value)}>{bp.label}</button>)}</div>:<p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Choose Lease, Sale or Pre-Leased first.</p>}</div>
-          <div><h3 className="text-sm font-semibold mb-2">Carpet area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=>{const key=`${ap.min??''}-${ap.max??''}`;return <button key={key} type="button" aria-pressed={areaRangeKey===key} className={chipClass(areaRangeKey===key)} onClick={()=>setAreaRangeKey(key)}>{ap.label}</button>})}</div></div>
+          <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=>{const key=`${ap.min??''}-${ap.max??''}`;return <button key={key} type="button" aria-pressed={areaRangeKey===key} className={chipClass(areaRangeKey===key)} onClick={()=>setAreaRangeKey(key)}>{ap.label}</button>})}</div></div>
         </div>}
       </section>
       <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3 text-center">
@@ -671,6 +673,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div><strong className="block text-lg sm:text-xl font-bold">{browsableProps.filter(p=>p.tab===InventoryTab.PRE_LEASED).length}</strong><span className="text-xs">Pre-leased listings</span></div>
       </div>
 
+      <section aria-label="Explore commercial projects" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4">
+        <div><h2 className="text-base font-bold">Explore commercial projects in Pune</h2><p className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">Discover office and retail developments by location and project.</p></div>
+        <button type="button" onClick={() => setRoute('projects')} className="min-h-11 rounded-lg bg-[#E96932] px-4 text-sm font-semibold text-white">Browse projects</button>
+      </section>
       {/* Results Count + Shortlist / Compare Bar */}
       <div id="home-property-results" className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs scroll-mt-20">
         <div className="flex items-center gap-2 text-[#646D72] dark:text-[#9AA3A8]">
