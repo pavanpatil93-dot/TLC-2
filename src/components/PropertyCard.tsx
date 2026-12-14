@@ -70,9 +70,10 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   const rateVal = calculateRateForBasis(property, effectiveBasis);
   const ageState = getVerificationAgeState(property);
   const isVerified = property.verificationStatus === VerificationStatus.VERIFIED;
+  const isApprovedWhatsApp = /^WA-/i.test(property.propertyCode) && property.approvalStatus === 'Approved' && property.availabilityStatus === 'Available' && !property.sourceMissingFromMasterSheet;
 
   const openListing = () => {
-    if (!isStaff && isVerified) openPropertyPage(property);
+    if (!isStaff && (isVerified || isApprovedWhatsApp)) openPropertyPage(property);
     else onOpenDetail();
   };
 
@@ -161,7 +162,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
                   ? 'Recheck Due'
                   : isVerified
                     ? 'Verified'
-                    : 'Reverification'}
+                    : isApprovedWhatsApp ? 'Availability to Confirm' : 'Reverification'}
               </span>
             </span>
           </div>
@@ -291,7 +292,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             onClick={openListing}
             className="px-2.5 py-1 rounded-md bg-[#202629] hover:bg-[#333B40] dark:bg-[#F5F5F2] dark:hover:bg-[#E2E0DC] text-[11px] font-semibold text-white dark:text-[#121619] transition-colors whitespace-nowrap"
           >
-            {!isStaff && isVerified ? 'View details' : 'Quick View'}
+            {!isStaff && (isVerified || isApprovedWhatsApp) ? 'View details' : 'Quick View'}
           </button>
         </div>
       </div>
