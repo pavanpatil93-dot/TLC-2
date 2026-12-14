@@ -45,6 +45,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   const [preferredTime, setPreferredTime] = useState('11:30 AM');
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [contactConsent, setContactConsent] = useState(false);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState('');
 
@@ -52,6 +53,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
 
   useEffect(() => {
     setConfirmedId(null);
+    setContactConsent(false);
     setSubmitError('');
     setPreferredDate('');
     setMessage('');
@@ -102,6 +104,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     e.preventDefault();
     if (submitting) return;
     setSubmitError('');
+    if (!contactConsent) { setSubmitError('Please confirm that TLC may contact you about this request.'); return; }
     const rawDigits = requesterPhone.replace(/\D/g, '');
     const digits = rawDigits.length === 12 && rawDigits.startsWith('91') ? rawDigits.slice(2) : rawDigits;
     if (!requesterName.trim() || digits.length !== 10) {
@@ -274,7 +277,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             </p>
             <button
               type="button"
-              onClick={() => setConfirmedId(null)}
+              onClick={() => { setConfirmedId(null); setContactConsent(false); }}
               className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80] hover:underline"
             >
               Submit another request
@@ -373,10 +376,14 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
               />
             </div>
 
+            <label className="flex items-start gap-2 leading-relaxed text-[#444D52] dark:text-[#C5CDD2]">
+              <input type="checkbox" required checked={contactConsent} onChange={e => setContactConsent(e.target.checked)} className="mt-0.5 shrink-0" />
+              <span>I agree that TLC may use my contact details to respond to this enquiry or arrange my requested visit. This does not authorize unrelated marketing or sharing with developers.</span>
+            </label>
             {submitError && <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">{submitError}</p>}
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !contactConsent}
               className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold transition-colors disabled:opacity-60"
             >
               {enquiryMode === 'Site Visit' ? (
