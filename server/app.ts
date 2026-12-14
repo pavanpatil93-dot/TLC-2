@@ -2543,7 +2543,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         preferredDate: body.preferredDate?.trim() || undefined,
         preferredTime: body.preferredTime?.trim() || undefined,
         message: body.message?.trim() || defaultMsg,
-        status: kind === 'Site Visit' ? 'Site Visit Scheduled' : 'New',
+        status: 'New',
         createdAt: today,
         updatedAt: today,
       };
