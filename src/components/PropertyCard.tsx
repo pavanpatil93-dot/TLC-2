@@ -58,7 +58,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   onShareWhatsApp,
 }) => {
   const { activeAccount, isStaffSession, portalView, centralMediaLibrary, projects, openPropertyPage } = useTlcStore();
-  const superAdmin = isStaffSession && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === "Active";
+  const superAdmin = isStaffSession && portalView === "admin" && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === "Active";
 
   const isStaff = isStaffSession && portalView === 'admin';
   const isRental = isRentalTab(property.tab);
