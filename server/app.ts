@@ -1590,6 +1590,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         return;
       }
 
+      res.setHeader('Cache-Control', 'private, no-store');
       const staffViewer = Boolean(req.principal && isStaffRole(req.principal.role));
       if (prop.portfolio !== 'Commercial' || (!staffViewer && !isVerifiedPublicAvailable(prop))) {
         res.status(404).json({
@@ -1612,7 +1613,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.json({
         ok: true,
         property: projectPublicProperty(prop),
-        project: matchedProject,
+        project: matchedProject ? { ...matchedProject, builderPocName: undefined, builderPocPhone: undefined } : matchedProject,
         centralMediaLibrary: approvedCentral,
       });
     } catch (err) {
