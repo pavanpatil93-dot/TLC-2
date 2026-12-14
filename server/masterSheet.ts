@@ -1045,6 +1045,13 @@ function parseInventoryTabRows(
       inferredVer === VerificationStatus.VERIFIED &&
       availabilityStatus === AvailabilityStatus.AVAILABLE;
 
+    // Explicit approval in the authorized Master Sheet permits recent WhatsApp inventory to be listed without claiming owner verification.
+    const canPublishWhatsApp =
+      rowMeta.portfolio === 'Commercial' && /^WA-/i.test(code) &&
+      missingFields.length === 0 && availabilityStatus === AvailabilityStatus.AVAILABLE &&
+      pickCell(row, headerMap, ['publication approval']).trim().toLowerCase() === 'approved for publication' &&
+      !/conflicting information/i.test(remarks);
+
     const finalVerificationStatus = canVerify
       ? VerificationStatus.VERIFIED
       : VerificationStatus.PENDING;
@@ -1083,11 +1090,11 @@ function parseInventoryTabRows(
           'available from',
           'oc construction status',
         ]) ||
-        (rowMeta.tab === InventoryTab.UNDER_CONSTRUCTION ? 'Under Construction' : 'Immediate'),
+        (canPublishWhatsApp && !canVerify ? 'To Confirm' : rowMeta.tab === InventoryTab.UNDER_CONSTRUCTION ? 'Under Construction' : 'Immediate'),
       furnishing: inferFurnishing(pickCell(row, headerMap, ['condition furnishing', 'condition fit out', 'furnishing', 'condition'])),
       availabilityStatus,
       verificationStatus: finalVerificationStatus,
-      approvalStatus: canVerify ? 'Approved' : 'Pending Review',
+      approvalStatus: canVerify || canPublishWhatsApp ? 'Approved' : 'Pending Review',
       archiveStatus: ArchiveStatus.ACTIVE,
       lastVerifiedDate,
       verifiedBy: canVerify ? 'TLC Master Sheet' : '',
