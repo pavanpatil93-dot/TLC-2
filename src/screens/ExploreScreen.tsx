@@ -81,7 +81,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       } else {
         // Never display Sold, Leased, Withdrawn, Not Available, or Archived properties as available inventory
         if (p.archiveStatus === ArchiveStatus.ARCHIVED || isClosedOrArchived(p)) return false;
-        if (!canSeeReverification && p.verificationStatus !== VerificationStatus.VERIFIED) {
+        const approvedWhatsApp = /^WA-/i.test(p.propertyCode) && p.approvalStatus === 'Approved' && p.availabilityStatus === AvailabilityStatus.AVAILABLE && !p.sourceMissingFromMasterSheet;
+        if (!canSeeReverification && p.verificationStatus !== VerificationStatus.VERIFIED && !approvedWhatsApp) {
           return false;
         }
         if (
@@ -256,7 +257,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 ? (['All Active', 'Verified', 'Pending', 'Archive'] as const)
                 : canSeeReverification
                   ? (['All Active', 'Verified', 'Pending'] as const)
-                  : (['Verified'] as const)
+                  : (['All Active', 'Verified'] as const)
               ).map((v) => (
                 <button
                   key={v}
@@ -269,7 +270,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                   }`}
                 >
                   {v === 'All Active'
-                    ? 'All'
+                    ? 'All Listings'
                     : v === 'Verified'
                       ? 'Confirmed'
                       : v === 'Pending'
@@ -689,7 +690,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <td className="py-2 px-3 whitespace-nowrap">
                       {p.verificationStatus === VerificationStatus.VERIFIED
                         ? `${p.availabilityStatus} · TLC Verified`
-                        : 'Availability Requires Reconfirmation · Reverification Required'}
+                        : p.approvalStatus === 'Approved' && /^WA-/i.test(p.propertyCode) ? 'Availability subject to confirmation' : 'Availability Requires Reconfirmation · Reverification Required'}
                     </td>
                     <td className="py-2 px-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">

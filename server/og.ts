@@ -359,7 +359,7 @@ export async function buildOgMetadataForRoutePath(
           areaText,
           prop.furnishing,
           priceLabel,
-          'TLC Verified Listing',
+          prop.verificationStatus === 'Verified' ? 'TLC Verified Listing' : 'Availability subject to confirmation',
         ]
           .filter(Boolean)
           .join(' · ');
@@ -376,7 +376,7 @@ export async function buildOgMetadataForRoutePath(
     }
 
     return {
-      title: `Verified Property (${codeOrId.toUpperCase()}) | The Leasing Company Pune`,
+      title: `Property (${codeOrId.toUpperCase()}) | The Leasing Company Pune`,
       description: 'Explore verified commercial properties in Pune by The Leasing Company (TLC).',
       imageUrl,
       canonicalUrl,

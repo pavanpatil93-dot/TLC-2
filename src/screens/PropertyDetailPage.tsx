@@ -436,7 +436,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                     <span>
                       {property.verificationStatus === VerificationStatus.VERIFIED
                         ? 'TLC Verified'
-                        : 'Reverification Required'}
+                        : 'Availability subject to confirmation'}
                     </span>
                   </span>
                 </div>
@@ -502,7 +502,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           {/* Verified Specifications Grid */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3.5">
             <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
-              Verified Specifications &amp; Commercial Terms
+              {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified Specifications & Commercial Terms' : 'Advertised Specifications & Commercial Terms'}
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {specRows.map((row) => (
@@ -522,7 +522,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               <div className="flex items-center gap-1.5 text-[#646D72] dark:text-[#9AA3A8]">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
                 <span>
-                  Verified via The Leasing Company (Owner contacts &amp; unit door numbers masked publicly)
+                  {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified via The Leasing Company' : 'Advertised details and availability subject to confirmation'} (Owner contacts &amp; unit door numbers masked publicly)
                 </span>
               </div>
               <a

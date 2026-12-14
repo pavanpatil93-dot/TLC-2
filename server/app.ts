@@ -3081,6 +3081,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         );
         const projectsUpserted = await db.reconcileMasterSheetProjects(synced.projects);
         const brokersUpserted = await db.reconcileMasterSheetBrokers(synced.brokers);
+        const importedCodes = new Set(synced.properties.map(p => p.propertyCode));
+        const publishedAfterSync = (await db.listProperties()).filter(p => importedCodes.has(p.propertyCode) && isVerifiedPublicAvailable(p));
+        const approvedWhatsAppPublished = publishedAfterSync.filter(p => /^WA-/i.test(p.propertyCode) && p.verificationStatus === VerificationStatus.PENDING).length;
+        const publicationCounts = { publishedAfterSync: publishedAfterSync.length, approvedWhatsAppPublished, pendingPublication: Math.max(0, synced.properties.length - publishedAfterSync.length) };
 
         await db.recordAuditLog({
           actorId: principal.id,
@@ -3113,6 +3117,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             duplicateCount: synced.stats.duplicateCount,
             incompleteCount: synced.stats.incompleteCount,
             propertiesUpserted,
+            ...publicationCounts,
             verifiedProperties: synced.stats.verifiedProperties,
             reverificationProperties: synced.stats.reverificationProperties,
             excludedClosedProperties: synced.stats.excludedClosedProperties,
@@ -3135,6 +3140,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           reconciliation,
           stats: {
             ...synced.stats,
+            ...publicationCounts,
             propertiesUpserted,
             projectsUpserted,
             brokersUpserted,

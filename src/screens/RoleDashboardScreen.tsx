@@ -1042,6 +1042,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 Last Import Summary: {String(lastSyncSummary.propertiesUpserted ?? 0)} properties (
                 {String(lastSyncSummary.verifiedProperties ?? 0)} verified ·{' '}
                 {String(lastSyncSummary.reverificationProperties ?? 0)} reverification) ·{' '}
+                {String(lastSyncSummary.approvedWhatsAppPublished ?? 0)} WhatsApp listings published pending confirmation ·{' '}
+                {String(lastSyncSummary.pendingPublication ?? 0)} pending publication ·{' '}
+                {String(lastSyncSummary.incompleteCount ?? 0)} incomplete ·{' '}
+                {String(lastSyncSummary.duplicateCount ?? 0)} duplicates ·{' '}
                 {String(lastSyncSummary.projectsUpserted ?? 0)} projects ·{' '}
                 {String(lastSyncSummary.brokersUpserted ?? 0)} brokers
               </p>
@@ -1068,7 +1072,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
-                  <span>{syncLoading ? 'Syncing...' : 'Sync Master Sheet'}</span>
+                  <span>{syncLoading ? 'Syncing...' : 'Sync & Publish Approved'}</span>
                 </button>
               ) : (
                 <div className="flex items-center gap-2">
@@ -1078,7 +1082,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                     onClick={() => void handleCommitSync()}
                     className="px-3.5 py-2 rounded-lg bg-[#16A34A] text-white text-xs font-semibold hover:opacity-95"
                   >
-                    Confirm Commit Sync
+                    Confirm Sync & Publish
                   </button>
                   <button
                     type="button"
