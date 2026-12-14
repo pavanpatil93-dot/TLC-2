@@ -237,18 +237,33 @@ let inMemoryAccessToken: string | null = null;
 let renewal: Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> | null = null;
 let signingOut = false;
 let sessionGeneration = 0;
+let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;
+export const SESSION_INVALIDATED_EVENT = 'tlc:session-invalidated';
+
+function invalidateLocalSession() {
+  sessionGeneration += 1;
+  setInMemoryAccessToken(null);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+}
+
+function acceptSession(accessToken: string, principal: ServerPrincipal) {
+  setInMemoryAccessToken(accessToken);
+  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status };
+}
+
 let authTransition: Promise<unknown> | null = null;
 export function getSessionGeneration(): number { return sessionGeneration; }
 
 // Serialize explicit account changes with refresh-cookie rotation.
-function runAuthTransition<T>(operation: () => Promise<T>): Promise<T> {
-  sessionGeneration += 1;
+function runAuthTransition<T>(operation: () => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
+  const generation = ++sessionGeneration;
   const previous = authTransition;
   const pendingRefresh = renewal;
   const next = (async () => {
     if (previous) await previous.catch(() => {});
     if (pendingRefresh) await pendingRefresh;
-    return operation();
+    const result = await operation();
+    return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
   })();
   authTransition = next;
   void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});
@@ -262,7 +277,18 @@ export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: st
   renewal = apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false)
     .then(result => {
       if (signingOut || generation !== sessionGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
-      if (result.ok && result.data?.data?.accessToken) setInMemoryAccessToken(result.data.data.accessToken);
+      const restored = result.data?.data;
+      if (result.ok && restored?.accessToken && restored.principal) {
+        if (sessionPrincipal && (sessionPrincipal.id !== restored.principal.id || sessionPrincipal.role !== restored.principal.role || sessionPrincipal.status !== restored.principal.status)) {
+          invalidateLocalSession();
+          return { ok: false, status: 401, code: 'SESSION_IDENTITY_CHANGED', message: 'Account or permissions changed. Please sign in again.' };
+        }
+        acceptSession(restored.accessToken, restored.principal);
+      } else if (sessionPrincipal && (result.status === 401 || result.status === 403)) {
+        invalidateLocalSession();
+      } else if (result.ok) {
+        return { ok: false, status: 503, code: 'INVALID_SESSION_RESPONSE' };
+      }
       return result;
     }).finally(() => { renewal = null; });
   return renewal;
@@ -270,6 +296,7 @@ export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: st
 
 export function setInMemoryAccessToken(token: string | null): void {
   inMemoryAccessToken = token && token.trim() ? token.trim() : null;
+  if (!inMemoryAccessToken) sessionPrincipal = null;
 }
 
 export function getInMemoryAccessToken(): string | null {
@@ -306,6 +333,9 @@ export async function apiRequest<T>(
       if (restored.ok && restored.data?.data?.accessToken && !signingOut && !authTransition && generation === sessionGeneration) return apiRequest<T>(url, options, false);
     }
     const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (requestToken && generation !== sessionGeneration && !url.startsWith('/api/auth/')) {
+      return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+    }
     return {
       ok: response.ok && json.ok !== false,
       status: response.status,
@@ -338,8 +368,9 @@ export const tlcApi = {
         body: JSON.stringify({ email, password, requireStaff }),
       });
       const token = res.data?.data?.accessToken;
-      if (res.ok && token) {
-        setInMemoryAccessToken(token);
+      const principal = res.data?.data?.principal;
+      if (res.ok && token && principal) {
+        acceptSession(token, principal);
       }
       return res;
     });
@@ -364,8 +395,9 @@ export const tlcApi = {
         body: JSON.stringify(payload),
       });
       const token = res.data?.data?.accessToken;
-      if (res.ok && token) {
-        setInMemoryAccessToken(token);
+      const principal = res.data?.data?.principal;
+      if (res.ok && token && principal) {
+        acceptSession(token, principal);
       }
       return res;
     });
@@ -389,8 +421,9 @@ export const tlcApi = {
         body: JSON.stringify({ phone, otp }),
       });
       const token = res.data?.data?.accessToken;
-      if (res.ok && token) {
-        setInMemoryAccessToken(token);
+      const principal = res.data?.data?.principal;
+      if (res.ok && token && principal) {
+        acceptSession(token, principal);
       }
       return res;
     });
