@@ -25,7 +25,7 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
   isStaff = false,
 }) => {
   const isRental = isRentalTab(property.tab);
-  const lockCommercialLeaseToCarpet = property.portfolio === 'Commercial' && isRental;
+  const lockCommercialToBuiltUp = property.portfolio === 'Commercial';
   const hasBuiltUp =
     property.builtUpAreaSqFt != null &&
     Number.isFinite(property.builtUpAreaSqFt) &&
@@ -33,11 +33,11 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
   const hasCarpet = Number.isFinite(property.carpetAreaSqFt) && property.carpetAreaSqFt > 0;
 
   const [selectedBasis, setSelectedBasis] = useState<AreaRateBasis>(
-    lockCommercialLeaseToCarpet ? AreaRateBasis.CARPET : initialAreaBasis
+    lockCommercialToBuiltUp ? AreaRateBasis.BUILT_UP : initialAreaBasis
   );
 
-  const effectiveBasis = lockCommercialLeaseToCarpet
-    ? AreaRateBasis.CARPET
+  const effectiveBasis = lockCommercialToBuiltUp
+    ? AreaRateBasis.BUILT_UP
     : !hasBuiltUp && selectedBasis === AreaRateBasis.BUILT_UP
       ? AreaRateBasis.CARPET
       : selectedBasis;
@@ -45,10 +45,9 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
   const amount = primaryAmountForProperty(property);
   const rate = calculateRateForBasis(property, effectiveBasis);
   const loadingPct = calculateLoadingPercentage(property.carpetAreaSqFt, property.builtUpAreaSqFt);
-  const computedYield =
-    property.rent && property.priceSale
-      ? calculateGrossYield(property.rent, property.priceSale)
-      : property.roiPercent;
+  const calculatedYield = property.tab === InventoryTab.PRE_LEASED && property.rent && property.priceSale
+    ? calculateGrossYield(property.rent, property.priceSale) : null;
+  const computedYield = property.tab === InventoryTab.PRE_LEASED ? calculatedYield ?? property.roiPercent : null;
 
   const annualRent =
     property.rent && property.rent > 0
@@ -66,7 +65,7 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
   }
   if (computedYield != null && computedYield > 0) {
     commercialBreakdownRows.push({
-      label: 'Gross Rental Yield',
+      label: calculatedYield != null ? 'Indicative gross rental yield' : 'Reported yield (unverified basis)',
       value: `${computedYield.toFixed(2)}% p.a.`,
       highlight: true,
     });
@@ -122,16 +121,16 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
             Pricing, Rate Per Sq.Ft. &amp; Yield Breakdown
           </h2>
           <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-            Verified commercial math computed strictly from unit measurements
+            Indicative calculations using recorded asking amounts and areas
           </p>
         </div>
 
         {/* Rate Basis Toggle */}
-        {hasBuiltUp ? (
-          lockCommercialLeaseToCarpet ? (
+        {lockCommercialToBuiltUp || hasBuiltUp ? (
+          lockCommercialToBuiltUp ? (
             <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8]">
               <Lock className="w-3 h-3 text-[#E96932]" />
-              <span>Commercial lease rate locked to Carpet Area</span>
+              <span>Commercial rates use built-up area only</span>
             </div>
           ) : (
             <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] text-[11px]">
@@ -140,7 +139,8 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
                   key={basis}
                   type="button"
                   onClick={() => setSelectedBasis(basis)}
-                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                  aria-pressed={effectiveBasis === basis}
+                  className={`min-h-11 px-2.5 rounded-md font-semibold transition-colors ${
                     effectiveBasis === basis
                       ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                       : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -156,11 +156,11 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
 
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#ECE9E3] dark:divide-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
-        <div className="p-4">
+        <div className="min-w-0 p-3 sm:p-4 break-words">
           <div className="text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8]">
             {isRental ? 'Expected Monthly Rent' : 'Asking Price'}
           </div>
-          <div className="mt-1 text-xl font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
+          <div className="mt-1 text-lg sm:text-xl font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
             {amount > 0 ? formatIndianCurrency(amount, isRental) : 'On Request'}
           </div>
           {amount > 0 && (
@@ -170,7 +170,7 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
           )}
         </div>
 
-        <div className="p-4">
+        <div className="min-w-0 p-3 sm:p-4 break-words">
           <div className="text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8]">
             Rate ({effectiveBasis})
           </div>
@@ -178,11 +178,11 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
             {rate != null ? formatRateValue(rate) : '—'}
           </div>
           <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-            {rate != null ? 'per sq.ft.' : 'Not Available'}
+            {rate != null ? (isRental ? 'per sq.ft. / month' : 'per sq.ft.') : 'Area or price unavailable'}
           </div>
         </div>
 
-        <div className="p-4">
+        <div className="min-w-0 p-3 sm:p-4 break-words">
           <div className="text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8]">
             Carpet Area
           </div>
@@ -196,7 +196,7 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
           )}
         </div>
 
-        <div className="p-4">
+        <div className="min-w-0 p-3 sm:p-4 break-words">
           <div className="text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8]">
             {property.saleableAreaSqFt ? 'Built-up / Saleable' : 'Built-up Area'}
           </div>
@@ -215,7 +215,7 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
       {commercialBreakdownRows.length > 0 && (
         <div className="px-4 sm:px-5 py-3.5 border-t border-[#ECE9E3] dark:border-[#252C32] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
           {commercialBreakdownRows.map((item) => (
-            <div key={item.label} className="space-y-0.5">
+            <div key={item.label} className="min-w-0 break-words space-y-0.5">
               <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{item.label}</div>
               <div
                 className={`font-mono-num font-semibold ${
@@ -230,6 +230,7 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
           ))}
         </div>
       )}
+      {computedYield != null && computedYield > 0 && <p className="px-3 sm:px-5 py-3 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs text-[#646D72] dark:text-[#9AA3A8]">Yield is indicative, not guaranteed. Calculated gross yield uses annual rent divided by asking sale price, excluding acquisition costs, vacancy, tax and maintenance.</p>}
     </section>
   );
 };
