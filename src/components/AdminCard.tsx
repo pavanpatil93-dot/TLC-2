@@ -72,7 +72,13 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
     );
 
   const name = vault.ownerName === 'TLC Protected Owner' ? '' : vault.ownerName;
-  const phone = ownerNumber(vault.ownerPhone || '');
+  const brokerName = vault.brokerName?.trim() || '';
+  const ownerPhone = ownerNumber(vault.ownerPhone || '');
+  const brokerPhone = ownerNumber(vault.brokerPhone || '');
+  const contacts = [
+    { role: 'Broker / listing contact', name: brokerName, phone: brokerPhone },
+    { role: 'Owner', name, phone: ownerPhone },
+  ].filter(contact => contact.name || contact.phone);
   const date = localDate(vault.adminFollowUpAt);
   function show(schedule = false) {
     setError('');
@@ -108,6 +114,8 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
             unitNumber: item.unitNumber,
             ownerName: item.ownerName,
             ownerPhone: item.ownerPhone,
+            brokerName: item.brokerName,
+            brokerPhone: item.brokerPhone,
             source: item.source,
             adminFollowUpAt: item.adminFollowUpAt,
           },
@@ -129,7 +137,7 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
     for (const [key, value] of Object.entries(values)) {
       const next = read(key);
       if (next === String(value ?? '')) continue;
-      if (key === 'ownerPhone' && next && !ownerNumber(next)) {
+      if ((key === 'ownerPhone' || key === 'brokerPhone') && next && !ownerNumber(next)) {
         setError('Enter one valid Indian mobile number.');
         return;
       }
@@ -161,6 +169,8 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
     unitNumber: vault.unitNumber,
     ownerName: name,
     ownerPhone: vault.ownerPhone,
+    brokerName: vault.brokerName || '',
+    brokerPhone: vault.brokerPhone || '',
     source: vault.source,
     floor: p.floor,
     parking: p.parking,
@@ -171,6 +181,8 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
     'Unit no.',
     'Owner name',
     'Owner mobile',
+    'Broker / listing contact name',
+    'Broker / listing contact mobile',
     'Source',
     'Floor',
     'Parking',
@@ -182,27 +194,30 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
       ref={ref}
       className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800"
     >
-      <strong className="block break-words">
-        Unit {vault.unitNumber || '—'} · {name || 'Owner missing'}
-      </strong>
+      <strong className="block break-words">Unit {vault.unitNumber || '—'}</strong>
       <p className="break-words text-slate-600">
         {vault.source || 'Source unknown'} · Verified {p.lastVerifiedDate || 'pending'}
       </p>
-      <div role="group" aria-label="Owner and property actions" className="flex items-center gap-1">
-        {phone ? (
-          <>
+      {contacts.length ? contacts.map(contact => (
+        <div key={contact.role} className="flex flex-wrap items-center gap-2" role="group" aria-label={contact.role + ' contact'}>
+          <div className="min-w-0 flex-1">
+            <span className="block text-[10px] text-slate-600">{contact.role}</span>
+            <strong className="block break-words">{contact.name || 'Name not confirmed'}</strong>
+            <span className="block font-mono-num">{contact.phone ? '+91 ' + contact.phone.slice(2) : 'Mobile not available'}</span>
+          </div>
+          {contact.phone && <>
             <a className={iconAction + ' bg-emerald-700 text-white hover:bg-emerald-800'}
-              target="_blank" rel="noopener noreferrer" href={'https://wa.me/' + phone}
-              aria-label="WhatsApp owner" title="WhatsApp owner">
+              target="_blank" rel="noopener noreferrer" href={'https://wa.me/' + contact.phone}
+              aria-label={'WhatsApp ' + contact.role} title={'WhatsApp ' + contact.role}>
               <WhatsAppIcon className="size-4" />
             </a>
-            <a className={iconAction} href={'tel:+' + phone} aria-label="Call owner" title="Call owner">
+            <a className={iconAction} href={'tel:+' + contact.phone} aria-label={'Call ' + contact.role} title={'Call ' + contact.role}>
               <Phone size={16} />
             </a>
-          </>
-        ) : (
-          <span className="mr-1 text-slate-600">No owner contact</span>
-        )}
+          </>}
+        </div>
+      )) : <p className="text-slate-600">No linked contact · edit property to add one</p>}
+      <div role="group" aria-label="Property actions" className="flex items-center gap-1">
         <button type="button" className={iconAction} title="Mark verified" aria-label="Mark verified"
           disabled={busy}
           onClick={() => {
