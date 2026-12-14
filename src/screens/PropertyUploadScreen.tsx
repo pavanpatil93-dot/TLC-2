@@ -366,7 +366,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const buaNum = builtUpArea ? Number(builtUpArea) || null : null;
   const amountNum = Number(amountStr) || 0;
   const loadingPct = calculateLoadingPercentage(carpetNum, buaNum);
-  const rateCarpet = carpetNum > 0 && amountNum > 0 ? amountNum / carpetNum : null;
   const rateBua = buaNum && buaNum > 0 && amountNum > 0 ? amountNum / buaNum : null;
   const autoYield =
     tab === InventoryTab.PRE_LEASED
@@ -958,7 +957,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3 sm:space-y-5">
       {/* Studio Mode Bar */}
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -984,7 +983,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               key={id}
               type="button"
               onClick={() => setMode(id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors ${
+              aria-pressed={mode === id}
+              className={`inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg focus-visible:outline-2 focus-visible:outline-[#E96932] text-xs font-medium border transition-colors ${
                 mode === id
                   ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
                   : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
@@ -999,11 +999,22 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
       {/* MODE 1: SINGLE PROPERTY FORM + MEDIA STUDIO */}
       {mode === 'single' && (
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 sm:gap-5">
+          <nav aria-label="Property form sections" className="xl:col-span-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="text-sm font-semibold">Jump to a section</span>
+              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{completeness.percent}% details completed</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[['tlc-upload-identity','1. Property'],['tlc-upload-pricing','2. Pricing'],['tlc-upload-media','3. Photos'],['tlc-upload-source','4. Private contact'],['tlc-upload-review','5. Review']].map(([id,label]) => (
+                <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({block:'start'})} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs font-medium hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]">{label}</button>
+              ))}
+            </div>
+          </nav>
           {/* Left 2 Columns: Dynamic Form */}
-          <div className="xl:col-span-2 space-y-5">
+          <div className="min-w-0 xl:col-span-2 space-y-3 sm:space-y-5">
             {/* Category & Reference */}
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
+            <section id="tlc-upload-identity" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <div>
                   <h3 className="text-sm font-bold">
@@ -1030,7 +1041,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     key={t}
                     type="button"
                     onClick={() => handleTabChange(t)}
-                    className={`px-3 py-1.5 rounded-md font-medium border transition-colors ${
+                    aria-pressed={tab === t}
+                    className={`min-h-11 px-3 rounded-md font-medium border transition-colors ${
                       tab === t
                         ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
                         : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4]'
@@ -1076,7 +1088,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="text"
                     value={propertyCode}
                     onChange={(e) => setPropertyCode(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
 
@@ -1085,7 +1097,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <select
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   >
                     {CANONICAL_PUNE_LOCATIONS.map((loc) => (
                       <option key={loc} value={loc}>
@@ -1109,7 +1121,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowNewProject((v) => !v)}
-                      className="text-[11px] font-semibold text-[#E96932] hover:underline"
+                      aria-expanded={showNewProject}
+                      className="min-h-11 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
                     >
                       {showNewProject ? 'Hide New Project Form' : '+ Submit New Project to Directory'}
                     </button>
@@ -1118,7 +1131,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-2.5" />
                     <input
                       type="text"
-                      placeholder="Type to search existing projects (e.g. World Trade Centre, Panchshil)..."
+                      aria-label="Search or enter project name"
+                      placeholder="Search existing project or building"
                       value={projectName}
                       onChange={(e) => {
                         setProjectName(e.target.value);
@@ -1135,7 +1149,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           key={pr.id}
                           type="button"
                           onClick={() => handlePickProject(pr.id)}
-                          className="w-full text-left px-3 py-2 hover:bg-white dark:hover:bg-[#1C2226] flex items-center justify-between gap-2"
+                          className="w-full min-h-11 text-left px-3 py-2 hover:bg-white dark:hover:bg-[#1C2226] flex items-center justify-between gap-2"
                         >
                           <span>
                             <strong>{pr.officialName}</strong> · {pr.locality}
@@ -1189,7 +1203,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       placeholder="e.g. Tower 1, Tower 2"
                       value={towerName}
                       onChange={(e) => setTowerName(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                   </div>
 
@@ -1200,7 +1214,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       placeholder="Confidential unit / office no."
                       value={unitNumber}
                       onChange={(e) => setUnitNumber(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                   </div>
 
@@ -1211,7 +1225,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       placeholder="e.g. 4th"
                       value={floor}
                       onChange={(e) => setFloor(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                   </div>
                 </div>
@@ -1219,7 +1233,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </section>
 
             {/* Area, Pricing & Category Parameters */}
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
+            <section id="tlc-upload-pricing" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs">
               <div className="pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <h3 className="text-sm font-bold">2. Area, Pricing &amp; Category Specifications</h3>
               </div>
@@ -1233,7 +1247,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     step="any"
                     value={carpetArea}
                     onChange={(e) => setCarpetArea(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
                 <div>
@@ -1244,7 +1258,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     step="any"
                     value={builtUpArea}
                     onChange={(e) => setBuiltUpArea(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
                 <div>
@@ -1255,7 +1269,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     step="any"
                     value={saleableArea}
                     onChange={(e) => setSaleableArea(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
 
@@ -1269,10 +1283,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     step="any"
                     value={amountStr}
                     onChange={(e) => setAmountStr(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                   {amountNum > 0 && (
-                    <div className="mt-1 text-[#E96932] font-semibold font-mono-num">
+                    <div role="status" className="mt-1 text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold font-mono-num">
                       {formatIndianCurrency(amountNum, isRental)}
                     </div>
                   )}
@@ -1283,7 +1297,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <select
                     value={furnishing}
                     onChange={(e) => setFurnishing(e.target.value as FurnishingType)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   >
                     {Object.values(FurnishingType).map((f) => (
                       <option key={f} value={f}>
@@ -1298,7 +1312,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <select
                     value={availability}
                     onChange={(e) => setAvailability(e.target.value as AvailabilityStatus)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   >
                     {Object.values(AvailabilityStatus).map((a) => (
                       <option key={a} value={a}>
@@ -1314,7 +1328,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="text"
                     value={possession}
                     onChange={(e) => setPossession(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
 
@@ -1325,7 +1339,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     placeholder="e.g. 2 Covered Car Parks"
                     value={parking}
                     onChange={(e) => setParking(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
 
@@ -1336,7 +1350,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     placeholder="e.g. ₹8/sq.ft. CAM"
                     value={maintenanceText}
                     onChange={(e) => setMaintenanceText(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
               </div>
@@ -1350,7 +1364,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="text"
                       value={depositText}
                       onChange={(e) => setDepositText(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                   </div>
                   <div>
@@ -1359,7 +1373,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={leaseTenureMonths}
                       onChange={(e) => setLeaseTenureMonths(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1368,7 +1382,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={lockInMonths}
                       onChange={(e) => setLockInMonths(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1377,7 +1391,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={rentFreeDays}
                       onChange={(e) => setRentFreeDays(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                 </div>
@@ -1391,7 +1405,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <select
                       value={buildingGrade}
                       onChange={(e) => setBuildingGrade(e.target.value as typeof buildingGrade)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
                       <option value="Grade A+">Grade A+</option>
                       <option value="Grade A">Grade A</option>
@@ -1405,7 +1419,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={workstations}
                       onChange={(e) => setWorkstations(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1414,7 +1428,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={cabins}
                       onChange={(e) => setCabins(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1423,7 +1437,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={conferenceRooms}
                       onChange={(e) => setConferenceRooms(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                 </div>
@@ -1438,7 +1452,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={frontageFt}
                       onChange={(e) => setFrontageFt(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1447,7 +1461,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={roadWidthFt}
                       onChange={(e) => setRoadWidthFt(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1456,7 +1470,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={ceilingHeightFt}
                       onChange={(e) => setCeilingHeightFt(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1465,7 +1479,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={powerLoadKw}
                       onChange={(e) => setPowerLoadKw(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                 </div>
@@ -1476,7 +1490,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-medium mb-1">Actual Monthly Rent (₹)</label>
-                    <input type="number" min="0" value={preLeasedRent} onChange={(e) => setPreLeasedRent(e.target.value)} placeholder="As per current lease" className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num" />
+                    <input type="number" min="0" value={preLeasedRent} onChange={(e) => setPreLeasedRent(e.target.value)} placeholder="As per current lease" className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num" />
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Gross Rental Yield %</label>
@@ -1487,7 +1501,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       readOnly={Number(preLeasedRent) > 0 && amountNum > 0}
                       onChange={(e) => setRoiStr(e.target.value)}
                       placeholder="e.g. 7.8"
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1496,7 +1510,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="text"
                       value={tenantName}
                       onChange={(e) => setTenantName(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                   </div>
                   <div>
@@ -1505,7 +1519,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="text"
                       value={escalationText}
                       onChange={(e) => setEscalationText(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                   </div>
                 </div>
@@ -1521,7 +1535,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       placeholder="e.g. 3 BHK"
                       value={bhk}
                       onChange={(e) => setBhk(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                   </div>
                   <div>
@@ -1530,7 +1544,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={bathrooms}
                       onChange={(e) => setBathrooms(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1539,7 +1553,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="number"
                       value={balconies}
                       onChange={(e) => setBalconies(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
                   <div>
@@ -1547,7 +1561,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <select
                       value={facing}
                       onChange={(e) => setFacing(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
                       <option>East</option>
                       <option>North</option>
@@ -1560,7 +1574,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <select
                       value={familyOrBachelor}
                       onChange={(e) => setFamilyOrBachelor(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
                       <option>Family</option>
                       <option>Family / Bachelor</option>
@@ -1597,7 +1611,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </section>
 
             {/* Section 3: Photography & Media Studio */}
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
+            <section id="tlc-upload-media" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <div>
                   <h3 className="text-sm font-bold">3. Photography &amp; Media Upload</h3>
@@ -1622,7 +1636,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <select
                     value={defaultMediaCategory}
                     onChange={(e) => handleDefaultCategoryChange(e.target.value as MediaCategory)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   >
                     <optgroup label="A. Project-Level Common Media (Reusable Across Project)">
                       {PROJECT_MEDIA_CATEGORIES.map((c) => (
@@ -1653,7 +1667,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <select
                     value={defaultMediaScope}
                     onChange={(e) => setDefaultMediaScope(e.target.value as MediaScope)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-semibold"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-semibold"
                   >
                     <option value="UNIT">C. Exclusive Unit Media (Never Inherited)</option>
                     <option value="TOWER">B. Tower-Level Media (Shared Across Same Tower)</option>
@@ -1669,7 +1683,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       placeholder="https://..."
                       value={photoUrlInput}
                       onChange={(e) => setPhotoUrlInput(e.target.value)}
-                      className="flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                      className="flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                     <button
                       type="button"
@@ -1683,7 +1697,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </div>
 
               {/* Intelligent Scope Suggestion Banner */}
-              <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2C343A] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+              <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2C343A] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] text-[11px] flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
                     Auto-Scope Active:{' '}
@@ -1759,19 +1773,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       handleProcessPhotoFiles(e.dataTransfer.files);
                     }
                   }}
-                  onClick={() => filePhotoRef.current?.click()}
-                  className={`sm:col-span-2 cursor-pointer rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
+                  role="group" aria-label="Photo gallery upload"
+                  className={`sm:col-span-2 rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
                     dragActive
                       ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
                       : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932]'
                   }`}
                 >
-                  <Camera className="w-6 h-6 mx-auto text-[#E96932] mb-1.5" />
-                  <div className="font-semibold">
-                    {mediaUploading
-                      ? 'Optimizing & compressing images...'
-                      : 'Drop property photos here or click to browse gallery'}
-                  </div>
+                  <Camera className="w-6 h-6 mx-auto text-[#E96932] mb-1.5" aria-hidden="true" />
+                  <button type="button" disabled={mediaUploading} onClick={() => filePhotoRef.current?.click()} className="min-h-11 px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#E96932]">Choose photos</button>
+                  <p role="status" className="mt-2 font-medium">{mediaUploading ? 'Optimizing & compressing images…' : 'Or drop photos here'}</p>
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
                     Multi-photo selection · Duplicate filenames &amp; URLs blocked · Staged in Private Review
                   </div>
@@ -1788,16 +1799,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   />
                 </div>
 
+                <div className="min-w-0">
                 <button
                   type="button"
+                  disabled={mediaUploading}
                   onClick={() => cameraPhotoRef.current?.click()}
-                  className="rounded-xl border-2 border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932] p-5 flex flex-col items-center justify-center text-center transition-colors"
+                  className="w-full min-h-11 rounded-xl border-2 border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932] disabled:opacity-50 p-4 flex flex-col items-center justify-center text-center transition-colors"
                 >
                   <ImagePlus className="w-6 h-6 text-[#E96932] mb-1.5" />
                   <span className="font-semibold">Mobile Camera Capture</span>
                   <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
                     Take live site visit photo directly from phone camera
                   </span>
+                </button>
                   <input
                     ref={cameraPhotoRef}
                     type="file"
@@ -1809,7 +1823,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     }}
                     className="hidden"
                   />
-                </button>
+                </div>
               </div>
 
               {/* Photo Gallery Grid (Drag-and-Drop Reordering + Cover Selection + Caption Editing) */}
@@ -2050,7 +2064,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     placeholder="https://maps.google.com/..."
                     value={googleMapsUrl}
                     onChange={(e) => setGoogleMapsUrl(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
                 <div>
@@ -2060,7 +2074,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     placeholder="YouTube / Drive link"
                     value={videoUrl}
                     onChange={(e) => setVideoUrl(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
                 <div>
@@ -2070,14 +2084,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     placeholder="e.g. WTC-Brochure-2026.pdf"
                     value={brochureName}
                     onChange={(e) => setBrochureName(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
               </div>
             </section>
 
             {/* Section 4: Confidential Source & Remarks */}
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs">
+            <section id="tlc-upload-source" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
               <div className="pb-2 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <h3 className="text-sm font-bold">
                   4. Owner / Source Verification (Private — Excluded from Public &amp; WhatsApp Shares)
@@ -2090,7 +2104,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="text"
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
                 <div>
@@ -2099,7 +2113,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="tel"
                     value={ownerPhone}
                     onChange={(e) => setOwnerPhone(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
                 <div>
@@ -2108,7 +2122,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="text"
                     value={source}
                     onChange={(e) => setSource(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
               </div>
@@ -2118,7 +2132,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   rows={2}
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
               </div>
             </section>
@@ -2126,22 +2140,22 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
           {/* Right Column: Live Calculations, Quality Gate & Submission Controls */}
           <div className="space-y-4">
-            <div className="sticky top-20 space-y-4">
+            <div className="xl:sticky xl:top-20 space-y-3 sm:space-y-4">
               {/* Auto Calculations Summary */}
-              <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs">
+              <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
                 <h3 className="text-sm font-bold">Auto-Calculated Metrics</h3>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
                     <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                      {isRental ? 'Rent / Carpet Sq.Ft' : 'Price / Carpet Sq.Ft'}
+                      {isRental ? 'Monthly asking rent' : 'Asking sale price'}
                     </div>
                     <div className="text-sm font-bold font-mono-num mt-0.5">
-                      {rateCarpet ? `₹${Math.round(rateCarpet).toLocaleString('en-IN')}` : '—'}
+                      {amountNum > 0 ? formatIndianCurrency(amountNum, isRental) : '—'}
                     </div>
                   </div>
                   <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
                     <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                      Rate / Built-up Sq.Ft
+                      {isRental ? 'Rent / Built-up Sq.Ft / month' : 'Price / Built-up Sq.Ft'}
                     </div>
                     <div className="text-sm font-bold font-mono-num mt-0.5">
                       {rateBua ? `₹${Math.round(rateBua).toLocaleString('en-IN')}` : '—'}
@@ -2195,7 +2209,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </section>
 
               {/* Verification Gate */}
-              <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs">
+              <section id="tlc-upload-review" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-bold">Publication Gate</h3>
                   <span
@@ -2205,7 +2219,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         : 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2D2412] dark:text-[#FCD34D]'
                     }`}
                   >
-                    {missingForLive.length === 0 ? 'Ready for Live' : `${missingForLive.length} Missing`}
+                    {missingForLive.length === 0 ? 'Required fields complete' : `${missingForLive.length} Missing`}
                   </span>
                 </div>
 
@@ -2230,7 +2244,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       type="button"
                       disabled={saving || loadingEdit || mediaUploading || exactCodeConflict || missingForLive.length > 0}
                       onClick={() => saveListing('publish')}
-                      className="w-full py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
+                      className="w-full min-h-11 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
                     >
                       Approve &amp; Publish Verified Live
                     </button>
@@ -2239,7 +2253,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="button"
                     disabled={saving || loadingEdit || mediaUploading || exactCodeConflict}
                     onClick={() => saveListing('review')}
-                    className={`w-full py-2.5 rounded-lg font-semibold disabled:opacity-50 ${
+                    className={`w-full min-h-11 py-2.5 rounded-lg font-semibold disabled:opacity-50 ${
                       canApprove
                         ? 'border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]'
                         : 'bg-[#E96932] hover:bg-[#D85A24] text-[#121619]'
@@ -2251,7 +2265,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="button"
                     disabled={saving || loadingEdit || mediaUploading || exactCodeConflict}
                     onClick={() => saveListing('draft')}
-                    className="w-full py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+                    className="w-full min-h-11 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
                   >
                     Save as Draft
                   </button>
