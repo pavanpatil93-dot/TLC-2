@@ -66,6 +66,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [tab, setTab] = useState<'projects' | 'developers'>('projects');
   const [divisionFilter, setDivisionFilter] = useState<'All' | 'Commercial' | 'Residential'>('Commercial');
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const statusOptions = Array.from(new Set(projects.filter(p => p.division === 'Commercial').map(p => p.constructionStatus).filter(Boolean))).sort();
   const [visibleCount, setVisibleCount] = useState(48);
   const [selectedProject, setSelectedProject] = useState<DirectoryProject | null>(null);
   const [editing, setEditing] = useState<DirectoryProject | null>(null);
@@ -89,13 +91,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     const q = search.trim().toLowerCase();
     return projects.filter((prj) => {
       if (divisionFilter !== 'All' && prj.division !== divisionFilter) return false;
+      if (statusFilter && prj.constructionStatus !== statusFilter) return false;
       if (q) {
         const hay = `${prj.officialName} ${prj.alternateName ?? ''} ${prj.developerName} ${prj.locality} ${prj.reraNumber}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [projects, divisionFilter, search]);
+  }, [projects, divisionFilter, search, statusFilter]);
 
   const visibleProjects = useMemo(
     () => filteredProjects.slice(0, visibleCount),
@@ -297,19 +300,23 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-1.5 text-xs"
             />
           </div>
-          <button
+          {canEdit && <button
             type="button"
             onClick={() => setAddOpen(true)}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Project</span>
-          </button>
+          </button>}
         </div>
       </div>
 
       {tab === 'projects' ? (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="flex items-center gap-2">Construction status<select value={statusFilter} onChange={e => {setStatusFilter(e.target.value);setVisibleCount(48);}} className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 py-2"><option value="">All statuses</option>{statusOptions.map(status => <option key={status} value={status}>{status}</option>)}</select></label>
+            <span role="status">{filteredProjects.length} matching projects</span>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
             {visibleProjects.map((prj) => {
               const linked = linkedUnitsForProject(prj);
