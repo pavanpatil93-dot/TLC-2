@@ -77,6 +77,20 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
   const [maxBudget, setMaxBudget] = useState<number | null>(null);
   const [areaRangeKey, setAreaRangeKey] = useState('-');
   const [onlyRequested, setOnlyRequested] = useState(false);
+  const publishLocks = useRef(new Set<string>());
+  const [publishingIds, setPublishingIds] = useState<Set<string>>(new Set());
+  const handlePublish = async (item: PropertyItem) => {
+    if (!canApprove || publishLocks.current.has(item.id)) return;
+    if (!window.confirm('Confirm current availability and verified details for ' + item.propertyCode + ' before publishing?')) return;
+    publishLocks.current.add(item.id);
+    setPublishingIds(new Set(publishLocks.current));
+    try { await approveReverificationAndPublish(item.id, AvailabilityStatus.AVAILABLE); }
+    catch { notify('Publication result could not be confirmed. Refresh inventory before retrying.', 'warning'); }
+    finally {
+      publishLocks.current.delete(item.id);
+      setPublishingIds(new Set(publishLocks.current));
+    }
+  };
   const syncLock = useRef(false);
   const [syncing, setSyncing] = useState(false);
   const handleSync = async () => {
@@ -433,16 +447,13 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          void approveReverificationAndPublish(
-                            targetProp.id,
-                            AvailabilityStatus.AVAILABLE
-                          )
-                        }
+                        onClick={() => void handlePublish(targetProp)}
+                        disabled={publishingIds.has(targetProp.id)}
+                        aria-busy={publishingIds.has(targetProp.id)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Verify &amp; Publish</span>
+                        <span>{publishingIds.has(targetProp.id) ? 'Publishing…' : 'Verify & Publish'}</span>
                       </button>
                     </div>
                   )}
@@ -731,16 +742,13 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                           {canApprove && (
                             <button
                               type="button"
-                              onClick={() =>
-                                void approveReverificationAndPublish(
-                                  item.id,
-                                  AvailabilityStatus.AVAILABLE
-                                )
-                              }
+                              onClick={() => void handlePublish(item)}
+                        disabled={publishingIds.has(item.id)}
+                        aria-busy={publishingIds.has(item.id)}
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold whitespace-nowrap shrink-0"
                             >
                               <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>Verify &amp; Publish</span>
+                              <span>{publishingIds.has(item.id) ? 'Publishing…' : 'Verify & Publish'}</span>
                             </button>
                           )}
                         </>
