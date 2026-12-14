@@ -59,8 +59,9 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
     roleCategory === 'broker' ? 'Co-Brokerage' : 'Site Visit'
   );
   const [selectedPropertyId, setSelectedPropertyId] = useState('');
+  const [propertyQuery, setPropertyQuery] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
-  const [preferredTime, setPreferredTime] = useState('11:00 AM');
+  const [preferredTime, setPreferredTime] = useState('11:30 AM');
   const [message, setMessage] = useState('');
   const [contactConsent, setContactConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -95,8 +96,8 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
     );
   }, [activeProperties, activeAccount.id, activeAccount.name, roleCategory]);
 
-  const scopedEnquiries = useMemo(() => {
-    const base =
+  const accountEnquiries = useMemo(() => {
+    return
       roleCategory === 'admin'
         ? enquiries
         : roleCategory === 'owner'
@@ -107,7 +108,10 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
             )
           : enquiries.filter((e) => e.requesterId === activeAccount.id);
 
-    return base.filter((e) => {
+  }, [enquiries, roleCategory, activeAccount.id, ownerListingIds]);
+  const statusCounts = Object.fromEntries(STATUS_OPTIONS.map(status => [status, status === 'All' ? accountEnquiries.length : accountEnquiries.filter(e => e.status === status).length]));
+  const scopedEnquiries = useMemo(() => {
+    return accountEnquiries.filter((e) => {
       if (statusFilter !== 'All' && e.status !== statusFilter) return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
@@ -116,7 +120,14 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
       }
       return true;
     });
-  }, [enquiries, roleCategory, activeAccount.id, ownerListingIds, statusFilter, query]);
+  }, [accountEnquiries, statusFilter, query]);
+  const propertyMatches = useMemo(() => {
+    const q = propertyQuery.trim().toLowerCase();
+    return activeProperties.filter(p => p.id === selectedPropertyId || !q || [p.propertyCode, p.projectName, p.location].join(' ').toLowerCase().includes(q));
+  }, [activeProperties, propertyQuery, selectedPropertyId]);
+  const propertyOptions = propertyMatches.slice(0, 60);
+  const selectedProperty = activeProperties.find(p => p.id === selectedPropertyId);
+  if (selectedProperty && !propertyOptions.some(p => p.id === selectedProperty.id)) propertyOptions.unshift(selectedProperty);
 
   const canCreateEnquiry = roleCategory !== 'owner';
 
@@ -145,6 +156,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
 
     if (!result.ok) return;
     setSelectedPropertyId('');
+    setPropertyQuery('');
     setPreferredDate('');
     setMessage('');
     setContactConsent(false);
@@ -173,7 +185,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
           : 'Send property enquiries, schedule site visits, and follow progress';
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3 sm:space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
@@ -187,8 +199,9 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
         {canCreateEnquiry && (
           <button
             type="button"
-            onClick={() => setComposerOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+            onClick={() => { if (composerOpen) setContactConsent(false); setComposerOpen(v => !v); }}
+            aria-expanded={composerOpen}
+            className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>
@@ -202,7 +215,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
       {canCreateEnquiry && composerOpen && (
         <form
           onSubmit={handleSubmit}
-          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-4 text-sm"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Submit Property Enquiry or Site Visit</h3>
@@ -217,11 +230,11 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block font-medium mb-1">Request Type</label>
-              <select
+              <label className="block font-medium mb-1" htmlFor="enquiry-kind">Request type</label>
+              <select id="enquiry-kind"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as EnquiryKind)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
               >
                 <option value="Site Visit">Site Visit</option>
                 <option value="Property Enquiry">Property Enquiry</option>
@@ -232,15 +245,17 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
             </div>
 
             <div className="md:col-span-2">
-              <label className="block font-medium mb-1">Select Property *</label>
-              <select
+              <label className="block font-medium mb-1" htmlFor="enquiry-property">Select property *</label>
+              <input type="search" aria-label="Find property for enquiry" value={propertyQuery} onChange={e => setPropertyQuery(e.target.value)} placeholder="Search project, code or locality" className="w-full min-h-11 mb-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-base sm:text-sm" />
+              <p className="mb-1 text-xs text-[#646D72] dark:text-[#9AA3A8]" role="status">{propertyMatches.length} matching properties{propertyMatches.length > 60 ? ' · Refine search to see more' : ''}</p>
+              <select id="enquiry-property"
                 required
                 value={selectedPropertyId}
                 onChange={(e) => setSelectedPropertyId(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
               >
                 <option value="">Choose a property...</option>
-                {activeProperties.slice(0, 60).map((p) => (
+                {propertyOptions.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.propertyCode} — {p.projectName} ({p.location}, {p.carpetAreaSqFt} sq.ft)
                   </option>
@@ -251,20 +266,21 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium mb-1">Preferred Visit Date</label>
+              <label className="block font-medium mb-1" htmlFor="enquiry-date">Preferred visit date</label>
               <input
-                type="date"
+                type="date" id="enquiry-date"
                 value={preferredDate}
                 onChange={(e) => setPreferredDate(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">Preferred Time Slot</label>
-              <select
+              <label className="block font-medium mb-1" htmlFor="enquiry-time">Preferred time (optional)</label>
+              <select id="enquiry-time"
+                disabled={!preferredDate}
                 value={preferredTime}
                 onChange={(e) => setPreferredTime(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
               >
                 <option value="10:30 AM">10:30 AM</option>
                 <option value="11:30 AM">11:30 AM</option>
@@ -276,29 +292,29 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
           </div>
 
           <div>
-            <label className="block font-medium mb-1">Requirement / Notes *</label>
-            <textarea
+            <label className="block font-medium mb-1" htmlFor="enquiry-notes">Requirement / Notes *</label>
+            <textarea id="enquiry-notes"
               required
               rows={2}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="Share seating requirement, move-in timeline, or questions for TLC desk..."
-              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
             />
           </div>
 
-          <label className="flex items-start gap-2">
-            <input type="checkbox" required checked={contactConsent} onChange={(e) => setContactConsent(e.target.checked)} />
+          <label className="flex items-start gap-3 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 text-xs leading-relaxed">
+            <input className="mt-0.5 h-5 w-5 shrink-0 accent-[#E96932]" type="checkbox" required checked={contactConsent} onChange={(e) => setContactConsent(e.target.checked)} />
             <span>{TLC_ENQUIRY_CONTACT_CONSENT_TEXT}</span>
           </label>
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={!contactConsent || submitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+              disabled={!selectedPropertyId || !message.trim() || !contactConsent || submitting}
+              className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
             >
               <Calendar className="w-3.5 h-3.5" />
-              <span>Submit Request</span>
+              <span>{submitting ? 'Submitting…' : 'Submit request'}</span>
             </button>
           </div>
         </form>
@@ -312,40 +328,42 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+              aria-pressed={statusFilter === st}
+              className={`min-h-11 px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                 statusFilter === st
                   ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                   : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
               }`}
             >
-              {st}
+              {st} ({statusCounts[st]})
             </button>
           ))}
         </div>
 
-        <div className="relative min-w-[220px] flex-1 sm:flex-initial">
+        <div className="relative min-w-0 w-full sm:w-72">
           <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
-            type="text"
+            type="search" aria-label="Search enquiries"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search project, locality..."
-            className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs"
+            className="w-full min-h-11 pl-9 pr-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs"
           />
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span role="status" aria-live="polite">{scopedEnquiries.length} of {accountEnquiries.length} enquiries</span>{(query || statusFilter !== 'All') && <button type="button" onClick={() => { setQuery(''); setStatusFilter('All'); }} className="min-h-11 px-3 font-semibold text-[#B84514] dark:text-[#F48A5D]">Clear filters</button>}</div>
       {/* Enquiries List */}
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
         {scopedEnquiries.length === 0 ? (
           <div className="p-8 text-center space-y-2.5">
             <MessageSquare className="w-6 h-6 text-[#737C82] mx-auto" />
             <p className="text-sm font-medium text-[#202629] dark:text-[#F5F5F2]">
-              No matching enquiries found
+              {accountEnquiries.length > 0 ? 'No matching enquiries' : 'No enquiries recorded yet'}
             </p>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-              {canCreateEnquiry
-                ? 'Create a new property enquiry or schedule a site visit to get started.'
+              {accountEnquiries.length > 0 ? 'Try a different search or status filter.' : canCreateEnquiry
+                ? 'Create a new property enquiry or request a site visit to get started.'
                 : 'Incoming enquiries on your listings will appear here automatically.'}
             </p>
           </div>
@@ -359,7 +377,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
               return (
                 <div
                   key={enq.id}
-                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                  className="p-3 sm:p-4 flex flex-col lg:flex-row lg:items-start justify-between gap-3"
                 >
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
@@ -403,13 +421,13 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     {canOpenCoordination && (
                       <button
                         type="button"
                         disabled={coordinationLoadingId === enq.id}
                         onClick={() => void handleOpenCoordination(enq.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                        className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap disabled:opacity-60"
                       >
                         <Users className="w-3.5 h-3.5" />
                         <span>
@@ -424,7 +442,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenProperty(linkedProp)}
-                        className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
+                        className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
                       >
                         View Property
                       </button>
@@ -437,7 +455,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                         onChange={(e) =>
                           updateEnquiryStatus(enq.id, e.target.value as EnquiryStatus)
                         }
-                        className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+                        className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 text-sm font-medium"
                       >
                         <option value="New">New</option>
                         <option value="Site Visit Scheduled">Site Visit Scheduled</option>
@@ -458,14 +476,14 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
       </div>
 
       {/* Admin Visit Coordination Desk Modal */}
-      {coordinationData && (
+      {canOpenCoordination && coordinationData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
           <div
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
             onClick={() => setCoordinationData(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#14191D] shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-label="Admin visit coordination desk" className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#14191D] shadow-2xl">
             <div className="sticky top-0 z-10 flex items-start justify-between gap-3 px-5 py-4 border-b border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#E96932]">
@@ -488,7 +506,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                 type="button"
                 onClick={() => setCoordinationData(null)}
                 aria-label="Close coordination desk"
-                className="p-2 rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#232A30]"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-[#EFECE6] dark:hover:bg-[#232A30]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -507,7 +525,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       href={coordinationData.ownerContact.whatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
+                      className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
                     >
                       <WhatsAppIcon className="w-3.5 h-3.5" />
                       <span>WhatsApp Owner</span>
@@ -526,7 +544,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                         {coordinationData.ownerContact.phone || 'Not on file'}
                       </span>
                     </div>
-                    <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
+                    <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
                       {coordinationData.ownerContact.messagePreview}
                     </pre>
                   </>
@@ -550,7 +568,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                         href={coordinationData.sourceBrokerContact.whatsappUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
+                        className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
                       >
                         <WhatsAppIcon className="w-3.5 h-3.5" />
                         <span>WhatsApp Source Broker</span>
@@ -567,7 +585,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       {coordinationData.sourceBrokerContact.phone || 'Not on file'}
                     </span>
                   </div>
-                  <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
+                  <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
                     {coordinationData.sourceBrokerContact.messagePreview}
                   </pre>
                 </div>
@@ -604,7 +622,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       href={coordinationData.clientContact.whatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
+                      className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#25D366] text-[#111B21] font-semibold hover:opacity-95"
                     >
                       <WhatsAppIcon className="w-3.5 h-3.5" />
                       <span>WhatsApp Client</span>
@@ -633,7 +651,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                     </span>
                   )}
                 </div>
-                <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
+                <pre className="whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed p-3 rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#ECE9E3] dark:border-[#252C32] text-[#444D52] dark:text-[#C5CDD2]">
                   {coordinationData.clientContact.messagePreview}
                 </pre>
               </div>
