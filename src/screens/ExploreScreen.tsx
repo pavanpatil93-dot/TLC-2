@@ -2,6 +2,9 @@ import { apiRequest } from '../lib/apiClient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Filter,
+  Building2,
+  Store,
+  ShoppingBag,
   LayoutGrid,
   List,
   RotateCcw,
@@ -68,9 +71,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [publicType, setPublicType] = useState('All');
   const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
 
   const isStaff = isStaffSession && portalView === 'admin';
+  useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
 
   const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
@@ -99,30 +104,40 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     const toleranceFactor = 1 + filter.tolerancePercent / 100;
 
     const list = properties.filter((p) => {
-      if (filter.verificationFilter === 'Archive') {
+      if (!isStaff && (p.portfolio !== 'Commercial' || p.approvalStatus !== 'Approved' || p.sourceMissingFromMasterSheet)) return false;
+      if (isStaff && filter.verificationFilter === 'Archive') {
         if (!isClosedOrArchived(p)) return false;
       } else {
         // Never display Sold, Leased, Withdrawn, Not Available, or Archived properties as available inventory
         if (p.archiveStatus === ArchiveStatus.ARCHIVED || isClosedOrArchived(p)) return false;
         const approvedWhatsApp = /^WA-/i.test(p.propertyCode) && p.approvalStatus === 'Approved' && p.availabilityStatus === AvailabilityStatus.AVAILABLE && !p.sourceMissingFromMasterSheet;
-        if (!canSeeReverification && p.verificationStatus !== VerificationStatus.VERIFIED && !approvedWhatsApp) {
+        if ((!isStaff || !canSeeReverification) && p.verificationStatus !== VerificationStatus.VERIFIED && !approvedWhatsApp) {
           return false;
         }
         if (
-          filter.verificationFilter === 'Verified' &&
+          isStaff && filter.verificationFilter === 'Verified' &&
           p.verificationStatus !== VerificationStatus.VERIFIED
         ) {
           return false;
         }
         if (
-          filter.verificationFilter === 'Pending' &&
+          isStaff && filter.verificationFilter === 'Pending' &&
           p.verificationStatus !== VerificationStatus.PENDING
         ) {
           return false;
         }
       }
 
-      if (filter.portfolio !== 'All' && p.portfolio !== filter.portfolio) return false;
+      if (isStaff && filter.portfolio !== 'All' && p.portfolio !== filter.portfolio) return false;
+      if (!isStaff && publicType !== 'All') {
+        const pt = (p.propertyType || p.tab).toLowerCase();
+        if (publicType === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
+        if (publicType === 'Shop' && (!/shop|retail/.test(pt) || /showroom/.test(pt))) return false;
+        if (publicType === 'Showroom' && !/showroom/.test(pt)) return false;
+        if (publicType === 'Commercial Building' && !/building|\bbts\b/.test(pt)) return false;
+        if (publicType === 'Land / Plot' && !/land|plot/.test(pt)) return false;
+        if (publicType === 'Warehouse' && !/warehouse|industrial|godown/.test(pt)) return false;
+      }
       if (filter.tab !== 'All' && p.tab !== filter.tab) return false;
 
       if (txMode === 'Lease' && !isRentalTab(p.tab)) return false;
@@ -131,7 +146,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       }
       if (txMode === 'Pre-Leased' && p.tab !== InventoryTab.PRE_LEASED) return false;
 
-      if (filter.furnishing !== 'All' && p.furnishing !== filter.furnishing) return false;
+      if (filter.furnishing !== 'All' && (filter.furnishing === FurnishingType.FURNISHED ? !['furnished','fully furnished','plug & play','plug and play'].includes((p.furnishing || '').toLowerCase()) : p.furnishing !== filter.furnishing)) return false;
       if (filter.availability !== 'All' && p.availabilityStatus !== filter.availability) return false;
 
       if (filter.locations.length > 0) {
@@ -191,7 +206,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     });
 
     return sorted;
-  }, [properties, filter, txMode, isStaff, canSeeReverification, privateResult]);
+  }, [properties, filter, txMode, isStaff, canSeeReverification, privateResult, publicType]);
 
   const shortlistedItems = useMemo(
     () => properties.filter((p) => shortlistIds.includes(p.id)),
@@ -220,8 +235,37 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const primaryLocationValue = filter.locations.length === 1 ? filter.locations[0] : '';
 
+  const chip = (selected:boolean) => `min-h-10 rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium ${selected?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
   return (
     <div className="space-y-3.5">
+      {!isStaff ? (
+        <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-4 shadow-sm">
+          <div className="flex items-center gap-2 rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-2">
+            <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
+            <input type="search" value={filter.query} onChange={e=>setFilter(f=>({...f,query:e.target.value}))} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-sm focus:outline-none"/>
+          </div>
+          <div className="grid gap-4 xl:grid-cols-[1.45fr_1fr_1.4fr]">
+            <div><h2 className="text-sm font-semibold mb-2">Property type</h2><div className="grid grid-cols-4 gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-1 items-center justify-center min-h-14 px-1'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:'All'}));}}><Icon className="w-5 h-5"/>{label}</button>)}</div><div className="flex flex-wrap gap-1.5 mt-2">{['Commercial Building','Land / Plot','Warehouse'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:'All'}));}}>{label}</button>)}</div></div>
+            <div><h2 className="text-sm font-semibold mb-2">Transaction</h2><div className="flex flex-wrap gap-1.5">{(['All','Lease','Sale','Pre-Leased'] as const).map(tx=><button key={tx} type="button" aria-pressed={(filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx} className={chip((filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx)} onClick={()=>{setTxMode(tx);setFilter(f=>({...f,tab:'All',minBudget:null,maxBudget:null}));}}>{tx}</button>)}</div></div>
+            <div><h2 className="text-sm font-semibold mb-2">Furnishing</h2><div className="flex flex-wrap gap-1.5">{(['All',...Object.values(FurnishingType)] as const).map(ft=><button key={ft} type="button" aria-pressed={filter.furnishing===ft} className={chip(filter.furnishing===ft)} onClick={()=>setFilter(f=>({...f,furnishing:ft}))}>{ft}</button>)}</div></div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3">
+            <span className="text-xs font-semibold">Top locations</span><div className="flex flex-1 min-w-0 gap-1.5 overflow-x-auto pb-1"><button type="button" aria-pressed={!filter.locations.length} className={chip(!filter.locations.length)+' shrink-0'} onClick={()=>setFilter(f=>({...f,locations:[]}))}>All Pune</button>{CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div>
+            <button type="button" aria-expanded={filtersExpanded} className={chip(filtersExpanded)+' inline-flex items-center gap-1.5'} onClick={()=>setFiltersExpanded(v=>!v)}><Filter className="w-4 h-4"/>More filters</button>
+            <button type="button" className="min-h-10 px-2 text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold" onClick={()=>{setPublicType('All');setTxMode('All');resetFilter();}}>Clear all</button>
+          </div>
+          {filtersExpanded && <div className="space-y-3 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3">
+            <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div></div>
+            <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{txMode==='All'&&filter.tab==='All'?<p className="text-xs">Choose Lease, Sale or Pre-Leased first.</p>:<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={filter.maxBudget===bp.value} className={chip(filter.maxBudget===bp.value)} onClick={()=>setFilter(f=>({...f,minBudget:null,maxBudget:bp.value}))}>{bp.label}</button>)}</div>}</div>
+            <div><h3 className="text-sm font-semibold mb-2">Carpet area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=><button key={ap.label} type="button" aria-pressed={filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max} className={chip(filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max)} onClick={()=>setFilter(f=>({...f,minAreaSqFt:ap.min,maxAreaSqFt:ap.max}))}>{ap.label}</button>)}</div></div>
+          </div>}
+          <div className="flex items-center justify-end gap-2">
+            <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>
+            <button type="button" aria-label="Grid view" aria-pressed={viewMode==='grid'} className={chip(viewMode==='grid')} onClick={()=>setViewMode('grid')}><LayoutGrid className="w-4 h-4"/></button>
+            <button type="button" aria-label="Table view" aria-pressed={viewMode==='table'} className={chip(viewMode==='table')} onClick={()=>setViewMode('table')}><List className="w-4 h-4"/></button>
+          </div>
+        </section>
+      ) : (<>
       {/* Compact Filter Bar */}
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 space-y-2.5">
         {/* Row 1: Search + Transaction + Portfolio + View Mode */}
@@ -546,6 +590,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         )}
       </div>
 
+
+      </>)}
+
       {/* Results Header & Batch Shortlist Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
         <div className="text-[#646D72] dark:text-[#9AA3A8]">
@@ -620,6 +667,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               type="button"
               onClick={() => {
                 setTxMode('All');
+                setPublicType('All');
                 resetFilter();
               }}
               className="px-3.5 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
@@ -644,7 +692,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <PropertyCard
               key={p.id}
               property={p}
-              areaBasis={AreaRateBasis.CARPET}
+              areaBasis={isStaff ? AreaRateBasis.CARPET : AreaRateBasis.BUILT_UP}
               isCompared={compareIds.includes(p.id)}
               isShortlisted={shortlistIds.includes(p.id)}
               revealPhones={canRevealPhones}

@@ -64,9 +64,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   const isRental = isRentalTab(property.tab);
   const amount = primaryAmountForProperty(property);
 
-  // Commercial rent/sq.ft. MUST always use Carpet Area
-  const effectiveBasis =
-    property.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : areaBasis;
+  const effectiveBasis = !isStaff && property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
   const rateVal = calculateRateForBasis(property, effectiveBasis);
   const ageState = getVerificationAgeState(property);
   const isVerified = property.verificationStatus === VerificationStatus.VERIFIED;
@@ -103,9 +101,9 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
 
   return (
     <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
-      <div>
-        {/* Full-bleed 16:10 Cover Photograph */}
-        <div className="relative aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden">
+      <div className={isStaff ? '' : 'max-md:grid max-md:grid-cols-[42%_minmax(0,1fr)] max-md:items-start'}>
+        {/* Cover photograph: compact side-by-side mobile discovery */}
+        <div className={`relative aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? "" : "max-md:aspect-[4/3] max-md:rounded-xl max-md:border-0 max-md:mt-2 max-md:ml-2 max-md:w-[calc(100%-8px)]"}`}>
           <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={openListing}/>
           <CardPhotos property={property} />
 
@@ -124,7 +122,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
         </div>
 
         {/* Architectural Body */}
-        <div className="p-4 space-y-3">
+        <div className={`p-4 space-y-3 ${isStaff ? "" : "max-md:p-2.5 max-md:space-y-1.5 max-md:min-w-0"}`}>
           {/* Unboxed Kicker Line */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
             <span className="font-mono-num font-bold text-[#202629] dark:text-[#F5F5F2]">
@@ -201,7 +199,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           </button>
 
           {/* Clean Hairline Spec Grid */}
-          <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-3 gap-2.5 text-xs">
+          <div className={`pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-3 gap-2.5 text-xs ${isStaff ? "" : "max-md:grid-cols-2 max-md:gap-1.5 max-md:pt-1.5"}`}>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                 Carpet Area
@@ -244,6 +242,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
         </div>
       </div>
 
+      {!isStaff && <div className="px-3 pb-2.5"><button type="button" onClick={openListing} className="w-full rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 min-h-10 text-white font-semibold text-sm">View details</button></div>}
       {/* Footer Action Bar */}
       <div className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-[#525A5F] dark:text-[#A5AEB4] truncate">

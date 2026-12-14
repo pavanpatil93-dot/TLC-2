@@ -2,6 +2,10 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
+  Store,
+  ShoppingBag,
+  MapPin,
+  SlidersHorizontal,
   Calculator,
   ClipboardList,
   PhoneCall,
@@ -92,6 +96,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   } = useTlcStore();
 
   const [quickSearch, setQuickSearch] = useState('');
+  const [moreFilters, setMoreFilters] = useState(false);
   const [txFilter, setTxFilter] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
   const [portfolioFilter, setPortfolioFilter] = useState<
     'All' | 'Commercial' | 'Residential' | 'Land' | 'Investment'
@@ -127,8 +132,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   );
 
   const browsableProps = useMemo(
-    () => activeProps.filter((p) => canSeeReverification || p.verificationStatus === VerificationStatus.VERIFIED),
-    [activeProps, canSeeReverification]
+    () => activeProps.filter((p) => p.portfolio === 'Commercial' && p.approvalStatus === 'Approved' && (p.verificationStatus === VerificationStatus.VERIFIED || (/^WA-/i.test(p.propertyCode) && p.availabilityStatus === AvailabilityStatus.AVAILABLE)) && !p.sourceMissingFromMasterSheet),
+    [activeProps]
   );
 
   const commercialCount = activeProps.filter((p) => p.portfolio === 'Commercial').length;
@@ -191,7 +196,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     const minArea = minAreaStr ? Number(minAreaStr) : null;
     const maxArea = maxAreaStr ? Number(maxAreaStr) : null;
 
-    const list = activeProps.filter((p) => {
+    const list = browsableProps.filter((p) => {
       if (portfolioFilter === 'Commercial') {
         if (p.portfolio !== 'Commercial') return false;
       } else if (portfolioFilter === 'Residential') {
@@ -218,32 +223,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       if (typeFilter !== 'All') {
         const pt = (p.propertyType || p.tab).toLowerCase();
-        if (
-          typeFilter === 'Office' &&
-          !pt.includes('office') &&
-          p.tab !== InventoryTab.OFFICE_LEASE &&
-          p.tab !== InventoryTab.OFFICE_OUTRIGHT
-        ) {
-          return false;
-        }
-        if (
-          typeFilter === 'Retail / Shop' &&
-          !pt.includes('shop') &&
-          !pt.includes('showroom') &&
-          p.tab !== InventoryTab.SHOP_LEASE &&
-          p.tab !== InventoryTab.SHOP_OUTRIGHT
-        ) {
-          return false;
-        }
-        if (typeFilter === 'Apartment' && p.portfolio !== 'Residential') {
-          return false;
-        }
-        if (typeFilter === 'Pre-Leased' && p.tab !== InventoryTab.PRE_LEASED) {
-          return false;
-        }
-        if (typeFilter === 'Land / Plot' && !pt.includes('land') && !pt.includes('plot')) {
-          return false;
-        }
+        if (typeFilter === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
+        if (typeFilter === 'Shop' && (!/shop|retail/.test(pt) || /showroom/.test(pt))) return false;
+        if (typeFilter === 'Showroom' && !/showroom/.test(pt)) return false;
+        if (typeFilter === 'Commercial Building' && !/building|\bbts\b/.test(pt)) return false;
+        if (typeFilter === 'Land / Plot' && !/land|plot/.test(pt)) return false;
+        if (typeFilter === 'Warehouse' && !/warehouse|industrial|godown/.test(pt)) return false;
       }
 
       if (selectedLocation !== 'All') {
@@ -251,21 +236,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         if (match !== 'EXACT') return false;
       }
 
-      if (!canSeeReverification && p.verificationStatus !== VerificationStatus.VERIFIED) {
-        return false;
-      }
-      if (verificationMode === 'Verified' && p.verificationStatus !== VerificationStatus.VERIFIED) {
-        return false;
-      }
-      if (
-        verificationMode === 'Reverification Required' &&
-        p.verificationStatus === VerificationStatus.VERIFIED
-      ) {
-        return false;
-      }
-
-      if (furnishingFilter !== 'All' && p.furnishing !== furnishingFilter) {
-        return false;
+      if (furnishingFilter !== 'All') {
+        const fit = (p.furnishing || '').toLowerCase();
+        if (furnishingFilter === FurnishingType.FURNISHED ? !['furnished','fully furnished','plug & play','plug and play'].includes(fit) : p.furnishing !== furnishingFilter) return false;
       }
 
       if (minArea != null && p.carpetAreaSqFt < minArea) return false;
@@ -312,7 +285,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
     return sorted;
   }, [
-    activeProps,
+    browsableProps,
     quickSearch,
     portfolioFilter,
     txFilter,
@@ -337,6 +310,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       : LEASE_BUDGET_PRESETS;
 
   const budgetEnabled = txFilter !== 'All' || portfolioFilter === 'Investment' || typeFilter === 'Pre-Leased';
+
+  const chipClass = (selected: boolean) => `min-h-10 rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${selected ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
 
   const featuredLive = activeProps
     .filter((p) => p.availabilityStatus === AvailabilityStatus.AVAILABLE)
@@ -640,219 +615,64 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <WhatsAppIcon className="w-4 h-4" /> Send requirement
         </a>
       </header>
-      {/* Compact Inventory Command Bar */}
-      <section
-        aria-label="Property Search and Filters"
-        className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-2.5"
-      >
-        {/* Row 1: Search Input + Transaction Purpose + Category + Verification Toggle */}
-        <div className="flex flex-col lg:flex-row lg:items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              aria-label="Search commercial properties"
-              placeholder="Search project, location or property code"
-              value={quickSearch}
-              onChange={(e) => setQuickSearch(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs focus:outline-2 focus:outline-[#E96932]"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Category Portfolio Filter: Commercial | Residential | Land | Investment */}
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-              {(['All', 'Commercial', 'Land', 'Investment'] as const).map((pf) => (
-                <button
-                  key={pf}
-                  type="button"
-                  onClick={() => { setPortfolioFilter(pf); setMaxBudget(null); }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                    portfolioFilter === pf
-                      ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
-                      : 'text-[#525A5F] dark:text-[#A5AEB4] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
-                  }`}
-                >
-                  {pf}
+      {/* Public commercial discovery: no internal status controls */}
+      <section aria-label="Property search and filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-4 shadow-sm">
+        <form onSubmit={e => { e.preventDefault(); document.getElementById('home-property-results')?.scrollIntoView({block:'nearest', behavior:'smooth'}); }} className="flex gap-2 items-center rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-1.5">
+          <Search className="ml-2 w-5 h-5 text-[#E96932] shrink-0"/>
+          <input type="search" aria-label="Search commercial properties" placeholder="Search project, building or location" value={quickSearch} onChange={e => setQuickSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent px-1 py-2 text-sm focus:outline-none"/>
+          <button type="submit" className="min-h-10 rounded-lg bg-[#E96932] text-white px-3 sm:px-5 font-semibold text-sm">Search</button>
+        </form>
+        <div className="grid gap-4 xl:grid-cols-[1.45fr_1fr_1.4fr]">
+          <div>
+            <h2 className="text-sm font-semibold mb-2">Property type</h2>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon}) => (
+                <button key={label} type="button" aria-pressed={typeFilter === label} onClick={() => setTypeFilter(label)} className={`min-h-14 flex flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2 text-xs font-semibold transition-colors ${typeFilter === label ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`}>
+                  <Icon className="w-5 h-5" aria-hidden="true"/><span>{label}</span>
                 </button>
               ))}
             </div>
-
-            {/* Transaction Selection: Rent/Lease | Buy */}
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-              {(['All', 'Lease', 'Sale', 'Pre-Leased'] as const).map((tx) => (
-                <button
-                  key={tx}
-                  type="button"
-                  onClick={() => { setTxFilter(tx); setMaxBudget(null); }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                    txFilter === tx
-                      ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs font-semibold'
-                      : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
-                  }`}
-                >
-                  {tx === 'All' ? 'All Transactions' : tx === 'Lease' ? 'Rent / Lease' : tx === 'Sale' ? 'Buy' : 'Pre-leased'}
-                </button>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {['Commercial Building','Land / Plot','Warehouse'].map(label => (
+                <button key={label} type="button" aria-pressed={typeFilter===label} onClick={() => setTypeFilter(typeFilter===label?'All':label)} className={chipClass(typeFilter===label)}>{label}</button>
               ))}
             </div>
-
-            {/* Verification Filter */}
-            {canSeeReverification && (
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-                {(['All', 'Verified', 'Reverification Required'] as const).map((vm) => (
-                  <button
-                    key={vm}
-                    type="button"
-                    onClick={() => setVerificationMode(vm)}
-                    className={`px-2 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                      verificationMode === vm
-                        ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-                        : 'text-[#646D72] dark:text-[#9AA3A8]'
-                    }`}
-                  >
-                    {vm}
-                  </button>
-                ))}
-              </div>
-            )}
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold mb-2">Transaction</h2>
+            <div className="flex flex-wrap gap-1.5">
+              {(['All','Lease','Sale','Pre-Leased'] as const).map(tx => <button key={tx} type="button" aria-pressed={txFilter===tx} className={chipClass(txFilter===tx)} onClick={() => {setTxFilter(tx);setMaxBudget(null);}}>{tx}</button>)}
+            </div>
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold mb-2">Furnishing</h2>
+            <div className="flex flex-wrap gap-1.5">
+              {(['All',...Object.values(FurnishingType)] as const).map(ft => <button key={ft} type="button" aria-pressed={furnishingFilter===ft} className={chipClass(furnishingFilter===ft)} onClick={() => setFurnishingFilter(ft)}>{ft}</button>)}
+            </div>
           </div>
         </div>
-
-        {/* Row 2: Compact Dropdown Filters (Location, Property Type, Budget, Carpet Area, Furnishing, Sort) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
-          <select
-            aria-label="Filter by location"
-            value={selectedLocation}
-            onChange={(e) => setSelectedLocation(e.target.value)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
-          >
-            <option value="All">All Locations</option>
-            {CANONICAL_PUNE_LOCATIONS.map((loc) => (
-              <option key={loc} value={loc}>
-                {loc}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by property type"
-            value={typeFilter}
-            onChange={(e) => { setTypeFilter(e.target.value); setMaxBudget(null); }}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
-          >
-            <option value="All">All Property Types</option>
-            <option value="Office">Office Space</option>
-            <option value="Retail / Shop">Shop / Showroom</option>
-            <option value="Pre-Leased">Pre-Leased Investment</option>
-            <option value="Land / Plot">Land / Commercial Plot</option>
-          </select>
-
-          <select
-            aria-label="Filter by budget"
-            disabled={!budgetEnabled}
-            value={maxBudget ?? ''}
-            onChange={(e) => setMaxBudget(e.target.value ? Number(e.target.value) : null)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
-          >
-            {budgetPresets.map((bp) => (
-              <option key={bp.label} value={bp.value ?? ''}>
-                {bp.value ? `Budget: Up to ${bp.label}` : budgetEnabled ? 'Any Budget' : 'Choose Lease / Buy first'}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by carpet area"
-            value={areaRangeKey}
-            onChange={(e) => setAreaRangeKey(e.target.value)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
-          >
-            {AREA_PRESETS.map((ap) => (
-              <option key={ap.label} value={`${ap.min ?? ''}-${ap.max ?? ''}`}>
-                {ap.label === 'Any' ? 'Any Carpet Area' : `Area: ${ap.label}`}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by furnishing"
-            value={furnishingFilter}
-            onChange={(e) => setFurnishingFilter(e.target.value as FurnishingType | 'All')}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
-          >
-            <option value="All">Any Furnishing</option>
-            {Object.values(FurnishingType).map((ft) => (
-              <option key={ft} value={ft}>
-                {ft}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Sort properties"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2.5 text-xs font-medium"
-          >
-            <option value="Newest">Sort: Verified First</option>
-            <option value="PriceLowHigh">Price: Low to High</option>
-            <option value="PriceHighLow">Price: High to Low</option>
-            <option value="AreaHighLow">Carpet Area: Largest</option>
-          </select>
-        </div>
-
-        {/* Row 3: Quick Location Chips (Horizontal scroll on mobile) */}
-        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#F0EDE7] dark:border-[#232A30]">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            <button
-              type="button"
-              onClick={() => setSelectedLocation('All')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap border transition-colors ${
-                selectedLocation === 'All'
-                  ? 'border-[#202629] bg-[#202629] text-white dark:border-[#F5F5F2] dark:bg-[#F5F5F2] dark:text-[#121619]'
-                  : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
-              }`}
-            >
-              All Pune ({browsableProps.length})
-            </button>
-            {PRIORITY_LOCATIONS.map((loc) => {
-              const count = browsableProps.filter(
-                (p) => classifyLocationMatch(p.location, [loc], false) === 'EXACT'
-              ).length;
-              if (count === 0) return null;
-              const active = selectedLocation === loc;
-              return (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => setSelectedLocation(active ? 'All' : loc)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap border transition-colors ${
-                    active
-                      ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                      : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
-                  }`}
-                >
-                  {loc} <span className="font-mono-num opacity-75">({count})</span>
-                </button>
-              );
-            })}
+        <div className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3 flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-semibold"><MapPin className="w-4 h-4"/>Top locations</span>
+          <div className="flex flex-1 min-w-0 overflow-x-auto gap-1.5 pb-1">
+            {['All',...PRIORITY_LOCATIONS].map(loc => <button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)+' shrink-0'} onClick={() => setSelectedLocation(loc)}>{loc==='All'?'All Pune':loc}</button>)}
           </div>
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={resetHomeFilters}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D] hover:underline whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Clear</span>
-            </button>
-          )}
+          <button type="button" aria-expanded={moreFilters} className={chipClass(moreFilters)+' inline-flex items-center gap-1.5'} onClick={()=>setMoreFilters(v=>!v)}><SlidersHorizontal className="w-4 h-4"/>More filters</button>
+          {hasActiveFilters && <button type="button" className="text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold min-h-10 px-2" onClick={resetHomeFilters}>Clear all</button>}
         </div>
+        {moreFilters && <div className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3 space-y-3">
+          <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)} onClick={()=>setSelectedLocation(selectedLocation===loc?'All':loc)}>{loc}</button>)}</div></div>
+          <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{budgetEnabled?<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={maxBudget===bp.value} className={chipClass(maxBudget===bp.value)} onClick={()=>setMaxBudget(bp.value)}>{bp.label}</button>)}</div>:<p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Choose Lease, Sale or Pre-Leased first.</p>}</div>
+          <div><h3 className="text-sm font-semibold mb-2">Carpet area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=>{const key=`${ap.min??''}-${ap.max??''}`;return <button key={key} type="button" aria-pressed={areaRangeKey===key} className={chipClass(areaRangeKey===key)} onClick={()=>setAreaRangeKey(key)}>{ap.label}</button>})}</div></div>
+        </div>}
       </section>
+      <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3 text-center">
+        <div><strong className="block text-lg sm:text-xl font-bold">{browsableProps.length}</strong><span className="text-xs">Published listings</span></div>
+        <div className="border-x border-[#E6E3DD] dark:border-[#343D44]"><strong className="block text-lg sm:text-xl font-bold">{projects.filter(p=>p.division==='Commercial').length}</strong><span className="text-xs">Commercial projects</span></div>
+        <div><strong className="block text-lg sm:text-xl font-bold">{browsableProps.filter(p=>p.tab===InventoryTab.PRE_LEASED).length}</strong><span className="text-xs">Pre-leased listings</span></div>
+      </div>
 
       {/* Results Count + Shortlist / Compare Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+      <div id="home-property-results" className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs scroll-mt-20">
         <div className="flex items-center gap-2 text-[#646D72] dark:text-[#9AA3A8]">
           <span>
             Showing{' '}
@@ -875,7 +695,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="home-sort">Sort results</label><select id="home-sort" value={sortBy} onChange={e=>setSortBy(e.target.value as typeof sortBy)} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>
           {shortlistedItems.length > 0 && (
             <>
               <button
@@ -936,7 +757,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <PropertyCard
               key={p.id}
               property={p}
-              areaBasis={AreaRateBasis.CARPET}
+              areaBasis={AreaRateBasis.BUILT_UP}
               isCompared={compareIds.includes(p.id)}
               isShortlisted={shortlistIds.includes(p.id)}
               revealPhones={canRevealPhones}

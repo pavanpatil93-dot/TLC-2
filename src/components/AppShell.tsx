@@ -6,6 +6,7 @@ import {
   Compass,
   Eye,
   LayoutDashboard,
+  Handshake,
   ListChecks,
   Lock,
   LogIn,
@@ -24,7 +25,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AppRoute, PrimaryRoleCategory, VerificationStatus } from '../types/tlc';
+import { AppRoute, PrimaryRoleCategory, VerificationStatus, InventoryTab } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import {
   canAccessRoute,
@@ -64,6 +65,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   const {
     route,
     setRoute,
+    setFilter,
+    filter,
     theme,
     toggleTheme,
     properties,
@@ -559,47 +562,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       case 'guest':
       default:
         return [
-          {
-            id: 'dashboard',
-            label: 'Home',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('dashboard'),
-            active: route === 'dashboard',
-          },
-          {
-            id: 'explore',
-            label: 'Explore',
-            icon: Compass,
-            onClick: () => handleNav('explore'),
-            active: route === 'explore',
-          },
-          {
-            id: 'projects',
-            label: 'Projects',
-            icon: Building2,
-            onClick: () => handleNav('projects'),
-            active: route === 'projects',
-          },
-          {
-            id: 'upload',
-            label: 'Post',
-            icon: Upload,
-            onClick: handlePrimaryAction,
-            active: route === 'upload',
-          },
-          {
-            id: 'auth',
-            label: 'Sign In',
-            icon: UserCheck,
-            onClick: () => {
-              setMobileOpen(false);
-              openAuthModal('signin');
-            },
-            active: false,
-          },
+          { id: 'dashboard', label: 'Home', icon: LayoutDashboard, onClick: () => handleNav('dashboard'), active: route === 'dashboard' },
+          { id: 'explore', label: 'Properties', icon: Compass, onClick: () => { setFilter(f=>({...f,tab:'All',query:'',minBudget:null,maxBudget:null})); handleNav('explore'); }, active: route === 'explore' && filter.tab !== InventoryTab.PRE_LEASED },
+          { id: 'projects', label: 'Projects', icon: Building2, onClick: () => handleNav('projects'), active: route === 'projects' },
+          { id: 'explore', label: 'Pre-Leased', icon: Handshake, onClick: () => { setFilter(f=>({...f,tab:InventoryTab.PRE_LEASED,query:'',minBudget:null,maxBudget:null})); handleNav('explore'); }, active: route === 'explore' && filter.tab === InventoryTab.PRE_LEASED },
+          { id: 'auth', label: 'More', icon: Menu, onClick: () => setMobileOpen(true), active: mobileOpen },
         ];
     }
-  }, [effectiveRole, route]);
+  }, [effectiveRole, route, filter.tab, mobileOpen]);
 
   const SidebarContent = (
     <div className="flex h-full flex-col justify-between bg-white dark:bg-[#171C20] border-r border-[#E6E3DD] dark:border-[#272E34]">
