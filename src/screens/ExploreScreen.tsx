@@ -158,8 +158,10 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         if (locType === 'OTHER' || locType === 'MISSING') return false;
       }
 
-      if (filter.minAreaSqFt != null && p.carpetAreaSqFt < filter.minAreaSqFt) return false;
-      if (filter.maxAreaSqFt != null && p.carpetAreaSqFt > filter.maxAreaSqFt * toleranceFactor) {
+      const builtUpArea = p.builtUpAreaSqFt ?? 0;
+      if ((filter.minAreaSqFt != null || filter.maxAreaSqFt != null) && (!Number.isFinite(builtUpArea) || builtUpArea <= 0)) return false;
+      if (filter.minAreaSqFt != null && builtUpArea < filter.minAreaSqFt) return false;
+      if (filter.maxAreaSqFt != null && builtUpArea > filter.maxAreaSqFt * toleranceFactor) {
         return false;
       }
 
@@ -197,7 +199,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         return primaryAmountForProperty(b) - primaryAmountForProperty(a);
       }
       if (filter.sortBy === 'AreaHighLow') {
-        return b.carpetAreaSqFt - a.carpetAreaSqFt;
+        return (b.builtUpAreaSqFt ?? 0) - (a.builtUpAreaSqFt ?? 0);
       }
       const aVer = a.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       const bVer = b.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
@@ -257,7 +259,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           {filtersExpanded && <div className="space-y-3 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3">
             <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div></div>
             <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{txMode==='All'&&filter.tab==='All'?<p className="text-xs">Choose Lease, Sale or Pre-Leased first.</p>:<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={filter.maxBudget===bp.value} className={chip(filter.maxBudget===bp.value)} onClick={()=>setFilter(f=>({...f,minBudget:null,maxBudget:bp.value}))}>{bp.label}</button>)}</div>}</div>
-            <div><h3 className="text-sm font-semibold mb-2">Carpet area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=><button key={ap.label} type="button" aria-pressed={filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max} className={chip(filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max)} onClick={()=>setFilter(f=>({...f,minAreaSqFt:ap.min,maxAreaSqFt:ap.max}))}>{ap.label}</button>)}</div></div>
+            <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=><button key={ap.label} type="button" aria-pressed={filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max} className={chip(filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max)} onClick={()=>setFilter(f=>({...f,minAreaSqFt:ap.min,maxAreaSqFt:ap.max}))}>{ap.label}</button>)}</div></div>
           </div>}
           <div className="flex items-center justify-end gap-2">
             <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>
@@ -459,7 +461,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           </select>
 
           <select
-            aria-label="Carpet area filter"
+            aria-label="Built-up area filter"
             value={`${filter.minAreaSqFt ?? ''}-${filter.maxAreaSqFt ?? ''}`}
             onChange={(e) => {
               const [minS, maxS] = e.target.value.split('-');
@@ -473,7 +475,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           >
             {AREA_PRESETS.map((ap) => (
               <option key={ap.label} value={`${ap.min ?? ''}-${ap.max ?? ''}`}>
-                {ap.label === 'Any' ? 'Any Carpet Area' : `Area: ${ap.label}`}
+                {ap.label === 'Any' ? 'Any Built-up Area' : `Area: ${ap.label}`}
               </option>
             ))}
           </select>
@@ -692,7 +694,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <PropertyCard
               key={p.id}
               property={p}
-              areaBasis={isStaff ? AreaRateBasis.CARPET : AreaRateBasis.BUILT_UP}
+              areaBasis={AreaRateBasis.BUILT_UP}
               isCompared={compareIds.includes(p.id)}
               isShortlisted={shortlistIds.includes(p.id)}
               revealPhones={canRevealPhones}
@@ -717,7 +719,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 <th className="py-2.5 px-3 font-medium text-right">Built-up</th>
                 <th className="py-2.5 px-3 font-medium">Furnishing</th>
                 <th className="py-2.5 px-3 font-medium text-right">Rent / Price</th>
-                <th className="py-2.5 px-3 font-medium text-right">Rate (Carpet)</th>
+                <th className="py-2.5 px-3 font-medium text-right">Rate (Built-up)</th>
                 <th className="py-2.5 px-3 font-medium">Status</th>
                 <th className="py-2.5 px-3 font-medium text-right">Actions</th>
               </tr>
@@ -753,7 +755,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <td className="py-2 px-3 text-[#525A5F] dark:text-[#A5AEB4]">{p.location}</td>
                     <td className="py-2 px-3 whitespace-nowrap">{p.propertyType || p.tab}</td>
                     <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap">
-                      {formatNumber(p.carpetAreaSqFt)} sq.ft
+                      {p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft` : '—'}
                     </td>
                     <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap text-[#646D72] dark:text-[#9AA3A8]">
                       {p.builtUpAreaSqFt ? `${formatNumber(p.builtUpAreaSqFt)} sq.ft` : '—'}
@@ -763,7 +765,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                       {amount > 0 ? formatIndianCurrency(amount, isRental) : 'On Request'}
                     </td>
                     <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap">
-                      {formatRateForBasis(p, AreaRateBasis.CARPET, false)}
+                      {formatRateForBasis(p, AreaRateBasis.BUILT_UP, false)}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap">
                       {p.verificationStatus === VerificationStatus.VERIFIED
