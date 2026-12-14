@@ -1206,7 +1206,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/projects', async (req, res) => {
     try {
-      const staffViewer = Boolean(req.principal && isStaffRole(req.principal.role));
+      const staffViewer = Boolean(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role));
       const visibleProjects = (projects: DirectoryProject[]) => staffViewer ? projects : projects.map(project => ({ ...project, builderPocName: undefined, builderPocPhone: undefined }));
       res.setHeader('Cache-Control', 'private, no-store');
       const forceRefresh = req.query.refresh === 'true';
@@ -1591,7 +1591,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
 
       res.setHeader('Cache-Control', 'private, no-store');
-      const staffViewer = Boolean(req.principal && isStaffRole(req.principal.role));
+      const staffViewer = Boolean(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role));
       if (prop.portfolio !== 'Commercial' || (!staffViewer && !isVerifiedPublicAvailable(prop))) {
         res.status(404).json({
           ok: false,
