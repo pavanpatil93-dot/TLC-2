@@ -46,8 +46,12 @@ export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
   if (isTestOrDummyListing(item)) return false;
   if (isClosedProperty(item)) return false;
   if (item.sourceMissingFromMasterSheet) return false;
-  if (item.verificationStatus !== VerificationStatus.VERIFIED) return false;
   if (item.approvalStatus !== 'Approved') return false;
+  const approvedWhatsApp = item.verificationStatus === VerificationStatus.PENDING &&
+    /^WA-/i.test(item.propertyCode) &&
+    /^Commercial (Lease|Resale) Inventory!R\d+$/i.test(item.sourceRef || '') &&
+    item.availabilityStatus === AvailabilityStatus.AVAILABLE;
+  if (item.verificationStatus !== VerificationStatus.VERIFIED && !approvedWhatsApp) return false;
   if (!CONFIRMED_LIVE_AVAILABILITY.has(item.availabilityStatus)) return false;
   if (!item.projectName?.trim() || !item.location?.trim()) return false;
   const hasArea =
@@ -85,7 +89,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     submittedByName: undefined,
     submittedByRole: undefined,
     sourceMissingDetectedAt: undefined,
-    verifiedBy: 'TLC',
+    verifiedBy: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC' : '',
     unitNumber: '',
     ownerName: 'TLC Protected Owner',
     ownerPhone: '',
@@ -93,7 +97,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     brokerPhone: undefined,
     tenantName: undefined,
     remarks: '',
-    source: item.source && !/^\+?\d{8,}$/.test(item.source) ? 'TLC Verified Inventory' : 'TLC Verified Inventory',
+    source: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC Verified Inventory' : 'Availability subject to confirmation',
     // Never fall back to the raw legacy array when a reviewed gallery exists.
     images: item.mediaItems?.length ? publicMedia.map(m => m.url) : (item.images ?? []),
     mediaItems: publicMedia.length > 0 ? publicMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media) : undefined,
