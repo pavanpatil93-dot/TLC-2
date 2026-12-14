@@ -849,6 +849,7 @@ export const tlcApi = {
   },
 
   async submitPublicEnquiry(payload: {
+    contactConsent: boolean;
     kind: 'Site Visit' | 'Property Enquiry';
     propertyId?: string;
     propertyCode?: string;

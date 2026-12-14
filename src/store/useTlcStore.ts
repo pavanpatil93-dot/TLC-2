@@ -442,6 +442,7 @@ interface TlcContextValue {
   enquiries: PropertyEnquiry[];
   addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => Promise<{ ok: boolean; enquiryId?: string }>;
   submitPublicEnquiry: (payload: {
+    contactConsent: boolean;
     kind: 'Site Visit' | 'Property Enquiry';
     propertyId?: string;
     propertyCode?: string;
