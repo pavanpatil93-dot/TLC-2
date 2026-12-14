@@ -72,9 +72,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [publicType, setPublicType] = useState('All');
+  const [staffType, setStaffType] = useState('All');
   const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
 
   const isStaff = isStaffSession && portalView === 'admin';
+  const selectedType = isStaff ? staffType : publicType;
   type ExploreView = 'grid' | 'table';
   const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
   const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {
@@ -146,14 +148,14 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       }
 
       if (isStaff && filter.portfolio !== 'All' && p.portfolio !== filter.portfolio) return false;
-      if (!isStaff && publicType !== 'All') {
+      if (selectedType !== 'All') {
         const pt = (p.propertyType || p.tab).toLowerCase();
-        if (publicType === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
-        if (publicType === 'Shop' && (!/shop|retail/.test(pt) || /showroom/.test(pt))) return false;
-        if (publicType === 'Showroom' && !/showroom/.test(pt)) return false;
-        if (publicType === 'Commercial Building' && !/building|\bbts\b/.test(pt)) return false;
-        if (publicType === 'Land / Plot' && !/land|plot/.test(pt)) return false;
-        if (publicType === 'Warehouse' && !/warehouse|industrial|godown/.test(pt)) return false;
+        if (selectedType === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
+        if (selectedType === 'Shop' && (!/shop|retail/.test(pt) || /showroom/.test(pt))) return false;
+        if (selectedType === 'Showroom' && !/showroom/.test(pt)) return false;
+        if (selectedType === 'Commercial Building' && !/building|\bbts\b/.test(pt)) return false;
+        if (selectedType === 'Land / Plot' && !/land|plot/.test(pt)) return false;
+        if (selectedType === 'Warehouse' && !/warehouse|industrial|godown/.test(pt)) return false;
       }
       if (filter.tab !== 'All' && p.tab !== filter.tab) return false;
 
@@ -225,7 +227,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     });
 
     return sorted;
-  }, [properties, filter, txMode, isStaff, canSeeReverification, privateResult, publicType]);
+  }, [properties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType]);
 
   const shortlistedItems = useMemo(
     () => properties.filter((p) => shortlistIds.includes(p.id)),
@@ -254,16 +256,17 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const primaryLocationValue = filter.locations.length === 1 ? filter.locations[0] : '';
 
-  const chip = (selected:boolean) => `min-h-10 rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium ${selected?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
+  const chip = (selected:boolean) => `min-h-11 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${selected?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
+  const advancedStaffFiltersActive = filter.verificationFilter !== 'All Active' || filter.tab !== 'All';
   return (
     <div className="space-y-3.5">
       {!isStaff ? (
         <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-4 shadow-sm">
           <div className="flex items-center gap-2 rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-2">
             <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
-            <input type="search" value={filter.query} onChange={e=>setFilter(f=>({...f,query:e.target.value}))} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-sm focus:outline-none"/>
+            <input type="search" value={filter.query} onChange={e=>setFilter(f=>({...f,query:e.target.value}))} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
           </div>
-          <div className="grid gap-4 xl:grid-cols-[1.45fr_1fr_1.4fr]">
+          <div className="grid gap-3 xl:grid-cols-[1.45fr_1fr_1.4fr]">
             <div><h2 className="text-sm font-semibold mb-2">Property type</h2><div className="grid grid-cols-4 gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-1 items-center justify-center min-h-14 px-1'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:'All'}));}}><Icon className="w-5 h-5"/>{label}</button>)}</div><div className="flex flex-wrap gap-1.5 mt-2">{['Commercial Building','Land / Plot','Warehouse'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:'All'}));}}>{label}</button>)}</div></div>
             <div><h2 className="text-sm font-semibold mb-2">Transaction</h2><div className="flex flex-wrap gap-1.5">{(['All','Lease','Sale','Pre-Leased'] as const).map(tx=><button key={tx} type="button" aria-pressed={(filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx} className={chip((filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx)} onClick={()=>{setTxMode(tx);setFilter(f=>({...f,tab:'All',minBudget:null,maxBudget:null}));}}>{tx}</button>)}</div></div>
             <div><h2 className="text-sm font-semibold mb-2">Furnishing</h2><div className="flex flex-wrap gap-1.5">{(['All',...Object.values(FurnishingType)] as const).map(ft=><button key={ft} type="button" aria-pressed={filter.furnishing===ft} className={chip(filter.furnishing===ft)} onClick={()=>setFilter(f=>({...f,furnishing:ft}))}>{ft}</button>)}</div></div>
@@ -314,8 +317,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 <button
                   key={tx}
                   type="button"
-                  onClick={() => { setTxMode(tx); setFilter((f) => ({ ...f, minBudget: null, maxBudget: null })); }}
-                  className={`px-2 py-1 rounded-md text-xs font-semibold whitespace-nowrap ${
+                  onClick={() => { setTxMode(tx); setFilter((f) => ({ ...f, tab: 'All', minBudget: null, maxBudget: null })); }}
+                  aria-pressed={txMode === tx}
+                  className={`min-h-11 px-2.5 rounded-md text-xs font-semibold whitespace-nowrap ${
                     txMode === tx
                       ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
                       : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -333,7 +337,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                   key={p}
                   type="button"
                   onClick={() => setFilter((f) => ({ ...f, portfolio: p, tab: 'All' }))}
-                  className={`px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
+                  aria-pressed={filter.portfolio === p}
+                  className={`min-h-11 px-2.5 rounded-md text-xs font-medium whitespace-nowrap ${
                     filter.portfolio === p
                       ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                       : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -344,46 +349,19 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               ))}
             </div>
 
-            {/* Verification Filter */}
-            <div className="flex items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-              {(isStaff
-                ? (['All Active', 'Verified', 'Pending', 'Archive'] as const)
-                : canSeeReverification
-                  ? (['All Active', 'Verified', 'Pending'] as const)
-                  : (['All Active', 'Verified'] as const)
-              ).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setFilter((f) => ({ ...f, verificationFilter: v }))}
-                  className={`px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
-                    filter.verificationFilter === v
-                      ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
-                      : 'text-[#646D72] dark:text-[#9AA3A8]'
-                  }`}
-                >
-                  {v === 'All Active'
-                    ? 'All Listings'
-                    : v === 'Verified'
-                      ? 'Confirmed'
-                      : v === 'Pending'
-                        ? 'Reverification Required'
-                        : 'Closed / Archive'}
-                </button>
-              ))}
-            </div>
-
             <button
               type="button"
               onClick={() => setFiltersExpanded((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+              aria-expanded={filtersExpanded}
+              aria-controls="staff-explore-advanced"
+              className={`inline-flex min-h-11 items-center gap-1 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
                 filtersExpanded
                   ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
                   : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#3A4247] dark:text-[#C5CDD2]'
               }`}
             >
               <Filter className="w-3.5 h-3.5" />
-              <span>More</span>
+              <span>More filters{advancedStaffFiltersActive ? ' (active)' : ''}</span>
             </button>
 
             <div className="flex items-center border border-[#DCD8D0] dark:border-[#2F373D] rounded-lg overflow-hidden">
@@ -415,8 +393,26 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Always-visible Compact Selects (Location, Property Type, Budget, Area, Furnishing, Sort) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
+        <div className="grid gap-2 border-t border-[#F0EDE7] dark:border-[#232A30] pt-3 lg:grid-cols-2">
+          <fieldset className="min-w-0">
+            <legend className="mb-1.5 text-xs font-semibold">Property type</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {(['All', 'Office', 'Shop', 'Showroom', 'Commercial Building', 'Land / Plot', 'Warehouse'] as const).map(type => (
+                <button key={type} type="button" aria-pressed={staffType === type} className={chip(staffType === type)} onClick={() => { setStaffType(type); setFilter(f => ({ ...f, tab: 'All' })); }}>{type}</button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="min-w-0">
+            <legend className="mb-1.5 text-xs font-semibold">Furnishing</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {(['All', ...Object.values(FurnishingType)] as const).map(ft => (
+                <button key={ft} type="button" aria-pressed={filter.furnishing === ft} className={chip(filter.furnishing === ft)} onClick={() => setFilter(f => ({ ...f, furnishing: ft }))}>{ft}</button>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+        {/* Keep precision filters compact without changing their existing values. */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
           <select
             aria-label="Location filter"
             value={primaryLocationValue}
@@ -436,25 +432,6 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             {CANONICAL_PUNE_LOCATIONS.map((loc) => (
               <option key={loc} value={loc}>
                 {loc}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Property type filter"
-            value={filter.tab}
-            onChange={(e) =>
-              setFilter((f) => ({
-                ...f,
-                tab: e.target.value as InventoryTab | 'All',
-              }))
-            }
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
-          >
-            <option value="All">All Property Types</option>
-            {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((tab) => (
-              <option key={tab} value={tab}>
-                {tab}
               </option>
             ))}
           </select>
@@ -498,25 +475,6 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           </select>
 
           <select
-            aria-label="Furnishing filter"
-            value={filter.furnishing}
-            onChange={(e) =>
-              setFilter((f) => ({
-                ...f,
-                furnishing: e.target.value as FurnishingType | 'All',
-              }))
-            }
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
-          >
-            <option value="All">Any Furnishing</option>
-            {Object.values(FurnishingType).map((ft) => (
-              <option key={ft} value={ft}>
-                {ft}
-              </option>
-            ))}
-          </select>
-
-          <select
             aria-label="Sort by"
             value={filter.sortBy}
             onChange={(e) =>
@@ -535,8 +493,66 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         </div>
 
         {/* Expandable Multi-Location & Tolerance Panel */}
+        <div className="flex justify-end">
+          <button type="button" className="min-h-11 inline-flex items-center gap-1.5 px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]" onClick={() => { setStaffType('All'); setTxMode('All'); resetFilter(); }}><RotateCcw className="w-4 h-4" aria-hidden="true" /> Clear filters</button>
+        </div>
         {filtersExpanded && (
-          <div className="pt-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-3 text-xs">
+          <div id="staff-explore-advanced" className="pt-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-3 text-xs">
+            <div className="grid gap-2 lg:grid-cols-[2fr_1fr]">
+              <fieldset><legend className="mb-1.5 font-semibold">Verification / lifecycle</legend>
+            {/* Verification Filter */}
+            <div className="flex flex-wrap items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
+              {(isStaff
+                ? (['All Active', 'Verified', 'Pending', 'Archive'] as const)
+                : canSeeReverification
+                  ? (['All Active', 'Verified', 'Pending'] as const)
+                  : (['All Active', 'Verified'] as const)
+              ).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setFilter((f) => ({ ...f, verificationFilter: v }))}
+                  aria-pressed={filter.verificationFilter === v}
+                  className={`min-h-11 px-2.5 rounded-md text-xs font-medium whitespace-nowrap ${
+                    filter.verificationFilter === v
+                      ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+                      : 'text-[#646D72] dark:text-[#9AA3A8]'
+                  }`}
+                >
+                  {v === 'All Active'
+                    ? 'All Listings'
+                    : v === 'Verified'
+                      ? 'Confirmed'
+                      : v === 'Pending'
+                        ? 'Reverification Required'
+                        : 'Closed / Archive'}
+                </button>
+              ))}
+            </div>
+
+              </fieldset>
+              <div><label className="block mb-1.5 font-semibold">Exact inventory category</label>
+          <select
+            aria-label="Exact inventory category"
+            value={filter.tab}
+            onChange={(e) =>
+              setFilter((f) => ({
+                ...f,
+                tab: e.target.value as InventoryTab | 'All',
+              }))
+            }
+            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs font-medium"
+          >
+            <option value="All">All Inventory Categories</option>
+            {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((tab) => (
+              <option key={tab} value={tab}>
+                {tab}
+              </option>
+            ))}
+          </select>
+
+              </div>
+            </div>
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="font-semibold text-[#525A5F] dark:text-[#A5AEB4]">
@@ -596,6 +612,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setStaffType('All');
                   setTxMode('All');
                   resetFilter();
                 }}
@@ -614,7 +631,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
       {/* Results Header & Batch Shortlist Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
-        <div className="text-[#646D72] dark:text-[#9AA3A8]">
+        <div className="text-[#646D72] dark:text-[#9AA3A8]" role="status" aria-live="polite">
           Showing{' '}
           <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
             {filteredProperties.length}
