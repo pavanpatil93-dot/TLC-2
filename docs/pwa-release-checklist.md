@@ -5,7 +5,7 @@
 - [ ] Confirm TypeScript and Vite production build for this exact commit.
 - [ ] Verify deployed manifest, service worker and icon response status and MIME types.
 - [ ] Test Android Chrome install, iOS Safari Add to Home Screen, standalone deep links, back navigation, updates and logout/session behaviour.
-- [ ] Add contextual installation button and iOS guidance without changing approved navigation.
+- [x] Add contextual installation button and iOS guidance without changing approved navigation (source implemented; browser/device verification pending).
 - [ ] Coordinate with persistent-login PR #30; test explicit logout, session refresh, role gates and private contacts.
 - [ ] Approve visual changes before implementing them.
 - [ ] Media, native share, web push, limited public-only offline cache and performance audit.
