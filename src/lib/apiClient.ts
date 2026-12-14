@@ -236,11 +236,33 @@ export interface ApiResponse<T = Record<string, unknown>> {
 let inMemoryAccessToken: string | null = null;
 let renewal: Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> | null = null;
 let signingOut = false;
-export function restoreSession() {
+let sessionGeneration = 0;
+let authTransition: Promise<unknown> | null = null;
+export function getSessionGeneration(): number { return sessionGeneration; }
+
+// Serialize explicit account changes with refresh-cookie rotation.
+function runAuthTransition<T>(operation: () => Promise<T>): Promise<T> {
+  sessionGeneration += 1;
+  const previous = authTransition;
+  const pendingRefresh = renewal;
+  const next = (async () => {
+    if (previous) await previous.catch(() => {});
+    if (pendingRefresh) await pendingRefresh;
+    return operation();
+  })();
+  authTransition = next;
+  void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});
+  return next;
+}
+
+export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> {
+  if (signingOut || authTransition) return Promise.resolve({ ok: false, status: 0, code: 'AUTH_TRANSITION' });
   if (renewal) return renewal;
+  const generation = sessionGeneration;
   renewal = apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false)
     .then(result => {
-      if (!signingOut && result.ok && result.data?.data?.accessToken) setInMemoryAccessToken(result.data.data.accessToken);
+      if (signingOut || generation !== sessionGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+      if (result.ok && result.data?.data?.accessToken) setInMemoryAccessToken(result.data.data.accessToken);
       return result;
     }).finally(() => { renewal = null; });
   return renewal;
@@ -264,8 +286,10 @@ export async function apiRequest<T>(
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (inMemoryAccessToken) {
-    headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+  const requestToken = inMemoryAccessToken;
+  const generation = sessionGeneration;
+  if (requestToken) {
+    headers.set('Authorization', `Bearer ${requestToken}`);
   }
 
   try {
@@ -275,9 +299,11 @@ export async function apiRequest<T>(
       credentials: 'same-origin',
     });
 
-    if (response.status === 401 && allowRenewal && inMemoryAccessToken && !signingOut && !url.startsWith('/api/auth/')) {
+    if (response.status === 401 && allowRenewal && requestToken && inMemoryAccessToken && !signingOut && !authTransition && generation === sessionGeneration && !url.startsWith('/api/auth/')) {
+      // A different request may already have renewed this same session.
+      if (requestToken !== inMemoryAccessToken) return apiRequest<T>(url, options, false);
       const restored = await restoreSession();
-      if (restored.ok && restored.data?.data?.accessToken && !signingOut) return apiRequest<T>(url, options, false);
+      if (restored.ok && restored.data?.data?.accessToken && !signingOut && !authTransition && generation === sessionGeneration) return apiRequest<T>(url, options, false);
     }
     const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     return {
@@ -302,19 +328,21 @@ export async function apiRequest<T>(
 
 export const tlcApi = {
   async login(email: string, password: string, requireStaff = false) {
-    const res = await apiRequest<{
-      ok: boolean;
-      message: string;
-      data?: { accessToken: string; principal: ServerPrincipal };
-    }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, requireStaff }),
+    return runAuthTransition(async () => {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        data?: { accessToken: string; principal: ServerPrincipal };
+      }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, requireStaff }),
+      });
+      const token = res.data?.data?.accessToken;
+      if (res.ok && token) {
+        setInMemoryAccessToken(token);
+      }
+      return res;
     });
-    const token = res.data?.data?.accessToken;
-    if (res.ok && token) {
-      setInMemoryAccessToken(token);
-    }
-    return res;
   },
 
   async register(payload: {
@@ -326,19 +354,21 @@ export const tlcApi = {
     company?: string;
     reraNumber?: string;
   }) {
-    const res = await apiRequest<{
-      ok: boolean;
-      message: string;
-      data?: { accessToken?: string; principal?: ServerPrincipal };
-    }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    return runAuthTransition(async () => {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        data?: { accessToken?: string; principal?: ServerPrincipal };
+      }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const token = res.data?.data?.accessToken;
+      if (res.ok && token) {
+        setInMemoryAccessToken(token);
+      }
+      return res;
     });
-    const token = res.data?.data?.accessToken;
-    if (res.ok && token) {
-      setInMemoryAccessToken(token);
-    }
-    return res;
   },
 
   async sendPhoneOtp(phone: string) {
@@ -349,19 +379,21 @@ export const tlcApi = {
   },
 
   async verifyPhoneOtp(phone: string, otp: string) {
-    const res = await apiRequest<{
-      ok: boolean;
-      message: string;
-      data?: { accessToken: string; principal: ServerPrincipal };
-    }>('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ phone, otp }),
+    return runAuthTransition(async () => {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        data?: { accessToken: string; principal: ServerPrincipal };
+      }>('/api/auth/otp/verify', {
+        method: 'POST',
+        body: JSON.stringify({ phone, otp }),
+      });
+      const token = res.data?.data?.accessToken;
+      if (res.ok && token) {
+        setInMemoryAccessToken(token);
+      }
+      return res;
     });
-    const token = res.data?.data?.accessToken;
-    if (res.ok && token) {
-      setInMemoryAccessToken(token);
-    }
-    return res;
   },
 
   async requestPasswordReset(email: string) {
@@ -388,14 +420,15 @@ export const tlcApi = {
   },
 
   async logout() {
-    signingOut = true;
-    try {
-      if (renewal) await renewal;
-      await apiRequest('/api/auth/logout', { method: 'POST' }, false);
-    } finally {
-      setInMemoryAccessToken(null);
-      signingOut = false;
-    }
+    return runAuthTransition(async () => {
+      signingOut = true;
+      try {
+        return await apiRequest('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false);
+      } finally {
+        setInMemoryAccessToken(null);
+        signingOut = false;
+      }
+    });
   },
 
   async getPublicProperties() {
