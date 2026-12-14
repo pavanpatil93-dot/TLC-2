@@ -33,7 +33,7 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-12 text-center space-y-3">
         <h2 className="text-lg font-semibold">No properties selected for comparison</h2>
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
-          Click &ldquo;Compare&rdquo; on up to 4 properties in Inventory to evaluate carpet vs built-up rates, furnishing, and ROI side by side.
+          Click &ldquo;Compare&rdquo; on up to 4 properties in Inventory to evaluate built-up rates, furnishing, and ROI side by side.
         </p>
         <button
           type="button"
@@ -68,10 +68,6 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
       ),
     },
     {
-      label: 'Rate / Sq.Ft (Carpet)',
-      values: items.map((p) => formatRateForBasis(p, AreaRateBasis.CARPET, false)),
-    },
-    {
       label: 'Rate / Sq.Ft (Built-up)',
       values: items.map((p) => formatRateForBasis(p, AreaRateBasis.BUILT_UP, false)),
     },
@@ -98,7 +94,7 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
             Comparing {items.length} of 4 Properties
           </h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Side-by-side matrix with carpet &amp; built-up rates
+            Side-by-side matrix with built-up rates
           </p>
         </div>
 
