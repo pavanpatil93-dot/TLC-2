@@ -1206,6 +1206,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/projects', async (req, res) => {
     try {
+      const staffViewer = Boolean(req.principal && isStaffRole(req.principal.role));
+      const visibleProjects = (projects: DirectoryProject[]) => staffViewer ? projects : projects.map(project => ({ ...project, builderPocName: undefined, builderPocPhone: undefined }));
+      res.setHeader('Cache-Control', 'private, no-store');
       const forceRefresh = req.query.refresh === 'true';
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
       let approvedMedia: Awaited<ReturnType<typeof db.listCentralMedia>> = [];
@@ -1269,7 +1272,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             },
             tabsScanned: live.tabsScanned,
             fetchedAt: live.fetchedAt,
-            projects: combinedProjects,
+            projects: visibleProjects(combinedProjects),
             centralMediaLibrary: approvedMedia,
           });
           return;
@@ -1291,7 +1294,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           count: dbProjects.length,
           commercialCount,
           residentialCount,
-          projects: await db.applyProjectEdits(dbProjects),
+          projects: visibleProjects(await db.applyProjectEdits(dbProjects)),
           centralMediaLibrary: approvedMedia,
         });
         return;
