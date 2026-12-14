@@ -95,6 +95,7 @@ import {
   VerifiedReferralAttribution,
   tlcApi,
   restoreSession,
+  getSessionGeneration,
 } from '../lib/apiClient';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
@@ -1068,6 +1069,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
+    const sessionGeneration = getSessionGeneration();
     const canSeeBrokerData =
       canAccessReverificationInventory(principal.role) ||
       canAccessTlcConnect(principal.role, principal.status);
@@ -1104,6 +1106,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isStaff ? tlcApi.getSourceMissingProperties() : Promise.resolve(null),
       canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
     ]);
+
+    // Discard private workspace responses from an account that has since changed.
+    if (sessionGeneration !== getSessionGeneration()) return;
 
     if (pubRes.ok) {
       setInventoryLoadError(null);
@@ -1227,8 +1232,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let active = true;
     const bootstrap = async () => {
       if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
+      const sessionGeneration = getSessionGeneration();
       const restored = await restoreSession();
-      if (!active) return;
+      if (!active || sessionGeneration !== getSessionGeneration()) return;
       const principal = restored.data?.data?.principal;
       if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
       else await refreshLiveWorkspace(false);
@@ -1390,7 +1396,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const signOut = async () => {
-    await tlcApi.logout();
+    const logoutResult = await tlcApi.logout();
     setAdminSummary(null);
     setSourceMissingProperties([]);
     setMyReferralToken(null);
@@ -1412,7 +1418,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPortalViewRaw('public');
     resetRootBrowserPathIfDetail();
     setRouteRaw('dashboard');
-    notify('Signed out', 'info');
+    if (logoutResult.ok) notify('Signed out', 'info');
+    else notify('Local session cleared, but server sign-out was not confirmed. Reconnect and sign out before leaving this device.', 'warning');
     void refreshLiveWorkspace(false);
   };
 
