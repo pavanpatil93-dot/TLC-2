@@ -2558,7 +2558,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         resourceId: saved.id,
         metadata: {
           propertyCode: saved.propertyCode || null,
+          propertyId: saved.propertyId || null,
+          projectId: saved.projectId || null,
           projectName: saved.projectName,
+          submissionChannel: saved.submissionChannel || null,
           referringBrokerId: saved.referringBrokerId || null,
         },
       });
