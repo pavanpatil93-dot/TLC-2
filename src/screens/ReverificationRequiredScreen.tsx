@@ -77,6 +77,16 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
   const [maxBudget, setMaxBudget] = useState<number | null>(null);
   const [areaRangeKey, setAreaRangeKey] = useState('-');
   const [onlyRequested, setOnlyRequested] = useState(false);
+  const syncLock = useRef(false);
+  const [syncing, setSyncing] = useState(false);
+  const handleSync = async () => {
+    if (!isAdmin || syncLock.current) return;
+    syncLock.current = true;
+    setSyncing(true);
+    try { await syncMasterSheetFromServer(); }
+    catch { notify('Sync or refresh failed. Check current inventory before retrying.', 'warning'); }
+    finally { syncLock.current = false; setSyncing(false); }
+  };
 
   // Active Request Reverification modal state
   const [requestTarget, setRequestTarget] = useState<PropertyItem | null>(null);
@@ -298,11 +308,13 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
             <>
               <button
                 type="button"
-                onClick={() => void syncMasterSheetFromServer()}
+                onClick={() => void handleSync()}
+                disabled={syncing}
+                aria-busy={syncing}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Sync Live Master Sheet</span>
+                <span>{syncing ? 'Syncing Master Sheet…' : 'Sync Live Master Sheet'}</span>
               </button>
               <input
                 ref={fileInputRef}
