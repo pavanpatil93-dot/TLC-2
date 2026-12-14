@@ -182,8 +182,10 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
       }
       if (txFilter === 'Pre-Leased' && p.tab !== InventoryTab.PRE_LEASED) return false;
 
-      if (minArea != null && p.carpetAreaSqFt < minArea) return false;
-      if (maxArea != null && p.carpetAreaSqFt > maxArea) return false;
+      const builtUp = p.builtUpAreaSqFt ?? 0;
+      if ((minArea != null || maxArea != null) && (!Number.isFinite(builtUp) || builtUp <= 0)) return false;
+      if (minArea != null && builtUp < minArea) return false;
+      if (maxArea != null && builtUp > maxArea) return false;
 
       const amt = primaryAmountForProperty(p);
       if (maxBudget != null && amt > 0 && amt > maxBudget) return false;
@@ -546,7 +548,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
           </select>
 
           <select
-            aria-label="Filter by carpet area"
+            aria-label="Filter by built-up area"
             value={areaRangeKey}
             onChange={(e) => setAreaRangeKey(e.target.value)}
             className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
@@ -584,7 +586,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
               const isRental = isRentalTab(item.tab);
               const amount = primaryAmountForProperty(item);
               const ratePsf =
-                amount > 0 && item.carpetAreaSqFt > 0 ? amount / item.carpetAreaSqFt : null;
+                amount > 0 && item.builtUpAreaSqFt != null && Number.isFinite(item.builtUpAreaSqFt) && item.builtUpAreaSqFt > 0 ? amount / item.builtUpAreaSqFt : null;
               const openReqs = openRequestsByPropertyId.get(item.id) || 0;
 
               return (
@@ -642,7 +644,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
                       <span className="font-mono-num tabular-nums">
-                        Carpet: <strong className="text-[#202629] dark:text-[#F5F5F2]">{formatNumber(item.carpetAreaSqFt)} sq.ft</strong>
+                        Carpet: <strong className="text-[#202629] dark:text-[#F5F5F2]">{item.carpetAreaSqFt > 0 ? `${formatNumber(item.carpetAreaSqFt)} sq.ft` : '—'}</strong>
                       </span>
                       {item.builtUpAreaSqFt ? (
                         <>
@@ -668,7 +670,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                         {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
                       </div>
                       <div className="text-[11px] font-mono-num tabular-nums text-[#646D72] dark:text-[#9AA3A8]">
-                        {ratePsf ? `${formatRateValue(ratePsf)} / sq.ft Carpet` : 'Rate N/A'}
+                        {ratePsf ? `${formatRateValue(ratePsf)} / sq.ft Built-up` : 'Rate N/A'}
                       </div>
                     </div>
 
