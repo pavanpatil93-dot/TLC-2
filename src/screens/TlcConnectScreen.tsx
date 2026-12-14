@@ -161,7 +161,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     [brokerProfiles, activeAccount.id]
   );
 
-  // Visible directory records (non-admins see Active & Restricted profiles, never Suspended)
+  // Directory visibility: admin records or the broker's own claimed profile.
   const visibleBrokers = useMemo(
     () =>
       isAdmin
@@ -249,6 +249,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           ...b.specializations,
           ...b.associatedProjects,
           b.bio || '',
+          ...(isAdmin ? [b.phone || ''] : []),
         ]
           .join(' ')
           .toLowerCase();
@@ -258,6 +259,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     });
   }, [
     visibleBrokers,
+    isAdmin,
     brokerQuery,
     segmentFilter,
     directoryFilter,
@@ -486,7 +488,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 setEditingBroker(myBrokerProfile);
                 setProfileModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               {myBrokerProfile ? (
                 <>
@@ -509,7 +511,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 setEditingBroker(null);
                 setProfileModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <UserPlus className="w-3.5 h-3.5 text-[#E96932]" />
               <span>Add Broker</span>
@@ -519,7 +521,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           <button
             type="button"
             onClick={() => setPostReqModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <ClipboardList className="w-3.5 h-3.5 text-[#E96932]" />
             <span>Post Requirement</span>
@@ -626,11 +628,12 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       </div>
 
       {/* Section Navigation Tabs */}
-      <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34] overflow-x-auto">
+      <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34] overflow-x-auto">
         {isAdmin && (<button
           type="button"
           onClick={() => setActiveTab('directory')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+          aria-pressed={activeTab === 'directory'}
+          className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
             activeTab === 'directory'
               ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
               : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -643,7 +646,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('properties')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+          aria-pressed={activeTab === 'properties'}
+          className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
             activeTab === 'properties'
               ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
               : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -656,7 +660,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('requirements')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+          aria-pressed={activeTab === 'requirements'}
+          className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
             activeTab === 'requirements'
               ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
               : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -670,7 +675,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('admin')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
               activeTab === 'admin'
                 ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -700,8 +705,9 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   <button
                     key={seg}
                     type="button"
-                    onClick={() => setSegmentFilter(seg)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                    onClick={() => { setSegmentFilter(seg); setDirectoryPage(1); }}
+                    aria-pressed={segmentFilter === seg}
+                    className={`min-h-11 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                       segmentFilter === seg
                         ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
                         : 'bg-[#F4F2EE] dark:bg-[#121619] text-[#525A5F] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -715,7 +721,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <button
                 type="button"
                 onClick={resetBrokerFilters}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium text-[#646D72] hover:text-[#202629] dark:hover:text-[#F5F5F2] whitespace-nowrap"
+                className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium text-[#646D72] hover:text-[#202629] dark:hover:text-[#F5F5F2] whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset</span>
@@ -729,19 +735,18 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 <input
                   type="search"
                   value={brokerQuery}
-                  onChange={(e) => setBrokerQuery(e.target.value)}
-                  placeholder="Name, company, project..."
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs"
+                  onChange={(e) => { setBrokerQuery(e.target.value); setDirectoryPage(1); }}
+                  aria-label="Search broker directory"
+                  placeholder="Name, company, phone or project"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 pl-9 pr-3 py-2 text-base sm:text-sm"
                 />
               </div>
 
               <select
                 aria-label="Filter by Master Sheet directory"
                 value={directoryFilter}
-                onChange={(e) =>
-                  setDirectoryFilter(e.target.value as 'All' | BrokerDirectorySheet)
-                }
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                onChange={(e) => { setDirectoryFilter(e.target.value as 'All' | BrokerDirectorySheet); setDirectoryPage(1); }}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Directories ({visibleBrokers.length})</option>
                 <option value="Commercial Brokers">
@@ -756,8 +761,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <select
                 aria-label="Filter by working location"
                 value={locationFilter}
-                onChange={(e) => setLocationFilter(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                onChange={(e) => { setLocationFilter(e.target.value); setDirectoryPage(1); }}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Locations ({brokerLocationOptions.length})</option>
                 {brokerLocationOptions.map((loc) => (
@@ -770,8 +775,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <select
                 aria-label="Filter by associated project"
                 value={projectFilter}
-                onChange={(e) => setProjectFilter(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                onChange={(e) => { setProjectFilter(e.target.value); setDirectoryPage(1); }}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Projects ({brokerProjectOptions.length})</option>
                 {brokerProjectOptions.map((proj) => (
@@ -784,8 +789,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <select
                 aria-label="Filter by property specialization"
                 value={specFilter}
-                onChange={(e) => setSpecFilter(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                onChange={(e) => { setSpecFilter(e.target.value); setDirectoryPage(1); }}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Specializations ({brokerSpecOptions.length})</option>
                 {brokerSpecOptions.map((sp) => (
@@ -797,6 +802,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
             </div>
           </div>
 
+          <div role="status" aria-live="polite" className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{filteredBrokers.length} matching records of {visibleBrokers.length}</div>
           {/* Broker List */}
           <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
             {filteredBrokers.length === 0 ? (
@@ -823,7 +829,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => triggerCsvImport('Residential Brokers')}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+                      className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" />
                       <span>Import Residential Brokers CSV</span>
@@ -835,7 +841,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                         setEditingBroker(null);
                         setProfileModalOpen(true);
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+                      className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>Create Broker Profile</span>
@@ -866,7 +872,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   return (
                     <div
                       key={broker.id}
-                      className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                      className="p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         {/* Unboxed metadata line */}
@@ -929,7 +935,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                             <strong className="text-[#3C4449] dark:text-[#D1D7DB]">Locations:</strong>{' '}
                             {broker.workingLocations.length > 0
                               ? broker.workingLocations.join(', ')
-                              : 'Pune'}
+                              : 'Not provided'}
                           </span>
                           {broker.specializations.length > 0 && (
                             <>
@@ -968,12 +974,12 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                       </div>
 
                       {/* Broker Communication & Claim/Edit Actions */}
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
                         {directAllowed && callUrl && waUrl ? (
                           <>
                             <a
                               href={callUrl}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+                              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
                             >
                               <Phone className="w-3.5 h-3.5 text-[#E96932]" />
                               <span>Call</span>
@@ -983,7 +989,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               aria-label={`WhatsApp ${broker.name}`}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap shrink-0"
                             >
                               <WhatsAppIcon className="w-3.5 h-3.5" />
                               <span>WhatsApp</span>
@@ -994,7 +1000,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                             href={deskUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
                           >
                             <Lock className="w-3.5 h-3.5 text-[#737C82]" />
                             <span>Connect via TLC Desk</span>
@@ -1005,7 +1011,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                           <button
                             type="button"
                             onClick={() => setClaimingBroker(broker)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] text-xs font-semibold whitespace-nowrap shrink-0"
+                            className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] text-xs font-semibold whitespace-nowrap shrink-0"
                           >
                             <UserCheck className="w-3.5 h-3.5" />
                             <span>Claim Profile</span>
@@ -1019,7 +1025,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                               setEditingBroker(broker);
                               setProfileModalOpen(true);
                             }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                            className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -1044,7 +1050,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                     type="button"
                     disabled={safeDirectoryPage <= 1}
                     onClick={() => setDirectoryPage((p) => Math.max(1, p - 1))}
-                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                    className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
                   >
                     Previous
                   </button>
@@ -1057,7 +1063,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                     onClick={() =>
                       setDirectoryPage((p) => Math.min(totalDirectoryPages, p + 1))
                     }
-                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                    className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
                   >
                     Next
                   </button>
@@ -1084,7 +1090,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <button
                 type="button"
                 onClick={() => startUploadProperty(null)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Post Available Property</span>
@@ -1099,7 +1105,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   value={propQuery}
                   onChange={(e) => setPropQuery(e.target.value)}
                   placeholder="Code, project, location..."
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 pl-9 pr-3 py-2 text-base sm:text-sm"
                 />
               </div>
 
@@ -1109,7 +1115,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 onChange={(e) =>
                   setPropPortfolio(e.target.value as 'All' | 'Commercial' | 'Residential')
                 }
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Segments</option>
                 <option value="Commercial">Commercial</option>
@@ -1122,7 +1128,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 onChange={(e) =>
                   setPropTx(e.target.value as 'All' | 'Lease' | 'Sale' | 'Pre-Leased')
                 }
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Transactions</option>
                 <option value="Lease">Lease / Rent</option>
@@ -1134,7 +1140,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 aria-label="Filter available properties by location"
                 value={propLocation}
                 onChange={(e) => setPropLocation(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Locations ({propLocationOptions.length})</option>
                 {propLocationOptions.map((loc) => (
@@ -1157,7 +1163,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   const isRental = isRentalTab(item.tab);
                   const amount = primaryAmountForProperty(item);
                   const ratePsf =
-                    amount > 0 && item.carpetAreaSqFt > 0 ? amount / item.carpetAreaSqFt : null;
+                    amount > 0 && item.builtUpAreaSqFt != null && Number.isFinite(item.builtUpAreaSqFt) && item.builtUpAreaSqFt > 0 ? amount / item.builtUpAreaSqFt : null;
 
                   return (
                     <div
@@ -1191,7 +1197,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8] font-mono-num tabular-nums">
-                          <span>Carpet: {formatNumber(item.carpetAreaSqFt)} sq.ft</span>
+                          <span>Carpet: {item.carpetAreaSqFt > 0 ? `${formatNumber(item.carpetAreaSqFt)} sq.ft` : 'Not provided'}</span>
                           {item.builtUpAreaSqFt ? (
                             <>
                               <span aria-hidden="true">·</span>
@@ -1209,7 +1215,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                             {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
                           </div>
                           <div className="text-[11px] font-mono-num tabular-nums text-[#646D72] dark:text-[#9AA3A8]">
-                            {ratePsf ? `${formatRateValue(ratePsf)} / sq.ft Carpet` : 'Rate N/A'}
+                            {ratePsf ? `${formatRateValue(ratePsf)} / sq.ft${isRental ? '/mo' : ''} Built-up` : 'Rate N/A'}
                           </div>
                         </div>
 
@@ -1217,7 +1223,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenProperty(item)}
-                            className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
+                            className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
                           >
                             Details
                           </button>
@@ -1225,12 +1231,12 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                             type="button"
                             onClick={() => onShareProperties([item])}
                             aria-label={`Share ${item.propertyCode} on WhatsApp`}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap shrink-0"
                           >
                             <WhatsAppIcon className="w-3.5 h-3.5" />
                             <span>Share property</span>
                           </button>
-                          <a href={`https://wa.me/${TLC_WHATSAPP_NUMBER}?text=${encodeURIComponent(`Hello TLC, I am interested in collaborating on ${item.projectName} (${item.propertyCode}), ${item.location}. Please coordinate availability and next steps. Broker: ${activeAccount.name}${activeAccount.company ? ` (${activeAccount.company})` : ''}`)}`} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg border text-xs font-semibold">Connect with TLC</a>
+                          <a href={`https://wa.me/${TLC_WHATSAPP_NUMBER}?text=${encodeURIComponent(`Hello TLC, I am interested in collaborating on ${item.projectName} (${item.propertyCode}), ${item.location}. Please coordinate availability and next steps. Broker: ${activeAccount.name}${activeAccount.company ? ` (${activeAccount.company})` : ''}`)}`} target="_blank" rel="noopener noreferrer" className="min-h-11 px-3 rounded-lg border text-xs font-semibold">Connect with TLC</a>
                         </div>
                       </div>
                     </div>
@@ -1258,7 +1264,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setPostReqModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Post Active Requirement</span>
@@ -1273,7 +1279,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   value={reqQuery}
                   onChange={(e) => setReqQuery(e.target.value)}
                   placeholder="Search requirement, project..."
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 py-2 text-xs"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 pl-9 pr-3 py-2 text-base sm:text-sm"
                 />
               </div>
 
@@ -1281,7 +1287,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 aria-label="Filter requirements by segment"
                 value={reqSegment}
                 onChange={(e) => setReqSegment(e.target.value as 'All' | BrokerSegment)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Segments</option>
                 {SUPPORTED_BROKER_SEGMENTS.map((s) => (
@@ -1297,7 +1303,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 onChange={(e) =>
                   setReqTx(e.target.value as 'All' | 'Lease' | 'Sale' | 'Pre-Leased')
                 }
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Transactions</option>
                 <option value="Lease">Lease / Rent</option>
@@ -1309,7 +1315,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 aria-label="Filter requirements by location"
                 value={reqLocation}
                 onChange={(e) => setReqLocation(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 text-xs font-medium"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Locations ({reqLocationOptions.length})</option>
                 {reqLocationOptions.map((loc) => (
@@ -1358,7 +1364,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   return (
                     <div
                       key={req.id}
-                      className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                      className="p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
@@ -1431,11 +1437,11 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <button
                           type="button"
                           onClick={() => setSharingRequirement(req)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                          className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap shrink-0"
                         >
                           <WhatsAppIcon className="w-3.5 h-3.5" />
                           <span>Share</span>
@@ -1444,7 +1450,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                         {directPhone ? (
                           <a
                             href={`tel:+91${directPhone}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+                            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
                           >
                             <Phone className="w-3.5 h-3.5 text-[#E96932]" />
                             <span>Call Broker</span>
@@ -1454,7 +1460,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                             href={buildRequirementPitchDeskUrl(req)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
                           >
                             <Lock className="w-3.5 h-3.5 text-[#737C82]" />
                             <span>Connect with TLC</span>
@@ -1503,7 +1509,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <button
                 type="button"
                 onClick={() => triggerCsvImport('Commercial Brokers')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>Import Commercial Brokers CSV</span>
@@ -1511,7 +1517,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <button
                 type="button"
                 onClick={() => triggerCsvImport('Residential Brokers')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>Import Residential Brokers CSV</span>
@@ -1519,7 +1525,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <button
                 type="button"
                 onClick={() => triggerCsvImport('Land & Multi-Segment')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold whitespace-nowrap hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold whitespace-nowrap hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>Import Land / Other CSV</span>
@@ -1572,18 +1578,18 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                         </div>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => reviewBrokerClaim(b.id, 'Rejected')}
-                        className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] font-medium"
+                        className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] font-medium"
                       >
                         Reject
                       </button>
                       <button
                         type="button"
                         onClick={() => reviewBrokerClaim(b.id, 'Approved')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold"
+                        className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
                         <span>Approve &amp; Verify</span>
@@ -1630,7 +1636,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => mergeDuplicateBrokers(pair.primary.id, pair.duplicate.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                      className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
                     >
                       <GitMerge className="w-3.5 h-3.5" />
                       <span>Merge into Primary</span>
@@ -1767,7 +1773,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                     type="button"
                     disabled={safeAdminPage <= 1}
                     onClick={() => setAdminPage((p) => Math.max(1, p - 1))}
-                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                    className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
                   >
                     Previous
                   </button>
@@ -1778,7 +1784,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                     type="button"
                     disabled={safeAdminPage >= totalAdminPages}
                     onClick={() => setAdminPage((p) => Math.min(totalAdminPages, p + 1))}
-                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
+                    className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-50 font-medium"
                   >
                     Next
                   </button>
