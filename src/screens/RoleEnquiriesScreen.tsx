@@ -1,3 +1,4 @@
+import { TLC_ENQUIRY_CONTACT_CONSENT_TEXT } from '../types/tlc';
 import React, { useMemo, useState } from 'react';
 import {
   Award,
@@ -61,6 +62,8 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
   const [preferredDate, setPreferredDate] = useState('');
   const [preferredTime, setPreferredTime] = useState('11:00 AM');
   const [message, setMessage] = useState('');
+  const [contactConsent, setContactConsent] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const [coordinationLoadingId, setCoordinationLoadingId] = useState<string | null>(null);
   const [coordinationData, setCoordinationData] = useState<EnquiryCoordinationPayload | null>(
@@ -117,12 +120,14 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
 
   const canCreateEnquiry = roleCategory !== 'owner';
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const chosen = activeProperties.find((p) => p.id === selectedPropertyId);
-    if (!chosen || !message.trim()) return;
-
-    addEnquiry({
+    if (!chosen || !message.trim() || !contactConsent || submitting) return;
+    setSubmitting(true);
+    try {
+    const result = await addEnquiry({
+      contactConsent,
       kind,
       propertyId: chosen.id,
       propertyCode: chosen.propertyCode,
@@ -138,10 +143,15 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
       message: message.trim(),
     });
 
+    if (!result.ok) return;
     setSelectedPropertyId('');
     setPreferredDate('');
     setMessage('');
+    setContactConsent(false);
     setComposerOpen(false);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const titleByRole =
@@ -198,7 +208,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
             <h3 className="text-sm font-semibold">Submit Property Enquiry or Site Visit</h3>
             <button
               type="button"
-              onClick={() => setComposerOpen(false)}
+              onClick={() => { setComposerOpen(false); setContactConsent(false); }}
               className="text-xs text-[#646D72] hover:text-[#202629] dark:hover:text-[#F5F5F2]"
             >
               Cancel
@@ -277,9 +287,14 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
             />
           </div>
 
+          <label className="flex items-start gap-2">
+            <input type="checkbox" required checked={contactConsent} onChange={(e) => setContactConsent(e.target.checked)} />
+            <span>{TLC_ENQUIRY_CONTACT_CONSENT_TEXT}</span>
+          </label>
           <div className="flex justify-end">
             <button
               type="submit"
+              disabled={!contactConsent || submitting}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
             >
               <Calendar className="w-3.5 h-3.5" />

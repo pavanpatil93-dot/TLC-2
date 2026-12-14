@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, CheckCircle2, ExternalLink, MessageSquare } from 'lucide-react';
-import { CrmLead, DirectoryProject, InventoryTab, PropertyItem } from '../types/tlc';
+import { CrmLead, DirectoryProject, InventoryTab, PropertyItem, TLC_ENQUIRY_CONTACT_CONSENT_TEXT } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../utils/calculations';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
@@ -174,6 +174,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     let savedEnquiryId: string | undefined;
     if (isAuthenticated) {
       const res = await addEnquiry({
+        contactConsent,
         kind: enquiryMode,
         propertyId: property?.id,
         propertyCode: property?.propertyCode,
@@ -198,6 +199,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
       setConfirmedId(res.enquiryId || 'RECEIVED');
     } else {
       const res = await submitPublicEnquiry({
+        contactConsent,
         kind: enquiryMode,
         propertyId: property?.id,
         propertyCode: property?.propertyCode,
@@ -383,7 +385,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
 
             <label className="flex items-start gap-2 leading-relaxed text-[#444D52] dark:text-[#C5CDD2]">
               <input type="checkbox" required checked={contactConsent} onChange={e => setContactConsent(e.target.checked)} className="mt-0.5 shrink-0" />
-              <span>I agree that TLC may use my contact details to respond to this enquiry or arrange my requested visit. This does not authorize unrelated marketing or sharing with developers.</span>
+              <span>{TLC_ENQUIRY_CONTACT_CONSENT_TEXT}</span>
             </label>
             {submitError && <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">{submitError}</p>}
             <button

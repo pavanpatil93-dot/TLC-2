@@ -524,7 +524,14 @@ export type EnquiryKind = 'Property Enquiry' | 'Site Visit' | 'Co-Brokerage';
 
 export type EnquiryStatus = 'New' | 'Site Visit Scheduled' | 'In Progress' | 'Closed';
 
+export const TLC_ENQUIRY_CONTACT_CONSENT_TEXT = 'I agree that TLC may use my contact details to respond to this enquiry or arrange my requested visit. This does not authorize unrelated marketing or sharing with developers.';
+export const TLC_ENQUIRY_CONTACT_CONSENT_VERSION = 'tlc-enquiry-contact-v1';
+
 export interface PropertyEnquiry {
+  /** Optional on historical records; new submissions require affirmative consent. */
+  contactConsent?: boolean;
+  contactConsentAt?: string;
+  contactConsentVersion?: string;
   id: string;
   kind: EnquiryKind;
   propertyId?: string;

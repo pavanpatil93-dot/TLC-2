@@ -15,6 +15,7 @@ import {
   MediaCategory,
   MediaScope,
   PropertyEnquiry,
+  TLC_ENQUIRY_CONTACT_CONSENT_VERSION,
   PropertyItem,
   PropertyMediaItem,
   ReverificationRequest,
@@ -2363,6 +2364,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     try {
       const principal = req.principal!;
       const body = (req.body ?? {}) as Partial<PropertyEnquiry>;
+      if (body.contactConsent !== true) {
+        res.status(400).json({ ok: false, code: 'CONTACT_CONSENT_REQUIRED', message: 'Explicit consent for TLC to respond to this request is required.' });
+        return;
+      }
       if ((!body.propertyId?.trim() && !body.projectId?.trim()) || !body.message?.trim()) {
         res.status(400).json({ ok: false, message: 'A property or project ID and message are required.' });
         return;
@@ -2383,6 +2388,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
       const today = new Date().toISOString().slice(0, 10);
       const enquiry: PropertyEnquiry = {
+        contactConsent: true,
+        contactConsentAt: new Date().toISOString(),
+        contactConsentVersion: TLC_ENQUIRY_CONTACT_CONSENT_VERSION,
         id: `ENQ-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         kind: body.kind || 'Property Enquiry',
         propertyId: resolvedProperty?.id,
@@ -2470,6 +2478,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       publicEnquiryRateBuckets.set(clientIp, recentHits);
 
       const body = (req.body ?? {}) as {
+        contactConsent?: boolean;
         kind?: PropertyEnquiry['kind'];
         propertyId?: string;
         propertyCode?: string;
@@ -2485,6 +2494,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         refToken?: string;
       };
 
+      if (body.contactConsent !== true) {
+        res.status(400).json({ ok: false, code: 'CONTACT_CONSENT_REQUIRED', message: 'Explicit consent for TLC to respond to this request is required.' });
+        return;
+      }
       const requesterName = String(body.requesterName || '').trim();
       const rawPhoneDigits = String(body.requesterPhone || '').replace(/\D/g, '');
       const requesterPhoneDigits = rawPhoneDigits.length === 12 && rawPhoneDigits.startsWith('91') ? rawPhoneDigits.slice(2) : rawPhoneDigits;
@@ -2546,6 +2559,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           : `Public enquiry for ${resolvedProperty ? `${resolvedProperty.propertyCode} · ` : ''}${projectName}.`;
 
       const record: PropertyEnquiry = {
+        contactConsent: true,
+        contactConsentAt: new Date().toISOString(),
+        contactConsentVersion: TLC_ENQUIRY_CONTACT_CONSENT_VERSION,
         id: enquiryId,
         kind,
         propertyId: resolvedProperty?.id,
@@ -2587,6 +2603,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           projectId: saved.projectId || null,
           projectName: saved.projectName,
           submissionChannel: saved.submissionChannel || null,
+          contactConsentVersion: saved.contactConsentVersion,
+          contactConsentAt: saved.contactConsentAt,
           referringBrokerId: saved.referringBrokerId || null,
         },
       });
