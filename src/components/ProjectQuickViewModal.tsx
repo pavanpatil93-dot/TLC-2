@@ -190,9 +190,9 @@ export const ProjectQuickViewModal: React.FC<ProjectQuickViewModalProps> = ({
             </div>
 
             <div className="p-4">
-              <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Lease Rate (Carpet)</div>
+              <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Lease Rate (Built-up)</div>
               <div className="mt-1 text-sm font-bold font-mono-num text-[#15803D] dark:text-[#4ADE80]">
-                {stats.leaseCarpetRateRangeText || 'No Active Leases'}
+                {stats.leaseCarpetRateRangeText || 'Rate unavailable'}
               </div>
               {stats.leaseRentRangeText && (
                 <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8] truncate">
