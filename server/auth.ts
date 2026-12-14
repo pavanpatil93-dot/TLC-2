@@ -40,6 +40,7 @@ export interface ProfileLookupFn {
 export interface AuthService {
   isConfigured(): boolean;
   verifyAccessToken(token: string): Promise<AuthenticatedPrincipal | null>;
+  refreshSession(refreshToken: string): Promise<AuthServiceResult<SessionPayload>>;
   signInWithPassword(
     email: string,
     password: string,
@@ -189,6 +190,22 @@ export function createSupabaseAuthService(
         return null;
       }
       return buildPrincipalFromSupabaseUser(data.user, profileLookup);
+    },
+
+    async refreshSession(refreshToken: string) {
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+      const { data, error } = await client.auth.refreshSession({ refresh_token: refreshToken });
+      if (error || !data.user || !data.session) {
+        const status = error?.status;
+        const invalid = status === 400 || status === 401 || status === 403;
+        return { ok: false, statusCode: invalid ? 401 : status === 429 ? 429 : 503, message: invalid ? 'Session expired. Please sign in again.' : 'Session renewal temporarily unavailable.' };
+      }
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      if (principal.status === 'Suspended' || (isStaffRole(principal.role) && !config.staffSignInEnabled)) {
+        return { ok: false, statusCode: 403, message: 'Account access is restricted.' };
+      }
+      return { ok: true, statusCode: 200, message: 'Session restored.', data: { accessToken: data.session.access_token, refreshToken: data.session.refresh_token, expiresAt: data.session.expires_at, principal } };
     },
 
     async signInWithPassword(email: string, password: string, requireStaff: boolean) {

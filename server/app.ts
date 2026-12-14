@@ -29,7 +29,7 @@ import {
   OFFICIAL_TLC_WHATSAPP_NUMBER,
   ServerRuntimeConfig,
 } from './config.js';
-import { AuthService, createAuthMiddlewares } from './auth.js';
+import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
 import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
@@ -469,6 +469,37 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 2. REAL SUPABASE AUTHENTICATION (cphnghmxnylcmpusmnvl) — ZERO SIMULATED AUTH
   // =========================================================================
+  // Only the rotating refresh token persists, in a host-only, HttpOnly HTTPS cookie.
+  // All privileged API requests still require an independently verified Bearer token.
+  const refreshCookieName = 'tlc_refresh';
+  const refreshCookieOptions = { httpOnly: true, secure: true, sameSite: 'strict' as const, path: '/api/auth' };
+  const readRefreshCookie = (req: Request) => {
+    const part = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith(refreshCookieName + '='));
+    if (!part) return '';
+    try { return decodeURIComponent(part.slice(refreshCookieName.length + 1)); } catch { return ''; }
+  };
+  const sendSession = (res: Response, result: AuthServiceResult<Partial<SessionPayload>>) => {
+    if (result.ok && result.data?.refreshToken && result.data.accessToken && result.data.principal) {
+      res.cookie(refreshCookieName, result.data.refreshToken, { ...refreshCookieOptions, maxAge: 30 * 24 * 60 * 60 * 1000 });
+    }
+    // The refresh token must never be exposed in the browser JSON response.
+    const { refreshToken: _privateRefreshToken, ...publicData } = result.data || {};
+    res.status(result.statusCode).json({ ...result, data: result.data ? publicData : undefined });
+  };
+  app.post('/api/auth/refresh', async (req, res) => {
+    try {
+      if (req.headers['sec-fetch-site'] === 'cross-site' || req.headers['x-requested-with'] !== 'TLC-Session') {
+        res.status(403).json({ ok: false, message: 'Invalid session request.' });
+        return;
+      }
+      const token = readRefreshCookie(req);
+      if (!token) { res.status(401).json({ ok: false, message: 'No saved session.' }); return; }
+      const result = await authService.refreshSession(token);
+      if (result.statusCode === 401 || result.statusCode === 403) res.clearCookie(refreshCookieName, refreshCookieOptions);
+      sendSession(res, result);
+    } catch (err) { handleRouteError(res, err); }
+  });
+
   app.post('/api/auth/login', async (req, res) => {
     try {
       const { email, password, requireStaff } = (req.body ?? {}) as {
@@ -492,7 +523,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           metadata: { requireStaff: Boolean(requireStaff) },
         });
       }
-      res.status(result.statusCode).json(result);
+      sendSession(res, result);
     } catch (err) {
       handleRouteError(res, err);
     }
@@ -541,7 +572,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           metadata: { company: p.company ?? null, reraNumber: p.reraNumber ?? null },
         });
       }
-      res.status(result.statusCode).json(result);
+      sendSession(res, result);
     } catch (err) {
       handleRouteError(res, err);
     }
@@ -561,7 +592,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     try {
       const { phone, otp } = (req.body ?? {}) as { phone?: string; otp?: string };
       const result = await authService.verifyPhoneOtp(String(phone ?? ''), String(otp ?? ''));
-      res.status(result.statusCode).json(result);
+      sendSession(res, result);
     } catch (err) {
       handleRouteError(res, err);
     }
@@ -620,6 +651,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.post('/api/auth/logout', async (req, res) => {
+    if (req.headers['sec-fetch-site'] === 'cross-site') { res.status(403).json({ ok: false }); return; }
+    res.clearCookie(refreshCookieName, refreshCookieOptions);
     await authService.signOut(req.accessToken);
     res.json({ ok: true, message: 'Signed out.' });
   });
