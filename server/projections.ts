@@ -226,6 +226,7 @@ export function filterEnquiriesForPrincipal(
   enquiries: PropertyEnquiry[],
   principal: AuthenticatedPrincipal
 ): PropertyEnquiry[] {
+  if (principal.status !== 'Active') return [];
   if (isStaffRole(principal.role)) {
     return enquiries;
   }
