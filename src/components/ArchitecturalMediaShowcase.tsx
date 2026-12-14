@@ -1,5 +1,5 @@
 import { SlidingPhoto, usePlayback } from './PhotoSlider';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Camera,
@@ -57,6 +57,9 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
   const [zoomed, setZoomed] = useState<boolean>(false);
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const [galleryFocused, setGalleryFocused] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   const towerNames = useMemo(() => Object.keys(towerGalleries), [towerGalleries]);
 
@@ -169,11 +172,45 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
     setActiveIndex(0);
     setLightboxOpen(false);
     setZoomed(false);
-  }, [title, propertyCode]);
+    setTouchStartX(null);
+    setFailedUrls({});
+  }, [title, propertyCode, mode]);
 
   useEffect(() => {
-    setActiveIndex(0);
-  }, [activeScope]);
+    if (activeScope !== 'ALL' && !allSlides.some(slide => slide.groupKey === activeScope)) {
+      setActiveScope('ALL');
+      setActiveIndex(0);
+    }
+  }, [activeScope, allSlides]);
+
+  useEffect(() => {
+    setZoomed(false);
+  }, [activeSlide?.id]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeRef.current?.focus();
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const controls = Array.from(dialogRef.current.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+      if (!controls.length) return;
+      const first = controls[0], last = controls[controls.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialogRef.current.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialogRef.current.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', trap);
+    return () => {
+      document.body.style.overflow = overflow;
+      document.removeEventListener('keydown', trap);
+      previous?.focus();
+    };
+  }, [lightboxOpen]);
 
   useEffect(() => {
     onLightboxChange?.(lightboxOpen);
@@ -212,9 +249,9 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
     setActiveIndex((i) => (i + 1) % filteredSlides.length);
   };
 
-  const playback = usePlayback(filteredSlides.length, safeIndex, goNext, lightboxOpen || touchStartX != null);
+  const playback = usePlayback(filteredSlides.length, safeIndex, goNext, lightboxOpen || touchStartX != null || galleryFocused);
   return (
-    <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+    <section onFocusCapture={() => setGalleryFocused(true)} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGalleryFocused(false); }} className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
       {/* Header & Scope Filter Switcher */}
       <div className="px-4 sm:px-5 py-3.5 border-b border-[#ECE9E3] dark:border-[#252C32] flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 min-w-0">
@@ -222,8 +259,8 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2] truncate">
               {mode === 'property'
-                ? 'Verified Property & Building Photography'
-                : 'Centralized Project & Tower Gallery'}
+                ? 'Property & building photos'
+                : 'Project & tower gallery'}
             </h2>
             <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
               {mode === 'property'
@@ -237,12 +274,13 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
 
         {scopeTabs.length > 1 && (
           <div className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]">
-            {scopeTabs.map((tab) => (
+            {scopeTabs.filter(tab => tab.key === 'ALL' || tab.count > 0).map((tab) => (
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setActiveScope(tab.key)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                onClick={() => { setActiveScope(tab.key); setActiveIndex(0); }}
+                aria-pressed={activeScope === tab.key}
+                className={`min-h-11 px-2.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
                   activeScope === tab.key
                     ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                     : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -256,7 +294,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
       </div>
 
       {/* Main Architectural Stage */}
-      <div className="p-4 sm:p-5 space-y-3.5">
+      <div className="p-2.5 sm:p-5 space-y-3">
         {activeSlide ? (
           <>
             <div
@@ -276,13 +314,14 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
               <div className="absolute right-0 top-10 z-10">{playback.control}</div>
               {!failedUrls[activeSlide.url] ? (
                 <SlidingPhoto
+                  key={activeSlide.url}
                   src={activeSlide.url}
                   alt={activeSlide.caption || `${title} — ${activeSlide.category}`}
                   referrerPolicy="no-referrer"
                   decoding="async"
                   onError={() => markUrlFailed(activeSlide.url)}
                   onClick={() => setLightboxOpen(true)}
-                  className="w-full h-full object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.015]"
+                  className="w-full h-full object-cover cursor-zoom-in motion-safe:transition-transform motion-safe:duration-300"
                 />
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-[#646D72] dark:text-[#9AA3A8] bg-gradient-to-br from-[#F4F2EE] to-[#EAE6DF] dark:from-[#161B20] dark:to-[#111518]">
@@ -321,7 +360,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                   type="button"
                   onClick={() => setLightboxOpen(true)}
                   aria-label="Open fullscreen gallery lightbox"
-                  className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[11px] font-semibold backdrop-blur-xs transition-colors"
+                  className="pointer-events-auto inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 px-2.5 rounded-md bg-black/75 hover:bg-black/90 text-white text-[11px] font-semibold backdrop-blur-xs transition-colors"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Expand</span>
@@ -338,7 +377,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                       goPrev();
                     }}
                     aria-label="Previous photograph"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center transition-colors"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -349,7 +388,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                       goNext();
                     }}
                     aria-label="Next photograph"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center transition-colors"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center transition-colors"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -367,6 +406,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
               </div>
             </div>
 
+            <div className="flex items-start justify-between gap-2 text-xs"><p className="min-w-0 break-words text-[#525A5F] dark:text-[#B4BDC2]">{activeSlide.caption || activeSlide.category}</p><span className="shrink-0 text-[#646D72] dark:text-[#9AA3A8]">Photo {safeIndex + 1} of {filteredSlides.length}</span></div>
             {/* Thumbnail Filmstrip(s) */}
             {mode === 'property' ? (
               <div className="grid grid-cols-1 gap-2.5">
@@ -383,17 +423,17 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                   {actualUnitPhotos.length > 0 ? (
                     <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
                       {actualUnitPhotos.map((item) => {
-                        const slideIdx = filteredSlides.findIndex((s) => s.id === item.id);
+                        const slideIdx = filteredSlides.findIndex((s) => s.id === item.id && s.groupKey === 'UNIT');
                         const isSelected = slideIdx === safeIndex && activeScope !== 'PROJECT';
                         return (
                           <button
                             key={item.id}
                             type="button"
+                            aria-label={`View ${item.category} photo`}
+                            aria-pressed={isSelected}
                             onClick={() => {
-                              if (activeScope === 'PROJECT') setActiveScope('ALL');
-                              const nextIdx = allSlides.findIndex((s) => s.id === item.id);
                               if (slideIdx >= 0) setActiveIndex(slideIdx);
-                              else if (nextIdx >= 0) setActiveIndex(nextIdx);
+                              else { setActiveScope('ALL'); setActiveIndex(Math.max(0, allSlides.findIndex(s => s.id === item.id && s.groupKey === 'UNIT'))); }
                             }}
                             className={`relative h-14 w-24 sm:h-16 sm:w-28 rounded-lg overflow-hidden border-2 shrink-0 transition-all bg-[#F4F2EE] dark:bg-[#171C20] ${
                               isSelected
@@ -443,17 +483,17 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                     </div>
                     <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
                       {projectBuildingPhotos.map((item) => {
-                        const slideIdx = filteredSlides.findIndex((s) => s.id === item.id);
+                        const slideIdx = filteredSlides.findIndex((s) => s.id === item.id && s.groupKey === 'PROJECT');
                         const isSelected = slideIdx === safeIndex && activeScope !== 'UNIT';
                         return (
                           <button
                             key={item.id}
                             type="button"
+                            aria-label={`View ${item.category} photo`}
+                            aria-pressed={isSelected}
                             onClick={() => {
-                              if (activeScope === 'UNIT') setActiveScope('ALL');
-                              const nextIdx = allSlides.findIndex((s) => s.id === item.id);
                               if (slideIdx >= 0) setActiveIndex(slideIdx);
-                              else if (nextIdx >= 0) setActiveIndex(nextIdx);
+                              else { setActiveScope('ALL'); setActiveIndex(Math.max(0, allSlides.findIndex(s => s.id === item.id && s.groupKey === 'PROJECT'))); }
                             }}
                             className={`relative h-14 w-24 sm:h-16 sm:w-28 rounded-lg overflow-hidden border-2 shrink-0 transition-all bg-[#F4F2EE] dark:bg-[#171C20] ${
                               isSelected
@@ -494,6 +534,8 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                     <button
                       key={slide.id}
                       type="button"
+                      aria-label={`View photo ${idx + 1}: ${slide.category}`}
+                      aria-pressed={idx === safeIndex}
                       onClick={() => setActiveIndex(idx)}
                       className={`relative h-14 w-24 sm:h-16 sm:w-28 rounded-lg overflow-hidden border-2 shrink-0 transition-all bg-[#F4F2EE] dark:bg-[#121619] ${
                         idx === safeIndex
@@ -530,7 +572,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
           <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] p-8 text-center space-y-2">
             <Camera className="w-7 h-7 text-[#737C82] mx-auto opacity-70" />
             <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
-              Photograph Pending Verification
+              No gallery photos available
             </div>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto leading-relaxed">
               {mode === 'property'
@@ -544,6 +586,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
       {/* Fullscreen Studio Lightbox */}
       {lightboxOpen && activeSlide && (
         <div
+          ref={dialogRef}
           className="fixed inset-0 z-[70] bg-[#0B0E11]/95 backdrop-blur-sm flex flex-col justify-between p-3 sm:p-5 no-print"
           role="dialog"
           aria-modal="true"
@@ -579,7 +622,10 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
               <button
                 type="button"
                 onClick={() => setZoomed((z) => !z)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors"
+                aria-label={zoomed ? 'Fit photo to screen' : 'Zoom photo'}
+                aria-pressed={zoomed}
+                disabled={Boolean(failedUrls[activeSlide.url])}
+                className="inline-flex min-h-11 min-w-11 justify-center items-center gap-1.5 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors"
               >
                 {zoomed ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
                 <span className="hidden sm:inline">{zoomed ? 'Fit Frame' : 'Zoom 1.5x'}</span>
@@ -590,8 +636,9 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                   setLightboxOpen(false);
                   setZoomed(false);
                 }}
+                ref={closeRef}
                 aria-label="Close lightbox"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+                className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -610,7 +657,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
               else if (delta < -40) goNext();
               setTouchStartX(null);
             }}
-            className="relative flex-1 my-3 flex items-center justify-center overflow-hidden select-none"
+            className="relative min-h-0 flex-1 my-3 flex items-center justify-center overflow-hidden select-none"
           >
             {!failedUrls[activeSlide.url] ? (
               <img
@@ -619,7 +666,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                 referrerPolicy="no-referrer"
                 onError={() => markUrlFailed(activeSlide.url)}
                 onClick={() => setZoomed((z) => !z)}
-                className={`max-h-full max-w-full rounded-lg object-contain transition-transform duration-300 cursor-pointer ${
+                className={`max-h-full max-w-full rounded-lg object-contain motion-safe:transition-transform motion-safe:duration-300 cursor-pointer ${
                   zoomed ? 'scale-150' : 'scale-100'
                 }`}
               />
@@ -636,7 +683,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                   type="button"
                   onClick={goPrev}
                   aria-label="Previous photo"
-                  className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center border border-white/15"
+                  className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center border border-white/15"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
@@ -644,7 +691,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
                   type="button"
                   onClick={goNext}
                   aria-label="Next photo"
-                  className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center border border-white/15"
+                  className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center border border-white/15"
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>
@@ -658,11 +705,13 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
               <div className="text-center text-xs text-white/85">{activeSlide.caption}</div>
             )}
             {filteredSlides.length > 1 && (
-              <div className="flex items-center justify-center gap-2 overflow-x-auto py-1">
+              <div className="flex items-center gap-2 overflow-x-auto py-1">
                 {filteredSlides.map((slide, idx) => (
                   <button
                     key={slide.id}
                     type="button"
+                    aria-label={`View photo ${idx + 1}: ${slide.category}`}
+                    aria-pressed={idx === safeIndex}
                     onClick={() => setActiveIndex(idx)}
                     className={`relative h-12 w-20 rounded-md overflow-hidden border-2 shrink-0 transition-all ${
                       idx === safeIndex
