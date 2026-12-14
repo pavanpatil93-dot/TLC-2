@@ -140,7 +140,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
 
             {stats.leaseCarpetRateRangeText && (
               <div className="flex justify-between gap-2">
-                <span className="text-[#646D72] dark:text-[#9AA3A8]">Lease Rate (Carpet)</span>
+                <span className="text-[#646D72] dark:text-[#9AA3A8]">Lease Rate (Built-up)</span>
                 <span className="font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80] text-right truncate">
                   {stats.leaseCarpetRateRangeText}
                 </span>
