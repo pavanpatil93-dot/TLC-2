@@ -69,12 +69,29 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     refreshLiveWorkspace,
   } = useTlcStore();
 
-  const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
+
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [publicType, setPublicType] = useState('All');
   const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
 
   const isStaff = isStaffSession && portalView === 'admin';
+  type ExploreView = 'grid' | 'table';
+  const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
+  const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {
+    const preferences: Record<string, ExploreView> = {};
+    try {
+      for (const key of ['tlc.explore.admin.view', 'tlc.explore.public.view']) {
+        const saved = window.localStorage.getItem(key);
+        if (saved === 'grid' || saved === 'table') preferences[key] = saved;
+      }
+    } catch { /* Storage can be unavailable in private browsing. */ }
+    return preferences;
+  });
+  const viewMode = viewPreferences[viewPreferenceKey] ?? (isStaff ? 'table' : 'grid');
+  const setViewMode = (mode: ExploreView) => {
+    setViewPreferences(previous => ({ ...previous, [viewPreferenceKey]: mode }));
+    try { window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
+  };
   useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
 
