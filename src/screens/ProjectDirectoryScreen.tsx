@@ -108,15 +108,12 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const linkedUnitsForProject = (prj: DirectoryProject) => {
     return properties.filter((p) => {
       const matched = matchProjectForProperty(p, projects);
-      if (matched && matched.id === prj.id) return true;
-      const needle = prj.officialName.toLowerCase();
-      const alt = (prj.alternateName || '').toLowerCase();
-      const pn = p.projectName.toLowerCase();
-      return (
-        pn.includes(needle) ||
-        needle.includes(pn) ||
-        Boolean(alt && (pn.includes(alt) || alt.includes(pn)))
-      );
+      if (matched) return matched.id === prj.id;
+      const needle = prj.officialName.trim().toLowerCase();
+      const alt = (prj.alternateName || '').trim().toLowerCase();
+      const pn = (p.projectName || '').trim().toLowerCase();
+      if (!pn) return false;
+      return Boolean((needle && pn === needle) || (alt && pn === alt));
     });
   };
 
