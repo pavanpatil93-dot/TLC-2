@@ -234,6 +234,17 @@ export interface ApiResponse<T = Record<string, unknown>> {
 
 // Access tokens are kept strictly in JavaScript memory (never localStorage or sessionStorage).
 let inMemoryAccessToken: string | null = null;
+let renewal: Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> | null = null;
+let signingOut = false;
+export function restoreSession() {
+  if (renewal) return renewal;
+  renewal = apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false)
+    .then(result => {
+      if (!signingOut && result.ok && result.data?.data?.accessToken) setInMemoryAccessToken(result.data.data.accessToken);
+      return result;
+    }).finally(() => { renewal = null; });
+  return renewal;
+}
 
 export function setInMemoryAccessToken(token: string | null): void {
   inMemoryAccessToken = token && token.trim() ? token.trim() : null;
@@ -245,7 +256,8 @@ export function getInMemoryAccessToken(): string | null {
 
 export async function apiRequest<T>(
   url: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  allowRenewal = true
 ): Promise<ApiResponse<T>> {
   const headers = new Headers(options.headers || {});
   headers.set('Accept', 'application/json');
@@ -263,6 +275,10 @@ export async function apiRequest<T>(
       credentials: 'same-origin',
     });
 
+    if (response.status === 401 && allowRenewal && inMemoryAccessToken && !signingOut && !url.startsWith('/api/auth/')) {
+      const restored = await restoreSession();
+      if (restored.ok && restored.data?.data?.accessToken && !signingOut) return apiRequest<T>(url, options, false);
+    }
     const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     return {
       ok: response.ok && json.ok !== false,
@@ -372,8 +388,14 @@ export const tlcApi = {
   },
 
   async logout() {
-    await apiRequest('/api/auth/logout', { method: 'POST' });
-    setInMemoryAccessToken(null);
+    signingOut = true;
+    try {
+      if (renewal) await renewal;
+      await apiRequest('/api/auth/logout', { method: 'POST' }, false);
+    } finally {
+      setInMemoryAccessToken(null);
+      signingOut = false;
+    }
   },
 
   async getPublicProperties() {

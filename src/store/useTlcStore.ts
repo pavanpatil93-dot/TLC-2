@@ -94,6 +94,7 @@ import {
   ServerPrincipal,
   VerifiedReferralAttribution,
   tlcApi,
+  restoreSession,
 } from '../lib/apiClient';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
@@ -1206,11 +1207,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
-  useEffect(() => {
-    void refreshLiveWorkspace(false);
-  }, []);
-
-  const applyAuthenticatedPrincipal = async (principal: ServerPrincipal) => {
+  const applyAuthenticatedPrincipal = async (principal: ServerPrincipal, preservePublicRoute = false) => {
     const acc = principalToUserAccount(principal);
     setState((s) => ({
       ...s,
@@ -1218,11 +1215,26 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : s.currentEmployeeId,
       accounts: [acc, ...s.accounts.filter((a) => a.id !== acc.id)],
     }));
-    setPortalViewRaw(isInternalStaffRole(acc.role) ? 'admin' : 'public');
-    setRouteRaw(getDefaultRouteForRole(acc.role));
+    const keepRoute = preservePublicRoute && (initialLocation.route === 'property-detail' || initialLocation.route === 'project-detail');
+    setPortalViewRaw(isInternalStaffRole(acc.role) && !keepRoute ? 'admin' : 'public');
+    if (!keepRoute) setRouteRaw(getDefaultRouteForRole(acc.role));
     setAuthModalOpen(false);
     await hydrateAuthenticatedData(principal);
   };
+
+  useEffect(() => {
+    let active = true;
+    const bootstrap = async () => {
+      if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
+      const restored = await restoreSession();
+      if (!active) return;
+      const principal = restored.data?.data?.principal;
+      if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
+      else await refreshLiveWorkspace(false);
+    };
+    void bootstrap();
+    return () => { active = false; };
+  }, []);
 
   const signInWithEmail = async (
     email: string,
