@@ -99,6 +99,7 @@ export interface TlcDataRepository {
   }>;
   inspectSchemaReadOnly(): Promise<SchemaInspectionResult>;
   getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null>;
+  isAuthSessionLive(sessionId: string, userId: string): Promise<boolean>;
   getUserProfileById(userId: string): Promise<UserProfileRecord | null>;
   listUserProfiles(): Promise<UserProfileRecord[]>;
   updateUserProfileAccess(
@@ -471,6 +472,15 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           missingByFeature: emptyMissing,
         };
       }
+    },
+
+    async isAuthSessionLive(sessionId: string, userId: string): Promise<boolean> {
+      // Read only, parameterized, account-bound. Never infer liveness from email.
+      const rows = await safeQuery<{ live: boolean }>(
+        'SELECT EXISTS (SELECT 1 FROM auth.sessions WHERE id = $1::uuid AND user_id = $2::uuid) AS live',
+        [sessionId, userId]
+      );
+      return rows[0]?.live === true;
     },
 
     async getUserProfile(userId: string, _email: string): Promise<UserProfileRecord | null> {
