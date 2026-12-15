@@ -1,12 +1,14 @@
 import type {Pool,PoolClient} from 'pg';
 import type {PropertyItem} from '../src/types/tlc.js';
-import type {PublicationActor,PublicationAudit,PublicationEvidence,PublicationRepository,PublicationTransaction,VersionedPublicationRow} from './superAdminTransactionalPublication.js';
+import type {PublicationActor,PublicationAudit,PublicationContinuity,PublicationEvidence,PublicationRepository,PublicationTransaction,VersionedPublicationRow} from './superAdminTransactionalPublication.js';
 type Options={
   // Explicit server-owned ports. Each must acquire/retain the appropriate row locks
   // on this SAME client. No network calls or nested transactions. Do not derive
   // division/evidence from client input or legacy property payload.
   lockActor:(client:PoolClient,id:string)=>Promise<PublicationActor|null>;
   lockEvidence:(client:PoolClient,row:VersionedPublicationRow)=>Promise<PublicationEvidence|null>;
+  // Append immutable child and read it back on the same transaction connection.
+  appendContinuity:(client:PoolClient,event:PublicationContinuity)=>Promise<PublicationContinuity|null>;
   connectTimeoutMs?:number;
 };
 const timestamp=`to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
@@ -56,6 +58,7 @@ export function createTransactionalPublicationRepository(pool:Pick<Pool,'connect
           return r.rowCount===1;
         },
         readLockedProperty:id=>lockRow(client,id),
+        appendContinuity:event=>options.appendContinuity(client,event),
         appendAudit:async(event:PublicationAudit)=>{
           if(!lockedActor||lockedActor.id!==event.actorId)throw Error('Audit actor mismatch');
           const r=await client.query<{metadata:PublicationAudit}>(
