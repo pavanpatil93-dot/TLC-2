@@ -1,0 +1,24 @@
+name: Super Admin Permissions Regression
+on:
+  pull_request:
+    paths:
+      - 'server/roles.ts'
+      - 'server/projections.ts'
+      - 'tests/super-admin-permissions.test.ts'
+      - '.github/workflows/segment06-super-admin.yml'
+  push:
+    branches:
+      - 'super-admin/segment06-write-permissions-20261215'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx --no-install tsx --test tests/super-admin-permissions.test.ts
+      - run: npm run lint
