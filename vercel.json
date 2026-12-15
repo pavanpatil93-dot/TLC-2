@@ -76,5 +76,12 @@
       "source": "/((?!api/|assets/|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
+  ],
+  "redirects": [
+    {
+      "source": "/projects/gera-imperium-alpha",
+      "destination": "/projects/prj-cp-0197",
+      "permanent": true
+    }
   ]
 }
