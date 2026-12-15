@@ -11,8 +11,8 @@ type UploadRef={id:string;version:number};
 export interface EvidenceReviewState {
   property:ClaimSnapshot['property']; claim:ClaimSnapshot['claim']; claimant:ClaimSnapshot['claimant'];
   reviewer:ClaimAuthority & {sessionId:string;sessionActive:boolean};
-  evidence:{id:string;claimId:string;propertyId:string;claimantId:string;version:number;visibility:string;status:string;uploads:UploadRef[]};
-  intakeAudit:{action:string;actorId:string;claimId:string;propertyId:string;evidenceId:string;expectedPropertyVersion:number;uploadIds:string[];uploads:UploadRef[]};
+  evidence:{id:string;claimId:string;propertyId:string;claimantId:string;version:number;visibility:string;status:string;originVersion?:number;uploads:UploadRef[]};
+  intakeAudit:{action:string;actorId:string;claimId:string;propertyId:string;evidenceId:string;expectedPropertyVersion:number;uploadIds:string[];uploads:UploadRef[];nextClaimVersion?:number;nextEvidenceVersion?:number};
   consumedUploads:PrivateClaimUpload[];
 }
 const validId=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=200&&v===v.trim();
@@ -35,7 +35,7 @@ export function planEvidenceReview(s:ClaimActorSession,input:unknown,state:Evide
   if(!eligibleOwnerClaim(a,p))return deny('CLAIM_INELIGIBLE');
   if(p.version!==r.expectedPropertyVersion||c.version!==r.expectedClaimVersion||a.version!==r.expectedClaimantVersion||e.version!==r.expectedEvidenceVersion)return deny('STALE_VERSION');
   if(c.status!=='Pending Review'||e.status!=='Pending'||e.visibility!=='Private')return deny('REVIEW_NOT_PENDING');
-  if(!i||i.action!=='OWNER_CLAIM_REQUESTED'||i.actorId!==a.id||i.claimId!==c.id||i.propertyId!==p.id||i.evidenceId!==e.id||i.expectedPropertyVersion!==p.version)return deny('EVIDENCE_INVALID');
+  if(!i||(e.originVersion===undefined ? i.action!=='OWNER_CLAIM_REQUESTED' : (!validVersion(e.originVersion)||e.originVersion!==e.version||i.action!=='OWNER_CLAIM_EVIDENCE_REPLACED'||i.nextEvidenceVersion!==e.originVersion||i.nextClaimVersion!==c.version))||i.actorId!==a.id||i.claimId!==c.id||i.propertyId!==p.id||i.evidenceId!==e.id||i.expectedPropertyVersion!==p.version)return deny('EVIDENCE_INVALID');
   if(!Array.isArray(e.uploads)||!Array.isArray(i.uploads)||!Array.isArray(i.uploadIds)||!Array.isArray(u)||e.uploads.length<1||e.uploads.length>5)return deny('EVIDENCE_INVALID');
   const ids=e.uploads.map(x=>x?.id),exact=(xs:unknown[])=>xs.length===ids.length&&new Set(xs).size===ids.length&&ids.every(id=>xs.includes(id));
   if(!ids.every(validId)||new Set(ids).size!==ids.length||!exact(i.uploadIds)||!exact(i.uploads.map(x=>x?.id))||!exact(u.map(x=>x?.id)))return deny('EVIDENCE_INVALID');

@@ -19,4 +19,6 @@ CREATE TABLE intake_audit(claim_id text PRIMARY KEY,property_id text NOT NULL,ac
 CREATE TRIGGER intake_audit_append_only BEFORE UPDATE OR DELETE ON intake_audit FOR EACH ROW EXECUTE FUNCTION deny_audit_mutation();
 CREATE TABLE review_audit(claim_id text NOT NULL,evidence_version bigint NOT NULL,property_id text NOT NULL,reviewer_id text NOT NULL REFERENCES authorities(id),payload jsonb NOT NULL,PRIMARY KEY(claim_id,evidence_version),FOREIGN KEY(property_id,claim_id) REFERENCES claims(property_id,id));
 CREATE TRIGGER review_audit_append_only BEFORE UPDATE OR DELETE ON review_audit FOR EACH ROW EXECUTE FUNCTION deny_audit_mutation();
+CREATE TABLE replacement_history(claim_id text NOT NULL,evidence_version bigint NOT NULL,property_id text NOT NULL,claimant_id text NOT NULL,evidence_id text UNIQUE NOT NULL,previous_payload jsonb NOT NULL,receipt jsonb NOT NULL,PRIMARY KEY(claim_id,evidence_version),FOREIGN KEY(claim_id,property_id,claimant_id) REFERENCES claims(id,property_id,claimant_id));
+CREATE TRIGGER replacement_history_append_only BEFORE UPDATE OR DELETE ON replacement_history FOR EACH ROW EXECUTE FUNCTION deny_audit_mutation();
 RESET search_path;
