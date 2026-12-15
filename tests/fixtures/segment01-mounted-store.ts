@@ -4,6 +4,7 @@ let generation = 0;
 const listeners = new Set<() => void>();
 const calls: { payload: unknown; kind: string; resolve: (value: {ok:boolean; enquiryId?:string})=>void }[] = [];
 const leads: unknown[] = [];
+const pendingLogins: ((result: {ok:boolean; message:string})=>void)[] = [];
 const authEvents: { mode: string; openDialogs: number }[] = [];
 const account = (id: string, role: UserRole) => ({id, role, status:'Active', name:id === 'guest' ? '' : 'Synthetic '+id, phone:id === 'guest' ? '' : '9999999999', email:id === 'guest' ? '' : id+'@example.invalid', company:''});
 let state = {
@@ -23,7 +24,7 @@ const actions = {
   setPortalView:(portalView:string)=>update({portalView}), startUploadProperty:()=>{},
   openAuthModal:(mode:string)=>{authEvents.push({mode,openDialogs:document.querySelectorAll('dialog[open]').length});update({authMode:mode,authModalOpen:true,authModalTab:mode});},
   closeAuthModal:()=>fixture.closeAuth(), clearPasswordRecoverySession:()=>{},
-  signInWithEmail:async()=>({ok:false,message:'Synthetic sign-in disabled'}),
+  signInWithEmail:()=>new Promise<{ok:boolean;message:string}>(resolve=>pendingLogins.push(resolve)),
   sendMobileOtp:async()=>({ok:false,message:'Synthetic OTP disabled'}),
   verifyMobileOtp:async()=>({ok:false,message:'Synthetic OTP disabled'}),
   registerAccount:async()=>({ok:false,message:'Synthetic registration disabled'}),
@@ -38,5 +39,7 @@ export const fixture = {
   account:(id:string,role:UserRole)=>{generation++;update({activeAccount:account(id,role),isAuthenticated:role!==UserRole.GUEST,isStaffSession:role===UserRole.SUPER_ADMIN,portalView:role===UserRole.SUPER_ADMIN?'admin':'public',authMode:'',authModalOpen:false});},
   route:(route:string)=>update({route}), closeAuth:()=>update({authMode:'',authModalOpen:false}),
   complete:(index:number,ok=true)=>calls[index].resolve({ok,enquiryId:ok?'SYNTH-'+index:undefined}),
-  calls:()=>calls.map(({kind,payload})=>({kind,payload})), leads:()=>leads, authEvents:()=>authEvents
+  calls:()=>calls.map(({kind,payload})=>({kind,payload})), leads:()=>leads, authEvents:()=>authEvents,
+  loginCount:()=>pendingLogins.length,
+  completeLogin:(index:number)=>pendingLogins[index]({ok:false,message:'Synthetic previous sign-in failed'})
 };

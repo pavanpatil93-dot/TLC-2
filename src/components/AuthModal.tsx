@@ -19,6 +19,19 @@ import { isInternalStaffRole, rolePermissionsList } from '../utils/permissions';
 import { TlcLogo } from './TlcLogo';
 
 export const AuthModal: React.FC = () => {
+  const { authModalOpen, activeAccount, isAuthenticated } = useTlcStore();
+  // Keep an in-flight action's busy state across UI remounts, but never retain
+  // credentials or feedback from a closed dialog or a different account.
+  const [submitting, setSubmitting] = useState(false);
+  if (!authModalOpen) return null;
+  const scope = JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, isAuthenticated]);
+  return <AuthDialog key={scope} submitting={submitting} setSubmitting={setSubmitting} />;
+};
+
+const AuthDialog: React.FC<{
+  submitting: boolean;
+  setSubmitting: React.Dispatch<React.SetStateAction<boolean>>;
+}> = ({ submitting, setSubmitting }) => {
   const {
     authModalOpen,
     authModalTab,
@@ -47,7 +60,6 @@ export const AuthModal: React.FC = () => {
 
   const [otpPhone, setOtpPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const [submitting, setSubmitting] = useState(false);
 
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
@@ -425,6 +437,7 @@ export const AuthModal: React.FC = () => {
 
               <button
                 type="submit"
+                disabled={submitting}
                 className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
               >
                 Verify OTP &amp; Sign In
@@ -549,6 +562,7 @@ export const AuthModal: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <button
                 type="submit"
+                disabled={submitting}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
               >
                 <CheckCircle2 className="w-4 h-4" />
@@ -732,6 +746,7 @@ export const AuthModal: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="submit"
+                  disabled={submitting}
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
                 >
                   <Lock className="w-3.5 h-3.5" />
