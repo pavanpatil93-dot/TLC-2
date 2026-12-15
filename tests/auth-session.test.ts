@@ -1,3 +1,7 @@
+import type { Request, Response as ExpressResponse } from 'express';
+import { createAuthMiddlewares, type AuthService } from '../server/auth';
+import type { AuthenticatedPrincipal } from '../server/roles';
+import { UserRole } from '../src/types/tlc';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { apiRequest, getInMemoryAccessToken, restoreSession, setInMemoryAccessToken, tlcApi } from '../src/lib/apiClient';
@@ -151,4 +155,49 @@ test('a refreshed inactive account cannot retry its prior private request', asyn
   assert.equal(result.ok, false);
   assert.equal(privateCalls, 1);
   assert.equal(getInMemoryAccessToken(), null);
+});
+
+function permissionFixture(status: AuthenticatedPrincipal['status'] | null, role: UserRole = UserRole.ADMIN) {
+  const principal: AuthenticatedPrincipal | null = status ? {
+    id: 'synthetic-user', email: 'synthetic@example.invalid', name: 'Synthetic',
+    phone: '', role, status, division: 'All Businesses', authProvider: 'email',
+    tokenVerified: true,
+  } : null;
+  const req = { principal } as Request;
+  let statusCode = 200;
+  let body: { code?: string } = {};
+  let nextCalls = 0;
+  let predicateCalls = 0;
+  const res = {
+    status(code: number) { statusCode = code; return this; },
+    json(payload: { code?: string }) { body = payload; return this; },
+  } as unknown as ExpressResponse;
+  const { requirePermission } = createAuthMiddlewares({} as AuthService);
+  const guard = requirePermission(p => { predicateCalls++; return p.role === UserRole.ADMIN; });
+  guard(req, res, () => { nextCalls++; });
+  return { statusCode, code: body.code, nextCalls, predicateCalls };
+}
+
+test('permission middleware denies suspended admin before evaluating role-only predicate', () => {
+  assert.deepEqual(permissionFixture('Suspended'), {
+    statusCode: 403, code: 'ACCOUNT_SUSPENDED', nextCalls: 0, predicateCalls: 0,
+  });
+});
+
+test('permission middleware denies unauthenticated requests before evaluating predicate', () => {
+  assert.deepEqual(permissionFixture(null), {
+    statusCode: 401, code: 'UNAUTHORIZED', nextCalls: 0, predicateCalls: 0,
+  });
+});
+
+test('permission middleware preserves role denial for active unauthorized account', () => {
+  assert.deepEqual(permissionFixture('Active', UserRole.CLIENT), {
+    statusCode: 403, code: 'FORBIDDEN', nextCalls: 0, predicateCalls: 1,
+  });
+});
+
+test('permission middleware allows an active authorized admin', () => {
+  assert.deepEqual(permissionFixture('Active'), {
+    statusCode: 200, code: undefined, nextCalls: 1, predicateCalls: 1,
+  });
 });
