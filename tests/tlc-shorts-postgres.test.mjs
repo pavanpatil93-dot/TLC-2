@@ -3,21 +3,13 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {createPostgresShortsAdapter} from '../server/tlcShortsPostgresAdapter.mjs';
-import {createDurableShortsCommitter} from '../server/tlcShortsDurableContract.mjs';
+import {createPolicyBackedShortsCommitter} from '../server/tlcShortsModerationPolicy.mjs';
 
 test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_DISPOSABLE_PG!=='1'}, async t=>{
  const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'tlc_shorts_ci',user:'shorts_ci',password:'shorts_ci_fixture_only',max:8,connectionTimeoutMillis:5000,ssl:false});
  const key='youtube:AbCdEf123_-',entityKey=JSON.stringify(['property','p1','owner']);
- const planner=async({actorId,command,previous})=>{
-  if(command.action==='submit')return {id:command.id,version:1,provider:'youtube',contentId:'AbCdEf123_-',identityKey:key,canonicalUrl:'https://www.youtube.com/watch?v=AbCdEf123_-',submitterId:actorId,associations:[{type:'property',id:'p1',evidenceVersion:1}],reviewStatus:'Pending Review',publicationStatus:'Unpublished',rightsEvidence:null,reviewerId:null};
-  const r={...previous,version:previous.version+1};
-  if(command.action==='approve'){r.reviewStatus='Approved';r.reviewerId=actorId;r.rightsEvidence={evidenceId:'r1',version:1,basis:'Owner Authorized'}}
-  if(command.action==='publish')r.publicationStatus='Published';
-  if(command.action==='withdraw')r.publicationStatus='Withdrawn';
-  return r;
- };
- const a=createDurableShortsCommitter(createPostgresShortsAdapter(pool),planner),b=createDurableShortsCommitter(createPostgresShortsAdapter(pool),planner);
- const sub=(client,id)=>client.commit('owner',{id,action:'submit',expectedVersion:null});
+ const a=createPolicyBackedShortsCommitter(createPostgresShortsAdapter(pool)),b=createPolicyBackedShortsCommitter(createPostgresShortsAdapter(pool));
+ const sub=(client,id,url='https://youtube.com/shorts/AbCdEf123_-')=>client.commit('owner',{id,action:'submit',expectedVersion:null,url,associations:[{type:'property',id:'p1'}]});
  const act=(client,id,action,expectedVersion)=>client.commit('admin',{id,action,expectedVersion});
  const evidence=async(kind,k,payload)=>pool.query('INSERT INTO tlc_shorts_p1_evidence(kind,evidence_key,version,payload) VALUES ($1,$2,1,$3::jsonb)',[kind,k,JSON.stringify(payload)]);
  const snapshot=async()=>({videos:(await pool.query('SELECT id,version,record FROM tlc_shorts_p1_video ORDER BY id')).rows,audit:(await pool.query('SELECT video_id,version,actor_id,action,occurred_at FROM tlc_shorts_p1_audit ORDER BY version')).rows});
@@ -31,7 +23,7 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
   await evidence('rights',key,{identityKey:key,evidenceId:'r1',basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true});
   let id;
   await t.test('real parallel connections: one canonical duplicate winner',async()=>{
-    const results=await Promise.allSettled([sub(a,'s1'),sub(b,'s2')]);
+    const results=await Promise.allSettled([sub(a,'s1'),sub(b,'s2','https://youtu.be/AbCdEf123_-?si=x')]);
     assert.equal(results.filter(x=>x.status==='fulfilled').length,1);assert.ok(raceFailure(results.find(x=>x.status==='rejected').reason));
     id=results.find(x=>x.status==='fulfilled').value.id;
     await assert.rejects(sub(b,'s3'),/duplicate-video/);
@@ -45,7 +37,7 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
   });
   await t.test('stale rights and revoked permission reject publication',async()=>{
     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"permissionVerified\":false}'::jsonb WHERE kind='rights' AND evidence_key=$1",[key]);
-    await assert.rejects(act(a,id,'publish',2),/stale-rights/);assert.equal((await snapshot()).videos[0].version,2);
+    await assert.rejects(act(a,id,'publish',2),/rights-unverified/);assert.equal((await snapshot()).videos[0].version,2);
     // Restore fixture only; production revisions must never decrease.
     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=1,payload=payload||'{\"permissionVerified\":true}'::jsonb WHERE kind='rights' AND evidence_key=$1",[key]);
   });
@@ -70,6 +62,16 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
       }finally{other.release()}
       await client.query('COMMIT');
     }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
+  });
+  await t.test('real database policy rejects injection, unauthorized correction and supports rejected correction',async()=>{
+    const cmd={id:'s5',action:'submit',expectedVersion:null,url:'https://facebook.com/reel/123',associations:[{type:'property',id:'p1'}]};
+    await assert.rejects(a.commit('owner',{...cmd,reviewStatus:'Approved'}),/invalid-payload/);
+    const r=await a.commit('owner',cmd);assert.equal(r.reviewStatus,'Pending Review');
+    await act(a,'s5','reject',1);
+    await assert.rejects(b.commit('admin',{id:'s5',action:'replace-associations',expectedVersion:2,associations:cmd.associations}),/not-found/);
+    const corrected=await b.commit('owner',{id:'s5',action:'replace-associations',expectedVersion:2,associations:cmd.associations});
+    assert.equal(corrected.reviewStatus,'Pending Review');assert.equal(corrected.version,3);
+    const result=await pool.query('SELECT action FROM tlc_shorts_p1_audit WHERE video_id=$1 ORDER BY version',['s5']);assert.deepEqual(result.rows.map(x=>x.action),['submit','reject','replace-associations']);
   });
  }finally{await pool.end()}
 });
