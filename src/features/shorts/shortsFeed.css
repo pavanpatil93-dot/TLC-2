@@ -33,3 +33,5 @@
 .tlc-shorts__player{align-items:stretch}
 @media(max-width:640px){.tlc-shorts__list{max-height:78dvh;overscroll-behavior-y:contain}.tlc-shorts__player iframe{max-height:58dvh}.tlc-shorts__poster:has(.tlc-shorts__player){padding:.75rem}}
 @media(prefers-reduced-motion:reduce){.tlc-shorts__list{scroll-snap-type:none;scroll-behavior:auto}}
+
+.tlc-shorts__attempt{display:flex;flex-direction:column;align-items:stretch;gap:.5rem;min-width:0}.tlc-shorts__attempt[aria-busy=true]{min-height:3rem}.tlc-shorts__attempt [role=alert]{color:#fecaca}

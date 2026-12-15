@@ -1,4 +1,6 @@
-import React from 'react';
+import React,{useEffect} from 'react';
+import type {PlayerReadinessEvents} from '../../src/features/shorts/shortsPlayerReadiness.mjs';
+function SyntheticReady({events,label}:{events:PlayerReadinessEvents;label:string}){useEffect(()=>{events.ready()},[events]);return <div data-synthetic-player={label}>Synthetic player</div>}
 import {createRoot} from 'react-dom/client';
 import {ShortsFeed} from '../../src/features/shorts/ShortsFeed';
 import {ShortsVisitForm} from '../../src/features/shorts/ShortsVisitForm';
@@ -41,7 +43,7 @@ async function run(){
   if(q.action==='playback'&&q.consent)return {mode:'consent-gated-youtube-embed',provider:'youtube',embedUrl:'https://www.youtube-nocookie.com/embed/'+x.sourceUrl.slice(-11),fallbackUrl:x.sourceUrl};
   return {mode:'external-link',provider:'youtube',url:x.sourceUrl};
  };
- root.render(<ShortsFeed key="youtube" loadPage={loadYT} loadAction={actionYT} renderPlayer={p=><div data-synthetic-player={p.embedUrl}>Synthetic player</div>}/>);
+ root.render(<ShortsFeed key="youtube" loadPage={loadYT} loadAction={actionYT} renderPlayer={(p,events)=><SyntheticReady events={events} label={p.embedUrl}/>}/>);
  await wait(()=>cards().length===2&&cards()[0].textContent?.includes('Allow YouTube player'));
  check(!document.querySelector('[data-synthetic-player],iframe'),'no player before consent');
  const allow=(n:number)=>{const card=cards()[n];card.scrollIntoView();[...card.querySelectorAll('button')].find(b=>b.textContent==='Allow YouTube player')!.click()};
@@ -49,7 +51,7 @@ async function run(){
  allow(1);await wait(()=>cards()[1].querySelector('[data-synthetic-player]'));check(document.querySelectorAll('[data-synthetic-player]').length===1,'one active player');
  click('Close playback');await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'no external player requests');
  // Separate mounted surfaces share the document-scoped playback lease.
- const player=(p:import('../../src/features/shorts/shortsActionController.mjs').PlaybackResult)=> <div data-synthetic-player={p.mode}>Synthetic player</div>;
+ const player=(p:import('../../src/features/shorts/shortsActionController.mjs').PlaybackResult,events:PlayerReadinessEvents)=> <SyntheticReady events={events} label={p.mode}/>;
  const oneYT:ShortsLoader=async()=>({items:[yt(1)],nextCursor:null});
  const twoYT:ShortsLoader=async()=>({items:[yt(2)],nextCursor:null});
  root.render(<div key="multi-feed" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:4}}><div data-surface="a"><ShortsFeed loadPage={oneYT} loadAction={actionYT} renderPlayer={player}/></div><div data-surface="b"><ShortsFeed loadPage={twoYT} loadAction={actionYT} renderPlayer={player}/></div></div>);
@@ -63,6 +65,18 @@ async function run(){
  activeClose.focus();activeClose.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(()=>!document.querySelector('[data-synthetic-player]'));check(document.activeElement?.hasAttribute('data-shorts-prepare'),'Escape restores focus');
  allowSurface('b');await wait(()=>surface('b').querySelector('[data-synthetic-player]'));
  window.dispatchEvent(new PageTransitionEvent('pagehide'));await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'pagehide removes players without provider requests');
+ // Readiness timeout, explicit retry and revalidation, failure and viewport teardown.
+ let requests=0,deny=false,events:PlayerReadinessEvents|undefined,reportReady=false;
+ const checkedAction:typeof actionYT=async(id,q)=>{requests++;if(deny)throw Error('revoked');return actionYT(id,q)};
+ const stalledPlayer=(p:import('../../src/features/shorts/shortsActionController.mjs').PlaybackResult,e:PlayerReadinessEvents)=>{events=e;return reportReady?<SyntheticReady events={e} label={p.mode}/>:<div data-synthetic-player="pending">Synthetic pending</div>};
+ root.render(<ShortsFeed key="readiness" loadPage={loadYT} loadAction={checkedAction} renderPlayer={stalledPlayer} playerTimeoutMs={300}/>);
+ await wait(()=>cards().length===2);allow(0);await wait(()=>document.querySelector('[data-synthetic-player="pending"]'));
+ const oldEvents=events!;await wait(()=>button('Retry player'));check(!document.querySelector('[data-synthetic-player]'),'timeout removed player');oldEvents.ready();check(requests===1,'no automatic retry');
+ reportReady=true;click('Retry player');await wait(()=>document.body.textContent?.includes('Player reports ready'));check(requests===2,'retry revalidates');oldEvents.fail();check(document.querySelector('[data-synthetic-player]'),'stale callback ignored');
+ events!.fail();await wait(()=>button('Retry player'));check(!document.querySelector('[data-synthetic-player]'),'provider error removes player');
+ deny=true;click('Retry player');await wait(()=>document.body.textContent?.includes('Video or link is unavailable'));check(requests===3&&!document.querySelector('[data-synthetic-player]'),'revoked retry denied');
+ deny=false;allow(0);await wait(()=>document.body.textContent?.includes('Player reports ready'));click('Use original platform instead');await wait(()=>cards()[0].querySelector('a[href^="https://www.youtube.com/watch"]'));check(requests===5&&!document.querySelector('[data-synthetic-player]'),'fallback revalidated');
+ allow(0);await wait(()=>document.querySelector('[data-synthetic-player]'));cards()[1].scrollIntoView({block:'end'});await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'offscreen removal with no provider requests');
  const detail:ShortsItem={shortId:'s1',provider:'facebook',sourceUrl:'https://www.facebook.com/reel/1/',category:'property-tour',associations:[{type:'property',publicRef:'listing-1'},{type:'project',publicRef:'project-1'}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/1/'}};
  let intents=0,last:unknown=null,shares=0,resolveShare:((v:unknown)=>void)|undefined;
  const prepare=(id:string)=>{shares++;return new Promise<unknown>(r=>{resolveShare=r})};

@@ -1,5 +1,6 @@
-import {useEffect,useId,useMemo,useRef,useSyncExternalStore,type ReactNode} from 'react';
-import {type ActionLoader,type AssociationResult,type PlaybackResult} from './shortsActionController.mjs';
+import {useEffect,useId,useMemo,useRef,useSyncExternalStore} from 'react';
+import {type ActionLoader,type AssociationResult} from './shortsActionController.mjs';
+import {ShortsPlayerAttempt,type ShortsPlayerRenderer} from './ShortsPlayerAttempt';
 import {createCoordinatedShortsActions,documentShortsPlaybackCoordinator} from './shortsPlaybackCoordinator.mjs';
 import {createShortsFeedController,type ShortsAssociation,type ShortsCategory,type ShortsLoader} from './shortsFeedController.mjs';
 const categories:readonly {value:ShortsCategory|null;label:string}[]=[
@@ -9,10 +10,10 @@ const categories:readonly {value:ShortsCategory|null;label:string}[]=[
 ];
 const providers={youtube:'YouTube',instagram:'Instagram',facebook:'Facebook'} as const;
 const associationLabels={property:'Explore property',project:'Explore project',broker:'Explore broker',developer:'Explore developer'} as const;
-export interface ShortsFeedProps {loadPage:ShortsLoader;loadAction?:ActionLoader;onNavigate?:(result:AssociationResult)=>void;renderPlayer?:(result:Extract<PlaybackResult,{mode:'consent-gated-youtube-embed'}>)=>ReactNode;}
+export interface ShortsFeedProps {loadPage:ShortsLoader;loadAction?:ActionLoader;onNavigate?:(result:AssociationResult)=>void;renderPlayer?:ShortsPlayerRenderer;playerTimeoutMs?:number;}
 const unavailable:ActionLoader=async()=>{throw Error('action-unavailable')};
 // Keep the injected loader stable. No provider network calls or autoplay on mount.
-export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer}:ShortsFeedProps){
+export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,playerTimeoutMs}:ShortsFeedProps){
  const controller=useMemo(()=>createShortsFeedController(loadPage),[loadPage]);
  const state=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot);
  const actions=useMemo(()=>createCoordinatedShortsActions(loadAction??unavailable,documentShortsPlaybackCoordinator),[loadAction]);
@@ -76,8 +77,7 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer}:Sho
        {action.status==='error'&&<p role="alert">Video or link is unavailable. Refresh and try again.</p>}
        {action.result&&'mode' in action.result&&action.result.mode==='external-link'&&<a className="tlc-shorts__cta" href={action.result.url} target="_blank" rel="noopener noreferrer" onClick={()=>actions.close()}>Watch on {providers[item.provider]} <span className="tlc-shorts__sr">(opens in a new tab)</span></a>}
        {action.result&&'mode' in action.result&&action.result.mode==='consent-gated-youtube-embed'&&<>
-        {renderPlayer?renderPlayer(action.result):<iframe title="YouTube Short player" loading="lazy" src={action.result.embedUrl} referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation" allow="encrypted-media; fullscreen" allowFullScreen/>}
-        <button type="button" onClick={()=>void actions.run(item,{action:'playback',consent:false})}>Use original platform instead</button>
+        <ShortsPlayerAttempt descriptor={action.result} renderPlayer={renderPlayer} timeoutMs={playerTimeoutMs} onRetry={()=>void actions.run(item,{action:'playback',consent:true})} onFallback={()=>void actions.run(item,{action:'playback',consent:false})}/>
        </>}
        <button type="button" onClick={()=>closeAndFocus(item.shortId)}>Close playback</button>
       </div>}
