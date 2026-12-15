@@ -157,3 +157,101 @@ test('trusted mapping rollback after audit leaves price and identity untouched',
   await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,before,property.id,'1','CP-FIXTURE',async()=>{throw Error('fixture rollback');}),/fixture rollback/);
   assert.deepEqual(await f.readProperties(),records);assert.deepEqual(await f.mutationAudits(),[]);
 },[source],[property],opts));
+
+import { createInventoryHttpFixture } from './support/inventory-http-fixture.js';
+import { once } from 'node:events';
+test('durable price receipt deduplicates concurrent retries and survives pool reconnect',async()=>fixture(async f=>{
+  const results=await Promise.all([f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'price-retry'),f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'price-retry')]);
+  assert.deepEqual(results[0],results[1]);assert.equal(results[0].version,'2');
+  await f.withReconnectedPool(async other=>{
+    assert.deepEqual(await other.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'price-retry'),results[0]);
+    assert.equal(await other.receiptCount(),1);assert.equal((await other.mutationAudits()).length,1);
+    assert.deepEqual(await other.readProperties(),[{payload:{...priced,priceOrRent:45000,rent:45000},version:'2'}]);
+  });
+},[source],[priced],opts));
+test('receipt key conflicts across payload version target and operation are rejected',async()=>fixture(async f=>{
+  const preflight=await f.snapshot();
+  await f.applyFixturePrice(admin,priced.id,'1',{priceOrRent:45000},'reverify',undefined,'same-key');
+  for(const [version,raw,mode] of [['1',{priceOrRent:50000},'reverify'],['2',{priceOrRent:45000},'reverify'],['1',{priceOrRent:45000},'edit']] as const)
+    await assert.rejects(()=>f.applyFixturePrice(admin,priced.id,version,raw,mode,undefined,'same-key'),/Conflicting request key/);
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,preflight,priced.id,'1','CP-FIXTURE',undefined,'same-key'),/Conflicting request key/);
+  assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
+},[source],[priced],opts));
+test('receipt namespace is actor-scoped and authorization precedes replay',async()=>fixture(async f=>{
+  await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'actor-key');
+  await assert.rejects(()=>f.applyFixturePrice(actors[2].token,priced.id,'1',{priceOrRent:45000},'edit',undefined,'actor-key'),/Forbidden/);
+  await assert.rejects(()=>f.applyFixturePrice('forged',priced.id,'1',{priceOrRent:45000},'edit',undefined,'actor-key'),/Forbidden/);
+  await f.applyFixturePrice(admin,priced.id,'2',{priceOrRent:50000},'edit',undefined,'actor-key');
+  const original=await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'actor-key');
+  assert.equal(original.version,'2');assert.equal(original.amounts.rent,45000);
+  assert.equal((await f.readScopedFixture(admin,priced.id)).rent,50000);
+  assert.equal(await f.receiptCount(),2);assert.equal((await f.mutationAudits()).length,2);
+},[source],[priced],opts));
+test('mapping receipt deduplicates concurrent requests across independent pools',async()=>fixture(async f=>{
+  const preflight=await f.snapshot();
+  await f.withReconnectedPool(async other=>{
+    const results=await Promise.all([f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'map-retry'),other.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'map-retry')]);
+    assert.deepEqual(results,['2','2']);
+    assert.equal(await other.receiptCount(),1);assert.equal((await other.mutationAudits()).length,1);
+    await assert.rejects(()=>other.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-WRONG',undefined,'map-retry'),/Conflicting request key/);
+  });
+  assert.deepEqual(await f.readProperties(),[{payload:{...property,projectId:'CP-FIXTURE'},version:'2'}]);
+},[source],[property],opts));
+test('request fingerprint ignores JSON object key ordering but not values',async()=>fixture(async f=>{
+  const result=await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000,rent:45000},'edit',undefined,'ordered');
+  assert.deepEqual(await f.applyFixturePrice(owner,priced.id,'1',{rent:45000,priceOrRent:45000},'edit',undefined,'ordered'),result);
+  await assert.rejects(()=>f.applyFixturePrice(owner,priced.id,'1',{rent:46000,priceOrRent:45000},'edit',undefined,'ordered'),/Conflicting request key/);
+  assert.equal(await f.receiptCount(),1);
+},[source],[priced],opts));
+test('failed mutation rolls back audit and leaves request key reusable',async()=>fixture(async f=>{
+  const before=await f.readProperties();
+  await assert.rejects(()=>f.applyFixturePrice(admin,priced.id,'1',{priceOrRent:45000},'reverify',async()=>{throw Error('fixture rollback');},'rollback-key'),/fixture rollback/);
+  assert.deepEqual(await f.readProperties(),before);assert.equal(await f.receiptCount(),0);assert.equal((await f.mutationAudits()).length,0);
+  await f.applyFixturePrice(admin,priced.id,'1',{priceOrRent:46000},'reverify',undefined,'rollback-key');
+  assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
+},[source],[priced],opts));
+async function httpFixture(f:InventoryPostgresFixture,fn:(url:string)=>Promise<void>){
+  const server=createInventoryHttpFixture(f,await f.snapshot()).listen(0,'127.0.0.1');
+  try{await once(server,'listening');const address=server.address();assert.ok(address&&typeof address!=='string');await fn('http://127.0.0.1:'+address.port);}
+  finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+}
+async function request(url:string,method:string,token?:string,body?:unknown,key?:string){
+  const headers:Record<string,string>={};
+  if(token)headers.Authorization='Bearer '+token;
+  if(key)headers['Idempotency-Key']=key;
+  if(body!==undefined)headers['Content-Type']='application/json';
+  const response=await fetch(url,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:response.status,cache:response.headers.get('cache-control'),body:await response.json()};
+}
+test('HTTP price authorization and redacted readback use actor scope and no-store',async()=>fixture(async f=>httpFixture(f,async url=>{
+  const path=url+'/fixture/properties/'+priced.id;
+  assert.equal((await request(path,'GET')).status,401);
+  assert.equal((await request(path,'GET',actors[2].token)).status,403);
+  const input={expectedVersion:'1',mode:'edit',price:{priceOrRent:45000}};
+  assert.equal((await request(path+'/price','PATCH',owner,input)).status,400);
+  assert.equal((await request(path+'/price','PATCH',actors[2].token,input,'key')).status,403);
+  const saved=await request(path+'/price','PATCH',owner,input,'key');
+  assert.equal(saved.status,200);assert.equal(saved.cache,'private, no-store');
+  const read=await request(path,'GET',owner);
+  assert.equal(read.status,200);assert.equal(read.cache,'private, no-store');assert.equal(read.body.item.rent,45000);
+  assert.doesNotMatch(JSON.stringify(read.body),/SYNTHETIC_OWNER|SYNTHETIC_BROKER|ownerPhone|brokerPhone|sourceRef|media/);
+  assert.equal(await f.receiptCount(),1);
+}),[source],[priced],opts));
+test('HTTP concurrent price retries return identical receipts and conflict reuse is sanitized',async()=>fixture(async f=>httpFixture(f,async url=>{
+  const path=url+'/fixture/properties/'+priced.id+'/price',input={expectedVersion:'1',mode:'edit',price:{priceOrRent:45000}};
+  const [a,b]=await Promise.all([request(path,'PATCH',owner,input,'retry'),request(path,'PATCH',owner,input,'retry')]);
+  assert.equal(a.status,200);assert.deepEqual(a,b);
+  const conflict=await request(path,'PATCH',owner,{...input,price:{priceOrRent:46000}},'retry');
+  assert.equal(conflict.status,409);assert.deepEqual(conflict.body,{ok:false,code:'CONFLICT'});
+  const forged=await request(path,'PATCH',owner,{expectedVersion:'2',mode:'edit',price:{priceOrRent:46000,askingPriceUnit:'INR'}},'forged');
+  assert.equal(forged.status,422);assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
+}),[source],[priced],opts));
+test('HTTP mapping uses server preflight only and replays authorized receipt',async()=>fixture(async f=>httpFixture(f,async url=>{
+  const path=url+'/fixture/properties/'+property.id,body={expectedVersion:'1',projectId:'CP-FIXTURE'};
+  assert.equal((await request(path+'/mapping','POST',owner,body,'map')).status,403);
+  assert.equal((await request(path+'/mapping','POST',admin,{...body,evidence:{}},'map')).status,400);
+  const a=await request(path+'/mapping','POST',admin,body,'map'),b=await request(path+'/mapping','POST',admin,body,'map');
+  assert.equal(a.status,200);assert.deepEqual(a,b);
+  assert.equal((await request(path,'GET',admin)).body.item.projectId,'CP-FIXTURE');
+  assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
+}),[source],[property],opts));
