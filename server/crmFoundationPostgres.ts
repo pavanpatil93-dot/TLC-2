@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
+import { resolveCanonicalCrmEvidence, resolveCanonicalAssignee } from './crmCanonicalEvidence.js';
+import { createCanonicalEvidencePostgresReader } from './crmCanonicalEvidencePostgres.js';
 import type { CrmFoundationRepository, CrmFoundationTransaction, CrmClientRecord, CrmRequirementRecord,
   CrmFoundationActivity, CrmSourceEvidence, CrmOperationRecord } from './crmFoundationRepository.js';
 
@@ -8,7 +10,7 @@ import type { CrmFoundationRepository, CrmFoundationTransaction, CrmClientRecord
  * must be resolved from canonical persisted rows by a reviewed integration.
  * The caller owns the pool. Retried callbacks must have no external effects.
  */
-export function createCrmFoundationPostgresRepository(pool: Pool, schema: string): CrmFoundationRepository {
+export function createCrmFoundationPostgresRepository(pool: Pool, schema: string, options: { canonicalEvidence?: boolean } = {}): CrmFoundationRepository {
   if (!/^crm_test_[a-f0-9]{32}$/.test(schema)) throw new Error('Disposable CRM schema required');
   const table = (name: string) => '"' + schema + '"."' + name + '"';
   const clients=table('clients'), requirements=table('requirements'), activities=table('activities');
@@ -22,8 +24,10 @@ export function createCrmFoundationPostgresRepository(pool: Pool, schema: string
   const client = (row: CrmClientRecord): CrmClientRecord => ({...row,createdAt:iso(row.createdAt)});
   const activity = (row: CrmFoundationActivity): CrmFoundationActivity => ({...row,occurredAt:iso(row.occurredAt)});
   function transactionPort(connection: PoolClient): CrmFoundationTransaction {
+    const canonical = options.canonicalEvidence === true ? createCanonicalEvidencePostgresReader(connection,schema) : null;
     return {
       async resolveSource(id) {
+        if(canonical){const result=await resolveCanonicalCrmEvidence(canonical,id);return result.ok?result.evidence:null;}
         // A shared row lock prevents consent/scope changes during a write.
         const row = (await connection.query<CrmSourceEvidence>(
           `SELECT source_id AS "sourceId", segment, consent_verified AS "consentVerified", verified_account_id AS "verifiedAccountId" FROM ${sources} WHERE source_id=$1 FOR SHARE`,[id])).rows[0];
@@ -35,6 +39,7 @@ export function createCrmFoundationPostgresRepository(pool: Pool, schema: string
         return row;
       },
       async isEligibleAssignee(id) {
+        if(canonical)return resolveCanonicalAssignee(canonical,id);
         return Boolean((await connection.query(`SELECT account_id FROM ${assignees} WHERE account_id=$1 AND active=true AND commercial=true FOR SHARE`,[id])).rowCount);
       },
       async getOperation(actor,id) {
