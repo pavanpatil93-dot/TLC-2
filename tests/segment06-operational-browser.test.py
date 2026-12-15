@@ -128,6 +128,8 @@ class OperationalDashboardBrowser(unittest.TestCase):
         self.page.get_by_role('button',name='Show more actions').focus();self.page.keyboard.press('Enter')
         expect(self.page.get_by_text('Showing 25 of 25 available actions.')).to_be_visible()
         expect(self.page.get_by_role('button',name='Show more actions')).to_have_count(0)
+        self.assertEqual(self.page.evaluate('document.activeElement.tagName'),'LI')
+        self.assertEqual(self.page.evaluate('Array.from(document.activeElement.parentElement.children).indexOf(document.activeElement)'),20)
         self.assertNotIn('PRIVATE_',self.page.locator('body').inner_text())
 
 if __name__=='__main__':
