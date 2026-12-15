@@ -162,3 +162,43 @@ export function buildBrokerOnboardingInvitation(broker: BrokerProfile): string |
     'The Leasing Company',
   ].join('\n');
 }
+
+export const BROKER_ONBOARDING_QUEUES = [
+  'details', 'ready', 'review', 'claimed', 'restricted',
+] as const;
+export type BrokerOnboardingQueue = typeof BROKER_ONBOARDING_QUEUES[number];
+
+/** Current recorded profile states, not historical funnel events or unique people. */
+export function summarizeBrokerOnboarding(profiles: readonly BrokerProfile[]) {
+  const ids = new Map<string, BrokerProfile[]>();
+  let missingId = 0;
+  for (const profile of profiles) {
+    if (typeof profile.id !== 'string' || !profile.id.trim()) { missingId++; continue; }
+    const key = profile.id.trim();
+    const rows = ids.get(key) || [];
+    rows.push(profile);
+    ids.set(key, rows);
+  }
+  const queues: Record<BrokerOnboardingQueue, BrokerProfile[]> = {
+    details: [], ready: [], review: [], claimed: [], restricted: [],
+  };
+  let excluded = 0, duplicateGroups = 0, missingMarket = 0, missingSpecialisation = 0, missingMobile = 0;
+  for (const rows of ids.values()) {
+    const commercial = rows.filter(p => p.directorySheet === 'Commercial Brokers' || p.directorySheet === 'Land & Multi-Segment');
+    if (!commercial.length) { excluded++; continue; }
+    if (rows.length > 1) { duplicateGroups++; continue; }
+    const p = commercial[0];
+    const readiness = getBrokerOnboardingReadiness(p);
+    if (readiness.stage === 'Restricted access') { queues.restricted.push(p); continue; }
+    if (!readiness.checks[1].complete) missingMobile++;
+    if (!readiness.checks[2].complete) missingMarket++;
+    if (!readiness.checks[3].complete) missingSpecialisation++;
+    if (readiness.stage === 'Claimed and verified') queues.claimed.push(p);
+    else if (p.verificationStatus === 'Pending Verification' || !['Ready for assisted invitation', 'Profile details incomplete'].includes(readiness.stage)) queues.review.push(p);
+    else if (readiness.canPrepareInvitation) queues.ready.push(p);
+    else queues.details.push(p);
+  }
+  const total = ids.size - excluded;
+  return { total, excluded, missingId, duplicateGroups, queues, missingMarket, missingSpecialisation, missingMobile,
+    activeClassifiable: total - duplicateGroups - queues.restricted.length };
+}
