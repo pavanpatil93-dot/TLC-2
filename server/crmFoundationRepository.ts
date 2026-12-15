@@ -54,6 +54,8 @@ export interface CrmOperationRecord {
  * and (requirementId,version). No non-transactional side effects.
  */
 export interface CrmFoundationTransaction {
+  revalidateActor(principal: AuthenticatedPrincipal): Promise<boolean>;
+  getClient(id: string): Promise<CrmClientRecord | null>;
   resolveSource(sourceId: string): Promise<CrmSourceEvidence | null>;
   isEligibleAssignee(accountId: string): Promise<boolean>;
   getOperation(actorId: string, operationId: string): Promise<CrmOperationRecord | null>;
@@ -102,9 +104,31 @@ function authorize(principal: AuthenticatedPrincipal | null | undefined): string
 function fingerprint(parts: unknown[]): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
+async function requireActor(tx: CrmFoundationTransaction, principal: AuthenticatedPrincipal | null) {
+  if (!principal || !(await tx.revalidateActor(principal))) throw new CrmFoundationError('FORBIDDEN');
+}
+async function requireSource(tx: CrmFoundationTransaction, sourceId: string) {
+  const evidence = await tx.resolveSource(sourceId);
+  if (!evidence || evidence.sourceId !== sourceId || evidence.segment !== 'Commercial' || evidence.consentVerified !== true)
+    throw new CrmFoundationError('UNVERIFIED_SOURCE');
+  if (evidence.verifiedAccountId !== null) account(evidence.verifiedAccountId);
+  return evidence;
+}
+async function requireExistingSource(tx: CrmFoundationTransaction, requirement: CrmRequirementRecord) {
+  const evidence = await requireSource(tx, requirement.sourceId);
+  const client = await tx.getClient(requirement.clientId);
+  if (!client || client.id !== requirement.clientId || client.verifiedAccountId !== evidence.verifiedAccountId)
+    throw new CrmFoundationError('UNVERIFIED_SOURCE');
+}
 async function replay(tx: CrmFoundationTransaction, actor: string, operationId: string, hash: string) {
   const existing = await tx.getOperation(actor, operationId);
   if (!existing) return null;
+  // An old acknowledgement is not a continuing authorization grant.
+  const requirement = await tx.getRequirement(existing.receipt.requirementId);
+  if (!requirement || requirement.id !== existing.receipt.requirementId || requirement.segment !== 'Commercial'
+    || requirement.clientId !== existing.receipt.clientId || requirement.version < existing.receipt.version)
+    throw new CrmFoundationError('UNVERIFIED_SOURCE');
+  await requireExistingSource(tx, requirement);
   if (existing.fingerprint !== hash) throw new CrmFoundationError('OPERATION_CONFLICT');
   return {...existing.receipt};
 }
@@ -138,11 +162,10 @@ export function createCrmFoundationService(repo: CrmFoundationRepository) {
       const assignedToId = input.assignedToId === null ? null : id(input.assignedToId);
       const hash = fingerprint(['create',sourceId,transaction,text,assignedToId]);
       return repo.transaction(async tx => {
+        await requireActor(tx, principal);
         const prior = await replay(tx,actor,operationId,hash);
         if (prior) return prior;
-        const evidence = await tx.resolveSource(sourceId);
-        if (!evidence || evidence.sourceId !== sourceId || evidence.segment !== 'Commercial' || evidence.consentVerified !== true)
-          throw new CrmFoundationError('UNVERIFIED_SOURCE');
+        const evidence = await requireSource(tx, sourceId);
         if (await tx.findRequirementBySource(sourceId)) throw new CrmFoundationError('SOURCE_EXISTS');
         await validateAssignee(tx,assignedToId);
         const verified = evidence.verifiedAccountId === null ? null : account(evidence.verifiedAccountId);
@@ -172,10 +195,12 @@ export function createCrmFoundationService(repo: CrmFoundationRepository) {
       const assignedToId = input.assignedToId === null ? null : id(input.assignedToId);
       const hash = fingerprint(['update',requirementId,expected,text,assignedToId]);
       return repo.transaction(async tx => {
+        await requireActor(tx, principal);
         const prior = await replay(tx,actor,operationId,hash);
         if (prior) return prior;
         const existing = await tx.getRequirement(requirementId);
         if (!existing || existing.id !== requirementId || existing.segment !== 'Commercial') throw new CrmFoundationError('NOT_FOUND');
+        await requireExistingSource(tx, existing);
         if (existing.version !== expected) throw new CrmFoundationError('STALE_VERSION');
         await validateAssignee(tx,assignedToId);
         const now = new Date().toISOString(), version = expected + 1;
@@ -193,8 +218,10 @@ export function createCrmFoundationService(repo: CrmFoundationRepository) {
       authorize(principal);
       const key = id(requirementId);
       return repo.transaction(async tx => {
+        await requireActor(tx, principal);
         const requirement = await tx.getRequirement(key);
         if (!requirement || requirement.id !== key || requirement.segment !== 'Commercial') throw new CrmFoundationError('NOT_FOUND');
+        await requireExistingSource(tx, requirement);
         return {requirement:{...requirement},activities:(await tx.listActivities(key)).map(a=>({...a}))};
       });
     },
