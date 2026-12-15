@@ -5,6 +5,8 @@ import pg from 'pg';
 import {createPostgresShortsAdapter} from '../server/tlcShortsPostgresAdapter.mjs';
 import {createPolicyBackedShortsCommitter} from '../server/tlcShortsModerationPolicy.mjs';
 import {createPublicShortsReader} from '../server/tlcShortsPublicRead.mjs';
+import {createPublicShortsFeed} from '../server/tlcShortsPublicFeed.mjs';
+import {createShortsCursorCodec} from '../server/tlcShortsCursorCodec.mjs';
 
 test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_DISPOSABLE_PG!=='1'}, async t=>{
  const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'tlc_shorts_ci',user:'shorts_ci',password:'shorts_ci_fixture_only',max:8,connectionTimeoutMillis:5000,ssl:false});
@@ -97,6 +99,22 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
     assert.ok(await reader.getPublicShort('s7'));
     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"permissionVerified\":false}'::jsonb WHERE kind='rights' AND evidence_key=$1",[fbKey]);
     assert.equal(await reader.getPublicShort('s7'),null);
+  });
+  await t.test('bounded real database feed filters, paginates and rechecks revocation',async()=>{
+    const now=1000,fresh={checkedAtMs:500,validUntilMs:2000};
+    const reader=createPublicShortsFeed(createPostgresShortsAdapter(pool),createShortsCursorCodec(Buffer.alloc(32,7)),{clock:()=>now});
+    for(const [sid,content,category] of [['s8','800','property-tour'],['s9','900','project-tour'],['sA','901','property-tour']]){
+      const k='facebook:'+content;
+      await evidence('rights',k,{identityKey:k,evidenceId:'r'+content,basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,commercialCategory:category,...fresh});
+      await sub(a,sid,'https://facebook.com/reel/'+content);await act(a,sid,'approve',1);await act(a,sid,'publish',2);
+    }
+    const before=await snapshot();
+    const first=await reader.getPage({limit:1,category:'property-tour',associationType:'property',publicRef:'listing-public-1'});
+    assert.deepEqual(first.items.map(x=>x.shortId),['s8']);assert.ok(first.nextCursor);assert.deepEqual(await snapshot(),before);
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"permissionVerified\":false}'::jsonb WHERE kind='rights' AND evidence_key=$1",['facebook:901']);
+    const second=await reader.getPage({limit:1,category:'property-tour',associationType:'property',publicRef:'listing-public-1',cursor:first.nextCursor});
+    assert.deepEqual(second.items,[]);assert.equal(second.nextCursor,null);
+    assert.deepEqual((await reader.getPage({category:'project-tour'})).items.map(x=>x.shortId),['s9']);
   });
  }finally{await pool.end()}
 });

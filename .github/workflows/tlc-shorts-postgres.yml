@@ -31,7 +31,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: node --test tests/tlc-shorts-identity.test.mjs tests/tlc-shorts-repository.test.mjs tests/tlc-shorts-durable.test.mjs tests/tlc-shorts-postgres-adapter.test.mjs tests/tlc-shorts-moderation-policy.test.mjs tests/tlc-shorts-public-read.test.mjs
+      - run: node --test tests/tlc-shorts-identity.test.mjs tests/tlc-shorts-repository.test.mjs tests/tlc-shorts-durable.test.mjs tests/tlc-shorts-postgres-adapter.test.mjs tests/tlc-shorts-moderation-policy.test.mjs tests/tlc-shorts-public-read.test.mjs tests/tlc-shorts-public-feed.test.mjs tests/tlc-shorts-cursor.test.mjs
       - run: node --test tests/tlc-shorts-postgres.test.mjs
         env:
           TLC_SHORTS_DISPOSABLE_PG: '1'

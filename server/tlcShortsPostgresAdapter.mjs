@@ -11,6 +11,11 @@ export function createPostgresShortsAdapter(pool){
       try{
         await query('BEGIN ISOLATION LEVEL SERIALIZABLE');
         const tx=Object.freeze({
+          async listCandidateIds({after,limit}){
+            if((after!==null&&(typeof after!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(after)))||!Number.isInteger(limit)||limit<1||limit>65)throw Error('invalid-candidate-query');
+            const r=await query("SELECT id FROM tlc_shorts_p1_video WHERE ($1::text IS NULL OR id COLLATE \"C\">$1::text COLLATE \"C\") AND record->>'reviewStatus'='Approved' AND record->>'publicationStatus'='Published' ORDER BY id COLLATE \"C\" LIMIT $2",[after,limit]);
+            return r.rows.map(x=>x.id);
+          },
           async readVideo(id){
             const r=await query('SELECT record FROM tlc_shorts_p1_video WHERE id=$1 FOR UPDATE',[id]);
             return r.rows[0]?.record??null;
