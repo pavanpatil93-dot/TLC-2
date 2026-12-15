@@ -13,6 +13,8 @@ on:
       - 'server/brokerProposalLifecycle.ts'
       - 'server/brokerProposalLifecyclePostgres.ts'
       - 'tests/broker-proposal-lifecycle.test.mjs'
+      - 'server/brokerProposalLifecycleHttp.ts'
+      - 'tests/broker-proposal-lifecycle-http.test.mjs'
       - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
   push:
@@ -29,6 +31,8 @@ on:
       - 'server/brokerProposalLifecycle.ts'
       - 'server/brokerProposalLifecyclePostgres.ts'
       - 'tests/broker-proposal-lifecycle.test.mjs'
+      - 'server/brokerProposalLifecycleHttp.ts'
+      - 'tests/broker-proposal-lifecycle-http.test.mjs'
       - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
 permissions:
@@ -70,4 +74,4 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs tests/broker-proposal-lifecycle.test.mjs
+      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs tests/broker-proposal-lifecycle.test.mjs tests/broker-proposal-lifecycle-http.test.mjs
