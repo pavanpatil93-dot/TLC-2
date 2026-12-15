@@ -124,13 +124,13 @@ export async function createGiaPublicReadRepository(db:TlcDataRepository, provid
   const allowed=all.filter(r=>!relatedIndexed(r,x)||eligibleIndexed(r,x,fresh));
   const allowedSet=new Set(allowed);
   const usable=()=>{const t=clock();if(t<now||t-readAt>maxAge)throw Error('GIA repository snapshot unavailable');return t;};
-  const stillAllowed=(r:PropertyItem,t:number)=>allowedSet.has(r)&&(!relatedIndexed(r,x)||isFreshGiaEvidence(e,t));
+  const stillAllowed=(r:PropertyItem,sourceFresh:boolean)=>allowedSet.has(r)&&(!relatedIndexed(r,x)||sourceFresh);
   return {
     ...db,
-    listProperties:async()=>{const t=usable();return structuredClone(allowed.filter(r=>stillAllowed(r,t)));},
+    listProperties:async()=>{const t=usable(),sourceFresh=isFreshGiaEvidence(e,t);return structuredClone(allowed.filter(r=>stillAllowed(r,sourceFresh)));},
     getPropertyByIdOrCode:async(key:string)=>{
       const t=usable(),matches=x.lookup.get(norm(key))??[];
-      return matches.length===1&&stillAllowed(matches[0],t)?structuredClone(matches[0]):null;
+      return matches.length===1&&stillAllowed(matches[0],isFreshGiaEvidence(e,t))?structuredClone(matches[0]):null;
     },
     listCentralMedia:async()=>{
       usable();
