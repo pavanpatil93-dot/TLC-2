@@ -1,6 +1,7 @@
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
-import {open,readFile,rename,unlink,stat} from 'node:fs/promises';
+import {open,readFile,rename,unlink,stat,chmod} from 'node:fs/promises';
 import {join,basename} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {validateSyncSnapshot,type SyncSnapshot,type SyncSession} from '../../src/utils/crmSyncOutbox';
 import type {FencedSyncStorage} from '../../src/utils/crmSyncCoordinator';
 
@@ -31,36 +32,43 @@ function encode(state:DiskState,key:Buffer){
   if(result.length>LIMIT)throw Error('ENCRYPTED_STORE_LIMIT');return result;
 }
 /** Single exclusive process handle in a caller-created disposable test directory.
- * No live storage or key discovery. Lock files fail closed after abrupt death;
- * no automatic stale-lock recovery or rollback-resistant hardware counter.
+ * SQLite exclusive transaction holds OS file locks for the lifetime of the handle.
+ * Never delete or replace the guard database; abrupt process death releases OS locks.
+ * Test-only local filesystem, no rollback-resistant hardware counter.
  */
 export class EncryptedSyncStore implements FencedSyncStorage{
   private active:Readonly<SyncSession>|null=null;
   private tail:Promise<unknown>=Promise.resolve();
   private closed=false;
   private failed=false;
-  private constructor(private readonly dir:string,private readonly key:Buffer,private state:DiskState){}
-  static async reopen(dir:string,key:Buffer){
+  private constructor(private readonly dir:string,private key:Buffer,private state:DiskState,private readonly guard:DatabaseSync){}
+  static async reopen(dir:string,key:Buffer,existingOnly=false){
     if(!basename(dir).startsWith('tlc-crm-sync-')||key.length!==32)throw Error('DISPOSABLE_STORE_REQUIRED');
-    const lock=await open(join(dir,'exclusive.lock'),'wx',0o600);
-    await lock.close();
+    // A legacy sentinel is not proof of death. Never remove it automatically.
+    try{await stat(join(dir,'exclusive.lock'));throw Object.assign(Error('LEGACY_LOCK_REVIEW_REQUIRED'),{code:'EEXIST'});}
+    catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    const guard=new DatabaseSync(join(dir,'exclusive.sqlite'));
+    try{
+      guard.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE;');
+      await chmod(join(dir,'exclusive.sqlite'),0o600);
+    }catch(e){guard.close();if(/locked|busy/i.test(String((e as Error).message)))throw Object.assign(Error('STORE_LOCKED'),{code:'EEXIST'});throw e;}
     try{
       let state:DiskState={epochs:[],snapshots:[]};
       try{
         const path=join(dir,'queue.enc');
         if((await stat(path)).size>LIMIT)throw Error('ENCRYPTED_STORE_LIMIT');
         state=decode(await readFile(path),key);
-      }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
-      return new EncryptedSyncStore(dir,Buffer.from(key),state);
-    }catch(e){await unlink(join(dir,'exclusive.lock'));throw e;}
+      }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT'||existingOnly)throw e;}
+      return new EncryptedSyncStore(dir,Buffer.from(key),state,guard);
+    }catch(e){guard.close();throw e;}
   }
   private run<T>(fn:()=>Promise<T>):Promise<T>{
     const result=this.tail.then(()=>{if(this.closed||this.failed)throw Error('STORE_UNAVAILABLE');return fn();});
     this.tail=result.catch(()=>{});return result;
   }
-  private async write(next:DiskState){
+  private async write(next:DiskState,key=this.key){
     const file=join(this.dir,'queue.enc'),temp=join(this.dir,'queue-'+randomBytes(12).toString('hex')+'.tmp');
-    const data=encode(next,this.key);
+    const data=encode(next,key);
     let renamed=false;
     try{
       const h=await open(temp,'wx',0o600);
@@ -95,10 +103,21 @@ export class EncryptedSyncStore implements FencedSyncStorage{
     if(snapshots.length>100)throw Error('ENCRYPTED_STORE_LIMIT');
     await this.write({...this.state,snapshots});return true;
   });}
+  /** Rotation only while inactive; caller must retain both keys until reopen verification.
+   * A failure after rename is ambiguous: close, reopen existing with a retained candidate key.
+   * Never create a replacement queue on key-recovery failure. */
+  rotateKey(nextKey:Buffer){
+    const candidate=Buffer.from(nextKey);
+    return this.run(async()=>{
+      if(this.active||candidate.length!==32||candidate.equals(this.key)||this.state.epochs.length===0)throw Error('KEY_ROTATION_REQUIRES_INACTIVE_STORE');
+      await this.write(this.state,candidate);
+      this.key.fill(0);this.key=Buffer.from(candidate);
+    }).finally(()=>candidate.fill(0));
+  }
   async close(){
     if(this.closed)return;
     // Close immediately fences new requests, then drains any previously started write.
     this.closed=true;this.active=null;await this.tail;
-    this.key.fill(0);await unlink(join(this.dir,'exclusive.lock'));
+    this.key.fill(0);this.guard.close();
   }
 }
