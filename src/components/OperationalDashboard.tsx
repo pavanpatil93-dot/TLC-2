@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { categories, loadOperationalDashboard, sessionKey, type Action, type Category,
   type DashboardLoad, type OperationalReport, type OperationalSessionProvider } from '../lib/operationalDashboardClient';
 import { getInMemoryAccessToken } from '../lib/apiClient';
