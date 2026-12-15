@@ -762,3 +762,81 @@ test('same UUID under another authorized account uses separate receipt and curre
   assert.equal(f.snapshot().receipts.size,2);
   assert.equal(f.version(),5);
 });
+
+
+const wireFixtures = JSON.parse(read('tests/fixtures/segment12-sync-wire-v1.json'));
+test('portable wire golden vectors match canonical UTF-8 and independently computed SHA-256', () => {
+  for (const vector of wireFixtures.vectors) {
+    const prepared = sync.prepareOperation(vector.raw);
+    assert.ok(prepared, vector.name);
+    assert.equal(prepared.canonical,vector.canonical);
+    assert.equal(prepared.fingerprint,vector.fingerprint);
+    assert.equal(createHash('sha256').update(vector.canonical,'utf8').digest('hex'),vector.fingerprint);
+    assert.equal(sync.classifySyncResponse(scopeA,prepared,{status:200,contentType:'application/json; charset=utf-8',body:vector.acknowledgement}),'acknowledged');
+  }
+});
+
+test('strict wire rejects all malformed and ambiguous JSON fixture vectors', () => {
+  for (const input of wireFixtures.invalidJson) assert.throws(()=>sync.parseStrictSyncJson(input),undefined,input);
+});
+
+test('duplicate envelope and nested payload members rejected before hashing or transaction', async () => {
+  const duplicateEnvelope = raw().replace('"expectedVersion":3','"expectedVersion":3,"expectedVersion":4');
+  const duplicateNested = raw().replace('"count":1',String.raw`"count":1,"\u0063ount":2`);
+  for (const input of [duplicateEnvelope,duplicateNested]) {
+    assert.equal(sync.prepareOperation(input),null);
+    const f=transactionFixture();
+    assert.equal((await f.submit(input)).kind,'invalid');
+    assert.equal(f.reads(),0);
+    assert.equal(f.version(),3);
+  }
+});
+
+test('strict wire distinguishes separate object scopes, array order and Unicode normalization', () => {
+  assert.doesNotThrow(()=>sync.parseStrictSyncJson('{"a":{"x":1},"b":{"x":2}}'));
+  const a=sync.prepareOperation(raw({payload:{text:'é',order:[1,2]}}));
+  const b=sync.prepareOperation(raw({payload:{text:'e\u0301',order:[1,2]}}));
+  const c=sync.prepareOperation(raw({payload:{text:'é',order:[2,1]}}));
+  assert.notEqual(a.fingerprint,b.fingerprint);
+  assert.notEqual(a.fingerprint,c.fingerprint);
+});
+
+test('strict acknowledgement rejects duplicate fields, legacy success, coerced versions and wrong scope', () => {
+  const prepared=sync.prepareOperation(raw());
+  const valid=JSON.stringify(receipt());
+  for(const body of [
+    valid.replace('"resultingVersion":4','"resultingVersion":4,"resultingVersion":4'),
+    valid.replace('"resultingVersion":4','"resultingVersion":"4"'),
+    JSON.stringify({status:'success',action:'UPSERTED'}),
+    JSON.stringify(receipt(scopeB)),
+    JSON.stringify(receipt(scopeA,{protocolVersion:2})),
+    JSON.stringify(receipt(scopeA,{fingerprint:'0'.repeat(64)}))
+  ]) assert.equal(sync.classifySyncResponse(scopeA,prepared,{status:200,contentType:'application/json',body}),'review');
+});
+
+test('retry classification fixtures preserve operation identity and never acknowledge on HTTP status alone', () => {
+  const prepared=sync.prepareOperation(raw());
+  for(const vector of wireFixtures.retryCases) {
+    assert.equal(sync.classifySyncResponse(scopeA,prepared,{status:vector.status,contentType:'application/json',body:JSON.stringify(receipt())}),vector.outcome);
+  }
+  assert.equal(sync.classifySyncResponse(scopeA,prepared,null),'retry-same-operation');
+  assert.equal(sync.classifySyncResponse({...scopeA,active:false},prepared,null),'denied');
+});
+
+test('redirected and non-JSON success responses are never accepted even with matching receipt', () => {
+  const prepared=sync.prepareOperation(raw());
+  const body=JSON.stringify(receipt());
+  for (const response of [
+    {status:200,contentType:'application/json',body,redirected:true},
+    {status:200,contentType:'text/html',body},
+    {status:200,contentType:'application/jsonp',body},
+    {status:200,contentType:'application/json',body:'{"ok":true}'},
+    {status:200,contentType:'application/json',body:'x'.repeat(17000)}
+  ]) assert.equal(sync.classifySyncResponse(scopeA,prepared,response),'review');
+});
+
+test('numeric lexemes cannot round or normalize into a valid operation version', () => {
+  for(const numeric of ['3.0','3e0','3.0000000000000001','-0','9007199254740993']) {
+    assert.equal(sync.prepareOperation(raw().replace('"expectedVersion":3','"expectedVersion":'+numeric)),null);
+  }
+});
