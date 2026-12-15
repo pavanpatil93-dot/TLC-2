@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../lib/apiClient';
+import { BrokerRequirementQuality } from './BrokerRequirementQuality';
 import type { BrokerProfile } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { canManageBrokerNetwork } from '../utils/permissions';
@@ -176,6 +177,7 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
         </div>}
       </div>
       {audit && <BrokerDirectoryAuditPanel key={current.receivedAt} audit={audit} />}
+      <BrokerRequirementQuality key={current.receivedAt} />
       <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Readiness is not permission to contact, proof of identity, or an approval. Review or restricted records require the existing TLC governance process. Invitations open a manual recipient chooser only; confirm consent first. No actions here approve claims or automatically send messages.</p>
     </section>
   );
