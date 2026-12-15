@@ -1,0 +1,124 @@
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { apiRequest, getInMemoryAccessToken, restoreSession, setInMemoryAccessToken, tlcApi } from '../src/lib/apiClient';
+
+const originalFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = originalFetch; setInMemoryAccessToken(null); });
+
+function json(status: number, data: unknown) {
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+}
+function session(id: string, accessToken: string, role = 'Broker') {
+  return json(200, { ok: true, data: { accessToken, principal: { id, role, status: 'Active' } } });
+}
+function mock(handler: (url: string, options?: RequestInit) => Response | Promise<Response>) {
+  globalThis.fetch = async (url, options) => handler(String(url), options);
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+test('startup restores a session using one shared refresh request', async () => {
+  let calls = 0;
+  mock((url, options) => {
+    assert.equal(url, '/api/auth/refresh');
+    assert.equal(new Headers(options?.headers).get('X-Requested-With'), 'TLC-Session');
+    assert.equal(options?.credentials, 'same-origin');
+    calls++;
+    return session('a', 'restored');
+  });
+  const [a, b] = await Promise.all([restoreSession(), restoreSession()]);
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  assert.equal(calls, 1);
+  assert.equal(getInMemoryAccessToken(), 'restored');
+});
+
+test('simultaneous unauthorized requests renew once and retry with the new token', async () => {
+  let refreshes = 0;
+  let retries = 0;
+  mock((url, options) => {
+    if (url === '/api/auth/login') return session('a', 'old');
+    if (url === '/api/auth/refresh') { refreshes++; return session('a', 'new'); }
+    const token = new Headers(options?.headers).get('Authorization');
+    if (token === 'Bearer old') return json(401, { ok: false });
+    assert.equal(token, 'Bearer new');
+    retries++;
+    return json(200, { ok: true });
+  });
+  await tlcApi.login('test@example.invalid', 'mock');
+  const results = await Promise.all([apiRequest('/api/private/a'), apiRequest('/api/private/b')]);
+  assert.ok(results.every(r => r.ok));
+  assert.equal(refreshes, 1);
+  assert.equal(retries, 2);
+});
+
+for (const [label, refreshedId, role] of [['account', 'b', 'Broker'], ['role', 'a', 'Owner']]) {
+  test('refresh rejects a changed ' + label + ' and never retries private requests', async () => {
+    let calls = 0;
+    mock(url => {
+      if (url === '/api/auth/login') return session('a', 'old');
+      if (url === '/api/auth/refresh') return session(refreshedId, 'foreign', role);
+      calls++;
+      return json(401, { ok: false });
+    });
+    await tlcApi.login('test@example.invalid', 'mock');
+    const result = await apiRequest('/api/private');
+    assert.equal(result.ok, false);
+    assert.equal(calls, 1);
+    assert.equal(getInMemoryAccessToken(), null);
+  });
+}
+
+test('logout waits for pending refresh and prevents stale session restoration', async () => {
+  const pending = deferred<Response>();
+  const order: string[] = [];
+  mock(url => {
+    if (url === '/api/auth/login') return session('a', 'old');
+    if (url === '/api/auth/refresh') { order.push('refresh'); return pending.promise; }
+    assert.equal(url, '/api/auth/logout');
+    order.push('logout');
+    return json(200, { ok: true });
+  });
+  await tlcApi.login('test@example.invalid', 'mock');
+  const restoring = restoreSession();
+  const loggingOut = tlcApi.logout();
+  assert.deepEqual(order, ['refresh']);
+  pending.resolve(session('a', 'renewed'));
+  assert.equal((await restoring).ok, false);
+  assert.equal((await loggingOut).ok, true);
+  assert.deepEqual(order, ['refresh', 'logout']);
+  assert.equal(getInMemoryAccessToken(), null);
+});
+
+test('a private response started before logout is discarded', async () => {
+  const pending = deferred<Response>();
+  mock(url => {
+    if (url === '/api/auth/login') return session('a', 'old');
+    if (url === '/api/auth/logout') return json(200, { ok: true });
+    return pending.promise;
+  });
+  await tlcApi.login('test@example.invalid', 'mock');
+  const request = apiRequest('/api/private');
+  await tlcApi.logout();
+  pending.resolve(json(200, { ok: true, confidential: 'mock only' }));
+  const result = await request;
+  assert.equal(result.ok, false);
+  assert.equal(result.data, undefined);
+});
+
+test('transient refresh errors preserve the existing in-memory session', async () => {
+  mock(url => url === '/api/auth/login' ? session('a', 'old') : json(503, { ok: false }));
+  await tlcApi.login('test@example.invalid', 'mock');
+  assert.equal((await restoreSession()).status, 503);
+  assert.equal(getInMemoryAccessToken(), 'old');
+});
+
+test('logout failure clears local token and reports the failed response', async () => {
+  mock(url => url === '/api/auth/login' ? session('a', 'old') : json(503, { ok: false }));
+  await tlcApi.login('test@example.invalid', 'mock');
+  assert.equal((await tlcApi.logout()).ok, false);
+  assert.equal(getInMemoryAccessToken(), null);
+});
