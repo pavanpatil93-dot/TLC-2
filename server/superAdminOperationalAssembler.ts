@@ -12,8 +12,8 @@ type Snapshot<T,K extends SourceKind> =
       observedAt:string; records:readonly T[] }
   | { state:'partial'|'unavailable'; reason:UnavailableReason };
 type Evidence = { recordId:string; version:number; evidenceId:string };
-export type CanonicalFollowUp = FollowUpLead & { taskEvidence:Evidence };
-export type CanonicalNegotiation = NegotiationRecord & { negotiationEvidence:Evidence };
+export type CanonicalFollowUp = FollowUpLead & { taskVersion:number; taskState:'Open'|'Completed'|'Cancelled'; taskEvidence:Evidence };
+export type CanonicalNegotiation = NegotiationRecord & { negotiationVersion:number; negotiationEvidence:Evidence };
 export type CanonicalVisit = ScheduledVisit & {
   scheduleVersion:number;
   confirmation?:Evidence & { kind:'confirmed-appointment'; confirmedAt:string };
@@ -77,6 +77,12 @@ async function readSource<T,K extends SourceKind>(
        result.scope?.coverage!=='commercial-management'||observed===null||observed>now||
        now-observed>maxAgeMs||!Array.isArray(result.records)||!result.records.every(row=>valid(row,observed)))
       return missing('incomplete-scope');
+    const ids=new Set<string>();
+    for(const row of result.records){
+      const id=(row as {id:string}).id;
+      if(ids.has(id))return missing('incomplete-scope');
+      ids.add(id);
+    }
     return {state:'complete',observedAt:result.observedAt,records:result.records};
   }catch{return missing('read-failed');}
 }
@@ -107,13 +113,15 @@ export async function assembleOperationalSources(
     readSource(scope,'inventory',reader.readInventory?.bind(reader),now,maxAgeMs,row=>
       !!row&&isId(row.id)&&row.portfolio==='Commercial'),
     readSource(scope,'follow-up',reader.readFollowUps?.bind(reader),now,maxAgeMs,row=>
-      commercial(row)&&evidenceMatches(row.taskEvidence,row.id)),
+      commercial(row)&&['Open','Completed','Cancelled'].includes(row.taskState)&&
+      evidenceMatches(row.taskEvidence,row.id,row.taskVersion)&&Number.isSafeInteger(row.taskVersion)&&row.taskVersion>0),
     readSource(scope,'visit',reader.readVisits?.bind(reader),now,maxAgeMs,(row,observed)=>
       commercial(row)&&Number.isSafeInteger(row.scheduleVersion)&&row.scheduleVersion>0&&
       (row.status!=='Confirmed'||(row.confirmation?.kind==='confirmed-appointment'&&
         evidenceMatches(row.confirmation,row.id,row.scheduleVersion)&&validEvidenceDate(row.confirmation.confirmedAt,observed)))),
     readSource(scope,'negotiation',reader.readNegotiations?.bind(reader),now,maxAgeMs,row=>
-      commercial(row)&&evidenceMatches(row.negotiationEvidence,row.id)),
+      commercial(row)&&evidenceMatches(row.negotiationEvidence,row.id,row.negotiationVersion)&&
+      Number.isSafeInteger(row.negotiationVersion)&&row.negotiationVersion>0),
     financeRoles.has(principal.role)
       ? readSource(scope,'receivable',reader.readReceivables?.bind(reader),now,maxAgeMs,(row,observed)=>
           commercial(row)&&Number.isSafeInteger(row.ledgerVersion)&&row.ledgerVersion>0&&
@@ -123,7 +131,9 @@ export async function assembleOperationalSources(
   ]);
   const inventoryReport=buildOperationalInventoryReport(inventory as InventorySnapshot,asOfDate,options.staleAfterDays);
   return {inventory:inventoryReport, daily:buildDailyOperationalActions({
-    inventory:inventoryReport,followUps,visits,negotiations,receivables
+    inventory:inventoryReport,followUps:followUps.state==='complete'
+      ? {...followUps,records:followUps.records.filter(row=>row.taskState==='Open')}:followUps,
+    visits,negotiations,receivables
   },asOfDate,options.horizonDays),
     financialAccess:financeRoles.has(principal.role)?'permitted' as const:'restricted' as const};
 }
