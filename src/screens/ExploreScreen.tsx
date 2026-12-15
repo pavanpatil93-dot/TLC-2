@@ -37,7 +37,8 @@ import {
   classifyLocationMatch,
   canonicalizeLocation,
 } from '../utils/matching';
-import { discoveryRows, matchesPublicSearch } from '../utils/publicPropertySearch';
+import { buildPublicSearchIndex, discoveryRows, publicSearchScore, publicSearchSuggestions } from '../utils/publicPropertySearch';
+import { normalizeProjectKey } from '../utils/projectMedia';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -81,6 +82,10 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const isStaff = isStaffSession && portalView === 'admin';
   const selectedType = isStaff ? staffType : publicType;
   const scopedProperties = useMemo(() => discoveryRows(properties, isStaff), [properties, isStaff]);
+  const publicSearchIndex = useMemo(() => isStaff ? [] : buildPublicSearchIndex(scopedProperties, canonicalizeLocation, normalizeProjectKey), [scopedProperties, isStaff]);
+  const publicScores = useMemo(() => new Map(publicSearchIndex.map(entry => [entry.property.id, publicSearchScore(filter.query, entry)])), [publicSearchIndex, filter.query]);
+  const [dismissedSuggestionQuery, setDismissedSuggestionQuery] = useState<string | null>(null);
+  const suggestions = useMemo(() => isStaff || dismissedSuggestionQuery === filter.query ? [] : publicSearchSuggestions(filter.query, publicSearchIndex, canonicalizeLocation), [isStaff, dismissedSuggestionQuery, filter.query, publicSearchIndex]);
   type ExploreView = 'grid' | 'table';
   const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
   const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {
@@ -196,7 +201,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       }
 
       if (q && !isStaff) {
-        if (!matchesPublicSearch(q, [p.propertyCode, p.projectName, p.location, canonicalizeLocation(p.location), p.propertyType, p.transactionType, p.furnishing].map(value => String(value ?? '')))) return false;
+        if (publicScores.get(p.id) == null) return false;
       } else if (q) {
         const haystack = [
           p.propertyCode,
@@ -227,14 +232,18 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       if (filter.sortBy === 'AreaHighLow') {
         return (b.builtUpAreaSqFt ?? 0) - (a.builtUpAreaSqFt ?? 0);
       }
+      if (!isStaff && q) {
+        const relevance = (publicScores.get(b.id) ?? 0) - (publicScores.get(a.id) ?? 0);
+        if (relevance) return relevance;
+      }
       const aVer = a.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       const bVer = b.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       if (aVer !== bVer) return bVer - aVer;
-      return b.lastUpdated.localeCompare(a.lastUpdated);
+      return b.lastUpdated.localeCompare(a.lastUpdated) || (!isStaff && q ? a.id.localeCompare(b.id, 'en') : 0);
     });
 
     return sorted;
-  }, [scopedProperties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType]);
+  }, [scopedProperties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType, publicScores]);
 
   const shortlistedItems = useMemo(
     () => scopedProperties.filter((p) => shortlistIds.includes(p.id)),
@@ -271,8 +280,14 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-4 shadow-sm">
           <div className="flex items-center gap-2 rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-2">
             <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
-            <input type="search" value={filter.query} onChange={e=>setFilter(f=>({...f,query:e.target.value}))} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
+            <input type="search" maxLength={160} value={filter.query} onChange={e=>{setDismissedSuggestionQuery(null);setFilter(f=>({...f,query:e.target.value}));}} onKeyDown={e=>{if(e.key==='Escape')setDismissedSuggestionQuery(filter.query);}} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
           </div>
+          {suggestions.length > 0 && <div role="group" aria-label="Project and location suggestions" className="space-y-1">
+            <p className="text-xs font-semibold text-[#525A5F] dark:text-[#A5AEB4]">Search suggestions</p>
+            <div className="flex flex-wrap gap-1.5">{suggestions.map(suggestion => <button key={suggestion.kind+':'+suggestion.label} type="button" className={chip(false)+' text-left'} onClick={()=>{setFilter(f=>({...f,query:suggestion.label}));setDismissedSuggestionQuery(suggestion.label);}}>
+              <span className="text-xs opacity-75 mr-1">{suggestion.kind}:</span>{suggestion.label}
+            </button>)}</div>
+          </div>}
           <div className="grid gap-3 xl:grid-cols-[1.45fr_1fr_1.4fr]">
             <div><h2 className="text-sm font-semibold mb-2">Property type</h2><div className="grid grid-cols-4 gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-1 items-center justify-center min-h-14 px-1'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:'All'}));}}><Icon className="w-5 h-5"/>{label}</button>)}</div><div className="flex flex-wrap gap-1.5 mt-2">{['Commercial Building','Land / Plot','Warehouse'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:'All'}));}}>{label}</button>)}</div></div>
             <div><h2 className="text-sm font-semibold mb-2">Transaction</h2><div className="flex flex-wrap gap-1.5">{(['All','Lease','Sale','Pre-Leased'] as const).map(tx=><button key={tx} type="button" aria-pressed={(filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx} className={chip((filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx)} onClick={()=>{setTxMode(tx);setFilter(f=>({...f,tab:'All',minBudget:null,maxBudget:null}));}}>{tx}</button>)}</div></div>

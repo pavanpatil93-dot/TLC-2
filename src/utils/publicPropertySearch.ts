@@ -38,3 +38,80 @@ export function isPublicDiscoveryRow(p: PropertyItem): boolean {
 export function discoveryRows(rows: readonly PropertyItem[], isStaff: boolean): readonly PropertyItem[] {
   return isStaff ? rows : rows.filter(isPublicDiscoveryRow);
 }
+
+/** Local relevance only; never an investment/availability or CRM matching score. */
+function nearWord(a: string, b: string): boolean {
+  if (!/^[a-z]{5,40}$/.test(a) || !/^[a-z]{5,40}$/.test(b) || Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const diff = [...a].map((ch, i) => ch !== b[i] ? i : -1).filter(i => i >= 0);
+    return diff.length === 1 || (diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]);
+  }
+  const [short, long] = a.length < b.length ? [a,b] : [b,a];
+  let i = 0; while (i < short.length && short[i] === long[i]) i++;
+  return short.slice(i) === long.slice(i + 1);
+}
+
+type SearchNormalizer = (value: string) => string;
+export interface PublicSearchEntry {
+  property: PropertyItem;
+  identity: readonly string[];
+  fields: readonly string[];
+}
+const compactSearch = (value: string) => value.replace(/\s+/g, '');
+
+export function buildPublicSearchIndex(rows: readonly PropertyItem[], canonicalLocation: SearchNormalizer, canonicalProject: SearchNormalizer): PublicSearchEntry[] {
+  return rows.filter(isPublicDiscoveryRow).map(property => {
+    const identity = [...new Set([property.projectName, property.location, canonicalLocation(property.location), canonicalProject(property.projectName)].map(normalizeSearch).filter(Boolean))];
+    return { property, identity, fields: [...identity, ...[property.propertyCode, property.propertyType, property.transactionType, property.furnishing].map(value => normalizeSearch(String(value ?? '')))] };
+  });
+}
+
+function tokenWeight(token: string, identity: readonly string[], fields: readonly string[]): number {
+  if (fields.some(field => field.split(' ').includes(token))) return 12;
+  if (identity.some(field => field === token || compactSearch(field) === token)) return 11;
+  if (fields.some(field => field.includes(token))) return 7;
+  if (identity.some(field => field.split(' ').some(word => nearWord(token, word)))) return 3;
+  return 0;
+}
+
+export function publicSearchScore(query: string, entry: PublicSearchEntry): number | null {
+  if (query.length > 160) return null;
+  const q = normalizeSearch(query);
+  if (!q) return query.trim() ? null : 0;
+  const tokens = q.split(/\s+/);
+  if (tokens.length > 24) return null;
+  const weights = tokens.map(token => tokenWeight(token, entry.identity, entry.fields));
+  if (weights.some(weight => !weight)) return null;
+  const code = normalizeSearch(entry.property.propertyCode);
+  const project = normalizeSearch(entry.property.projectName);
+  const location = normalizeSearch(entry.property.location);
+  const bonus = code === q ? 100 : project === q ? 80 : location === q ? 60 :
+    entry.identity.includes(q) ? 45 : entry.identity.some(field => field.startsWith(q)) ? 25 : 0;
+  return weights.reduce((sum, weight) => sum + weight, bonus);
+}
+
+export interface PublicSearchSuggestion { kind: 'Project' | 'Location'; label: string; }
+export function publicSearchSuggestions(query: string, index: readonly PublicSearchEntry[], canonicalLocation: SearchNormalizer): PublicSearchSuggestion[] {
+  if (query.length > 160) return [];
+  const q = normalizeSearch(query);
+  if (q.length < 2) return [];
+  const candidates = new Map<string, PublicSearchSuggestion & { score: number }>();
+  for (const entry of index) {
+    // Defend against accidentally passing an unscoped index; labels are only
+    // the actual eligible public project's name or its public location.
+    if (!isPublicDiscoveryRow(entry.property)) continue;
+    const p = entry.property;
+    for (const [kind, label] of [['Project', p.projectName], ['Location', canonicalLocation(p.location) || p.location]] as const) {
+      const field = normalizeSearch(label);
+      if (!field || field === q) continue;
+      const score = field.startsWith(q) ? 100 : field.includes(q) ? 70 :
+        compactSearch(field).startsWith(compactSearch(q)) ? 60 :
+        q.split(' ').every(token => field.split(' ').some(word => word.startsWith(token) || nearWord(token, word))) ? 30 : 0;
+      if (!score) continue;
+      const key = kind + ':' + field;
+      const previous = candidates.get(key);
+      if (!previous || label.localeCompare(previous.label, 'en') < 0) candidates.set(key, {kind, label, score});
+    }
+  }
+  return [...candidates.values()].sort((a,b) => b.score - a.score || a.label.localeCompare(b.label, 'en') || a.kind.localeCompare(b.kind, 'en')).slice(0, 6).map(({kind,label}) => ({kind,label}));
+}

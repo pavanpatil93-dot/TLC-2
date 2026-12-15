@@ -12,6 +12,9 @@ on:
       - 'server/projections.ts'
       - 'scripts/test-public-property-search.mts'
       - 'scripts/test-public-discovery-privacy.mts'
+      - 'scripts/test-public-search-relevance.mts'
+      - 'src/utils/matching.ts'
+      - 'src/utils/projectMedia.ts'
       - '.github/workflows/segment-05-discovery-regression.yml'
 permissions:
   contents: read
@@ -26,3 +29,5 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npx --no-install tsx scripts/test-public-property-search.mts
       - run: npx --no-install tsx scripts/test-public-discovery-privacy.mts
+
+      - run: npx --no-install tsx scripts/test-public-search-relevance.mts
