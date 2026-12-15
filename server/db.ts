@@ -112,6 +112,7 @@ export interface TlcDataRepository {
   upsertProperty(item: PropertyItem): Promise<PropertyItem>;
   compareAndSetProperty(expected: PropertyItem, item: PropertyItem): Promise<PropertyItem | null>;
   commitPropertyChange(expected: PropertyItem, item: PropertyItem, audit: AuditLogEntry, resolvedBy?: string): Promise<PropertyItem | null>;
+  createPropertyWithAudit(item: PropertyItem, audit: AuditLogEntry): Promise<PropertyItem | null>;
   bulkUpsertProperties(items: PropertyItem[]): Promise<number>;
   reconcileMasterSheetProperties(
     syncedItems: PropertyItem[],
@@ -742,6 +743,30 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         );
         await client.query('COMMIT');
         return result.rows[0].payload;
+      }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+    },
+
+    // Insert-only creation. Serialize against competing property writes even
+    // where a normalized code uniqueness constraint has not been approved.
+    async createPropertyWithAudit(item,audit) {
+      if(!item.id?.trim()||!item.propertyCode?.trim()||audit.resourceType!=='property'||audit.resourceId!==item.id)throw Error('Invalid property identity.');
+      const client=await requirePool().connect();
+      try{
+        await client.query('BEGIN');
+        await client.query('LOCK TABLE tlc_properties IN SHARE ROW EXCLUSIVE MODE');
+        const duplicate=await client.query('SELECT id FROM tlc_properties WHERE id=$1 OR lower(trim(property_code))=lower(trim($2))',[item.id,item.propertyCode]);
+        if(duplicate.rowCount){await client.query('ROLLBACK');return null;}
+        const saved=await client.query<{payload:PropertyItem}>(
+          'INSERT INTO tlc_properties(id,property_code,verification_status,availability_status,payload,updated_at) VALUES ($1,$2,$3,$4,$5::jsonb,NOW()) RETURNING payload',
+          [item.id,item.propertyCode,item.verificationStatus,item.availabilityStatus,JSON.stringify(item)]);
+        const confirmed=await client.query('SELECT id FROM tlc_properties WHERE id=$1 AND property_code=$2 AND payload=$3::jsonb AND verification_status=$4 AND availability_status=$5',
+          [item.id,item.propertyCode,JSON.stringify(item),item.verificationStatus,item.availabilityStatus]);
+        if(saved.rowCount!==1||confirmed.rowCount!==1)throw Error('Property creation not confirmed.');
+        await client.query(
+          `INSERT INTO tlc_audit_logs(actor_id,actor_email,actor_role,action,resource_type,resource_id,metadata,created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,NOW())`,
+          [audit.actorId,audit.actorEmail,audit.actorRole,audit.action,audit.resourceType,audit.resourceId,JSON.stringify(audit.metadata??{})]);
+        await client.query('COMMIT');return saved.rows[0].payload;
       }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     },
 
