@@ -3,7 +3,7 @@ import { createBrokerProposalService } from '../../server/brokerProposalReposito
 import { createProposalLifecyclePostgresRepository } from '../../server/brokerProposalLifecyclePostgres.ts';
 import { createProposalLifecycleService } from '../../server/brokerProposalLifecycle.ts';
 
-export async function lifecycleFixture(){
+export async function lifecycleFixture(options={}){
  const f=await fixture(),{pool,t}=f;
  try{
   await pool.query(`
@@ -12,6 +12,11 @@ export async function lifecycleFixture(){
    CREATE TABLE ${t('crm_requirements')} (id text PRIMARY KEY,client_id text NOT NULL REFERENCES ${t('crm_clients')}(id),source_id text NOT NULL UNIQUE,version bigint NOT NULL CHECK(version>0),segment text NOT NULL,transaction_type text NOT NULL,active boolean NOT NULL);
    CREATE TABLE ${t('crm_links')} (broker_requirement_id text PRIMARY KEY REFERENCES ${t('requirements')}(id),broker_account_id text NOT NULL REFERENCES ${t('actors')}(id),broker_version bigint NOT NULL,crm_requirement_id text NOT NULL UNIQUE REFERENCES ${t('crm_requirements')}(id),crm_version bigint NOT NULL,verified boolean NOT NULL);
    CREATE TABLE ${t('crm_consents')} (source_id text PRIMARY KEY,client_account_id text NOT NULL REFERENCES ${t('actors')}(id),version text NOT NULL,consented_at timestamptz NOT NULL,revoked boolean NOT NULL,channel text NOT NULL);
+   CREATE TABLE ${t('proposal_consent_proofs')} (
+    proposal_id uuid PRIMARY KEY REFERENCES ${t('proposals')}(id),crm_requirement_id text NOT NULL,crm_requirement_version bigint NOT NULL CHECK(crm_requirement_version>0),
+    consent_source_id text NOT NULL,consent_version text NOT NULL,consented_at timestamptz NOT NULL
+   );
+   CREATE TRIGGER immutable_consent_proof BEFORE UPDATE OR DELETE ON ${t('proposal_consent_proofs')} FOR EACH ROW EXECUTE FUNCTION "${f.schema}".deny_mutation();
    CREATE TABLE ${t('lifecycle_events')} (
     id uuid PRIMARY KEY,proposal_id uuid NOT NULL REFERENCES ${t('proposals')}(id),revision bigint NOT NULL,previous_revision bigint NOT NULL,
     from_status text NOT NULL,status text NOT NULL,actor_id text NOT NULL REFERENCES ${t('actors')}(id),occurred_at timestamptz NOT NULL,
@@ -31,9 +36,9 @@ export async function lifecycleFixture(){
   const prop={id:'prop-a',propertyCode:'PROP-1',portfolio:'Commercial',propertyType:'Office',location:'Kharadi',projectName:'Synthetic Park',transactionType:'Lease',tab:'Off Lease',archiveStatus:'Active',availabilityStatus:'Available',verificationStatus:'Verified',approvalStatus:'Approved',carpetAreaSqFt:1000,rent:75000,priceOrRent:75000,priceSale:null};
   await f.put('requirements',req);await f.put('properties',prop);
   await pool.query(`INSERT INTO ${t('crm_links')} VALUES ($1,$2,1,$3,1,true)`,[req.id,'broker-a','crm-req-a']);
-  const receipt=await createBrokerProposalService(f.repo).submit('staff-a',{operationId:'op-a',requirementId:req.id,propertyId:prop.id,expectedRequirementVersion:1,expectedPropertyVersion:1});
+  const receipt=options.skipProposal?null:await createBrokerProposalService(f.repo).submit('staff-a',{operationId:'op-a',requirementId:req.id,propertyId:prop.id,expectedRequirementVersion:1,expectedPropertyVersion:1});
   const repo=createProposalLifecyclePostgresRepository(pool,f.schema);
-  return {...f,req,prop,proposalId:receipt.proposalId,lifecycleRepo:repo,service:createProposalLifecycleService(repo),
+  return {...f,req,prop,proposalId:receipt?.proposalId??null,lifecycleRepo:repo,service:createProposalLifecycleService(repo),
    async history(){return (await pool.query(`SELECT * FROM ${t('lifecycle_events')} ORDER BY revision`)).rows;}};
  }catch(e){await f.close();throw e;}
 }
