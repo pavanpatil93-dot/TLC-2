@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { revokeCurrentSession } from './authLogout.js';
+import { authCallbackUrl } from './authRedirect.js';
 import { verifyLiveSession, type SessionLookup } from './sessionLiveness.js';
 import type { NextFunction, Request, Response } from 'express';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
@@ -337,10 +338,13 @@ export function createSupabaseAuthService(
         payload.role === UserRole.OWNER ||
         payload.role === UserRole.DEVELOPER;
 
+      const emailRedirectTo = authCallbackUrl(config, 'verify');
+      if (!emailRedirectTo) return { ok: false, statusCode: 503, code: 'AUTH_REDIRECT_UNAVAILABLE', message: 'Email verification is temporarily unavailable.' };
       const { data, error } = await client.auth.signUp({
         email: cleanEmail,
         password: payload.password,
         options: {
+          emailRedirectTo,
           data: {
             full_name: payload.name.trim(),
             phone: phoneInfo.digits,
@@ -490,17 +494,9 @@ export function createSupabaseAuthService(
       const client = createStatelessClient();
       if (!client) return notConfiguredResult();
 
-      const candidateOrigin = (redirectOrigin || '').trim().toLowerCase().replace(/\/+$/, '');
-      const isAllowedRedirectOrigin =
-        Boolean(candidateOrigin) &&
-        (config.resolvedAllowedOrigins.includes(candidateOrigin) ||
-          (!config.isProduction &&
-            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(candidateOrigin)));
-      const safeOrigin = isAllowedRedirectOrigin ? candidateOrigin : config.publicHostname;
-
-      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${safeOrigin}/auth/reset-callback`,
-      });
+      const redirectTo = authCallbackUrl(config, 'recovery', redirectOrigin);
+      if (!redirectTo) return { ok: false, statusCode: 503, code: 'AUTH_REDIRECT_UNAVAILABLE', message: 'Password recovery is temporarily unavailable.' };
+      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
 
       if (error) {
         return {
@@ -531,117 +527,44 @@ export function createSupabaseAuthService(
       const cleanAccessToken = String(payload.accessToken || '').trim();
       const cleanRefreshToken = String(payload.refreshToken || '').trim();
       const cleanTokenHash = String(payload.tokenHash || '').trim();
-      const cleanType = String(payload.type || 'recovery').trim().toLowerCase();
-
-      if (cleanType && cleanType !== 'recovery') {
-        return {
-          ok: false,
-          statusCode: 400,
-          code: 'INVALID_RECOVERY_TYPE',
-          message: 'Invalid recovery link type. Please request a new password reset email.',
-        };
-      }
-
-      if (!cleanAccessToken && !cleanTokenHash) {
-        return {
-          ok: false,
-          statusCode: 400,
-          code: 'MISSING_RECOVERY_TOKEN',
-          message: 'Recovery token is missing or expired. Please request a new password reset link.',
-        };
-      }
-
+      const cleanType = String(payload.type || '').trim().toLowerCase();
+      const invalidRecovery = (): AuthServiceResult<never> => ({
+        ok: false, statusCode: 401, code: 'INVALID_RECOVERY_SESSION',
+        message: 'Recovery session could not be verified. Please request a new reset link.',
+      });
+      if (cleanType !== 'recovery' ||
+          (cleanTokenHash && (cleanAccessToken || cleanRefreshToken)) ||
+          (!cleanTokenHash && (!cleanAccessToken || !cleanRefreshToken))) return invalidRecovery();
+      if ([cleanAccessToken, cleanRefreshToken, cleanTokenHash].some(x => x.length > 16384)) return invalidRecovery();
       const client = createStatelessClient();
       if (!client) return notConfiguredResult();
-
       let verifiedEmail: string | undefined;
-
-      if (cleanTokenHash) {
-        const { data: verifyData, error: verifyError } = await client.auth.verifyOtp({
-          token_hash: cleanTokenHash,
-          type: 'recovery',
-        });
-        if (verifyError || !verifyData.user || !verifyData.session) {
-          return {
-            ok: false,
-            statusCode: 401,
-            code: 'INVALID_RECOVERY_TOKEN',
-            message: 'This password reset link is invalid or has expired. Please request a new reset link.',
-          };
-        }
-        verifiedEmail = verifyData.user.email || undefined;
-        const { error: updateErr } = await client.auth.updateUser({ password: newPassword });
-        if (updateErr) {
-          return {
-            ok: false,
-            statusCode: 400,
-            code: 'PASSWORD_UPDATE_FAILED',
-            message: updateErr.message || 'Unable to update password. Please choose a different strong password.',
-          };
-        }
-      } else {
-        const { data: userData, error: userErr } = await client.auth.getUser(cleanAccessToken);
-        if (userErr || !userData.user) {
-          return {
-            ok: false,
-            statusCode: 401,
-            code: 'INVALID_RECOVERY_TOKEN',
-            message: 'This password reset link is invalid or has expired. Please request a new reset link.',
-          };
-        }
-        verifiedEmail = userData.user.email || undefined;
-
-        if (cleanRefreshToken) {
-          const { error: sessionErr } = await client.auth.setSession({
-            access_token: cleanAccessToken,
-            refresh_token: cleanRefreshToken,
-          });
-          if (sessionErr) {
-            return {
-              ok: false,
-              statusCode: 401,
-              code: 'INVALID_RECOVERY_SESSION',
-              message: 'Recovery session could not be verified. Please request a new reset link.',
-            };
-          }
-          const { error: updateErr } = await client.auth.updateUser({ password: newPassword });
-          if (updateErr) {
-            return {
-              ok: false,
-              statusCode: 400,
-              code: 'PASSWORD_UPDATE_FAILED',
-              message: updateErr.message || 'Unable to update password. Please choose a different strong password.',
-            };
-          }
+      try {
+        if (cleanTokenHash) {
+          const { data, error } = await client.auth.verifyOtp({ token_hash: cleanTokenHash, type: 'recovery' });
+          if (error || !data.user || !data.session ||
+              !await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return invalidRecovery();
+          verifiedEmail = data.user.email || undefined;
         } else {
-          // Fallback when Supabase delivers only an access_token without a refresh_token
-          const goTrueRes = await fetch(`${config.supabaseUrl}/auth/v1/user`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              apikey: config.supabaseAnonKey,
-              Authorization: `Bearer ${cleanAccessToken}`,
-            },
-            body: JSON.stringify({ password: newPassword }),
+          // Legacy implicit callback: require BOTH provider credentials and bind the
+          // restored session to the same provider-authenticated account and session.
+          const { data: before, error: beforeError } = await client.auth.getUser(cleanAccessToken);
+          if (beforeError || !before.user ||
+              !await issuedSessionIsLive(client, cleanAccessToken, before.user.id)) return invalidRecovery();
+          const { data: after, error: afterError } = await client.auth.setSession({
+            access_token: cleanAccessToken, refresh_token: cleanRefreshToken,
           });
-          if (!goTrueRes.ok) {
-            const body = (await goTrueRes.json().catch(() => ({}))) as {
-              msg?: string;
-              message?: string;
-              error_description?: string;
-            };
-            return {
-              ok: false,
-              statusCode: goTrueRes.status === 401 ? 401 : 400,
-              code: 'PASSWORD_UPDATE_FAILED',
-              message:
-                body.msg ||
-                body.message ||
-                body.error_description ||
-                'Unable to update password with this recovery link.',
-            };
-          }
+          if (afterError || !after.user || !after.session || after.user.id !== before.user.id ||
+              !await issuedSessionIsLive(client, after.session.access_token, before.user.id)) return invalidRecovery();
+          // Do not authorize with decoded claims; both JWTs have passed provider and liveness checks above.
+          const sessionId = (token: string) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).session_id;
+          if (sessionId(cleanAccessToken) !== sessionId(after.session.access_token)) return invalidRecovery();
+          verifiedEmail = before.user.email || undefined;
         }
+        const { error } = await client.auth.updateUser({ password: newPassword });
+        if (error) return { ok: false, statusCode: 400, code: 'PASSWORD_UPDATE_FAILED', message: 'Unable to update password. Please request a new reset link.' };
+      } catch {
+        return invalidRecovery();
       }
 
       return {
