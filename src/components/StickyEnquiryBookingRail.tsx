@@ -409,7 +409,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
                             return checked ? (current.includes(unit.id) || current.length >= 20 ? current : [...current, unit.id]) : current.filter(id => id !== unit.id);
                           });
                         }}/>
-                      <span>{unit.propertyCode} · {unit.propertyType} · {unit.tab}{unit.builtUpAreaSqFt > 0 ? ` · ${formatNumber(unit.builtUpAreaSqFt)} sq.ft. built-up` : ''}</span>
+                      <span>{unit.propertyCode} · {unit.propertyType} · {unit.tab}{typeof unit.builtUpAreaSqFt === 'number' && Number.isFinite(unit.builtUpAreaSqFt) && unit.builtUpAreaSqFt > 0 ? ` · ${formatNumber(unit.builtUpAreaSqFt)} sq.ft. built-up` : ''}</span>
                     </label>
                   ))}
                 </div>

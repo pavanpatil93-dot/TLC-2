@@ -1,0 +1,194 @@
+name: Segment 10 developer sales policy
+on:
+  pull_request:
+    paths:
+      - 'server/developerSalesPolicy.ts'
+      - 'tests/developer-sales-policy.test.ts'
+      - 'server/developerSalesEvidence.ts'
+      - 'tests/developer-sales-evidence.test.ts'
+      - 'docs/development/sql/segment10-developer-visit-persistence.proposal.sql'
+      - 'tests/developer-visit-persistence.fixture.sql'
+      - 'docs/development/sql/segment10-developer-evidence-lifecycle.proposal.sql'
+      - 'tests/developer-evidence-lifecycle.fixture.sql'
+      - 'docs/development/SEGMENT_10_DEVELOPER_SALES_CHECKPOINT.md'
+      - 'docs/development/sql/segment10-visit-evidence-revisions.proposal.sql'
+      - 'tests/developer-visit-evidence-revisions.fixture.sql'
+      - 'server/developerVisitStatus.ts'
+      - 'tests/developer-visit-status.test.ts'
+      - 'docs/development/sql/segment10-visit-status.proposal.sql'
+      - 'tests/developer-visit-status.fixture.sql'
+      - 'docs/development/sql/segment10-visit-collection.proposal.sql'
+      - 'tests/developer-visit-collection.fixture.sql'
+      - 'tests/developer-visit-collection.test.ts'
+      - 'docs/development/sql/segment10-visit-continuation.proposal.sql'
+      - 'tests/developer-visit-continuation.fixture.sql'
+      - 'tests/developer-visit-continuation.test.ts'
+      - 'src/utils/developerVisitDashboard.ts'
+      - 'server/developerClaims.ts'
+      - 'docs/development/sql/segment10-developer-claims.proposal.sql'
+      - 'tests/developer-claims.fixture.sql'
+      - 'tests/developer-claims.test.ts'
+      - 'docs/development/sql/segment10-claim-corrections.proposal.sql'
+      - 'tests/developer-claim-corrections.fixture.sql'
+      - 'tests/developer-claim-corrections.test.ts'
+      - 'docs/development/sql/segment10-claim-provenance.proposal.sql'
+      - 'tests/developer-claim-provenance.fixture.sql'
+      - 'tests/developer-claim-provenance.test.ts'
+      - '.github/workflows/segment10-developer-sales-policy.yml'
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test tests/developer-sales-policy.test.ts tests/developer-sales-evidence.test.ts tests/developer-visit-status.test.ts tests/developer-visit-collection.test.ts tests/developer-visit-continuation.test.ts tests/developer-claims.test.ts tests/developer-claim-corrections.test.ts tests/developer-claim-provenance.test.ts
+  persistence:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: segment10_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d segment10_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+      PGDATABASE: segment10_fixture
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic PostgreSQL authorization and privacy tests
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-persistence.fixture.sql
+      - name: Concurrent acknowledgement retries
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.acknowledge_visit('acct1','v-race')" > /tmp/seg10-a &
+          a=$!
+          psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.acknowledge_visit('acct1','v-race')" > /tmp/seg10-b &
+          b=$!
+          wait "$a"
+          wait "$b"
+          diff <(printf '%s\n' acknowledged already_acknowledged | sort) <(cat /tmp/seg10-a /tmp/seg10-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.acknowledgements WHERE visit_id='v-race'")" = 1
+          echo 'PASS: concurrent retries create exactly one acknowledgement'
+      - name: Synthetic reviewer and evidence lifecycle
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-evidence-lifecycle.fixture.sql
+      - name: Concurrent membership and registration conflict checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.review_membership('admin1','acct7','p1','d1',true,0,'ev-race')" > "/tmp/member-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' approved stale | sort) <(cat /tmp/member-a /tmp/member-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.evidence_events WHERE subject_id='acct7'")" = 1
+          echo 'PASS: concurrent membership CAS creates one audit event'
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.register_reviewed_visit('admin1','race-$n','e1','p1','d1','crm','ref-race','2026-01-01 11:00Z','proof-race')" > "/tmp/visit-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' registered conflict | sort) <(cat /tmp/visit-a /tmp/visit-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.visits WHERE source_namespace='crm' AND source_ref='ref-race'")" = 1
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.evidence_events WHERE evidence_ref='proof-race'")" = 1
+          echo 'PASS: concurrent source conflict creates one visit and audit event'
+      - name: Versioned evidence lifecycle
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-evidence-revisions.fixture.sql
+      - name: Concurrent evidence corrections and acknowledgement
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.review_visit_evidence('admin1','v-evidence-race','attendance',true,0,'attendance-race-$n','2026-01-02 11:00Z')" > "/tmp/evidence-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' verified stale | sort) <(cat /tmp/evidence-a /tmp/evidence-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.visit_evidence_history WHERE visit_id='v-evidence-race' AND evidence_kind='attendance'")" = 1
+          echo 'PASS: concurrent evidence CAS persists exactly one revision'
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.review_visit_evidence('admin1','v-evidence-race','attribution',true,0,'attribution-race',NULL)")" = verified
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.acknowledge_visit('acct1','v-evidence-race',1,1)" > "/tmp/ack-version-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' acknowledged already_acknowledged | sort) <(cat /tmp/ack-version-a /tmp/ack-version-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.acknowledgement_evidence WHERE visit_id='v-evidence-race'")" = 1
+          echo 'PASS: concurrent versioned acknowledgement persists one snapshot'
+      - name: Read-only visit status reconciliation
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-status.fixture.sql
+      - name: Scoped visit collection and bounded aggregate reconciliation
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-collection.fixture.sql
+      - name: Scalable visit continuation and bounded scan fixtures
+        run: PGOPTIONS='-c statement_timeout=2000' psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-continuation.fixture.sql
+      - name: Developer claim readiness and reviewer lifecycle
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-claims.fixture.sql
+      - name: Concurrent claim submission and review
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.submit_project_claim('claim-race','claim-race-$n','p1','race-org','race-auth')" > "/tmp/claim-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' submitted conflict | sort) <(cat /tmp/claim-a /tmp/claim-b | sort)
+          claim="$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT claim_id FROM tlc_developer_sales.project_claims WHERE account_id='claim-race'")"
+          test "$claim" = claim-race-a || test "$claim" = claim-race-b
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.claim_events WHERE claim_id='$claim'")" = 1
+          echo 'PASS: concurrent claim submissions persist one claim and one audit event'
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.review_project_claim('admin1','$claim','evidence_reviewed',1)" > "/tmp/review-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' evidence_reviewed stale | sort) <(cat /tmp/review-a /tmp/review-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.claim_events WHERE claim_id='$claim'")" = 2
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.memberships WHERE account_id='claim-race'")" = 0
+          echo 'PASS: concurrent claim review persists one transition without membership grant'
+      - name: Claim correction withdrawal and reviewer queue
+        run: PGOPTIONS='-c statement_timeout=2000' psql -X -v ON_ERROR_STOP=1 -f tests/developer-claim-corrections.fixture.sql
+      - name: Concurrent claim corrections
+        shell: bash
+        run: |
+          set -euo pipefail
+          claim="$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT claim_id FROM tlc_developer_sales.project_claims WHERE account_id='claim-race'")"
+          test "$claim" = claim-race-a || test "$claim" = claim-race-b
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.change_project_claim('claim-race','$claim','resubmitted',2,'race-org2','race-auth')" > "/tmp/correction-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' resubmitted stale | sort) <(cat /tmp/correction-a /tmp/correction-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.claim_versions WHERE claim_id='$claim'")" = 3
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT organization_ref FROM tlc_developer_sales.claim_versions WHERE claim_id='$claim' AND revision=1")" = race-org
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.memberships WHERE account_id='claim-race'")" = 0
+          echo 'PASS: concurrent correction persists one new revision and preserves original evidence'
+      - name: Trusted evidence provenance and independent verification
+        run: PGOPTIONS='-c statement_timeout=2000' psql -X -v ON_ERROR_STOP=1 -f tests/developer-claim-provenance.fixture.sql
+      - name: Concurrent evidence verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.decide_claim_evidence('prov-reviewer','prov-race','verified',1,'verify-race-$n')" > "/tmp/prov-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' verified stale | sort) <(cat /tmp/prov-a /tmp/prov-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.claim_provenance_events WHERE evidence_ref='prov-race'")" = 2
+          echo 'PASS: concurrent evidence verification commits one decision'

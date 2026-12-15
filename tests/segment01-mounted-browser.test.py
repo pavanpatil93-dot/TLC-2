@@ -360,5 +360,17 @@ class MountedTests(unittest.TestCase):
         link.wait_for()
         self.assertEqual(link.get_attribute('href'),'https://www.google.com/maps/search/?api=1&query=Pune')
 
+    def test_gia_unknown_area_omits_unverified_measurement(self):
+        self.page.evaluate("fixture.gia(['null-area','zero-area','negative-area','invalid-area','valid-area'])")
+        for ident in ('null-area','zero-area','negative-area','invalid-area'):
+            unit = self.page.get_by_role('checkbox',name='SYN-'+ident+' · Office · Off Lease',exact=True)
+            unit.wait_for()
+            unit.check()
+        self.gia_unit('valid-area').wait_for()
+        self.fill('Synthetic Guest')
+        self.submit().click()
+        self.page.wait_for_function('fixture.calls().length===1')
+        self.assertEqual(self.page.evaluate('fixture.calls()[0].payload.giaShortlistIds'),['null-area','zero-area','negative-area','invalid-area'])
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

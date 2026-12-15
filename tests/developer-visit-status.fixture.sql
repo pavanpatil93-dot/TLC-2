@@ -1,0 +1,48 @@
+\set ON_ERROR_STOP on
+-- Run after Cycle 05 concurrent fixture, disposable database only.
+\ir ../docs/development/sql/segment10-visit-status.proposal.sql
+BEGIN READ ONLY;
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')->>'evidenceState','current','current reviewed evidence');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')->>'acknowledgementState','current','current acknowledgement');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','new-v1')->>'evidenceState','revoked','revoked evidence diagnosed');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','new-v1')->>'acknowledgementState','historical','historical acknowledgement retained');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v1')->>'acknowledgementState','legacy','legacy acknowledgement distinguished');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v1')->>'evidenceState','legacy_or_unverified_registration','legacy registration not current');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct2','v-evidence-race')::text,NULL,'cross-account visit hidden');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','missing')::text,NULL,'missing visit indistinguishable');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct3','v1')::text,NULL,'suspended account hidden');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct4','v1')::text,NULL,'owner role denied');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct6','v1')::text,NULL,'revoked membership hidden');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('admin2','v1')::text,NULL,'cross-project reviewer hidden');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('readonly','v1')::text,NULL,'read-only role denied');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('admin1','v-evidence-race')->>'acknowledgementState','current','scoped reviewer can read');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('admin1','v-evidence-race')->>'canRequestAcknowledgement','false','reviewer cannot request acknowledgement');
+SELECT public.assert_equal((SELECT count(*)::text FROM jsonb_object_keys(tlc_developer_sales.read_visit_status('acct1','v-evidence-race'))),'7','minimal projection field count');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')->>'brokerageEligibility','Not determined','no brokerage implication');
+SELECT public.assert_equal(has_function_privilege('segment10_browser_fixture','tlc_developer_sales.read_visit_status(text,text)','EXECUTE')::text,'false','public status execution denied');
+COMMIT;
+BEGIN;
+UPDATE tlc_developer_sales.visits SET source_ref='changed-status' WHERE visit_id='v-evidence-race';
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')->>'evidenceState','stale_binding','changed registration source stale');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')->>'acknowledgementState','historical','stale source acknowledgement historical');
+ROLLBACK;
+BEGIN;
+UPDATE public.tlc_enquiries SET payload=jsonb_set(payload,'{contactConsent}','false') WHERE id='e1';
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')->>'evidenceState','source_invalid','revoked consent source invalid');
+ROLLBACK;
+BEGIN;
+UPDATE public.tlc_projects SET payload=jsonb_set(payload,'{developerId}','"d2"') WHERE id='p1';
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')::text,NULL,'developer association changed access denied');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('admin1','v-evidence-race')->>'evidenceState','source_invalid','reviewer diagnoses changed project source');
+ROLLBACK;
+BEGIN;
+UPDATE tlc_developer_sales.visits SET attendance_verified=false WHERE visit_id='v-evidence-race';
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','v-evidence-race')->>'evidenceState','inconsistent','projection mismatch diagnosed');
+ROLLBACK;
+SELECT public.assert_equal(tlc_developer_sales.register_reviewed_visit('admin1','status-pending','e1','p1','d1','crm','status-pending','2026-01-01 11:00Z','status-reg'),'registered','pending fixture registered');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','status-pending')->>'evidenceState','incomplete','missing evidence incomplete');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','status-pending')->>'canRequestAcknowledgement','false','incomplete cannot request');
+SELECT public.assert_equal(tlc_developer_sales.review_visit_evidence('admin1','status-pending','attendance',true,0,'status-a','2026-01-02 11:00Z'),'verified','pending attendance reviewed');
+SELECT public.assert_equal(tlc_developer_sales.review_visit_evidence('admin1','status-pending','attribution',true,0,'status-t',NULL),'verified','pending attribution reviewed');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('acct1','status-pending')->>'canRequestAcknowledgement','true','current unacknowledged developer can request');
+SELECT public.assert_equal(tlc_developer_sales.read_visit_status('admin1','status-pending')->>'canRequestAcknowledgement','false','current reviewer cannot request');

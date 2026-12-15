@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createShortsActionHttpHandler} from '../server/tlcShortsActionHttp.mjs';
+import {createShortsActionController} from '../src/features/shorts/shortsActionController.mjs';
+function register(test,assert,http,controller){
+ const item={shortId:'s1',provider:'youtube',sourceUrl:'https://www.youtube.com/watch?v=AbCdEf123_-',associations:[{type:'property',publicRef:'p1'}]};
+ const embed={mode:'consent-gated-youtube-embed',provider:'youtube',embedUrl:'https://www.youtube-nocookie.com/embed/AbCdEf123_-',fallbackUrl:item.sourceUrl};
+ const fallback={mode:'external-link',provider:'youtube',url:item.sourceUrl};
+ const route={kind:'canonical-path',type:'property',publicRef:'p1',path:'/properties/listing-1'};
+ const play={action:'playback',consent:true},assoc={action:'association',type:'property',publicRef:'p1'};
+ const fixture=()=>{let raw=embed,calls=0,fail=false;const h=http({resolvePlayback:async()=>{calls++;if(fail)throw Error('SECRET');return raw},resolveAssociation:async()=>{calls++;return raw}});return {h,set:x=>raw=x,calls:()=>calls,fail:()=>fail=true}};
+ const req=(f,path,method='GET')=>f.h.handle({method,target:'/api/public/shorts/s1/'+path});
+ test('action GET validates consent, reconstructs DTO and no-store',async()=>{const f=fixture();f.set({...embed,private:'SECRET'});const r=await req(f,'playback?consent=1');assert.equal(r.status,200);assert.deepEqual(r.body,embed);assert.equal(r.headers['cache-control'],'private, no-store, max-age=0')});
+ test('no consent cannot return embed; fallback accepted',async()=>{const f=fixture();assert.equal((await req(f,'playback?consent=0')).status,503);f.set(fallback);assert.equal((await req(f,'playback?consent=0')).status,200)});
+ test('malformed requests denied before service call',async()=>{const f=fixture();for(const p of ['playback?consent=true','playback?consent=1&consent=0','association?type=unit&publicRef=p1','association?type=property&publicRef=x%2fy','association?type=property&publicRef=p1&path=x','playback?consent=1\n'])assert.equal((await req(f,p)).status,400);assert.equal((await req(f,'playback?consent=1','POST')).status,405);assert.equal(f.calls(),0)});
+ test('revoked and outage responses generic no-store',async()=>{const f=fixture();f.set(null);assert.equal((await req(f,'playback?consent=1')).status,404);f.fail();const r=await req(f,'playback?consent=1');assert.equal(r.status,503);assert.equal(JSON.stringify(r).includes('SECRET'),false)});
+ test('association route cannot escape canonical path or mismatch public reference',async()=>{const f=fixture();f.set(route);assert.deepEqual((await req(f,'association?type=property&publicRef=p1')).body,route);for(const patch of [{path:'//evil.test'},{path:'/properties/../admin'},{path:'/properties/x?ref=secret'},{publicRef:'p2'},{path:'/projects/listing-1'}]){f.set({...route,...patch});assert.equal((await req(f,'association?type=property&publicRef=p1')).status,503)}});
+ test('malicious embed or mismatched fallback refused',async()=>{const f=fixture();for(const patch of [{embedUrl:'https://evil.test/embed/AbCdEf123_-'},{embedUrl:embed.embedUrl+'?autoplay=1'},{fallbackUrl:'https://www.youtube.com/watch?v=ZZZZZZZZZZZ'}]){f.set({...embed,...patch});assert.equal((await req(f,'playback?consent=1')).status,503)}});
+ test('one active descriptor and fresh request per playback',async()=>{let calls=0;const c=controller(async()=>{calls++;return embed});await c.run(item,play);assert.equal(c.getSnapshot().result.mode,embed.mode);await c.run({...item,shortId:'s2'},play);assert.equal(c.getSnapshot().shortId,'s2');assert.equal(calls,2);c.close();assert.equal(c.getSnapshot().result,null)});
+ test('late response after close or switch cannot remount player',async()=>{let resolve;const p=new Promise(r=>resolve=r);const c=controller(id=>id==='s1'?p:Promise.resolve(embed));const first=c.run(item,play);await c.run({...item,shortId:'s2'},play);resolve(embed);assert.equal(await first,null);assert.equal(c.getSnapshot().shortId,'s2');c.close();assert.equal(c.getSnapshot().status,'idle')});
+ test('revoked action and mismatched source clear prior descriptor',async()=>{let raw=embed;const c=controller(async()=>raw);await c.run(item,play);raw={...embed,fallbackUrl:'https://www.youtube.com/watch?v=ZZZZZZZZZZZ'};assert.equal(await c.run(item,play),null);assert.equal(c.getSnapshot().status,'error');assert.equal(c.getSnapshot().result,null)});
+ test('association validated against selected public membership',async()=>{const c=controller(async()=>route);assert.deepEqual(await c.run(item,assoc),route);assert.equal(await c.run({...item,associations:[]},assoc),null)});
+ test('Meta fallback only and unknown embed rejected',async()=>{const fb={...item,provider:'facebook',sourceUrl:'https://www.facebook.com/reel/123/'};const c=controller(async()=>({mode:'external-link',provider:'facebook',url:fb.sourceUrl}));assert.equal((await c.run(fb,play)).mode,'external-link');const d=controller(async()=>embed);assert.equal(await d.run(fb,play),null)});
+}
+register(test,assert,createShortsActionHttpHandler,createShortsActionController);
