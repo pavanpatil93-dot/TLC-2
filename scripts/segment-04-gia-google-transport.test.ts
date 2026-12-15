@@ -25,6 +25,9 @@ function mock(options:any={}){
   if(options.hang)await new Promise(resolve=>setTimeout(resolve,80));
   if(url.href==='https://oauth2.googleapis.com/token'){
    tokenCalls++;assert.equal(method,'POST');
+   if(options.tokenDelay)await new Promise(resolve=>setTimeout(resolve,options.tokenDelay));
+   if(options.badJson)return new Response('{not-json',{headers:{'content-type':'application/json'}});
+   if(options.badMime)return new Response('{}',{headers:{'content-type':'text/plain'}});
    const form=new URLSearchParams(String(init.body));assert.equal(form.get('grant_type'),'urn:ietf:params:oauth:grant-type:jwt-bearer');
    const jwt=form.get('assertion')!;const [head,claims,sig]=jwt.split('.');
    assert.equal(JSON.parse(Buffer.from(head,'base64url').toString()).alg,'RS256');
@@ -33,6 +36,7 @@ function mock(options:any={}){
    return Response.json(options.badToken?{access_token:'PRIVATE_FIXTURE',expires_in:5,token_type:'Bearer'}:{access_token:'synthetic-token-'+tokenCalls,expires_in:120,token_type:'Bearer'});
   }
   assert.equal(method,'GET');assert.match(headers.get('authorization')??'',/^Bearer synthetic-token-/);assert.ok(url.pathname.includes(GIA_SOURCE_SHEET));
+  if(options.badApiEnvelope)return Response.json({error:{message:'PRIVATE_FIXTURE'}});
   if(options.apiError)return Response.json({error:'PRIVATE_FIXTURE secret response'},{status:403});
   if(url.hostname==='www.googleapis.com'){
    driveCalls++;
@@ -102,4 +106,41 @@ test('actual Express revision change to unapproved source revokes direct list ph
 });
 test('actual Express upstream denial fails closed instead of using old evidence',async t=>{
  const f=mock(),app=await expressFixture(t,f);assert.equal((await app.request(direct)).status,200);f.options.apiError=true;assert.equal((await app.request(direct)).status,404);assert.equal((await app.request(project)).body.properties.length,0);assert.equal((await app.request(enquiry,body)).status,404);assert.equal(app.enquiries.length,0);
+});
+
+test('Drive monotonic version rollback remains blocked after explicit invalidation and failure',async()=>{
+ const f=mock();assert.ok(await f.provider());f.version('10');assert.equal(await f.provider(),null);
+ f.provider.invalidate();assert.equal(await f.provider(),null);f.version('12');assert.ok(await f.provider());
+});
+test('Drive version compares full decimal precision without Number rounding',async()=>{
+ const f=mock();f.version('9007199254740993');assert.ok(await f.provider());f.version('9007199254740992');assert.equal(await f.provider(),null);
+ f.version('9007199254740994');assert.ok(await f.provider());
+});
+test('explicit invalidation discards successful cache without clearing revision floor',async()=>{
+ const f=mock();const first=await f.provider();assert.ok(first);f.provider.invalidate();const next=await f.provider();assert.ok(next);assert.notEqual(first,next);assert.equal(f.counts().rangeCalls,6);
+});
+test('concurrent service-account token acquisition shares one refresh',async()=>{
+ const f=mock({tokenDelay:15});
+ await Promise.all(Array.from({length:20},()=>f.authenticate()));
+ assert.equal(f.counts().tokenCalls,1);
+ f.advance(95000);
+ await Promise.all(Array.from({length:20},()=>f.authenticate()));
+ assert.equal(f.counts().tokenCalls,2);
+});
+test('cancelled token waiter does not cancel other simultaneous authenticated caller',async()=>{
+ const f=mock({tokenDelay:25}),controller=new AbortController();
+ const cancelled=f.authenticate(GIA_SOURCE_SHEET,scopes,controller.signal);
+ const other=f.authenticate();
+ controller.abort();
+ await assert.rejects(cancelled,/GIA source transport unavailable/);
+ assert.ok(await other);assert.equal(f.counts().tokenCalls,1);
+});
+test('malformed JSON, wrong MIME and error envelope are sanitized and fail closed',async()=>{
+ for(const o of [{badJson:true},{badMime:true},{badApiEnvelope:true}]){const f=mock(o);assert.equal(await f.provider(),null);}
+});
+test('actual Express rejects rollback to previously approved Drive version',async t=>{
+ const f=mock(),app=await expressFixture(t,f);assert.equal((await app.request(direct)).status,200);
+ f.version('12');f.options.unapproved=true;assert.equal((await app.request(direct)).status,404);
+ f.version('11');f.options.unapproved=false;assert.equal((await app.request(direct)).status,404);
+ assert.equal((await app.request(enquiry,body)).status,404);assert.equal(app.enquiries.length,0);
 });
