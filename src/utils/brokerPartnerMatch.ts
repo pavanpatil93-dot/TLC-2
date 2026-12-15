@@ -1,0 +1,69 @@
+import type { BrokerProfile, PropertyItem } from '../types/tlc';
+
+export const PARTNER_MARKETS = [
+  'Kharadi', 'Viman Nagar', 'Mundhwa', 'Wagholi', 'Hadapsar', 'Magarpatta',
+  'Keshav Nagar', 'Kalyani Nagar', 'Vadgaon Sheri', 'Koregaon Park', 'Yerawada',
+  'Baner', 'Balewadi', 'Aundh', 'Hinjawadi', 'Nigdi', 'Ravet', 'Tathawade',
+  'Shivajinagar', 'Camp', 'NIBM', 'Undri',
+] as const;
+
+export const PARTNER_SPECIALISATIONS = [
+  'Office Leasing', 'Office Sale', 'Retail Leasing', 'Retail Sale',
+  'Pre-Leased Investment', 'Warehouse Leasing', 'Warehouse Sale',
+  'Commercial Land Sale', 'Commercial Land Leasing',
+] as const;
+
+const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const aliases: Record<string, string> = {
+  'keshavnagar': 'keshav nagar', 'yerwada': 'yerawada', 'hinjewadi': 'hinjawadi',
+  'wadgaon sheri': 'vadgaon sheri', 'viman nagar pune': 'viman nagar',
+};
+export const normalizePartnerMarket = (value: string) => {
+  const key = normalize(value);
+  return aliases[key] || key;
+};
+export const normalizePartnerSpecialisation = (value: string) => {
+  const key = normalize(value);
+  const map: Record<string, string> = {
+    'office lease': 'office leasing', 'office rental': 'office leasing', 'office resale': 'office sale',
+    'retail lease': 'retail leasing', 'shop leasing': 'retail leasing', 'showroom leasing': 'retail leasing',
+    'shop sale': 'retail sale', 'showroom sale': 'retail sale', 'retail resale': 'retail sale',
+    'pre leased': 'pre leased investment', 'pre leased properties': 'pre leased investment',
+    'warehouse lease': 'warehouse leasing', 'industrial leasing': 'warehouse leasing',
+    'industrial sale': 'warehouse sale', 'commercial land lease': 'commercial land leasing',
+  };
+  return map[key] || key;
+};
+
+export function partnerPropertySpecialisation(p: PropertyItem): string | null {
+  if (p.portfolio !== 'Commercial') return null;
+  const type = normalize(p.propertyType);
+  const tx = normalize(p.transactionType);
+  if (p.tab === 'Pre - Leased' || tx === 'pre leased sale' || tx === 'pre leased') return 'pre leased investment';
+  const action = tx === 'lease' || tx === 'rent' || p.tab === 'Off Lease' || p.tab === 'Shop Lease'
+    ? 'leasing' : tx === 'sale' || tx === 'resale' || tx === 'outright' || p.tab === 'Off Out' || p.tab === 'Shop Out'
+      ? 'sale' : null;
+  if (!action) return null;
+  const category = ['office', 'office space'].includes(type) ? 'office'
+    : ['shop', 'showroom', 'retail', 'retail space'].includes(type) ? 'retail'
+    : ['warehouse', 'industrial', 'industrial warehouse'].includes(type) ? 'warehouse'
+    : ['commercial land', 'land', 'plot'].includes(type) ? 'commercial land' : null;
+  return category ? category + ' ' + action : null;
+}
+
+export function matchPartnerProperties(
+  broker: Pick<BrokerProfile, 'workingLocations' | 'specializations' | 'accessStatus'>,
+  properties: readonly PropertyItem[],
+): PropertyItem[] {
+  if (broker.accessStatus !== 'Active') return [];
+  const markets = new Set(broker.workingLocations.map(normalizePartnerMarket).filter(Boolean));
+  const specs = new Set(broker.specializations.map(normalizePartnerSpecialisation).filter(Boolean));
+  return properties.filter(p => {
+    if (p.portfolio !== 'Commercial' || p.archiveStatus !== 'Active' ||
+        p.availabilityStatus !== 'Available' || p.verificationStatus !== 'Verified' ||
+        p.approvalStatus !== 'Approved' || p.sourceMissingFromMasterSheet ||
+        !p.propertyCode.trim()) return false;
+    const specialisation = partnerPropertySpecialisation(p);
+    return !!specialisation && markets.has(normalizePartnerMarket(p.location)) && specs.has(specialisation);
+  });
+}
