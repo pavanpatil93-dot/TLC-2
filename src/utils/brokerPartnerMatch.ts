@@ -40,9 +40,12 @@ export function partnerPropertySpecialisation(p: PropertyItem): string | null {
   const type = normalize(p.propertyType);
   const tx = normalize(p.transactionType);
   if (p.tab === 'Pre - Leased' || tx === 'pre leased sale' || tx === 'pre leased') return 'pre leased investment';
-  const action = tx === 'lease' || tx === 'rent' || p.tab === 'Off Lease' || p.tab === 'Shop Lease'
-    ? 'leasing' : tx === 'sale' || tx === 'resale' || tx === 'outright' || p.tab === 'Off Out' || p.tab === 'Shop Out'
-      ? 'sale' : null;
+  const explicitAction = ['lease', 'rent', 'rental', 'leasing'].includes(tx) ? 'leasing'
+    : ['sale', 'resale', 'outright', 'buy'].includes(tx) ? 'sale' : null;
+  const tabAction = ['Off Lease', 'Shop Lease'].includes(p.tab) ? 'leasing'
+    : ['Off Out', 'Shop Out'].includes(p.tab) ? 'sale' : null;
+  if (explicitAction && tabAction && explicitAction !== tabAction) return null;
+  const action = explicitAction || tabAction;
   if (!action) return null;
   const category = ['office', 'office space'].includes(type) ? 'office'
     : ['shop', 'showroom', 'retail', 'retail space'].includes(type) ? 'retail'
@@ -66,4 +69,16 @@ export function matchPartnerProperties(
     const specialisation = partnerPropertySpecialisation(p);
     return !!specialisation && markets.has(normalizePartnerMarket(p.location)) && specs.has(specialisation);
   });
+}
+
+/** Admin UI only; callers must use the existing server-scoped broker directory. */
+export function matchPropertyPartners(property: PropertyItem, brokers: readonly BrokerProfile[]): BrokerProfile[] {
+  const seen = new Set<string>();
+  return brokers.filter(broker => {
+    if (!broker.id || seen.has(broker.id) || broker.directorySheet === 'Residential Brokers') return false;
+    if (!matchPartnerProperties(broker, [property]).length) return false;
+    seen.add(broker.id);
+    return true;
+  }).sort((a, b) => Number(b.verificationStatus === 'Verified') - Number(a.verificationStatus === 'Verified')
+    || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
