@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { categories, loadOperationalDashboard, sessionKey, type Action, type Category,
   type DashboardLoad, type OperationalReport, type OperationalSessionProvider } from '../lib/operationalDashboardClient';
 import { getInMemoryAccessToken } from '../lib/apiClient';
@@ -39,10 +39,18 @@ function Metric({label,value}:{label:string;value:number|null}){
 }
 function ActionList({actions,onOpenAction}:{actions:Action[];onOpenAction?:OpenAction}){
   const [limit,setLimit]=useState(20);
+  const focusIndex=useRef<number|null>(null);
+  const list=useRef<HTMLOListElement>(null);
+  useLayoutEffect(()=>{
+    if(focusIndex.current===null)return;
+    const next=list.current?.children.item(focusIndex.current);
+    focusIndex.current=null;
+    if(next instanceof HTMLElement)next.focus();
+  },[limit]);
   return <div className="space-y-3">
     <p className="text-xs text-slate-600 dark:text-slate-300">Showing {formatCount(Math.min(limit,actions.length))} of {formatCount(actions.length)} available actions.</p>
-    <ol className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-      {actions.slice(0,limit).map(a=><li key={a.key} className="flex min-w-0 flex-wrap items-start justify-between gap-3 p-3 sm:p-4">
+    <ol ref={list} className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
+      {actions.slice(0,limit).map(a=><li key={a.key} tabIndex={-1} className="flex min-w-0 flex-wrap items-start justify-between gap-3 p-3 focus-visible:outline focus-visible:outline-2 sm:p-4">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{categoryLabels[a.category]} · P{a.priority}</p>
           <p className="mt-1 break-words text-sm font-semibold">{reasonLabels[a.reason]??'Review action'}</p>
@@ -57,7 +65,7 @@ function ActionList({actions,onOpenAction}:{actions:Action[];onOpenAction?:OpenA
           onClick={()=>onOpenAction(a.category,a.recordId)}>Open action<span className="sr-only">: {reasonLabels[a.reason]}</span></button>}
       </li>)}
     </ol>
-    {limit<actions.length&&<button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-600" onClick={()=>setLimit(n=>n+20)}>Show more actions</button>}
+    {limit<actions.length&&<button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-600" onClick={()=>{focusIndex.current=limit;setLimit(n=>n+20);}}>Show more actions</button>}
   </div>;
 }
 function ReportView({report,onOpenAction}:{report:OperationalReport;onOpenAction?:OpenAction}){
