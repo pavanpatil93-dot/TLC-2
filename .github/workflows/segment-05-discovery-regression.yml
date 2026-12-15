@@ -26,6 +26,9 @@ on:
       - 'src/utils/publicGeography.ts'
       - 'src/components/GeographicDiscovery.tsx'
       - 'scripts/test-public-geography.mts'
+      - 'src/utils/publicRecommendations.ts'
+      - 'src/components/PublicRequirementRecommendations.tsx'
+      - 'scripts/test-public-recommendations.mts'
       - 'src/utils/matching.ts'
       - 'src/utils/projectMedia.ts'
       - '.github/workflows/segment-05-discovery-regression.yml'
@@ -52,3 +55,5 @@ jobs:
       - run: npx --no-install tsx scripts/test-public-shortlist.mts
 
       - run: npx --no-install tsx scripts/test-public-geography.mts
+
+      - run: npx --no-install tsx scripts/test-public-recommendations.mts

@@ -42,6 +42,7 @@ import { normalizeProjectKey } from '../utils/projectMedia';
 import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
 import { selectPublicShortlist } from '../utils/publicShortlist';
 import { GeographicDiscovery } from '../components/GeographicDiscovery';
+import { PublicRequirementRecommendations } from '../components/PublicRequirementRecommendations';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -98,7 +99,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const publicScores = useMemo(() => new Map(publicSearchIndex.map(entry => [entry.property.id, publicSearchScore(filter.query, entry)])), [publicSearchIndex, filter.query]);
   const [dismissedSuggestionQuery, setDismissedSuggestionQuery] = useState<string | null>(null);
   const suggestions = useMemo(() => isStaff || dismissedSuggestionQuery === filter.query ? [] : publicSearchSuggestions(filter.query, publicSearchIndex, canonicalizeLocation), [isStaff, dismissedSuggestionQuery, filter.query, publicSearchIndex]);
-  type ExploreView = 'grid' | 'table' | 'geography';
+  type ExploreView = 'grid' | 'table' | 'geography' | 'requirements';
   const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
   const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {
     const preferences: Record<string, ExploreView> = {};
@@ -111,9 +112,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     return preferences;
   });
   const storedView = viewPreferences[viewPreferenceKey];
-  const viewMode = isStaff && storedView === 'geography' ? 'table' : storedView ?? (isStaff ? 'table' : 'grid');
+  const viewMode = isStaff && (storedView === 'geography' || storedView === 'requirements') ? 'table' : storedView ?? (isStaff ? 'table' : 'grid');
   const setViewMode = (mode: ExploreView) => {
-    if (isStaff && mode === 'geography') return;
+    if (isStaff && (mode === 'geography' || mode === 'requirements')) return;
     setViewPreferences(previous => ({ ...previous, [viewPreferenceKey]: mode }));
     try { window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
   };
@@ -339,6 +340,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <button type="button" aria-label="Grid view" aria-pressed={viewMode==='grid'} className={chip(viewMode==='grid')} onClick={()=>setViewMode('grid')}><LayoutGrid className="w-4 h-4"/></button>
             <button type="button" aria-label="Table view" aria-pressed={viewMode==='table'} className={chip(viewMode==='table')} onClick={()=>setViewMode('table')}><List className="w-4 h-4"/></button>
             <button type="button" aria-label="Geographic discovery" aria-pressed={viewMode==='geography'} className={chip(viewMode==='geography')} onClick={()=>setViewMode('geography')}>Locations</button>
+            <button type="button" aria-pressed={viewMode==='requirements'} className={chip(viewMode==='requirements')} onClick={()=>setViewMode('requirements')}>Find matches</button>
           </div>
         </section>
       ) : (<>
@@ -736,7 +738,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         </div>
       )}
       {/* Empty State / High-Density 4-Column Grid / Table View */}
-      {!isStaff && viewMode === 'geography' ? <GeographicDiscovery filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/> : filteredProperties.length === 0 ? (
+      {!isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? <GeographicDiscovery filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/> : filteredProperties.length === 0 ? (
         inventoryLoadError && scopedProperties.length === 0 ? (
           <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-8 text-center space-y-2.5">
             <div className="text-sm font-semibold text-[#92400E] dark:text-[#FCD34D]">
