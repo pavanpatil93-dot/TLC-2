@@ -113,3 +113,52 @@ export function buildPartnerOpportunityMessage(property: PropertyItem, broker: B
     'The Leasing Company',
   ].join('\n');
 }
+
+/** Readiness is a data-quality checklist, never proof of identity or outreach consent. */
+export function getBrokerOnboardingReadiness(broker: BrokerProfile) {
+  const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const validMobile = (value: unknown) => /^(?:\+91[\s-]?|91[\s-]?)?[6-9]\d{9}$/.test(text(value).replace(/[\s()-]/g, ''));
+  const markets = new Set(PARTNER_MARKETS.map(normalizePartnerMarket));
+  const specs = new Set(PARTNER_SPECIALISATIONS.map(normalizePartnerSpecialisation));
+  const checks = [
+    { label: 'Broker name recorded', complete: !!text(broker.name) },
+    { label: 'Business mobile recorded (not verified)', complete: validMobile(broker.phone) || validMobile(broker.whatsappPhone) },
+    { label: 'Recognised Pune micro-market', complete: (broker.workingLocations || []).some(v => typeof v === 'string' && markets.has(normalizePartnerMarket(v))) },
+    { label: 'Recognised commercial specialisation', complete: (broker.specializations || []).some(v => typeof v === 'string' && specs.has(normalizePartnerSpecialisation(v))) },
+  ];
+  const complete = checks.filter(check => check.complete).length;
+  const restricted = broker.accessStatus !== 'Active' || broker.verificationStatus === 'Suspended';
+  const commercial = broker.directorySheet === 'Commercial Brokers' || broker.directorySheet === 'Land & Multi-Segment';
+  const linked = !!text(broker.claimedByAccountId);
+  const stage = restricted ? 'Restricted access'
+    : !commercial ? 'Outside commercial onboarding'
+    : broker.claimStatus === 'Pending Review' ? 'Claim awaiting TLC review'
+    : linked && broker.claimStatus === 'Approved' && broker.verificationStatus === 'Verified' ? 'Claimed and verified'
+    : linked ? 'Linked — review required'
+    : broker.claimStatus === 'Approved' ? 'Approval without linked account — review required'
+    : broker.claimStatus === 'Rejected' ? 'Rejected claim — TLC review required'
+    : broker.claimStatus !== 'None' ? 'Unknown claim state — review required'
+    : complete === checks.length ? 'Ready for assisted invitation' : 'Profile details incomplete';
+  return { checks, complete, total: checks.length, stage, canPrepareInvitation: stage === 'Ready for assisted invitation' };
+}
+
+export const BROKER_CLAIM_DESK_MESSAGE = [
+  'Hi TLC Desk, I would like help claiming my existing commercial broker profile.',
+  'Please guide me through your confidential identity verification and profile review process.',
+  'I understand this message is a request for assistance, not an approved claim.',
+].join('\n');
+
+/** Generic public invitation; no profile identifier, personal data or authentication token. */
+export function buildBrokerOnboardingInvitation(broker: BrokerProfile): string | null {
+  if (!getBrokerOnboardingReadiness(broker).canPrepareInvitation) return null;
+  return [
+    'Join TLC CONNECT — Commercial Broker Partner Network',
+    '',
+    'Discover relevant commercial property opportunities and post your properties for free.',
+    'Explore: https://www.theleasingcompany.in/?utm_source=whatsapp&utm_medium=broker_partner&utm_campaign=tlc_onboarding',
+    '',
+    'Already listed in our broker directory? Contact TLC Desk privately for help claiming your existing profile: https://wa.me/919766880099',
+    'Your profile will be linked only after TLC verifies your identity. Never share OTPs or passwords.',
+    'The Leasing Company',
+  ].join('\n');
+}
