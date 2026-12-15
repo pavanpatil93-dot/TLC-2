@@ -15,6 +15,18 @@ import { preparePricePatch, confirmsPersistedPrice, type StoredPriceIdentity } f
 import type { CommercialPriceKind } from '../../server/inventoryPricingPolicy.js';
 
 const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+// Canonical JSON request fingerprint: object-key order is immaterial, but
+// every value and array position participates. Reject non-JSON numeric input.
+function canonicalRequest(v:unknown):unknown {
+  if(v===null||typeof v==='string'||typeof v==='boolean')return v;
+  if(typeof v==='number'&&Number.isFinite(v))return v;
+  if(Array.isArray(v))return v.map(canonicalRequest);
+  if(v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype){
+    return Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,canonicalRequest(x)]));
+  }
+  throw Error('Invalid JSON request');
+}
+type PriceReceipt={version:string;amounts:Extract<ReturnType<typeof preparePricePatch>,{ok:true}>['price']['amounts']};
 const SHEET='1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
 export interface FixtureActor {
   id:string; token:string; active:boolean; role:'admin'|'submitter'|'readonly';
@@ -32,7 +44,7 @@ export interface FixtureProperty {
 }
 export class InventoryPostgresFixture implements InventoryAuditRepository {
   // Generated internally: never interpolate caller-supplied identifiers.
-  private readonly schema='inv_fixture_'+randomUUID().replace(/-/g,'');
+  private schema='inv_fixture_'+randomUUID().replace(/-/g,'');
   constructor(private readonly pool:Pool,private readonly clock:()=>number){}
   async setup(source:SourceEvidence[],properties:FixtureProperty[],options:FixtureSetup={}) {
     const c=await this.pool.connect();
@@ -48,6 +60,7 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       await c.query('CREATE TABLE '+this.schema+'.actors (id text PRIMARY KEY, token_digest text UNIQUE NOT NULL, active boolean NOT NULL, role text NOT NULL)');
       await c.query('CREATE TABLE '+this.schema+'.directory (id text PRIMARY KEY, payload jsonb NOT NULL)');
       await c.query('CREATE TABLE '+this.schema+'.mutation_audit (id text PRIMARY KEY, actor_id text NOT NULL, property_id text NOT NULL, old_version bigint NOT NULL, new_version bigint NOT NULL, action text NOT NULL, UNIQUE(property_id,new_version))');
+      await c.query('CREATE TABLE '+this.schema+'.mutation_receipts (actor_id text NOT NULL REFERENCES '+this.schema+'.actors(id), request_key text NOT NULL, fingerprint text NOT NULL, property_id text NOT NULL REFERENCES '+this.schema+'.properties(id), result jsonb NOT NULL, PRIMARY KEY(actor_id,request_key))');
       for(const a of options.actors??[])await c.query('INSERT INTO '+this.schema+'.actors VALUES ($1,$2,$3,$4)',[a.id,digest(a.token),a.active,a.role]);
       for(const p of options.directory??[])await c.query('INSERT INTO '+this.schema+'.directory VALUES ($1,$2)',[p.id,JSON.stringify(p)]);
       for(const r of source)await c.query('INSERT INTO '+this.schema+'.source_rows VALUES ($1,$2)',[r.sourceRef,JSON.stringify(r)]);
@@ -62,7 +75,7 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       await c.query('BEGIN');
       // Full-population table locks block competing row writers and phantoms,
       // including inserts/deletes, until the current transaction commits.
-      await c.query('LOCK TABLE '+this.schema+'.source_rows, '+this.schema+'.properties, '+this.schema+'.metadata, '+this.schema+'.journal, '+this.schema+'.actors, '+this.schema+'.directory, '+this.schema+'.mutation_audit IN SHARE ROW EXCLUSIVE MODE');
+      await c.query('LOCK TABLE '+this.schema+'.source_rows, '+this.schema+'.properties, '+this.schema+'.metadata, '+this.schema+'.journal, '+this.schema+'.actors, '+this.schema+'.directory, '+this.schema+'.mutation_audit, '+this.schema+'.mutation_receipts IN SHARE ROW EXCLUSIVE MODE');
       const result=await fn(c);await c.query('COMMIT');return result;
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
@@ -128,6 +141,37 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
   private async auditMutation(c:PoolClient,actor:string,id:string,oldVersion:string,newVersion:string,action:string){
     await c.query('INSERT INTO '+this.schema+'.mutation_audit VALUES ($1,$2,$3,$4,$5,$6)',[randomUUID(),actor,id,oldVersion,newVersion,action]);
   }
+  private async receipt<T>(c:PoolClient,actor:string,key:string|undefined,request:unknown):Promise<{fingerprint:string;prior?:T}|undefined>{
+    if(key===undefined)return undefined;
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(key))throw Error('Invalid request key');
+    const fingerprint=digest(canonicalRequest(request));
+    const existing=(await c.query('SELECT fingerprint,result FROM '+this.schema+'.mutation_receipts WHERE actor_id=$1 AND request_key=$2',[actor,key])).rows[0];
+    if(existing&&existing.fingerprint!==fingerprint)throw Error('Conflicting request key');
+    return {fingerprint,...(existing?{prior:existing.result as T}:{})};
+  }
+  private async saveReceipt(c:PoolClient,actor:string,key:string|undefined,fingerprint:string|undefined,id:string,result:unknown){
+    if(key===undefined)return;
+    if(!fingerprint)throw Error('Missing request fingerprint');
+    await c.query('INSERT INTO '+this.schema+'.mutation_receipts VALUES ($1,$2,$3,$4,$5)',[actor,key,fingerprint,id,JSON.stringify(result)]);
+  }
+  // Reconnect with a separate pool to the same isolated generated schema.
+  // This is persistence across connections, not a database-server restart.
+  async withReconnectedPool<T>(fn:(fixture:InventoryPostgresFixture)=>Promise<T>):Promise<T>{
+    const pool=syntheticInventoryPool(),other=new InventoryPostgresFixture(pool,this.clock);
+    other.schema=this.schema;
+    try{return await fn(other);}finally{await pool.end();}
+  }
+  async receiptCount(){return Number((await this.pool.query('SELECT count(*) FROM '+this.schema+'.mutation_receipts')).rows[0].count);}
+  async readScopedFixture(token:string,id:string){
+    return this.locked(async c=>{
+      const row=(await c.query('SELECT id,code,version::text,payload FROM '+this.schema+'.properties WHERE id=$1',[id])).rows[0];
+      if(!row)throw Error('Forbidden actor scope');
+      await this.authorize(c,token,row.payload,'edit');
+      const p=row.payload;
+      return {id:row.id,propertyCode:row.code,version:row.version,projectId:p.projectId??null,
+        priceOrRent:p.priceOrRent??null,priceSale:p.priceSale??null,rent:p.rent??null,askingPriceUnit:p.askingPriceUnit??null};
+    });
+  }
   private async directoryReader(c:PoolClient){
     return {
       readSourceRevision:()=>this.revision(c),
@@ -140,11 +184,16 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
   }
   // New authenticated entrypoint; older applyFixtureProjectLink is a test-only
   // primitive retained to exercise the historical contract, not a route.
-  applyTrustedFixtureMapping(token:string,expected:InventoryEvidence,id:string,version:string,projectId:string,afterAudit?:()=>Promise<void>){
+  applyTrustedFixtureMapping(token:string,expected:InventoryEvidence,id:string,version:string,projectId:string,afterAudit?:()=>Promise<void>,requestKey?:string){
     return this.locked(async c=>{
       const record=(await c.query('SELECT payload FROM '+this.schema+'.properties WHERE id=$1',[id])).rows[0];
       if(!record)throw Error('Forbidden actor scope');
       const actor=await this.authorize(c,token,record.payload,'map');
+      // Fingerprint the proposed evidence without treating a historical retry
+      // as a fresh write. Authorization is checked before receipt lookup.
+      const originalDigest=buildInventoryRetentionPlan(expected,Math.max(expected.sourceCapturedAt,expected.stagingCapturedAt)).evidenceDigest;
+      const receipt=await this.receipt<string>(c,actor.id,requestKey,{action:'map',id,version,projectId,evidenceDigest:originalDigest});
+      if(receipt?.prior!==undefined)return receipt.prior;
       const current=await this.evidence(c);
       if(buildInventoryRetentionPlan(expected,this.clock()).evidenceDigest!==buildInventoryRetentionPlan(current,this.clock()).evidenceDigest)
         throw Error('Stale full-population evidence');
@@ -161,14 +210,17 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       const directory=await reader.readCanonicalDirectory();
       const checked=await validateTrustedMapping(reader,current,{propertyId:id,expectedVersion:version,projectId},this.clock);
       if(checked.directoryDigest!==proposal.directoryDigest||directory.revisionAfter!==proposal.revision)throw Error('Directory drift');
+      await this.saveReceipt(c,actor.id,requestKey,receipt?.fingerprint,id,row.version);
       return row.version as string;
     });
   }
-  applyFixturePrice(token:string,id:string,version:string,raw:unknown,mode:'edit'|'reverify',afterAudit?:()=>Promise<void>){
+  applyFixturePrice(token:string,id:string,version:string,raw:unknown,mode:'edit'|'reverify',afterAudit?:()=>Promise<void>,requestKey?:string){
     return this.locked(async c=>{
       const stored=(await c.query('SELECT id,code,version::text,payload FROM '+this.schema+'.properties WHERE id=$1',[id])).rows[0];
       if(!stored)throw Error('Forbidden actor scope');
       const actor=await this.authorize(c,token,stored.payload,mode);
+      const receipt=await this.receipt<PriceReceipt>(c,actor.id,requestKey,{action:mode,id,version,raw});
+      if(receipt?.prior!==undefined)return receipt.prior;
       if(stored.version!==version)throw Error('Stale price version');
       const p=stored.payload as FixtureProperty;
       const kind:CommercialPriceKind|undefined=p.tab==='Off Lease'||p.tab==='Shop Lease'?'lease':p.tab==='Off Out'||p.tab==='Shop Out'?'sale':p.tab==='Pre - Leased'?'pre-leased':undefined;
@@ -186,7 +238,9 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       if(!confirmsPersistedPrice(proposal,identity(row),kind)||digest(protectedFields(p))!==digest(protectedFields(row.payload)))throw Error('Price readback failed');
       await this.auditMutation(c,actor.id,id,version,row.version,mode==='reverify'?'price-reverify':'price-edit');
       if(afterAudit)await afterAudit();
-      return {version:row.version as string,amounts:proposal.price.amounts};
+      const result={version:row.version as string,amounts:proposal.price.amounts};
+      await this.saveReceipt(c,actor.id,requestKey,receipt?.fingerprint,id,result);
+      return result;
     });
   }
   async mutationAudits(){return (await this.pool.query('SELECT actor_id,property_id,old_version::text,new_version::text,action FROM '+this.schema+'.mutation_audit ORDER BY new_version')).rows;}
