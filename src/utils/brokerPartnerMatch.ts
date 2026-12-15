@@ -203,3 +203,29 @@ export function summarizeBrokerOnboarding(profiles: readonly BrokerProfile[]) {
   return { total, excluded, missingId, duplicateGroups, queues, missingMarket, missingSpecialisation, missingMobile,
     activeClassifiable: total - duplicateGroups - queues.restricted.length };
 }
+
+/** Only an explicit, complete successful directory response is usable for counts. */
+export function readBrokerDirectorySnapshot(payload: unknown): BrokerProfile[] | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const data = payload as { ok?: unknown; count?: unknown; items?: unknown };
+  if (data.ok !== true || !Array.isArray(data.items) || data.count !== data.items.length) return null;
+  const requiredStrings = ['id', 'name', 'company', 'directorySheet', 'verificationStatus', 'accessStatus', 'claimStatus', 'dataSource', 'createdAt', 'updatedAt'];
+  const optionalStrings = ['phone', 'whatsappPhone', 'email', 'reraNumber', 'bio', 'claimedByAccountId'];
+  const stringArrays = ['segments', 'workingLocations', 'specializations', 'associatedProjects'];
+  for (const item of data.items) {
+    if (!item || typeof item !== 'object') return null;
+    const record = item as Record<string, unknown>;
+    if (!requiredStrings.every(key => typeof record[key] === 'string') ||
+        !optionalStrings.every(key => record[key] == null || typeof record[key] === 'string') ||
+        !stringArrays.every(key => Array.isArray(record[key]) && (record[key] as unknown[]).every(v => typeof v === 'string')) ||
+        typeof record.contactSharingEnabled !== 'boolean') return null;
+  }
+  return data.items as BrokerProfile[];
+}
+
+export function filterBrokerOnboardingQueue(profiles: readonly BrokerProfile[], query: string): BrokerProfile[] {
+  const needle = query.trim().toLowerCase();
+  return profiles.filter(profile => !needle || [profile.name, profile.company, ...profile.workingLocations, ...profile.specializations]
+    .some(value => value.toLowerCase().includes(needle)))
+    .slice().sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
