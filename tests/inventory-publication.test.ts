@@ -342,3 +342,85 @@ test('budget bounds and transaction mismatch are explicit, including inclusive e
   assert.equal(evaluateCommercialBudget('lease','lease',lease,null,null),'invalid-budget');
   assert.equal(evaluateCommercialBudget('sale','lease',lease,null,10000000),'transaction-mismatch');
 });
+
+import { validateTrustedMapping, type CanonicalDirectorySnapshot, type TrustedInventoryReader } from '../server/inventoryTrustedEvidence.js';
+import { preparePriceSubmission, preparePricePatch, confirmsPersistedPrice, type StoredPriceIdentity, type TrustedPriceContext } from '../server/inventoryPriceMutation.js';
+const dir:CanonicalDirectorySnapshot={sheetId:sourceSheet,revisionBefore:'rev1',revisionAfter:'rev1',capturedAt:now-100,complete:true,expectedCount:1,projects:[{id:'CP-TEST',portfolio:'Commercial',status:'Active',version:'p1'}]};
+const mapEvidence=evidence([sourceRow],[{...stagedRow,projectId:undefined}]);
+const target={propertyId:stagedRow.id,expectedVersion:'v1',projectId:'CP-TEST'};
+function directoryReader(snapshots:CanonicalDirectorySnapshot[]=[dir],revisions=['rev1','rev1']):TrustedInventoryReader{
+  let d=0,r=0;
+  return {async readSourceRevision(){return revisions[Math.min(r++,revisions.length-1)];},
+    async readCanonicalDirectory(){return structuredClone(snapshots[Math.min(d++,snapshots.length-1)]);}};
+}
+test('trusted mapping validates exact identity and canonical active commercial directory',async()=>{
+  const p=await validateTrustedMapping(directoryReader(),mapEvidence,target,()=>now);
+  assert.equal(p.propertyId,stagedRow.id);assert.equal(p.projectId,'CP-TEST');assert.equal(p.directoryDigest.length,64);
+});
+test('trusted mapping rejects mismatched external revision before or after read',async()=>{
+  for(const revisions of [['rev2'],['rev1','rev2']])
+    await assert.rejects(()=>validateTrustedMapping(directoryReader([dir],revisions),mapEvidence,target,()=>now),/revision changed|changed during/);
+});
+test('trusted mapping rejects stale partial and unauthorized directory snapshots',async()=>{
+  for(const patch of [{capturedAt:now-INVENTORY_EVIDENCE_MAX_AGE_MS-1},{expectedCount:2},{sheetId:'wrong'},{revisionAfter:'rev2'}])
+    await assert.rejects(()=>validateTrustedMapping(directoryReader([{...dir,...patch}]),mapEvidence,target,()=>now),/directory evidence/);
+});
+test('trusted mapping rejects duplicated canonical IDs including case variants',async()=>{
+  const duplicate={...dir,expectedCount:2,projects:[dir.projects[0],{...dir.projects[0],id:'cp-test'}]};
+  await assert.rejects(()=>validateTrustedMapping(directoryReader([duplicate]),mapEvidence,target,()=>now),/Duplicate/);
+});
+test('trusted mapping rejects archived residential or missing canonical project',async()=>{
+  for(const projects of [[{...dir.projects[0],status:'Archived' as const}],[{...dir.projects[0],portfolio:'Residential' as const}],[]])
+    await assert.rejects(()=>validateTrustedMapping(directoryReader([{...dir,projects,expectedCount:projects.length}]),mapEvidence,target,()=>now),/active commercial/);
+});
+test('trusted mapping rejects directory drift with unchanged revision',async()=>{
+  const changed={...dir,projects:[{...dir.projects[0],version:'p2'}]};
+  await assert.rejects(()=>validateTrustedMapping(directoryReader([dir,changed]),mapEvidence,target,()=>now),/changed during/);
+});
+test('trusted mapping rejects stale version, conflicting target and nonexact identity',async()=>{
+  await assert.rejects(()=>validateTrustedMapping(directoryReader(),mapEvidence,{...target,expectedVersion:'v2'},()=>now),/identity or version/);
+  await assert.rejects(()=>validateTrustedMapping(directoryReader(),evidence([{...sourceRow,projectId:'CP-WRONG'}],[{...stagedRow,projectId:undefined}]),target,()=>now),/differs from source/);
+  const conflict=evidence([{...sourceRow,code:'OTHER',sourceRef:'Commercial Lease Inventory!R3'}],[{...stagedRow,projectId:undefined}]);
+  await assert.rejects(()=>validateTrustedMapping(directoryReader(),conflict,target,()=>now),/identity or version/);
+});
+const priceCtx:TrustedPriceContext={active:true,canEdit:true,canReverify:true,kind:'sale',explicitINR:true};
+const storedPrice:StoredPriceIdentity={id:'price-fixture',propertyCode:'PRICE-FIXTURE',version:'v1',kind:'sale',priceOrRent:8000000,priceSale:8000000,rent:null,askingPriceUnit:'INR'};
+test('submission fixture requires trusted INR and disallows forged marker and identity',()=>{
+  assert.equal(preparePriceSubmission(priceCtx,{priceOrRent:9000000}).ok,true);
+  for(const patch of [{askingPriceUnit:'INR'},{id:'forged'},{propertyCode:'forged'},{kind:'lease'},{approvalStatus:'Approved'}])
+    assert.equal(preparePriceSubmission(priceCtx,{priceOrRent:9000000,...patch}).ok,false);
+  assert.equal(preparePriceSubmission({...priceCtx,explicitINR:false},{priceOrRent:90}).ok,false);
+});
+test('reverification fixture synchronizes old sale price to new primary amount',()=>{
+  const result=preparePricePatch(priceCtx,storedPrice,'v1',{priceOrRent:9000000},'reverify');
+  assert.ok(result.ok);assert.equal(result.price.amounts.priceSale,9000000);
+  assert.equal(confirmsPersistedPrice(result,{...storedPrice,...result.price.amounts,version:'v2'},'sale'),true);
+  assert.equal(confirmsPersistedPrice(result,{...storedPrice,priceOrRent:9000000,version:'v2'},'sale'),false);
+  assert.equal(confirmsPersistedPrice(result,{...storedPrice,...result.price.amounts,version:'v1'},'sale'),false);
+});
+test('patch blocks unauthorized actor, stale version, identity and unit marker',()=>{
+  for(const ctx of [{...priceCtx,active:false},{...priceCtx,canEdit:false},{...priceCtx,canReverify:false}])
+    assert.equal(preparePricePatch(ctx,storedPrice,'v1',{priceOrRent:9000000},'reverify').ok,false);
+  assert.equal(preparePricePatch(priceCtx,storedPrice,'v0',{priceOrRent:9000000},'edit').ok,false);
+  for(const raw of [{id:'other'},{propertyCode:'other'},{askingPriceUnit:'INR'},{priceSale:9000000}])
+    assert.equal(preparePricePatch(priceCtx,storedPrice,'v1',raw,'edit').ok,false);
+});
+test('patch requires explicit primary correction for unresolved legacy or contradictory amounts',()=>{
+  assert.equal(preparePricePatch(priceCtx,{...storedPrice,askingPriceUnit:undefined},'v1',{},'reverify').ok,false);
+  assert.equal(preparePricePatch(priceCtx,{...storedPrice,priceSale:7000000},'v1',{},'reverify').ok,false);
+  assert.equal(preparePricePatch(priceCtx,storedPrice,'v1',{priceOrRent:9000000,priceSale:8000000},'edit').ok,false);
+  assert.equal(preparePricePatch({...priceCtx,explicitINR:false},storedPrice,'v1',{priceOrRent:90},'edit').ok,false);
+});
+test('lease patch updates both monthly amounts and preleased patch preserves tenant rent',()=>{
+  const lease=preparePricePatch({...priceCtx,kind:'lease'},{...storedPrice,kind:'lease',priceOrRent:40000,priceSale:null,rent:40000},'v1',{priceOrRent:45000},'edit');
+  assert.ok(lease.ok);assert.equal(lease.price.amounts.rent,45000);
+  const investment=preparePricePatch({...priceCtx,kind:'pre-leased'},{...storedPrice,kind:'pre-leased',rent:50000},'v1',{priceOrRent:9000000},'reverify');
+  assert.ok(investment.ok);assert.equal(investment.price.amounts.rent,50000);
+  assert.equal(evaluateCommercialBudget('pre-leased','pre-leased',investment.price,null,100000),'outside-budget');
+});
+test('persisted price fixture rejects wrong record and stale primary mirror for CRM qualification',()=>{
+  const p=preparePricePatch(priceCtx,storedPrice,'v1',{priceOrRent:9000000},'edit');assert.ok(p.ok);
+  assert.equal(confirmsPersistedPrice(p,{...storedPrice,...p.price.amounts,id:'other',version:'v2'},'sale'),false);
+  const invalid:PriceDecision={ok:true,amounts:{...p.price.amounts,priceSale:8000000}};
+  assert.equal(evaluateCommercialBudget('sale','sale',invalid,null,10000000),'unknown-price');
+});
