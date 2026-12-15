@@ -117,3 +117,25 @@ export function resolveSyncConflict(s:SyncSnapshot,session:SyncSession,oldOperat
   const result=enqueueSync(retired,session,next);
   return {...result,revision:retired.revision};
 }
+
+/** Explicit reauthentication only; revoked source/conflict must not be retried blindly. */
+export function resumeSyncAuthorization(s:SyncSnapshot,session:SyncSession,operationId:string):SyncSnapshot{
+  scope(s,session);const e=s.entries.find(x=>x.command.operationId===operationId);
+  ensure(e&&e.state==='blocked'&&e.reason==='AUTHORIZATION_REQUIRED');
+  return changed(s,s.entries.map(x=>x===e?{...x,state:'retry',reason:'REAUTHENTICATED'}:x));
+}
+/** Commit the exact transition before returning a dispatch. Storage adapters must
+ * validate persisted snapshots and isolate accounts; a lost CAS is never a send.
+ * Caller must recheck the active session and use a session-bound transport.
+ */
+export async function persistSyncTransition<T extends {snapshot:SyncSnapshot}>(storage:SyncStorage,session:SyncSession,
+  transition:(snapshot:SyncSnapshot)=>T):Promise<T|null>{
+  const current=await storage.load(session.accountId);
+  const snapshot=current??emptySyncSnapshot(session.accountId);
+  scope(snapshot,session);
+  const result=transition(snapshot);
+  scope(result.snapshot,session);
+  if(result.snapshot===snapshot)return result;
+  ensure(result.snapshot.revision===snapshot.revision+1);
+  return await storage.compareAndSet(session.accountId,current?.revision??null,result.snapshot)?result:null;
+}
