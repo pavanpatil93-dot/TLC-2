@@ -85,7 +85,7 @@ export function createOperationalDashboardRouter(reader:OperationalSourceReader,
       return send(res,400,{ok:false,code:'INVALID_REQUEST'});
     try{
       const report=await assembleOperationalSources(reader,req.principal,{
-        now:options.clock?.()??new Date(),maxAgeMs:options.maxAgeMs,horizonDays:options.horizonDays,staleAfterDays:options.staleAfterDays
+        now:options.clock?.()??new Date(),observationClock:options.observationClock??options.clock??(()=>new Date()),maxAgeMs:options.maxAgeMs,horizonDays:options.horizonDays,staleAfterDays:options.staleAfterDays
       });
       const body=projectOperationalDashboard(report,req.principal);
       const available=report.daily.state!=='unavailable'&&Object.values(report.daily.sections).some(s=>s.state==='ready');
