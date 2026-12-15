@@ -31,6 +31,9 @@ on:
       - 'docs/development/sql/segment10-claim-corrections.proposal.sql'
       - 'tests/developer-claim-corrections.fixture.sql'
       - 'tests/developer-claim-corrections.test.ts'
+      - 'docs/development/sql/segment10-claim-provenance.proposal.sql'
+      - 'tests/developer-claim-provenance.fixture.sql'
+      - 'tests/developer-claim-provenance.test.ts'
       - '.github/workflows/segment10-developer-sales-policy.yml'
 permissions:
   contents: read
@@ -42,7 +45,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --experimental-strip-types --test tests/developer-sales-policy.test.ts tests/developer-sales-evidence.test.ts tests/developer-visit-status.test.ts tests/developer-visit-collection.test.ts tests/developer-visit-continuation.test.ts tests/developer-claims.test.ts tests/developer-claim-corrections.test.ts
+      - run: node --experimental-strip-types --test tests/developer-sales-policy.test.ts tests/developer-sales-evidence.test.ts tests/developer-visit-status.test.ts tests/developer-visit-collection.test.ts tests/developer-visit-continuation.test.ts tests/developer-claims.test.ts tests/developer-claim-corrections.test.ts tests/developer-claim-provenance.test.ts
   persistence:
     runs-on: ubuntu-latest
     services:
@@ -175,3 +178,17 @@ jobs:
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT organization_ref FROM tlc_developer_sales.claim_versions WHERE claim_id='$claim' AND revision=1")" = race-org
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.memberships WHERE account_id='claim-race'")" = 0
           echo 'PASS: concurrent correction persists one new revision and preserves original evidence'
+      - name: Trusted evidence provenance and independent verification
+        run: PGOPTIONS='-c statement_timeout=2000' psql -X -v ON_ERROR_STOP=1 -f tests/developer-claim-provenance.fixture.sql
+      - name: Concurrent evidence verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in a b; do
+            psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.decide_claim_evidence('prov-reviewer','prov-race','verified',1,'verify-race-$n')" > "/tmp/prov-$n" &
+            if [ "$n" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"; wait "$b"
+          diff <(printf '%s\n' verified stale | sort) <(cat /tmp/prov-a /tmp/prov-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.claim_provenance_events WHERE evidence_ref='prov-race'")" = 2
+          echo 'PASS: concurrent evidence verification commits one decision'
