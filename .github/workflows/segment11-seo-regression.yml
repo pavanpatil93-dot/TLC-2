@@ -17,3 +17,28 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx --no-install tsx --test scripts/test-segment11-seo.mts scripts/test-segment11-project-seo-release.mts scripts/test-segment11-project-approval-repository.mts
       - run: node --check scripts/audit-segment11-seo.mjs
+  synthetic-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tlc_fixture
+          POSTGRES_PASSWORD: tlc_fixture
+          POSTGRES_DB: tlc_fixture
+        ports:
+          - 55431:5432
+        options: >-
+          --health-cmd "pg_isready -U tlc_fixture -d tlc_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx --test scripts/test-segment11-project-approval-postgres.mts
+        env:
+          TLC_SEGMENT11_SYNTHETIC_PG: '1'
