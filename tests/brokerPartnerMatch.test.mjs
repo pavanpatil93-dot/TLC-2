@@ -1,7 +1,7 @@
 // Run with Node 22: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, auditBrokerDirectory, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
+import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, auditBrokerDirectory, reconcileBrokerDirectory, brokerDirectorySnapshotFresh, BROKER_DIRECTORY_ACTION_TTL_MS, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
 
 const broker = { workingLocations: ['Kharadi', 'Hinjewadi'], specializations: ['Office Lease'], accessStatus: 'Active' };
 const property = { id: 'fixture', propertyCode: 'TEST-1', portfolio: 'Commercial', propertyType: 'Office', location: 'Kharadi', transactionType: 'Lease', tab: 'Off Lease', archiveStatus: 'Active', availabilityStatus: 'Available', verificationStatus: 'Verified', approvalStatus: 'Approved' };
@@ -198,4 +198,79 @@ test('audit flags governance contradictions and missing classification without a
   assert.ok(a.quality[0].issues.includes('Commercial directory with residential-only segment'));
   assert.equal(a.classification.length,2);
   assert.ok(a.classification.every(x=>x.missing));
+});
+
+const snapshotAt = 1797350000000;
+const profileA = {...directoryFixture,id:'a',name:'Asha',company:'Agency A',phone:'9876543210'};
+const profileB = {...directoryFixture,id:'b',name:'Bina',company:'Agency B',phone:'9876543211'};
+test('reconciliation permits only fresh matching workspace rows; separate snapshots do not self-match', () => {
+  const server=[profileA,profileB];
+  const workspace=structuredClone(server);
+  const before=JSON.stringify({server,workspace});
+  const result=reconcileBrokerDirectory(server,workspace,snapshotAt,snapshotAt+1000);
+  assert.equal(result.fresh,true);
+  assert.equal(result.decisions.get('a').canInvite,true);
+  assert.equal(result.decisions.get('b').canEdit,true);
+  assert.deepEqual(result.queues.ready.map(p=>p.id),['a','b']);
+  assert.equal(JSON.stringify({server,workspace}),before);
+});
+test('same-day changed content and different version timestamps both disable stale workspace actions', () => {
+  for(const patch of [{phone:'9876543222'},{claimStatus:'Pending Review'},{workingLocations:['Baner']},{updatedAt:'2026-12-14'},{contactSharingEnabled:true},{company:'Changed firm'}]){
+    const result=reconcileBrokerDirectory([profileA],[{...profileA,...patch}],snapshotAt,snapshotAt+1000);
+    assert.equal(result.decisions.get('a').reason,'Profile changed since workspace load');
+    assert.equal(result.decisions.get('a').canEdit,false);
+    assert.equal(result.decisions.get('a').canInvite,false);
+    assert.equal(result.queues.ready.length,0);
+    assert.deepEqual(result.queues.review.map(p=>p.id),['a']);
+  }
+});
+test('missing, ambiguous or cross-directory repeated IDs and workspace-only rows cannot authorize invitation', () => {
+  const missing=reconcileBrokerDirectory([profileA],[profileB],snapshotAt,snapshotAt+1);
+  assert.equal(missing.workspaceOnlyIds,1);
+  assert.equal(missing.decisions.get('a').reason,'Workspace profile missing or duplicated');
+  const ambiguous=reconcileBrokerDirectory([profileA],[profileA,profileA],snapshotAt,snapshotAt+1);
+  assert.equal(ambiguous.decisions.get('a').canEdit,false);
+  const duplicate=reconcileBrokerDirectory([profileA,{...profileA,directorySheet:'Residential Brokers'}],[profileA],snapshotAt,snapshotAt+1);
+  assert.equal(duplicate.decisions.get('a').reason,'Missing or ambiguous profile ID');
+  assert.equal(duplicate.duplicateGroups,1);
+  assert.equal(duplicate.queues.ready.length,0);
+});
+test('duplicate evidence in either snapshot holds invites without merging identities', () => {
+  const shared={...profileB,phone:'+91 98765 43210'};
+  for(const [server,workspace] of [[[profileA,shared],[profileA,shared]],[[profileA],[profileA,shared]]]){
+    const result=reconcileBrokerDirectory(server,workspace,snapshotAt,snapshotAt+1);
+    assert.equal(result.decisions.get('a').reason,'Duplicate evidence requires review');
+    assert.equal(result.decisions.get('a').canInvite,false);
+    assert.equal(result.queues.ready.length,0);
+  }
+});
+test('different claimed accounts remain separate review records even with identical shared contact evidence', () => {
+  const rows=[
+    {...profileA,claimStatus:'Approved',verificationStatus:'Verified',claimedByAccountId:'private-account-a'},
+    {...profileB,phone:profileA.phone,claimStatus:'Approved',verificationStatus:'Verified',claimedByAccountId:'private-account-b'}
+  ];
+  const result=reconcileBrokerDirectory(rows,structuredClone(rows),snapshotAt,snapshotAt+1);
+  assert.equal(result.queues.claimed.length,0);
+  assert.deepEqual(result.queues.review.map(p=>p.id),['a','b']);
+  for(const decision of result.decisions.values()){
+    assert.equal(decision.reason,'Conflicting linked accounts require review');
+    assert.equal(decision.canEdit,false);
+    assert.equal(decision.canInvite,false);
+  }
+});
+test('expired, future and invalid timestamps fail closed at action boundary', () => {
+  assert.equal(brokerDirectorySnapshotFresh(snapshotAt,snapshotAt+BROKER_DIRECTORY_ACTION_TTL_MS-1),true);
+  for(const now of [snapshotAt-1,snapshotAt+BROKER_DIRECTORY_ACTION_TTL_MS,NaN,Infinity]){
+    const result=reconcileBrokerDirectory([profileA],[profileA],snapshotAt,now);
+    assert.equal(result.fresh,false);
+    assert.equal(result.decisions.get('a').reason,'Snapshot unavailable or expired');
+    assert.equal(result.decisions.get('a').canInvite,false);
+  }
+});
+test('inconsistent governance is review-only and is not resolved by matching snapshots', () => {
+  const row={...profileA,claimStatus:'Approved',verificationStatus:'Verified',claimedByAccountId:undefined};
+  const result=reconcileBrokerDirectory([row],[row],snapshotAt,snapshotAt+1);
+  assert.equal(result.decisions.get('a').reason,'Governance inconsistency requires review');
+  assert.equal(result.decisions.get('a').canEdit,false);
+  assert.equal(result.queues.ready.length,0);
 });
