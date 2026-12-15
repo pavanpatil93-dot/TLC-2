@@ -1,3 +1,4 @@
+import { GIA_PROJECT_ID, selectGiaMandateInventory } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1659,7 +1660,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
       const matchingProject = projects.find(item => item.id === project.id) ?? project;
-      const publicUnits = allProps
+      const publicUnits = project.id === GIA_PROJECT_ID ? selectGiaMandateInventory(allProps) : allProps
         .filter((p) => {
           if (!isVerifiedPublicAvailable(p)) return false;
           const m = matchProjectForProperty(p, [matchingProject]);
