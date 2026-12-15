@@ -1121,19 +1121,38 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           remarks?: string;
         };
 
+        const existing = await db.getPropertyByIdOrCode(propertyId);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Property not found.' });
+          return;
+        }
+
         const today = new Date().toISOString().slice(0, 10);
-        const resolvedAvailability = availabilityStatus || AvailabilityStatus.AVAILABLE;
-        const updated = await db.updatePropertyVerification(propertyId, {
+        const resolvedAvailability = availabilityStatus ?? existing.availabilityStatus;
+        if (priceOrRent !== undefined && (typeof priceOrRent !== 'number' || !Number.isFinite(priceOrRent) || priceOrRent <= 0)) {
+          res.status(400).json({ ok: false, message: 'Enter a valid positive asking price or rent.' });
+          return;
+        }
+        const candidate: PropertyItem = {
+          ...existing,
           verificationStatus: VerificationStatus.VERIFIED,
+          approvalStatus: 'Approved',
           availabilityStatus: resolvedAvailability,
           verifiedBy: principal.name,
           lastVerifiedDate: today,
-          priceOrRent: typeof priceOrRent === 'number' && priceOrRent > 0 ? priceOrRent : undefined,
-          remarks: typeof remarks === 'string' ? remarks : undefined,
-        });
-
-        if (!updated) {
-          res.status(404).json({ ok: false, message: 'Property not found.' });
+          lastUpdated: today,
+          priceOrRent: priceOrRent ?? existing.priceOrRent,
+          remarks: typeof remarks === 'string' ? remarks : existing.remarks,
+        };
+        // Do not promote incomplete, archived, residential, or source-missing inventory.
+        // Source-missing records must use the dedicated reconfirmation workflow.
+        if (!Number.isFinite(Number(candidate.priceOrRent)) || !isVerifiedPublicAvailable(candidate)) {
+          res.status(422).json({ ok: false, message: 'Cannot publish: review confirmed availability, source, archive status, area and asking price.' });
+          return;
+        }
+        const updated = await db.upsertProperty(candidate);
+        if (updated.id !== existing.id || updated.verificationStatus !== VerificationStatus.VERIFIED || !isVerifiedPublicAvailable(updated)) {
+          res.status(409).json({ ok: false, message: 'Listing saved but publication could not be confirmed. Reopen the listing for review.' });
           return;
         }
 
