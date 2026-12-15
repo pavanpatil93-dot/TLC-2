@@ -59,3 +59,13 @@ test('GIA transaction filters use eligible rows only', () => {
 test('GIA ambiguous duplicate codes are excluded', () => {
   assert.equal(selectGiaMandateInventory([gia, { ...gia, propertyCode: gia.propertyCode.toLowerCase() }]).length, 0);
 });
+
+import { validateGiaShortlist } from '../server/giaMandate.js';
+test('combined shortlist accepts only distinct eligible canonical IDs', () => {
+  const second = { ...gia, id: 'second', propertyCode: 'CP-SECOND' };
+  assert.equal(validateGiaShortlist([gia.id, second.id], [gia, second])?.length, 2);
+  for (const invalid of [[], [gia.id, gia.id], ['unknown'], [null], 'fixture']) {
+    assert.equal(validateGiaShortlist(invalid, [gia, second]), null);
+  }
+  assert.equal(validateGiaShortlist([gia.id], [{ ...gia, verificationStatus: VerificationStatus.PENDING }]), null);
+});
