@@ -17,3 +17,13 @@ Implemented isolated registerOwnerListingsRoute with GET /api/owner/listings, ve
 DEV 1 integration handoff (PR #117 registry): import registerOwnerListingsRoute from './ownerListingsRoute.js' and call registerOwnerListingsRoute(app, db) immediately after app.use('/api', attachPrincipal), before fallback. Shared app/auth/db/client/store files untouched to avoid conflicts with #105/#112/#113/#116. No route is reachable until central mounting; this is not an end-to-end or production release. Repository listProperties reads all rows before server-side scoping; DEV 1 and inventory segment should coordinate parameterized account-scoped repository query for efficiency and least privilege. No legal ownership or automatic claim inferred.
 
 Next: verify new exact-head CI/preview, coordinate mounting and scoped database query with DEV 1, add synthetic HTTP integration tests and then owner dashboard wiring with DEV 2. No data changes, paid activation, merge or automation changes.
+
+## Cycle 03 — 2026-12-15
+
+Starting head 71fdc961a447b4535a321def3d901f88da4fe49a, main cb2d790. PR #107 draft/mergeable before edits; web CI 49576605811 passed lint and build, Android workflow 49576605721 succeeded (APK steps skipped). Vercel status failure: build-rate-limit; skip paid upgrade. PR #105 fdacec8 does not mount the owner route; PR #117 8b4e801 assigns shared server integration to DEV 1; #112 also edits db.ts/app.ts.
+
+Implemented isolated createOwnerListingsRepository(safeQuery), with parameterized exact submittedById and commercial tab predicates. Route now requires listOwnerProperties(principal.id) and fails closed if absent; no fallback to listProperties. Existing server-side selector remains a second authorization/redaction check. Read-only SQL returns scoped row payloads internally; no private contacts in API summary. Submission is not legal ownership. No new claim flow or public policy change.
+
+Node 22.16.0 local fixture tests: node --experimental-strip-types --test scripts/test-owner-listings*.mjs — 21 passed, zero failures (10 selector, 7 mocked handler, 4 query contract). No actual PostgreSQL execution or HTTP middleware integration; verify new-head CI and blob hashes. No DB writes or shared files changed.
+
+Supersedes Cycle 02 mounting instructions: DEV 1 + inventory integrate createOwnerListingsRepository(safeQuery) into existing db.ts repository (safeQuery is closure-local); expose listOwnerProperties on TlcDataRepository, then registerOwnerListingsRoute(app, db) after attachPrincipal. Coordinate with #105/#112/#113. Validate synthetic PostgreSQL and authenticated HTTP two-account denial, then coordinate UI with DEV 2. No production merge, paid service, data mutation or automation changes.
