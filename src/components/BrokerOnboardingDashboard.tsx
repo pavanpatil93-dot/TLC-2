@@ -3,14 +3,15 @@ import { apiRequest } from '../lib/apiClient';
 import type { BrokerProfile } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { canManageBrokerNetwork } from '../utils/permissions';
-import { BROKER_ONBOARDING_QUEUES, summarizeBrokerOnboarding, getBrokerOnboardingReadiness, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, auditBrokerDirectory, type BrokerOnboardingQueue } from '../utils/brokerPartnerMatch';
+import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { BROKER_ONBOARDING_QUEUES, getBrokerOnboardingReadiness, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, auditBrokerDirectory, reconcileBrokerDirectory, brokerDirectorySnapshotFresh, BROKER_DIRECTORY_ACTION_TTL_MS, buildBrokerOnboardingInvitation, type BrokerOnboardingQueue } from '../utils/brokerPartnerMatch';
 
 const QUEUE_LABELS: Record<BrokerOnboardingQueue, string> = {
   details: 'Complete profile details', ready: 'Ready for assisted invitation',
   review: 'TLC verification / claim review', claimed: 'Claimed and verified', restricted: 'Restricted access',
 };
 const ACTION_LABELS: Record<BrokerOnboardingQueue, string> = {
-  details: 'Complete profile', ready: 'Open invitation', review: 'Inspect profile',
+  details: 'Complete profile', ready: 'Inspect profile', review: 'Inspect profile',
   claimed: 'View profile', restricted: 'Inspect restrictions',
 };
 const PAGE_SIZE = 20;
@@ -38,6 +39,7 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
   const [queue, setQueue] = useState<BrokerOnboardingQueue>('details');
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
+  const [clockRevision, setClockRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -78,20 +80,25 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
   }, [workspaceProfiles, revision]);
 
   const current = result?.source === workspaceProfiles && result.revision === revision ? result : null;
-  const summary = useMemo(() => current?.status === 'ready' ? summarizeBrokerOnboarding(current.items) : null, [current]);
+  useEffect(() => {
+    if (current?.status !== 'ready') return;
+    const timer = window.setTimeout(() => setClockRevision(value => value + 1),
+      Math.max(0, current.receivedAt + BROKER_DIRECTORY_ACTION_TTL_MS - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [current]);
+  const summary = useMemo(() => current?.status === 'ready'
+    ? reconcileBrokerDirectory(current.items, workspaceProfiles, current.receivedAt, Date.now())
+    : null, [current, workspaceProfiles, clockRevision]);
   const audit = useMemo(() => current?.status === 'ready' ? auditBrokerDirectory(current.items) : null, [current]);
-  const workspaceCounts = useMemo(() => {
-    const ids = new Map<string, number>();
-    for (const profile of workspaceProfiles) ids.set(profile.id, (ids.get(profile.id) || 0) + 1);
-    return ids;
-  }, [workspaceProfiles]);
   const refresh = () => { setPage(1); setRevision(value => value + 1); };
-  if (!summary || current?.status !== 'ready') return (
+  if (!summary || current?.status !== 'ready' || !summary.fresh) return (
     <section aria-label="Broker onboarding dashboard" aria-busy={!current} className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">
       <h3 className="text-base font-bold">Broker onboarding &amp; readiness</h3>
       {current?.status === 'error'
         ? <p role="alert" className="text-xs">{current.message} Counts and actions are unavailable.</p>
-        : <p role="status" className="text-xs">Loading verified directory response… Counts and actions will appear after a successful response.</p>}
+        : current?.status === 'ready'
+          ? <p role="alert" className="text-xs">Directory snapshot expired. Refresh to review current profiles and prepare invitations.</p>
+          : <p role="status" className="text-xs">Loading verified directory response… Counts and actions will appear after a successful response.</p>}
       <button type="button" onClick={refresh} disabled={!current} className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold disabled:opacity-50">Refresh directory</button>
     </section>
   );
@@ -118,6 +125,7 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
         ))}
       </div>
       <p className="text-xs">Duplicate ID groups held out for review: {summary.duplicateGroups}. Noncommercial IDs excluded: {summary.excluded}. Rows without ID excluded: {summary.missingId}.</p>
+      <p className="text-xs">Workspace-only commercial IDs: {summary.workspaceOnlyIds}. Conflicting, changed or ambiguous profiles are held for review; actions require a matching recent server snapshot (2 minutes).</p>
       <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-3 text-xs space-y-2">
         <h4 className="font-semibold">Classification gaps</h4>
         <p>Among {summary.activeClassifiable} non-restricted, nonduplicate commercial profile IDs. Gaps may overlap.</p>
@@ -136,18 +144,27 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
         {!records.length && <p className="text-xs">{query.trim() ? 'No matching records in this queue.' : 'No records in this queue from the successful directory response.'}</p>}
         {records.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(profile => {
           const readiness = getBrokerOnboardingReadiness(profile);
-          const canEdit = workspaceCounts.get(profile.id) === 1;
+          const decision = summary.decisions.get(profile.id.trim());
+          const canEdit = decision?.canEdit === true;
+          const invitation = queue === 'ready' && decision?.canInvite ? buildBrokerOnboardingInvitation(profile) : null;
           return (
             <div key={profile.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E3DD] dark:border-[#272E34] pt-2 text-xs">
               <div className="min-w-0 break-words">
                 <div className="font-semibold">{profile.name || 'Unnamed profile'}{profile.company ? ' · ' + profile.company : ''}</div>
-                <p>{readiness.stage} · {readiness.complete}/{readiness.total} recorded details</p>
+                <p>{decision?.reason ? 'Review hold' : readiness.stage} · {readiness.complete}/{readiness.total} recorded details</p>
                 {queue === 'details' && <p>{readiness.checks.filter(c => !c.complete).map(c => c.label).join(' · ')}</p>}
                 {queue === 'review' && <p>Recorded verification: {profile.verificationStatus}</p>}
               </div>
               <div>
-                <button type="button" disabled={!canEdit} onClick={() => onEdit(profile)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-semibold disabled:opacity-50">{ACTION_LABELS[queue]}</button>
-                {!canEdit && <p className="text-xs">Reload the staff workspace before editing this record.</p>}
+                <button type="button" disabled={!canEdit} onClick={() => {
+                  if (!brokerDirectorySnapshotFresh(current.receivedAt, Date.now())) { setClockRevision(value => value + 1); return; }
+                  onEdit(profile);
+                }} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-semibold disabled:opacity-50">{ACTION_LABELS[queue]}</button>
+                {invitation && <button type="button" onClick={() => {
+                  if (!brokerDirectorySnapshotFresh(current.receivedAt, Date.now())) { setClockRevision(value => value + 1); return; }
+                  window.open(buildWhatsAppUrl(invitation), '_blank', 'noopener,noreferrer');
+                }} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-semibold">Prepare invitation</button>}
+                {!canEdit && <p className="text-xs">{decision?.reason || 'Profile requires review'}. Use the existing authorized governance process; do not merge or invite on ambiguous evidence.</p>}
               </div>
             </div>
           );
@@ -159,7 +176,7 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
         </div>}
       </div>
       {audit && <BrokerDirectoryAuditPanel key={current.receivedAt} audit={audit} />}
-      <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Readiness is not permission to contact, proof of identity, or an approval. Review or restricted records require the existing TLC governance process. No actions here approve claims or send messages.</p>
+      <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Readiness is not permission to contact, proof of identity, or an approval. Review or restricted records require the existing TLC governance process. Invitations open a manual recipient chooser only; confirm consent first. No actions here approve claims or automatically send messages.</p>
     </section>
   );
 }
