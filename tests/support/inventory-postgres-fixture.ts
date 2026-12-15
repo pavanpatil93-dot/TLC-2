@@ -10,7 +10,7 @@ export function syntheticInventoryPool() {
   return new Pool({host:'127.0.0.1',port:55433,database:'tlc_inventory_fixture',
     user:'tlc_fixture',password:'fixture-only-password',ssl:false,max:5});
 }
-import { validateTrustedMapping, type CanonicalProjectEvidence } from '../../server/inventoryTrustedEvidence.js';
+import { validateTrustedMapping, type CanonicalProjectEvidence, type TrustedInventoryReader } from '../../server/inventoryTrustedEvidence.js';
 import { preparePricePatch, confirmsPersistedPrice, type StoredPriceIdentity } from '../../server/inventoryPriceMutation.js';
 import type { CommercialPriceKind } from '../../server/inventoryPricingPolicy.js';
 
@@ -27,6 +27,8 @@ function canonicalRequest(v:unknown):unknown {
   throw Error('Invalid JSON request');
 }
 type PriceReceipt={version:string;amounts:Extract<ReturnType<typeof preparePricePatch>,{ok:true}>['price']['amounts']};
+// Fixture policy: 24-hour response replay; compact expired responses without releasing keys.
+export const FIXTURE_RECEIPT_TTL_MS=24*60*60*1000;
 const SHEET='1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
 export interface FixtureActor {
   id:string; token:string; active:boolean; role:'admin'|'submitter'|'readonly';
@@ -60,7 +62,7 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       await c.query('CREATE TABLE '+this.schema+'.actors (id text PRIMARY KEY, token_digest text UNIQUE NOT NULL, active boolean NOT NULL, role text NOT NULL)');
       await c.query('CREATE TABLE '+this.schema+'.directory (id text PRIMARY KEY, payload jsonb NOT NULL)');
       await c.query('CREATE TABLE '+this.schema+'.mutation_audit (id text PRIMARY KEY, actor_id text NOT NULL, property_id text NOT NULL, old_version bigint NOT NULL, new_version bigint NOT NULL, action text NOT NULL, UNIQUE(property_id,new_version))');
-      await c.query('CREATE TABLE '+this.schema+'.mutation_receipts (actor_id text NOT NULL REFERENCES '+this.schema+'.actors(id), request_key text NOT NULL, fingerprint text NOT NULL, property_id text NOT NULL REFERENCES '+this.schema+'.properties(id), result jsonb NOT NULL, PRIMARY KEY(actor_id,request_key))');
+      await c.query('CREATE TABLE '+this.schema+'.mutation_receipts (actor_id text NOT NULL REFERENCES '+this.schema+'.actors(id), request_key text NOT NULL, fingerprint text NOT NULL, property_id text NOT NULL REFERENCES '+this.schema+'.properties(id), result jsonb, created_ms bigint NOT NULL, expires_ms bigint NOT NULL CHECK(expires_ms>created_ms), PRIMARY KEY(actor_id,request_key))');
       for(const a of options.actors??[])await c.query('INSERT INTO '+this.schema+'.actors VALUES ($1,$2,$3,$4)',[a.id,digest(a.token),a.active,a.role]);
       for(const p of options.directory??[])await c.query('INSERT INTO '+this.schema+'.directory VALUES ($1,$2)',[p.id,JSON.stringify(p)]);
       for(const r of source)await c.query('INSERT INTO '+this.schema+'.source_rows VALUES ($1,$2)',[r.sourceRef,JSON.stringify(r)]);
@@ -145,14 +147,19 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
     if(key===undefined)return undefined;
     if(!/^[A-Za-z0-9_-]{1,128}$/.test(key))throw Error('Invalid request key');
     const fingerprint=digest(canonicalRequest(request));
-    const existing=(await c.query('SELECT fingerprint,result FROM '+this.schema+'.mutation_receipts WHERE actor_id=$1 AND request_key=$2',[actor,key])).rows[0];
+    const existing=(await c.query('SELECT fingerprint,result,created_ms::text,expires_ms::text FROM '+this.schema+'.mutation_receipts WHERE actor_id=$1 AND request_key=$2',[actor,key])).rows[0];
     if(existing&&existing.fingerprint!==fingerprint)throw Error('Conflicting request key');
+    const now=this.clock();
+    if(!Number.isSafeInteger(now)||now<0)throw Error('Invalid receipt clock');
+    if(existing&&(now<Number(existing.created_ms)||now>=Number(existing.expires_ms)||existing.result===null))throw Error('Expired receipt');
     return {fingerprint,...(existing?{prior:existing.result as T}:{})};
   }
   private async saveReceipt(c:PoolClient,actor:string,key:string|undefined,fingerprint:string|undefined,id:string,result:unknown){
     if(key===undefined)return;
     if(!fingerprint)throw Error('Missing request fingerprint');
-    await c.query('INSERT INTO '+this.schema+'.mutation_receipts VALUES ($1,$2,$3,$4,$5)',[actor,key,fingerprint,id,JSON.stringify(result)]);
+    const now=this.clock();
+    if(!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(now+FIXTURE_RECEIPT_TTL_MS))throw Error('Invalid receipt clock');
+    await c.query('INSERT INTO '+this.schema+'.mutation_receipts VALUES ($1,$2,$3,$4,$5,$6,$7)',[actor,key,fingerprint,id,JSON.stringify(result),now,now+FIXTURE_RECEIPT_TTL_MS]);
   }
   // Reconnect with a separate pool to the same isolated generated schema.
   // This is persistence across connections, not a database-server restart.
@@ -162,11 +169,20 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
     try{return await fn(other);}finally{await pool.end();}
   }
   async receiptCount(){return Number((await this.pool.query('SELECT count(*) FROM '+this.schema+'.mutation_receipts')).rows[0].count);}
-  async readScopedFixture(token:string,id:string){
+  // Explicit fixture maintenance only; never delete the uniqueness tombstone.
+  async compactExpiredReceipts(){return this.locked(async c=>{
+    const now=this.clock();if(!Number.isSafeInteger(now)||now<0)throw Error('Invalid receipt clock');
+    return (await c.query('UPDATE '+this.schema+'.mutation_receipts SET result=NULL WHERE expires_ms<=$1 AND result IS NOT NULL',[now])).rowCount;
+  });}
+  async setFixtureActorState(id:string,active:boolean,role:FixtureActor['role']){
+    return this.locked(async c=>{const r=await c.query('UPDATE '+this.schema+'.actors SET active=$2,role=$3 WHERE id=$1',[id,active,role]);if(r.rowCount!==1)throw Error('Unknown fixture actor');});
+  }
+  async readScopedFixture(token:string,id:string,expectedVersion?:string){
     return this.locked(async c=>{
       const row=(await c.query('SELECT id,code,version::text,payload FROM '+this.schema+'.properties WHERE id=$1',[id])).rows[0];
       if(!row)throw Error('Forbidden actor scope');
       await this.authorize(c,token,row.payload,'edit');
+      if(expectedVersion!==undefined&&row.version!==expectedVersion)throw Error('Stale readback version');
       const p=row.payload;
       return {id:row.id,propertyCode:row.code,version:row.version,projectId:p.projectId??null,
         priceOrRent:p.priceOrRent??null,priceSale:p.priceSale??null,rent:p.rent??null,askingPriceUnit:p.askingPriceUnit??null};
@@ -184,7 +200,7 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
   }
   // New authenticated entrypoint; older applyFixtureProjectLink is a test-only
   // primitive retained to exercise the historical contract, not a route.
-  applyTrustedFixtureMapping(token:string,expected:InventoryEvidence,id:string,version:string,projectId:string,afterAudit?:()=>Promise<void>,requestKey?:string){
+  applyTrustedFixtureMapping(token:string,expected:InventoryEvidence,id:string,version:string,projectId:string,afterAudit?:()=>Promise<void>,requestKey?:string,externalReader?:TrustedInventoryReader){
     return this.locked(async c=>{
       const record=(await c.query('SELECT payload FROM '+this.schema+'.properties WHERE id=$1',[id])).rows[0];
       if(!record)throw Error('Forbidden actor scope');
@@ -198,7 +214,11 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       if(buildInventoryRetentionPlan(expected,this.clock()).evidenceDigest!==buildInventoryRetentionPlan(current,this.clock()).evidenceDigest)
         throw Error('Stale full-population evidence');
       const reader=await this.directoryReader(c);
-      const proposal=await validateTrustedMapping(reader,current,{propertyId:id,expectedVersion:version,projectId},this.clock);
+      const target={propertyId:id,expectedVersion:version,projectId};
+      const proposal=await validateTrustedMapping(reader,current,target,this.clock);
+      // Independent external fixture reader is server-injected, never HTTP input.
+      const external=externalReader?await validateTrustedMapping(externalReader,current,target,this.clock):undefined;
+      if(external&&(external.revision!==proposal.revision||external.directoryDigest!==proposal.directoryDigest))throw Error('External directory evidence mismatch');
       const saved=await c.query('UPDATE '+this.schema+".properties SET payload=jsonb_set(payload,'{projectId}',to_jsonb($3::text),true), version=version+1 WHERE id=$1 AND version=$2::bigint RETURNING id,code,version::text,payload",[id,version,proposal.projectId]);
       if(saved.rowCount!==1)throw Error('CAS failed');
       const row=saved.rows[0], {projectId:_new,...protectedAfter}=row.payload,{projectId:_old,...protectedBefore}=record.payload;
@@ -211,6 +231,8 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       const directory=await reader.readCanonicalDirectory();
       const checked=await validateTrustedMapping(reader,current,{propertyId:id,expectedVersion:version,projectId},this.clock);
       if(checked.directoryDigest!==proposal.directoryDigest||directory.revisionAfter!==proposal.revision)throw Error('Directory drift');
+      if(externalReader&&external){const final=await validateTrustedMapping(externalReader,current,target,this.clock);
+        if(final.revision!==external.revision||final.directoryDigest!==external.directoryDigest)throw Error('External source drift');}
       return row.version as string;
     });
   }
