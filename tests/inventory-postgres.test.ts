@@ -379,3 +379,31 @@ test('actual TLC PostgreSQL repository CAS preserves identity and rejects concur
     assert.deepEqual(rows.rows,[{id:initial.id,property_code:initial.propertyCode,verification_status:'Verified',availability_status:'Available'}]);
   }finally{try{await repo.close();await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await pool.end();}}
 });
+
+test('actual property CAS, reverification resolution and required audit commit or roll back together',async()=>{
+  const pool=syntheticInventoryPool(),schema='runtime_audit_'+randomUUID().replace(/-/g,'');
+  const url=new URL('postgresql://tlc_fixture:fixture-only-password@localhost:55433/tlc_inventory_fixture');
+  url.searchParams.set('options','-c search_path='+schema);
+  const repo=createPostgresRepository({databaseUrl:url.toString(),isVercel:false} as ServerRuntimeConfig);
+  try{
+    await pool.query('CREATE SCHEMA '+schema);
+    await pool.query('CREATE TABLE '+schema+'.tlc_properties (id text PRIMARY KEY, property_code text NOT NULL, verification_status text NOT NULL, availability_status text NOT NULL, payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT NOW())');
+    await pool.query('CREATE TABLE '+schema+'.tlc_reverification_requests (id text PRIMARY KEY,property_id text NOT NULL,status text NOT NULL,payload jsonb NOT NULL)');
+    await pool.query('CREATE TABLE '+schema+".tlc_audit_logs (actor_id text,actor_email text,actor_role text,action text CHECK(action<>'FAIL'),resource_type text,resource_id text,metadata jsonb,created_at timestamptz)");
+    const initial={...priced,id:'runtime-atomic',propertyCode:'RUNTIME-ATOMIC',tab:InventoryTab.OFFICE_LEASE,transactionType:'Lease',availabilityStatus:AvailabilityStatus.AVAILABLE,verificationStatus:VerificationStatus.PENDING} as unknown as PropertyItem;
+    await pool.query('INSERT INTO '+schema+'.tlc_properties(id,property_code,verification_status,availability_status,payload) VALUES ($1,$2,$3,$4,$5)',[initial.id,initial.propertyCode,initial.verificationStatus,initial.availabilityStatus,JSON.stringify(initial)]);
+    await pool.query('INSERT INTO '+schema+'.tlc_reverification_requests VALUES ($1,$2,$3,$4)',['req-a',initial.id,'Requested',JSON.stringify({id:'req-a',status:'Requested',propertyId:initial.id})]);
+    const read=await repo.getPropertyByIdOrCode(initial.id);assert.ok(read);
+    const updated={...read,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved' as const,priceOrRent:45000,rent:45000};
+    const audit={actorId:'fixture-admin',actorEmail:'fixture@example.invalid',actorRole:'Admin',action:'APPROVE',resourceType:'property',resourceId:initial.id};
+    await assert.rejects(()=>repo.commitPropertyChange(read,updated,{...audit,action:'FAIL'},'Fixture Admin'));
+    assert.deepEqual(await repo.getPropertyByIdOrCode(initial.id),read);
+    assert.equal((await pool.query('SELECT status FROM '+schema+'.tlc_reverification_requests')).rows[0].status,'Requested');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_audit_logs')).rows[0].n,0);
+    const result=await Promise.all([repo.commitPropertyChange(read,updated,audit,'Fixture Admin'),repo.commitPropertyChange(read,updated,audit,'Fixture Admin')]);
+    assert.equal(result.filter(Boolean).length,1);assert.equal(result.filter(x=>x===null).length,1);
+    assert.deepEqual(await repo.getPropertyByIdOrCode(initial.id),updated);
+    assert.equal((await pool.query('SELECT status FROM '+schema+'.tlc_reverification_requests')).rows[0].status,'Completed');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_audit_logs')).rows[0].n,1);
+  }finally{try{await repo.close();await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await pool.end();}}
+});
