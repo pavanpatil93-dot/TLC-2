@@ -35,6 +35,8 @@ on:
       - 'scripts/test-public-pagination.mts'
       - 'src/utils/publicDetailDiscovery.ts'
       - 'scripts/test-public-detail-discovery.mts'
+      - 'src/utils/accountSelections.ts'
+      - 'scripts/test-account-selections.mts'
       - 'src/utils/matching.ts'
       - 'src/utils/projectMedia.ts'
       - '.github/workflows/segment-05-discovery-regression.yml'
@@ -67,3 +69,5 @@ jobs:
       - run: npx --no-install tsx scripts/test-public-pagination.mts
 
       - run: npx --no-install tsx scripts/test-public-detail-discovery.mts
+
+      - run: npx --no-install tsx scripts/test-account-selections.mts
