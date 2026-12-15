@@ -81,3 +81,80 @@ export async function readDeveloperVisitStatus(repo: VisitStatusRepository, sess
     return error(503,'Visit status unavailable');
   }
 }
+
+const filters = ['all','current_evidence','current_acknowledgement','historical_acknowledgement','needs_review'] as const;
+type VisitFilter = typeof filters[number];
+type CollectionArgs = {projectId:string;filter:VisitFilter;limit:number;after:string|null;snapshot:string|null};
+type Summary = {observedVisits:number;totalVisits:number|null;currentEvidence:number;currentAcknowledgements:number;historicalAcknowledgements:number;legacyAcknowledgements:number;unacknowledged:number;needsReview:number};
+export interface VisitCollection { projectId:string;items:DeveloperVisitStatus[];coverage:'complete'|'partial';nextCursor:string|null;summary:Summary }
+export interface VisitCollectionRepository { list(actorId:string,args:CollectionArgs):Promise<unknown> }
+export interface VisitCollectionQueryExecutor { query(sql:string,params:readonly (string|number|null)[]):Promise<{rows:readonly {status:unknown}[]}> }
+export function createVisitCollectionRepository(db:VisitCollectionQueryExecutor):VisitCollectionRepository {
+ return {async list(actorId,args){
+  const result=await db.query('SELECT tlc_developer_sales.list_visit_status($1::text,$2::text,$3::text,$4::integer,$5::text,$6::text) AS status',[actorId,args.projectId,args.filter,args.limit,args.after,args.snapshot]);
+  if(result.rows.length!==1) throw new Error('Unexpected collection result');
+  return result.rows[0].status;
+ }};
+}
+function parseCursor(value:unknown):{snapshot:string;after:string}|null {
+ if(typeof value!=='string'||value.length>225||value[64]!==':')return null;
+ const snapshot=value.slice(0,64),after=value.slice(65);
+ return /^[a-f0-9]{64}$/.test(snapshot)&&key(after)?{snapshot,after}:null;
+}
+function matchesFilter(item:DeveloperVisitStatus,filter:VisitFilter) {
+ return filter==='all'||(filter==='current_evidence'&&item.evidenceState==='current')||
+ (filter==='current_acknowledgement'&&item.acknowledgementState==='current')||
+ (filter==='historical_acknowledgement'&&['historical','legacy'].includes(item.acknowledgementState))||
+ (filter==='needs_review'&&item.evidenceState!=='current');
+}
+function projectCollection(raw:unknown,args:CollectionArgs,role:string):VisitCollection|null {
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+ const v=raw as Record<string,unknown>;
+ if(v.projectId!==args.projectId||(v.coverage!=='complete'&&v.coverage!=='partial')||
+ !Array.isArray(v.items)||v.items.length>args.limit||!v.summary||typeof v.summary!=='object')return null;
+ const s=v.summary as Record<string,unknown>;
+ const counts=['observedVisits','currentEvidence','currentAcknowledgements','historicalAcknowledgements','legacyAcknowledgements','unacknowledged','needsReview'] as const;
+ if(counts.some(k=>!Number.isInteger(s[k])||(s[k] as number)<0||(s[k] as number)>200))return null;
+ const summary:Summary={observedVisits:s.observedVisits as number,totalVisits:v.coverage==='complete'?s.observedVisits as number:null,
+ currentEvidence:s.currentEvidence as number,currentAcknowledgements:s.currentAcknowledgements as number,
+ historicalAcknowledgements:s.historicalAcknowledgements as number,legacyAcknowledgements:s.legacyAcknowledgements as number,
+ unacknowledged:s.unacknowledged as number,needsReview:s.needsReview as number};
+ if(s.totalVisits!==summary.totalVisits||summary.currentEvidence+summary.needsReview!==summary.observedVisits||
+ summary.currentAcknowledgements+summary.historicalAcknowledgements+summary.legacyAcknowledgements+summary.unacknowledged!==summary.observedVisits||
+ summary.currentAcknowledgements>summary.currentEvidence||v.items.length>summary.observedVisits)return null;
+ const items:DeveloperVisitStatus[]=[];
+ let last=args.after;
+ for(const row of v.items){
+  if(!row||typeof row!=='object'||!key(row.visitId))return null;
+  const item=projectStatus(row,row.visitId,role);
+  if(!item||!matchesFilter(item,args.filter)||(last!==null&&item.visitId<=last))return null;
+  items.push(item);last=item.visitId;
+ }
+ if(v.nextCursor!==null){
+  const next=parseCursor(v.nextCursor);
+  if(!next||items.length!==args.limit||next.after!==last||(args.snapshot!==null&&next.snapshot!==args.snapshot))return null;
+ }
+ return {projectId:args.projectId,items,coverage:v.coverage,nextCursor:v.nextCursor as string|null,summary};
+}
+/** Unmounted private GET contract. Actor is derived only from trusted session.
+ * Summary counts observed visits, never leads or revenue. Partial totals are null.
+ * Cursor is a consistency check over a bounded project window, not a credential.
+ */
+export async function listDeveloperVisitStatus(repo:VisitCollectionRepository,session:Session|null,
+ input:{projectId?:unknown;filter?:unknown;limit?:unknown;cursor?:unknown}):Promise<{status:200|400|401|404|409|503;headers:typeof VISIT_STATUS_HEADERS;body:VisitCollection|{error:string}}> {
+ const error=(status:400|401|404|409|503,message:string)=>({status,headers:VISIT_STATUS_HEADERS,body:{error:message}});
+ if(!session||session.tokenVerified!==true||!key(session.id))return error(401,'Authentication required');
+ if(session.status!=='Active'||!roles.includes(session.role))return error(404,'Project not found');
+ const {projectId}=input;const filter=input.filter===undefined?'all':input.filter;const limit=input.limit===undefined?25:input.limit;
+ const cursor=input.cursor===undefined||input.cursor===null?null:parseCursor(input.cursor);
+ if(!key(projectId)||!filters.includes(filter as VisitFilter)||typeof limit!=='number'||!Number.isInteger(limit)||limit<1||limit>50||
+ (input.cursor!==undefined&&input.cursor!==null&&!cursor))return error(400,'Invalid collection request');
+ const args:CollectionArgs={projectId,filter:filter as VisitFilter,limit,after:cursor?.after??null,snapshot:cursor?.snapshot??null};
+ try{
+  const raw=await repo.list(session.id,args);
+  if(raw===null)return error(404,'Project not found');
+  if(raw&&typeof raw==='object'&&(raw as Record<string,unknown>).error==='stale_cursor')return error(409,'Visit data changed; restart pagination');
+  const body=projectCollection(raw,args,session.role);
+  return body?{status:200,headers:VISIT_STATUS_HEADERS,body}:error(503,'Visit status unavailable');
+ }catch{return error(503,'Visit status unavailable');}
+}
