@@ -29,29 +29,48 @@ export function isFreshGiaEvidence(e: GiaTrustedEvidence | null | undefined, now
   return typeof e.revision === 'string' && e.revision === e.currentRevision && Number.isFinite(revision) &&
     Number.isFinite(fetched) && fetched <= now && revision <= fetched && now-fetched <= 15*60*1000;
 }
-function count<T>(rows: readonly T[], key: (r:T)=>string, value:string): number {
-  return rows.filter(r=>key(r)===value).length;
+function index<T>(rows: readonly T[], key: (r:T)=>string): Map<string,T[]> {
+  const result=new Map<string,T[]>();
+  for(const row of rows){const k=key(row);if(!k)continue;const entries=result.get(k);if(entries)entries.push(row);else result.set(k,[row]);}
+  return result;
 }
-function lookupMatches(rows: readonly PropertyItem[], key: string) {
-  return rows.filter(r=>norm(r.id)===norm(key)||norm(r.propertyCode)===norm(key));
+function lookupIndex(rows: readonly PropertyItem[]) {
+  const result=new Map<string,PropertyItem[]>();
+  for(const row of rows)for(const k of new Set([norm(row.id),norm(row.propertyCode)])){
+    if(!k)continue;const entries=result.get(k);if(entries)entries.push(row);else result.set(k,[row]);
+  }
+  return result;
 }
-// Name/alias/source evidence only quarantines possible GIA rows. It can never
-// grant publication in place of the exact canonical project ID.
+function buildIndexes(all: readonly PropertyItem[], evidence?: GiaTrustedEvidence | null) {
+  const sourceRows=Array.isArray(evidence?.rows)?evidence.rows:[];
+  const giaRows=sourceRows.filter(r=>r.projectId==='CP-0197');
+  return {
+    codes:index(all,r=>norm(r.propertyCode)),ids:index(all,r=>norm(r.id)),refs:index(all,r=>String(r.sourceRef??'')),
+    lookup:lookupIndex(all),sourceCodes:index(sourceRows,r=>norm(r.code)),sourceRefs:index(sourceRows,r=>r.ref),
+    giaCodes:new Set(giaRows.map(r=>norm(r.code)).filter(Boolean)),giaRefs:new Set(giaRows.map(r=>r.ref).filter(Boolean))
+  };
+}
+type Indexes=ReturnType<typeof buildIndexes>;
+function relatedIndexed(item:PropertyItem,x:Indexes) {
+  return knownId(item.projectId)||knownName(item.projectName)||x.giaCodes.has(norm(item.propertyCode))||x.giaRefs.has(String(item.sourceRef??''));
+}
+// Name/alias/source evidence only quarantines possible GIA rows.
 export function isGiaRelated(item: PropertyItem, evidence?: GiaTrustedEvidence | null) {
-  return knownId(item.projectId) || knownName(item.projectName) ||
-    !!evidence?.rows?.some(r=>r.projectId==='CP-0197' &&
-      ((!!norm(item.propertyCode)&&norm(r.code)===norm(item.propertyCode)) ||
-       (!!item.sourceRef&&r.ref===item.sourceRef)));
+  return relatedIndexed(item,buildIndexes([],evidence));
 }
 export function strictGiaEligible(item: PropertyItem, all: readonly PropertyItem[], evidence?: GiaTrustedEvidence | null, now=Date.now()): boolean {
-  if (!isFreshGiaEvidence(evidence,now)) return false;
-  const code=norm(item.propertyCode), ref=item.sourceRef, id=norm(item.id);
-  if (!code||!id||!ref||!/^Commercial (Lease|Resale) Inventory!R(?:[2-9]|[1-9]\d+)$/.test(ref)) return false;
-  if (count(all,r=>norm(r.propertyCode),code)!==1 || count(all,r=>norm(r.id),id)!==1 ||
-      count(all,r=>String(r.sourceRef??''),ref)!==1 || lookupMatches(all,id).length!==1 || lookupMatches(all,code).length!==1) return false;
-  const matches=evidence.rows.filter(r=>r.code===item.propertyCode&&r.ref===ref);
-  if(matches.length!==1||count(evidence.rows,r=>norm(r.code),code)!==1||count(evidence.rows,r=>r.ref,ref)!==1)return false;
-  const s=matches[0];
+  return eligibleIndexed(item,buildIndexes(all,evidence),isFreshGiaEvidence(evidence,now));
+}
+function eligibleIndexed(item:PropertyItem,x:Indexes,fresh:boolean):boolean {
+  if(!fresh)return false;
+  const code=norm(item.propertyCode),ref=item.sourceRef,id=norm(item.id);
+  if(!code||!id||!ref||!/^Commercial (Lease|Resale) Inventory!R(?:[2-9]|[1-9]\d+)$/.test(ref))return false;
+  if(x.codes.get(code)?.length!==1||x.ids.get(id)?.length!==1||x.refs.get(ref)?.length!==1||
+     x.lookup.get(id)?.length!==1||x.lookup.get(code)?.length!==1||
+     x.codes.get(code)?.[0]!==item||x.ids.get(id)?.[0]!==item||x.refs.get(ref)?.[0]!==item)return false;
+  const byCode=x.sourceCodes.get(code),byRef=x.sourceRefs.get(ref);
+  if(byCode?.length!==1||byRef?.length!==1||byCode[0]!==byRef[0]||byCode[0].code!==item.propertyCode)return false;
+  const s=byCode[0];
   return item.projectId===STRICT_GIA_ID && s.projectId==='CP-0197' && item.portfolio==='Commercial' &&
     ['Off Lease','Off Out','Shop Lease','Shop Out','Pre - Leased'].includes(item.tab) &&
     ['lease','sale','pre-leased','pre-leased sale'].includes(norm(item.transactionType)) &&
@@ -74,20 +93,22 @@ export function strictGiaProjectMedia(media: PropertyMediaItem, evidence: GiaTru
 export async function createGiaPublicReadRepository(db:TlcDataRepository, provider?:GiaEvidenceProvider):Promise<TlcDataRepository> {
   const [all,evidence]=await Promise.all([db.listProperties(),provider?Promise.resolve().then(provider).catch(()=>null):Promise.resolve(null)]);
   const now=Date.now();
-  const related=all.filter(r=>isGiaRelated(r,evidence));
-  const allowed=all.filter(r=>!isGiaRelated(r,evidence)||strictGiaEligible(r,all,evidence,now));
+  const x=buildIndexes(all,evidence),fresh=isFreshGiaEvidence(evidence,now);
+  const related=all.filter(r=>relatedIndexed(r,x));
+  const relatedIds=new Set(related.map(r=>r.id)),relatedCodes=new Set(related.map(r=>norm(r.propertyCode)).filter(Boolean));
+  const allowed=all.filter(r=>!relatedIndexed(r,x)||eligibleIndexed(r,x,fresh));
   const allowedSet=new Set(allowed);
   return {
     ...db,
     listProperties:async()=>allowed,
     getPropertyByIdOrCode:async(key:string)=>{
-      const matches=lookupMatches(all,key);
+      const matches=x.lookup.get(norm(key))??[];
       return matches.length===1&&allowedSet.has(matches[0])?matches[0]:null;
     },
     listCentralMedia:async()=>{
       const media=await db.listCentralMedia();
       return media.filter(m=>{
-        const gia=knownId(m.projectId)||knownName(m.projectName)||related.some(r=>r.id===m.propertyId||norm(r.propertyCode)===norm(m.propertyCode)&&!!norm(m.propertyCode));
+        const gia=knownId(m.projectId)||knownName(m.projectName)||relatedIds.has(m.propertyId??'')||relatedCodes.has(norm(m.propertyCode));
         return !gia || strictGiaProjectMedia(m,evidence,now);
       });
     }
