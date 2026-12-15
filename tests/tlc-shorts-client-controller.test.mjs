@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createShortsFeedController} from '../src/features/shorts/shortsFeedController.mjs';
+
+function registerControllerTests(test,assert,create){
+  const item=(n,category='property-tour')=>({shortId:'s'+n,provider:'facebook',sourceUrl:'https://www.facebook.com/reel/'+n+'/',category,associations:[{type:'property',publicRef:'listing-'+n}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/'+n+'/'},privateContact:'SECRET'});
+  const page=(items,nextCursor=null)=>({items,nextCursor});
+  const deferred=()=>{let resolve;const promise=new Promise(a=>{resolve=a});return {promise,resolve}};
+  test('initial load and DTO allowlist',async()=>{const c=create(async()=>page([item(1)]));await c.refresh();assert.equal(c.getSnapshot().status,'ready');assert.equal(c.getSnapshot().items.length,1);assert.equal(JSON.stringify(c.getSnapshot()).includes('SECRET'),false)});
+  test('empty continuation is actionable',async()=>{let n=0;const c=create(async()=>++n===1?page([],'next'):page([item(2)]));await c.refresh();assert.equal(c.getSnapshot().nextCursor,'next');await c.loadMore();assert.equal(c.getSnapshot().items[0].shortId,'s2')});
+  test('cross-page duplicate ID and source suppressed',async()=>{let n=0;const c=create(async()=>++n===1?page([item(1)],'next'):page([item(1),{...item(1),shortId:'alias'},item(2)]));await c.refresh();await c.loadMore();assert.deepEqual(c.getSnapshot().items.map(x=>x.shortId),['s1','s2'])});
+  test('category change aborts old request and ignores late reply',async()=>{const old=deferred();let signal;const c=create((q,s)=>{if(q.category===null){signal=s;return old.promise}return Promise.resolve(page([item(2,'project-tour')]))});const first=c.refresh();await c.setCategory('project-tour');assert.equal(signal.aborted,true);old.resolve(page([item(1)]));await first;assert.deepEqual(c.getSnapshot().items.map(x=>x.shortId),['s2'])});
+  test('parallel load more coalesces',async()=>{let n=0;const d=deferred(),c=create(async()=>++n===1?page([item(1)],'next'):d.promise);await c.refresh();const p=c.loadMore();await c.loadMore();assert.equal(n,2);d.resolve(page([item(2)]));await p});
+  test('failure removes old content and sanitizes error',async()=>{let n=0;const c=create(async()=>{if(++n===1)return page([item(1)],'next');throw Error('SECRET')});await c.refresh();await c.loadMore();assert.equal(c.getSnapshot().status,'error');assert.equal(c.getSnapshot().items.length,0);assert.equal(JSON.stringify(c.getSnapshot()).includes('SECRET'),false)});
+  test('refresh recovers error and resets cursor',async()=>{let n=0;const c=create(async q=>{assert.equal(q.cursor,null);if(++n===1)throw Error('bad');return page([item(1)])});await c.refresh();await c.refresh();assert.equal(c.getSnapshot().status,'ready')});
+  test('unsafe URL and mismatched playback denied',async()=>{for(const raw of [{...item(1),sourceUrl:'javascript:alert(1)'},{...item(1),sourceUrl:item(1).sourceUrl+'?next=evil'},{...item(1),playback:{mode:'external-link',url:'https://evil.test'}},{...item(1),sourceUrl:item(1).sourceUrl+'\n',playback:{mode:'external-link',url:item(1).sourceUrl+'\n'}}]){const c=create(async()=>page([raw]));await c.refresh();assert.equal(c.getSnapshot().status,'error')}});
+  test('invalid association and category denied',async()=>{const c=create(async()=>page([item(1)]));await c.setCategory('project-tour');assert.equal(c.getSnapshot().status,'error');const d=create(async()=>page([{...item(1),associations:[{type:'unit',publicRef:'p'}]}]));await d.refresh();assert.equal(d.getSnapshot().status,'error')});
+  test('repeated cursor fails closed',async()=>{const c=create(async()=>page([],'same'));await c.refresh();await c.loadMore();assert.equal(c.getSnapshot().status,'error')});
+  test('cancel invalidates pending response',async()=>{const d=deferred(),c=create(()=>d.promise);const p=c.refresh();c.cancel();d.resolve(page([item(1)]));await p;assert.equal(c.getSnapshot().status,'idle');assert.equal(c.getSnapshot().items.length,0)});
+  test('refresh clears previous cards before response',async()=>{let n=0;const d=deferred(),c=create(async()=>++n===1?page([item(1)]):d.promise);await c.refresh();const p=c.refresh();assert.equal(c.getSnapshot().items.length,0);d.resolve(page([]));await p});
+  test('bounded empty pages require refresh',async()=>{let n=0;const c=create(async()=>page([],'cursor-'+(++n)));await c.refresh();for(let i=0;i<40;i++)await c.loadMore();assert.equal(c.getSnapshot().needsRefresh,true);assert.equal(c.getSnapshot().nextCursor,null);assert.equal(n,41)});
+  test('unsubscribe and immutable snapshot',async()=>{const c=create(async()=>page([item(1)]));let n=0;const off=c.subscribe(()=>n++);await c.refresh();assert.equal(n,2);off();await c.refresh();assert.equal(n,2);assert.equal(Object.isFrozen(c.getSnapshot().items[0].associations),true)});
+}
+registerControllerTests(test,assert,createShortsFeedController);
