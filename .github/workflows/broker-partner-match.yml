@@ -10,6 +10,10 @@ on:
       - 'server/brokerProposalPostgres.ts'
       - 'tests/broker-proposal-postgres.test.mjs'
       - 'tests/fixtures/brokerProposalPostgresFixture.mjs'
+      - 'server/brokerProposalLifecycle.ts'
+      - 'server/brokerProposalLifecyclePostgres.ts'
+      - 'tests/broker-proposal-lifecycle.test.mjs'
+      - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
   push:
     branches: [main]
@@ -22,6 +26,10 @@ on:
       - 'server/brokerProposalPostgres.ts'
       - 'tests/broker-proposal-postgres.test.mjs'
       - 'tests/fixtures/brokerProposalPostgresFixture.mjs'
+      - 'server/brokerProposalLifecycle.ts'
+      - 'server/brokerProposalLifecyclePostgres.ts'
+      - 'tests/broker-proposal-lifecycle.test.mjs'
+      - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
 permissions:
   contents: read
@@ -62,4 +70,4 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs
+      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs tests/broker-proposal-lifecycle.test.mjs
