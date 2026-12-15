@@ -1,3 +1,5 @@
+import { verifyLiveSession } from '../server/sessionLiveness';
+import { AUTH_COOKIE_LOCK_NAME, withAuthCookieLock, type AuthCookieLock } from '../src/lib/authCookieLock';
 import { revokeCurrentSession, type LogoutProvider } from '../server/authLogout';
 import { confirmRegistrationProfile } from '../server/authRegistration';
 import type { AuthServiceResult, SessionPayload } from '../server/auth';
@@ -467,4 +469,72 @@ test('queued account transition invalidated remotely cannot issue a new login', 
   assert.equal(logins, 1);
   mock(() => session('b', 'fresh'));
   assert.equal((await tlcApi.login('test@example.invalid', 'mock')).ok, true);
+});
+
+const liveUserId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const liveSessionId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+function syntheticSessionJwt(patch: Record<string, unknown> = {}) {
+  const payload = {sub: liveUserId, session_id: liveSessionId, exp: Math.floor(Date.now()/1000)+600, ...patch};
+  return 'synthetic.' + Buffer.from(JSON.stringify(payload)).toString('base64url') + '.synthetic';
+}
+test('live session check verifies exact bearer before querying immutable account and session pair', async () => {
+  const jwt = syntheticSessionJwt();
+  const calls: string[] = [];
+  assert.equal(await verifyLiveSession(jwt, async token => {
+    assert.equal(token, jwt); calls.push('verified'); return {id: liveUserId};
+  }, async (sessionId, userId) => {
+    assert.equal(sessionId, liveSessionId); assert.equal(userId, liveUserId);
+    calls.push('lookup'); return true;
+  }), true);
+  assert.deepEqual(calls, ['verified','lookup']);
+});
+test('live session check never trusts claims after provider rejects token', async () => {
+  let calls = 0;
+  assert.equal(await verifyLiveSession(syntheticSessionJwt(), async () => null, async () => {calls++; return true;}), false);
+  assert.equal(calls, 0);
+});
+test('live session check rejects malformed, missing, foreign and expired claims before lookup', async () => {
+  let calls = 0;
+  for (const token of ['invalid', syntheticSessionJwt({sub: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'}), syntheticSessionJwt({session_id: null}), syntheticSessionJwt({session_id:'not-uuid'}), syntheticSessionJwt({exp:1})]) {
+    assert.equal(await verifyLiveSession(token, async () => ({id: liveUserId}), async () => {calls++; return true;}), false);
+  }
+  assert.equal(calls, 0);
+});
+test('revoked or unknown session fails closed even for provider-authenticated user', async () => {
+  assert.equal(await verifyLiveSession(syntheticSessionJwt(), async () => ({id: liveUserId}), async () => false), false);
+});
+test('provider or session repository outage fails closed', async () => {
+  assert.equal(await verifyLiveSession(syntheticSessionJwt(), async () => {throw Error('provider');}, async () => true), false);
+  assert.equal(await verifyLiveSession(syntheticSessionJwt(), async () => ({id: liveUserId}), async () => {throw Error('database');}), false);
+});
+test('cookie lock serializes concurrent operations using one exclusive origin lock', async () => {
+  let queue: Promise<unknown> = Promise.resolve();
+  const locks: AuthCookieLock = {request<T>(name: string, options: {mode:'exclusive'}, callback: () => Promise<T>) {
+    assert.equal(name, AUTH_COOKIE_LOCK_NAME);
+    assert.equal(options.mode, 'exclusive');
+    const next = queue.then(callback);
+    queue = next.catch(() => {});
+    return next;
+  }};
+  const gate = deferred<void>();
+  const order: string[] = [];
+  const a = withAuthCookieLock(async () => {order.push('refresh-start'); await gate.promise; order.push('refresh-end');}, locks);
+  const b = withAuthCookieLock(async () => {order.push('logout');}, locks);
+  await Promise.resolve();
+  assert.deepEqual(order, ['refresh-start']);
+  gate.resolve();
+  await Promise.all([a,b]);
+  assert.deepEqual(order, ['refresh-start','refresh-end','logout']);
+});
+test('cookie lock acquisition failure does not repeat operation outside lock', async () => {
+  let runs = 0;
+  const locks: AuthCookieLock = {async request() {throw Error('lock unavailable');}};
+  await assert.rejects(withAuthCookieLock(async () => {runs++;}, locks));
+  assert.equal(runs, 0);
+});
+test('cookie operation error releases coordinator without unlocked retry', async () => {
+  let runs = 0;
+  const locks: AuthCookieLock = {request(_name, _options, callback) {return callback();}};
+  await assert.rejects(withAuthCookieLock(async () => {runs++; throw Error('operation failed');}, locks));
+  assert.equal(runs, 1);
 });
