@@ -1,5 +1,7 @@
+import { reconcileRegistration, type RegistrationEvidence, type ReconciledProfile, type ReconciliationRepository, type ReconciliationTransaction } from '../server/authReconciliation';
+import { parseEmailVerificationCommand } from '../server/authEmailVerification';
 import { authCallbackUrl } from '../server/authRedirect';
-import { parseAuthCallback } from '../src/lib/authCallback';
+import { parseAuthCallback, parseEmailHashCallback } from '../src/lib/authCallback';
 import { verifyLiveSession } from '../server/sessionLiveness';
 import { AUTH_COOKIE_LOCK_NAME, withAuthCookieLock, type AuthCookieLock } from '../src/lib/authCookieLock';
 import { revokeCurrentSession, type LogoutProvider } from '../server/authLogout';
@@ -708,4 +710,100 @@ test('ambiguous and access-only recovery requests never reach password mutation'
     assert.equal((await f.auth.completePasswordReset({type:'recovery',newPassword:'synthetic-password',...payload})).ok,false);
   }
   assert.deepEqual(f.counts(),{updates:0,refreshes:0,otp:0});
+});
+
+const verificationHash = 'synthetic_hash_1234567890';
+function emailConfirmationFixture(mode:'live'|'foreign'|'unconfirmed'|'revoked'|'revoke-error'|'replayed'|'provider-error'|'no-lookup') {
+  const token = syntheticSessionJwt();
+  const user = {...syntheticAuthUser({}, {}, 'synthetic@example.invalid'),id:liveUserId,email_confirmed_at:'2026-01-01T00:00:00Z'};
+  let exchanges=0; let verifications=0; let revocations=0;
+  const provider={auth:{
+    async verifyOtp(args:{token_hash:string;type:string}) {
+      exchanges++; assert.equal(args.token_hash,verificationHash); assert.equal(args.type,'email');
+      if(mode==='provider-error') throw Error('private provider error');
+      return mode==='replayed' && exchanges>1 ? {data:{user:null,session:null},error:Error('consumed')} : {data:{user,session:{access_token:token}},error:null};
+    },
+    async getUser(candidate:string) {verifications++;assert.equal(candidate,token);return {data:{user:{...user,id:mode==='foreign'?'cccccccc-cccc-4ccc-8ccc-cccccccccccc':liveUserId,email_confirmed_at:mode==='unconfirmed'?null:user.email_confirmed_at}},error:null};},
+    admin:{async signOut(candidate:string,scope:string) {revocations++;assert.equal(candidate,token);assert.equal(scope,'local');return {error:mode==='revoke-error'?Error('private'):null};}}
+  }} as unknown as SupabaseClient;
+  const auth=createSupabaseAuthService({...redirectConfig,supabaseUrl:'https://synthetic.example.invalid',supabaseAnonKey:'synthetic',supabaseProjectMatchesExpected:true} as ServerRuntimeConfig,undefined,mode==='no-lookup'?undefined:async()=>mode!=='revoked',()=>provider);
+  return {auth,counts:()=>({exchanges,verifications,revocations})};
+}
+test('email hash callback parses only exact verification path and unambiguous confirmation command',()=>{
+  assert.deepEqual(parseEmailHashCallback('/auth/verify-callback','?type=email&token_hash='+verificationHash,''),{type:'email',tokenHash:verificationHash});
+  for(const [path,q,h] of [['/auth/reset-callback','?type=email&token_hash='+verificationHash,''],['/auth/verify-callback','?type=recovery&token_hash='+verificationHash,''],['/auth/verify-callback','?type=email&token_hash='+verificationHash+'&token_hash=other',''],['/auth/verify-callback','?type=email&token_hash='+verificationHash,'#access_token=secret']]) assert.equal(parseEmailHashCallback(path,q,h),null);
+});
+test('email verification service rejects unknown fields and unsupported token types before provider exchange',async()=>{
+  const f=emailConfirmationFixture('live');
+  for(const input of [null,{type:'recovery',tokenHash:verificationHash},{type:'email',tokenHash:'short'},{type:'email',tokenHash:verificationHash,role:'Admin'}]) {
+    assert.equal(parseEmailVerificationCommand(input),null);
+    assert.equal((await f.auth.confirmEmailVerification(input)).ok,false);
+  }
+  assert.deepEqual(f.counts(),{exchanges:0,verifications:0,revocations:0});
+});
+test('provider-confirmed email hash returns confirmation only and revokes isolated session',async()=>{
+  const f=emailConfirmationFixture('live');
+  const result=await f.auth.confirmEmailVerification({type:'email',tokenHash:verificationHash});
+  assert.equal(result.ok,true);assert.equal(result.code,'EMAIL_CONFIRMED');assert.equal(result.data,undefined);
+  assert.deepEqual(f.counts(),{exchanges:1,verifications:1,revocations:1});
+});
+test('email confirmation rejects foreign identity, unconfirmed email and revoked session with cleanup',async()=>{
+  for(const mode of ['foreign','unconfirmed','revoked','revoke-error'] as const){
+    const f=emailConfirmationFixture(mode);const result=await f.auth.confirmEmailVerification({type:'email',tokenHash:verificationHash});
+    assert.equal(result.ok,false,mode);assert.equal(result.data,undefined);assert.equal(f.counts().revocations,1);
+  }
+});
+test('email hash replay and provider outage cannot establish a session',async()=>{
+  const f=emailConfirmationFixture('replayed');const input={type:'email',tokenHash:verificationHash};
+  assert.equal((await f.auth.confirmEmailVerification(input)).ok,true);
+  assert.equal((await f.auth.confirmEmailVerification(input)).ok,false);
+  for(const mode of ['provider-error','no-lookup'] as const){
+    const result=await emailConfirmationFixture(mode).auth.confirmEmailVerification(input);
+    assert.equal(result.ok,false);assert.equal(result.data,undefined);assert.equal(result.message.includes('private'),false);
+  }
+});
+const reconciliationIdentity={id:liveUserId,email:'synthetic@example.invalid',emailConfirmed:true};
+const reconciliationEvidence:RegistrationEvidence={id:'synthetic-reviewed-evidence',userId:liveUserId,email:reconciliationIdentity.email,role:UserRole.OWNER,version:1,state:'Approved'};
+function reconciliationFixture(evidence:RegistrationEvidence|null=reconciliationEvidence,initial:ReconciledProfile|null=null,fail=false){
+  let stored=initial;let audits=0;let attempts=0;let queue:Promise<unknown>=Promise.resolve();
+  const repo:ReconciliationRepository={transaction<T>(userId:string,action:(tx:ReconciliationTransaction)=>Promise<T>):Promise<T>{
+    const next=queue.then(async()=>{
+      assert.equal(userId,liveUserId);
+      const before=stored;const beforeAudits=audits;
+      try{
+        return await action({
+          async getExistingProfile(){return stored;},async getApprovedEvidence(){return evidence;},
+          async insertIfAbsentWithAudit(profile,id,version){
+            attempts++;assert.equal(id,evidence?.id);assert.equal(version,evidence?.version);
+            if(stored)return null;stored=profile;audits++;
+            if(fail)throw Error('synthetic transaction failure');return stored;
+          }
+        }) as T;
+      }catch(e){stored=before;audits=beforeAudits;throw e;}
+    });
+    queue=next.catch(()=>{});return next;
+  }};
+  return {repo,state:()=>({stored,audits,attempts})};
+}
+test('registration reconciliation requires confirmed provider identity and reviewed UUID-bound external evidence',async()=>{
+  for(const evidence of [null,{...reconciliationEvidence,userId:'foreign'},{...reconciliationEvidence,email:'foreign@example.invalid'},{...reconciliationEvidence,state:'Revoked' as const},{...reconciliationEvidence,role:UserRole.ADMIN},{...reconciliationEvidence,version:0}]){
+    const f=reconciliationFixture(evidence);assert.equal((await reconcileRegistration(async()=>reconciliationIdentity,f.repo)).ok,false);assert.equal(f.state().attempts,0);
+  }
+  const f=reconciliationFixture();assert.equal((await reconcileRegistration(async()=>({...reconciliationIdentity,emailConfirmed:false}),f.repo)).ok,false);assert.equal(f.state().attempts,0);
+});
+test('concurrent registration reconciliation creates one pending external profile and one audit',async()=>{
+  const f=reconciliationFixture();const results=await Promise.all([reconcileRegistration(async()=>reconciliationIdentity,f.repo),reconcileRegistration(async()=>reconciliationIdentity,f.repo)]);
+  assert.deepEqual(results.map(x=>x.code).sort(),['PROFILE_EXISTS','PROFILE_RECONCILED']);
+  assert.equal(f.state().stored?.status,'Pending Approval');assert.equal(f.state().audits,1);assert.equal(f.state().attempts,1);
+});
+test('reconciliation preserves existing suspended profile and never overwrites access',async()=>{
+  const existing:ReconciledProfile={userId:liveUserId,email:reconciliationIdentity.email,role:UserRole.BROKER,status:'Suspended'};
+  const f=reconciliationFixture(reconciliationEvidence,existing);
+  assert.equal((await reconcileRegistration(async()=>reconciliationIdentity,f.repo)).code,'PROFILE_EXISTS');
+  assert.deepEqual(f.state(),{stored:existing,audits:0,attempts:0});
+});
+test('reconciliation rolls back synthetic profile and audit on transaction failure',async()=>{
+  const f=reconciliationFixture(reconciliationEvidence,null,true);
+  assert.equal((await reconcileRegistration(async()=>reconciliationIdentity,f.repo)).code,'RECONCILIATION_UNCONFIRMED');
+  assert.equal(f.state().stored,null);assert.equal(f.state().audits,0);
 });
