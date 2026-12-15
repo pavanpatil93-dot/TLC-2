@@ -15,6 +15,12 @@ on:
       - 'server/crmSourceReview.ts'
       - 'server/crmFoundationRepository.ts'
       - 'server/crmFoundationHttp.ts'
+      - 'server/crmStrictJson.ts'
+      - 'tests/crm-strict-json.test.ts'
+      - 'tests/crm-foundation-http-postgres.test.ts'
+      - 'tests/crm-shared-contract.test.ts'
+      - 'tests/fixtures/crmCanonicalPostgresFixture.ts'
+      - 'tests/fixtures/crm-foundation-contract-v1.json'
       - 'server/crmFoundationHttpContract.ts'
       - 'tests/crm-foundation-http.test.ts'
       - 'server/crmFoundationPostgres.ts'
@@ -55,6 +61,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts tests/crm-duplicate-candidates.test.ts tests/crm-source-review.test.ts tests/crm-foundation-repository.test.ts tests/crm-foundation-postgres.test.ts tests/crm-canonical-evidence.test.ts tests/crm-canonical-evidence-postgres.test.ts tests/crm-foundation-http.test.ts
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts tests/crm-duplicate-candidates.test.ts tests/crm-source-review.test.ts tests/crm-foundation-repository.test.ts tests/crm-foundation-postgres.test.ts tests/crm-canonical-evidence.test.ts tests/crm-canonical-evidence-postgres.test.ts tests/crm-foundation-http.test.ts tests/crm-foundation-http-postgres.test.ts tests/crm-strict-json.test.ts tests/crm-shared-contract.test.ts
         env:
           TLC_CRM_LOCAL_PG_TEST: '1'
