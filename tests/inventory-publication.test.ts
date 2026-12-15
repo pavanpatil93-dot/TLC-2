@@ -421,6 +421,7 @@ test('lease patch updates both monthly amounts and preleased patch preserves ten
 test('persisted price fixture rejects wrong record and stale primary mirror for CRM qualification',()=>{
   const p=preparePricePatch(priceCtx,storedPrice,'v1',{priceOrRent:9000000},'edit');assert.ok(p.ok);
   assert.equal(confirmsPersistedPrice(p,{...storedPrice,...p.price.amounts,id:'other',version:'v2'},'sale'),false);
+  assert.equal(confirmsPersistedPrice(p,{...storedPrice,...p.price.amounts,propertyCode:'other',version:'v2'},'sale'),false);
   const invalid:PriceDecision={ok:true,amounts:{...p.price.amounts,priceSale:8000000}};
   assert.equal(evaluateCommercialBudget('sale','sale',invalid,null,10000000),'unknown-price');
 });
