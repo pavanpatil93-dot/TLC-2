@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - run: npx --no-install tsx --test scripts/test-segment11-seo.mts scripts/test-segment11-project-seo-release.mts scripts/test-segment11-project-approval-repository.mts scripts/test-segment11-marketing-attribution.mts scripts/test-segment11-campaign-conversion.mts scripts/test-segment11-campaign-report.mts scripts/test-segment11-campaign-admin-http.mts scripts/test-segment11-commercial-message.mts
+      - run: npx --no-install tsx --test scripts/test-segment11-seo.mts scripts/test-segment11-project-seo-release.mts scripts/test-segment11-project-approval-repository.mts scripts/test-segment11-marketing-attribution.mts scripts/test-segment11-campaign-conversion.mts scripts/test-segment11-campaign-report.mts scripts/test-segment11-campaign-admin-http.mts scripts/test-segment11-commercial-message.mts scripts/test-segment11-whatsapp-intake.mts
       - run: node --check scripts/audit-segment11-seo.mjs
   synthetic-postgres:
     runs-on: ubuntu-latest
