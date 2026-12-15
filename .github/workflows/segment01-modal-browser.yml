@@ -5,6 +5,8 @@ on:
       - 'src/utils/modalLifecycle.ts'
       - 'src/utils/formAccessibility.ts'
       - 'tests/segment01-integration-browser.test.py'
+      - 'tests/fixtures/segment01-react-consumer.tsx'
+      - 'tests/segment01-react-browser.test.py'
       - 'tests/segment01-modal-browser.test.py'
       - '.github/workflows/segment01-modal-browser.yml'
 permissions:
@@ -24,6 +26,14 @@ jobs:
       - run: npm install --no-save --package-lock=false --ignore-scripts typescript@5.8.3
       - run: python -m pip install playwright==1.57.0
       - run: python -m playwright install --with-deps chromium
-      - run: npx --no-install tsc --strict --target ES2022 --module ES2022 --outDir /tmp/tlc-modal-build src/utils/modalLifecycle.ts src/utils/formAccessibility.ts
+      - run: mkdir -p /tmp/tlc-empty-types
+      - run: npx --no-install tsc --strict --target ES2022 --module ES2022 --moduleResolution bundler --typeRoots /tmp/tlc-empty-types --lib ES2022,DOM,DOM.Iterable --outDir /tmp/tlc-modal-build src/utils/modalLifecycle.ts src/utils/formAccessibility.ts
       - run: python tests/segment01-modal-browser.test.py /tmp/tlc-modal-build/modalLifecycle.js
       - run: python tests/segment01-integration-browser.test.py /tmp/tlc-modal-build/modalLifecycle.js /tmp/tlc-modal-build/formAccessibility.js
+      - run: npx --no-install tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --jsx react-jsx --types react,react-dom --skipLibCheck --lib ES2022,DOM,DOM.Iterable tests/fixtures/segment01-react-consumer.tsx
+      - run: >-
+          npx --no-install esbuild tests/fixtures/segment01-react-consumer.tsx
+          --bundle --platform=browser --format=iife --jsx=automatic
+          --define:process.env.NODE_ENV='"development"'
+          --outfile=/tmp/tlc-modal-build/react-consumer.js
+      - run: python tests/segment01-react-browser.test.py /tmp/tlc-modal-build/react-consumer.js
