@@ -41,6 +41,7 @@ import { buildPublicSearchIndex, discoveryRows, publicSearchScore, publicSearchS
 import { normalizeProjectKey } from '../utils/projectMedia';
 import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
 import { selectPublicShortlist } from '../utils/publicShortlist';
+import { GeographicDiscovery } from '../components/GeographicDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -56,6 +57,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 }) => {
   const {
     properties,
+    projects,
     filter,
     setFilter,
     resetFilter,
@@ -96,20 +98,22 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const publicScores = useMemo(() => new Map(publicSearchIndex.map(entry => [entry.property.id, publicSearchScore(filter.query, entry)])), [publicSearchIndex, filter.query]);
   const [dismissedSuggestionQuery, setDismissedSuggestionQuery] = useState<string | null>(null);
   const suggestions = useMemo(() => isStaff || dismissedSuggestionQuery === filter.query ? [] : publicSearchSuggestions(filter.query, publicSearchIndex, canonicalizeLocation), [isStaff, dismissedSuggestionQuery, filter.query, publicSearchIndex]);
-  type ExploreView = 'grid' | 'table';
+  type ExploreView = 'grid' | 'table' | 'geography';
   const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
   const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {
     const preferences: Record<string, ExploreView> = {};
     try {
       for (const key of ['tlc.explore.admin.view', 'tlc.explore.public.view']) {
         const saved = window.localStorage.getItem(key);
-        if (saved === 'grid' || saved === 'table') preferences[key] = saved;
+        if (saved === 'grid' || saved === 'table' || (saved === 'geography' && key === 'tlc.explore.public.view')) preferences[key] = saved;
       }
     } catch { /* Storage can be unavailable in private browsing. */ }
     return preferences;
   });
-  const viewMode = viewPreferences[viewPreferenceKey] ?? (isStaff ? 'table' : 'grid');
+  const storedView = viewPreferences[viewPreferenceKey];
+  const viewMode = isStaff && storedView === 'geography' ? 'table' : storedView ?? (isStaff ? 'table' : 'grid');
   const setViewMode = (mode: ExploreView) => {
+    if (isStaff && mode === 'geography') return;
     setViewPreferences(previous => ({ ...previous, [viewPreferenceKey]: mode }));
     try { window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
   };
@@ -334,6 +338,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>
             <button type="button" aria-label="Grid view" aria-pressed={viewMode==='grid'} className={chip(viewMode==='grid')} onClick={()=>setViewMode('grid')}><LayoutGrid className="w-4 h-4"/></button>
             <button type="button" aria-label="Table view" aria-pressed={viewMode==='table'} className={chip(viewMode==='table')} onClick={()=>setViewMode('table')}><List className="w-4 h-4"/></button>
+            <button type="button" aria-label="Geographic discovery" aria-pressed={viewMode==='geography'} className={chip(viewMode==='geography')} onClick={()=>setViewMode('geography')}>Locations</button>
           </div>
         </section>
       ) : (<>
@@ -731,7 +736,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         </div>
       )}
       {/* Empty State / High-Density 4-Column Grid / Table View */}
-      {filteredProperties.length === 0 ? (
+      {!isStaff && viewMode === 'geography' ? <GeographicDiscovery filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/> : filteredProperties.length === 0 ? (
         inventoryLoadError && scopedProperties.length === 0 ? (
           <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-8 text-center space-y-2.5">
             <div className="text-sm font-semibold text-[#92400E] dark:text-[#FCD34D]">
