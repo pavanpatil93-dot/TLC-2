@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'server/accountSelectionPostgres.ts'
+      - 'server/accountSelectionSchemaAttestation.ts'
+      - 'scripts/test-account-selection-schema.mts'
+      - 'scripts/fixtures/segment05-selection-security.sql'
       - 'server/accountSelectionHttp.ts'
       - 'scripts/test-account-selection-postgres.mts'
       - 'scripts/test-account-selection-postgres-scale.mts'
@@ -42,5 +45,9 @@ jobs:
           SEGMENT05_DISPOSABLE_PG: '1'
 
       - run: npx --no-install tsx scripts/test-account-selection-postgres-scale.mts
+        env:
+          SEGMENT05_DISPOSABLE_PG: '1'
+
+      - run: npx --no-install tsx scripts/test-account-selection-schema.mts
         env:
           SEGMENT05_DISPOSABLE_PG: '1'

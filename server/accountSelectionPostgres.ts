@@ -3,6 +3,7 @@ import {UserRole,type PropertyItem} from '../src/types/tlc.js';
 import {decodeSelectionCodes,resolveSelectionScope,type SelectionCodes,type SelectionSnapshot} from '../src/utils/accountSelections.js';
 import {createAccountSelectionHandler,SelectionAuthorizationError,validateSelectionAdditions,selectionAdditionCodes,type ServerSelectionRepository,type SelectionTransaction,type SelectionHttpDependencies} from './accountSelectionHttp.js';
 import type {AuthenticatedPrincipal} from './roles.js';
+import {assertSelectionSchema,validSelectionManifest,type SelectionSchemaManifest} from './accountSelectionSchemaAttestation.js';
 
 export const MAX_SELECTION_COLLISION_ROWS=2048;
 export const MAX_SELECTION_KEYS=404;
@@ -21,6 +22,8 @@ export interface PostgresSelectionDependencies{
   pool:Pool;
   authenticate(request:Request):Promise<VerifiedSelectionBinding|null>;
   authorizeWrite:SelectionHttpDependencies['authorizeWrite'];
+  /** Required for any proposed production mount; omitted only by old disposable fixtures. */
+  schemaManifest?:SelectionSchemaManifest;
 }
 function assertBinding(binding:VerifiedSelectionBinding){
   const p=binding.principal;
@@ -119,7 +122,7 @@ async function readInventory(client:PoolClient,requested:readonly string[]):Prom
 }
 /** A repository is bound to one verified request. No pool is constructed here;
  * no environment lookup, schema installation or automatic DDL. */
-export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSelectionBinding):ServerSelectionRepository{
+export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSelectionBinding,manifest?:SelectionSchemaManifest):ServerSelectionRepository{
   assertBinding(binding);
   const owner=binding.principal.id,role=binding.principal.role,digest=binding.sessionDigest;
   return {async transaction<T>(requestedOwner:string,operation:(tx:SelectionTransaction)=>Promise<T>):Promise<T>{
@@ -144,6 +147,11 @@ export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSele
       await client.query("SET LOCAL lock_timeout = '3s'");
       await client.query("SET LOCAL statement_timeout = '8s'");
       await client.query("SET LOCAL idle_in_transaction_session_timeout = '10s'");
+      if(manifest){
+        // Transaction-local owner context derived solely from verified binding.
+        await client.query("SELECT set_config('tlc.selection_account',$1,true)",[owner]);
+        await assertSelectionSchema(client,manifest);
+      }
       await assertAuthority(client,owner,role,digest);
       const result=await operation({load,inventory,replace(expectedVersion,codes){return guarded(async()=>{
         if(replaced)throw Error('One replace per transaction');
@@ -163,6 +171,7 @@ export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSele
       // Recheck guard presence and persisted session expiry before commit.
       assertOpen();
       if(scopeKey!==undefined&&scopeKey!=='[]')await assertInventoryProtocol(client);
+      if(manifest)await assertSelectionSchema(client,manifest);
       await assertAuthority(client,owner,role,digest);
       assertOpen();
       const committed=await client.query('COMMIT');
@@ -181,9 +190,17 @@ export function createPostgresAccountSelectionHandler(deps:PostgresSelectionDepe
       authorizeWrite:deps.authorizeWrite,
       repository:{async transaction(owner,operation){
         if(!binding)throw new SelectionAuthorizationError();
-        return createPostgresSelectionRepository(deps.pool,binding).transaction(owner,operation);
+        return createPostgresSelectionRepository(deps.pool,binding,deps.schemaManifest).transaction(owner,operation);
       }}
     });
     return handler(request);
   };
+}
+
+/** Only this entrypoint is proposed for production. Explicit offline approval
+ * required; the original factory remains for synthetic backwards compatibility. */
+export function createAttestedPostgresAccountSelectionHandler(deps:PostgresSelectionDependencies & {schemaManifest:SelectionSchemaManifest}){
+  if(!validSelectionManifest(deps.schemaManifest))throw Error('Selection schema approval missing');
+  const manifest=Object.freeze({...deps.schemaManifest});
+  return createPostgresAccountSelectionHandler({...deps,schemaManifest:manifest});
 }
