@@ -1,0 +1,94 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {executePublication,type PublicationRepository,type PublicationActor,type PublicationAudit,type PublicationEvidence,type VersionedPublicationRow} from '../server/superAdminTransactionalPublication.js';
+import {UserRole,InventoryTab,AvailabilityStatus,ArchiveStatus,VerificationStatus,type PropertyItem} from '../src/types/tlc.js';
+import type {AuthenticatedPrincipal} from '../server/roles.js';
+const now=new Date('2026-12-16T00:00:00Z'),v='2026-12-15T18:00:00.000001Z',nextVersion='2026-12-15T18:00:00.000002Z';
+const principal:AuthenticatedPrincipal={id:'admin-a',email:'fixture@theleasingcompany.in',name:'Fixture',phone:'',
+ role:UserRole.SUPER_ADMIN,status:'Active',division:'Commercial',authProvider:'staff',tokenVerified:true};
+const property={id:'prop-a',propertyCode:'CP-A',projectId:'CP-0197',sourceRef:'Commercial Lease Inventory!R2',
+ portfolio:'Commercial',tab:InventoryTab.OFFICE_LEASE,projectName:'Tower',location:'Kharadi',builtUpAreaSqFt:800,
+ priceOrRent:40000,rent:40000,priceSale:null,verificationStatus:VerificationStatus.VERIFIED,availabilityStatus:AvailabilityStatus.AVAILABLE,
+ archiveStatus:ArchiveStatus.ACTIVE,approvalStatus:'Pending Review',ownerPhone:'PRIVATE_PHONE'} as unknown as PropertyItem;
+const evidence:PublicationEvidence={source:{sheetId:'1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0',
+ propertyId:property.id,propertyCode:property.propertyCode,propertyVersion:v,projectId:'CP-0197',sourceRef:property.sourceRef!,
+ revision:'source-rev',currentRevision:'source-rev',rowDigest:'a'.repeat(64),disposition:'eligible',capturedAt:now.getTime()-1000},
+ price:{propertyId:property.id,propertyCode:property.propertyCode,version:v,currency:'INR',kind:'lease',priceOrRent:40000,rent:40000,priceSale:null}};
+function fixture(o:{p?:PropertyItem;actor?:PublicationActor|null;e?:PublicationEvidence|null;cas?:boolean;badRead?:boolean;badAudit?:boolean}={}){
+ let row:VersionedPublicationRow={version:v,property:structuredClone(o.p??property)};let audits:PublicationAudit[]=[];
+ const calls:string[]=[];
+ const repo:PublicationRepository={async transaction(work){
+   calls.push('begin');const old=structuredClone(row),oldAudits=structuredClone(audits);
+   try{
+     const result=await work({
+       lockActor:async()=>{calls.push('actor');return o.actor===undefined?principal:o.actor;},
+       lockProperty:async()=>{calls.push('property');return structuredClone(row);},
+       lockEvidence:async()=>{calls.push('evidence');return o.e===undefined?structuredClone(evidence):o.e;},
+       compareAndSet:async(_id,expected,p)=>{calls.push('cas');if(o.cas===false||row.version!==expected)return false;
+         row={version:nextVersion,property:structuredClone(p)};return true;},
+       readLockedProperty:async()=>{calls.push('readback');return o.badRead?{...row,property:{...row.property,priceOrRent:1}}:structuredClone(row);},
+       appendAudit:async event=>{calls.push('audit');audits.push(event);return o.badAudit?null:event;}
+     });calls.push('commit');return result;
+   }catch(e){row=old;audits=oldAudits;calls.push('rollback');throw e;}
+ }};
+ return {repo,calls,row:()=>row,audits:()=>audits};
+}
+const cmd={propertyId:property.id,expectedVersion:v,action:'publish'} as const;
+const run=(f:ReturnType<typeof fixture>,raw:unknown=cmd,p:AuthenticatedPrincipal|null=principal)=>executePublication(f.repo,p,raw,()=>now);
+test('publish requires canonical evidence then CAS readback and atomic audit',async()=>{
+ const f=fixture();const result=await run(f);assert.equal(result.ok,true);if(!result.ok)throw Error(result.code);
+ assert.equal(result.publicEligible,true);assert.equal(result.version,nextVersion);
+ assert.equal(f.row().property.approvalStatus,'Approved');assert.equal(f.audits().length,1);
+ assert.deepEqual(f.calls,['begin','actor','property','evidence','cas','readback','audit','commit']);
+ assert.doesNotMatch(JSON.stringify(result),/PRIVATE_|40000|source-rev/);
+});
+test('unpublish works without price or source evidence, preserves missing-source flag',async()=>{
+ const f=fixture({p:{...property,approvalStatus:'Approved',sourceMissingFromMasterSheet:true},e:null});
+ const result=await run(f,{...cmd,action:'unpublish'});assert.equal(result.ok,true);
+ assert.equal(f.row().property.approvalStatus,'Pending Review');assert.equal(f.row().property.sourceMissingFromMasterSheet,true);
+ assert.equal(f.calls.includes('evidence'),false);assert.equal(f.audits()[0].sourceRevision,null);
+});
+test('client fields and invalid actor are rejected before transaction',async()=>{
+ const f=fixture();assert.deepEqual(await run(f,{...cmd,role:'Super Admin'}),{ok:false,code:'INVALID_COMMAND'});
+ assert.deepEqual(await run(f,cmd,{...principal,role:UserRole.BROKER}),{ok:false,code:'FORBIDDEN'});
+ assert.deepEqual(await run(f,cmd,null),{ok:false,code:'FORBIDDEN'});assert.deepEqual(f.calls,[]);
+});
+test('persisted revoked role, identity or division is rejected before property lock',async()=>{
+ for(const actor of [null,{...principal,status:'Suspended'},{...principal,role:UserRole.ADMIN},{...principal,division:'Residential'}]){
+   const f=fixture({actor});assert.deepEqual(await run(f),{ok:false,code:'FORBIDDEN'});
+   assert.deepEqual(f.calls,['begin','actor','rollback']);
+ }
+});
+test('stale native version and lost CAS prevent success and audit',async()=>{
+ const f=fixture();assert.deepEqual(await run(f,{...cmd,expectedVersion:nextVersion}),{ok:false,code:'VERSION_CONFLICT'});
+ const g=fixture({cas:false});assert.deepEqual(await run(g),{ok:false,code:'VERSION_CONFLICT'});
+ assert.equal(g.audits().length,0);
+});
+test('source missing, unverified, archived or closed cannot be promoted',async()=>{
+ for(const p of [{...property,sourceMissingFromMasterSheet:true},{...property,verificationStatus:VerificationStatus.PENDING},
+   {...property,archiveStatus:ArchiveStatus.ARCHIVED},{...property,availabilityStatus:AvailabilityStatus.LEASED}]){
+   const f=fixture({p});assert.deepEqual(await run(f),{ok:false,code:'INELIGIBLE'});assert.equal(f.calls.includes('cas'),false);
+ }
+});
+test('wrong source, stale revision, missing project, stale timestamp and conflicting price fail closed',async()=>{
+ for(const e of [null,{...evidence,source:{...evidence.source,sheetId:'other'}},
+   {...evidence,source:{...evidence.source,currentRevision:'new'}},{...evidence,source:{...evidence.source,projectId:'other'}},
+   {...evidence,source:{...evidence.source,capturedAt:now.getTime()-900001}},
+   {...evidence,source:{...evidence.source,capturedAt:now.getTime()+1}},
+   {...evidence,price:{...evidence.price,version:nextVersion}},{...evidence,price:{...evidence.price,rent:39999}}]){
+   const f=fixture({e});assert.deepEqual(await run(f),{ok:false,code:'EVIDENCE_REQUIRED'});
+   assert.equal(f.calls.includes('cas'),false);
+ }
+});
+test('saved payload mismatch rolls back property without audit',async()=>{
+ const f=fixture({badRead:true});assert.deepEqual(await run(f),{ok:false,code:'PERSISTENCE_MISMATCH'});
+ assert.equal(f.row().version,v);assert.equal(f.row().property.approvalStatus,'Pending Review');assert.equal(f.audits().length,0);
+});
+test('audit receipt failure rolls back both property and audit',async()=>{
+ const f=fixture({badAudit:true});assert.deepEqual(await run(f),{ok:false,code:'AUDIT_FAILED'});
+ assert.equal(f.row().version,v);assert.equal(f.audits().length,0);assert.equal(f.calls.at(-1),'rollback');
+});
+test('transaction error is sanitized and never reports success before commit',async()=>{
+ const repo:PublicationRepository={async transaction(){throw Error('PRIVATE_DATABASE_FAILURE');}};
+ assert.deepEqual(await executePublication(repo,principal,cmd,()=>now),{ok:false,code:'UNAVAILABLE'});
+});
