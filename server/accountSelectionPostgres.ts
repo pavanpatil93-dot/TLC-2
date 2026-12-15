@@ -5,7 +5,10 @@ import {createAccountSelectionHandler,SelectionAuthorizationError,validateSelect
 import type {AuthenticatedPrincipal} from './roles.js';
 
 export const MAX_SELECTION_COLLISION_ROWS=2048;
-const MAX_SELECTION_KEYS=404;
+export const MAX_SELECTION_KEYS=404;
+export const MAX_SELECTION_ROW_BYTES=8192;
+const POOL_WAIT_MS=3000;
+const TRANSACTION_BUDGET_MS=20000;
 const canonicalCode=/^[a-z]{2,12}-[a-z0-9-]{1,48}$/;
 const empty=():SelectionCodes=>({favorites:[],shortlist:[],compare:[]});
 export interface VerifiedSelectionBinding{
@@ -63,24 +66,11 @@ async function assertInventoryProtocol(client:PoolClient){
 }
 const codeWhere="lower(property_code COLLATE \"C\")=ANY($1::text[]) OR lower((payload->>'propertyCode') COLLATE \"C\")=ANY($1::text[])";
 const idWhere="id=ANY($2::text[]) OR payload->>'id'=ANY($2::text[])";
-async function readInventory(client:PoolClient,requested:readonly string[]):Promise<PropertyItem[]>{
-  const codes=[...new Set(requested)].sort();
-  if(codes.length>MAX_SELECTION_KEYS||codes.some(c=>typeof c!=='string'||!canonicalCode.test(c)))throw Error('Invalid selection inventory scope');
-  if(!codes.length)return [];
-  await assertInventoryProtocol(client);
-  // Shared locks on all requested codes include absent keys. The BEFORE DML
-  // trigger obtains exclusive locks on old/new column and payload identities.
-  await client.query("SELECT public.tlc_selection_lock_keys_v1($1::text[],true)",[codes.map(c=>'code:'+c)]);
-  const identities=await client.query<{id:string;payload_id:string}>(
-    `SELECT id,payload->>'id' AS payload_id FROM public.tlc_properties WHERE ${codeWhere} ORDER BY id LIMIT $2`,[codes,MAX_SELECTION_COLLISION_ROWS+1]);
-  if(identities.rows.length>MAX_SELECTION_COLLISION_ROWS)throw Error('Inventory collision bound exceeded');
-  const ids=[...new Set(identities.rows.flatMap(r=>[r.id,r.payload_id]))].sort();
-  // Readers acquire code keys first, then IDs, exactly as the writer trigger.
-  // No inventory row FOR UPDATE: a writer waiting on an advisory lock may
-  // already hold a row lock. READ COMMITTED sees the last committed row.
-  await client.query("SELECT public.tlc_selection_lock_keys_v1($1::text[],true)",[ids.map(id=>'id:'+id)]);
-  const result=await client.query<{id:string;property_code:string;verification_status:string;availability_status:string;payload:PropertyItem}>(
-    `SELECT id, property_code, verification_status, availability_status,
+// Shared exact query texts, also used by EXPLAIN in the disposable benchmark.
+export const SELECTION_IDENTITY_SQL=`SELECT id,payload->>'id' AS payload_id FROM public.tlc_properties WHERE ${codeWhere} ORDER BY id LIMIT $2`;
+export const SELECTION_COLLISION_SQL=`SELECT id,property_code,verification_status,availability_status,
+ CASE WHEN octet_length(payload::text)<=${MAX_SELECTION_ROW_BYTES} THEN payload ELSE NULL END AS payload
+ FROM (SELECT id, property_code, verification_status, availability_status,
       jsonb_build_object(
         'id',payload->'id','propertyCode',payload->'propertyCode',
         'portfolio',payload->'portfolio','tab',payload->'tab',
@@ -91,7 +81,34 @@ async function readInventory(client:PoolClient,requested:readonly string[]):Prom
         'sourceRef',payload->'sourceRef','remarks',payload->'remarks',
         'priceOrRent',payload->'priceOrRent','carpetAreaSqFt',payload->'carpetAreaSqFt',
         'builtUpAreaSqFt',payload->'builtUpAreaSqFt','saleableAreaSqFt',payload->'saleableAreaSqFt'
-      ) AS payload FROM public.tlc_properties WHERE (${codeWhere}) OR (${idWhere}) ORDER BY id LIMIT $3`,[codes,ids,MAX_SELECTION_COLLISION_ROWS+1]);
+      ) AS payload FROM public.tlc_properties WHERE (${codeWhere}) OR (${idWhere}) ORDER BY id LIMIT $3) AS scoped_inventory`;
+/** Bound checkout queue time without leaking a late-arriving client. No
+ * automatic retry: an ambiguous commit or timeout requires a fresh GET. */
+async function acquireClient(pool:Pool):Promise<PoolClient>{
+  return new Promise((resolve,reject)=>{
+    let expired=false;
+    const timer=setTimeout(()=>{expired=true;reject(Error('Selection pool checkout timed out'));},POOL_WAIT_MS);
+    pool.connect().then(client=>{clearTimeout(timer);if(expired)client.release();else resolve(client);},err=>{clearTimeout(timer);if(!expired)reject(err);});
+  });
+}
+async function readInventory(client:PoolClient,requested:readonly string[]):Promise<PropertyItem[]>{
+  const codes=[...new Set(requested)].sort();
+  if(codes.length>MAX_SELECTION_KEYS||codes.some(c=>typeof c!=='string'||!canonicalCode.test(c)))throw Error('Invalid selection inventory scope');
+  if(!codes.length)return [];
+  await assertInventoryProtocol(client);
+  // Shared locks on all requested codes include absent keys. The BEFORE DML
+  // trigger obtains exclusive locks on old/new column and payload identities.
+  await client.query("SELECT public.tlc_selection_lock_keys_v1($1::text[],true)",[codes.map(c=>'code:'+c)]);
+  const identities=await client.query<{id:string;payload_id:string}>(
+    SELECTION_IDENTITY_SQL,[codes,MAX_SELECTION_COLLISION_ROWS+1]);
+  if(identities.rows.length>MAX_SELECTION_COLLISION_ROWS)throw Error('Inventory collision bound exceeded');
+  const ids=[...new Set(identities.rows.flatMap(r=>[r.id,r.payload_id]))].sort();
+  // Readers acquire code keys first, then IDs, exactly as the writer trigger.
+  // No inventory row FOR UPDATE: a writer waiting on an advisory lock may
+  // already hold a row lock. READ COMMITTED sees the last committed row.
+  await client.query("SELECT public.tlc_selection_lock_keys_v1($1::text[],true)",[ids.map(id=>'id:'+id)]);
+  const result=await client.query<{id:string;property_code:string;verification_status:string;availability_status:string;payload:PropertyItem}>(
+    SELECTION_COLLISION_SQL,[codes,ids,MAX_SELECTION_COLLISION_ROWS+1]);
   if(result.rows.length>MAX_SELECTION_COLLISION_ROWS)throw Error('Inventory collision bound exceeded');
   return result.rows.map(row=>{
     const p=row.payload;
@@ -107,20 +124,29 @@ export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSele
   const owner=binding.principal.id,role=binding.principal.role,digest=binding.sessionDigest;
   return {async transaction<T>(requestedOwner:string,operation:(tx:SelectionTransaction)=>Promise<T>):Promise<T>{
     if(requestedOwner!==owner)throw new SelectionAuthorizationError();
-    const client=await pool.connect();let broken=false,active=true,replaced=false;
-    const snapshots=new Map<string,PropertyItem[]>();
-    const assertOpen=()=>{if(!active)throw Error('Transaction closed');};
-    const load=async()=>{assertOpen();const r=await client.query<{account_id:string;version:string;codes:unknown}>(
-      'SELECT account_id,version::text AS version,codes FROM public.tlc_account_selections WHERE account_id=$1 FOR UPDATE',[owner]);return parseSnapshot(r.rows[0],owner);};
-    const inventory=async(codes:readonly string[])=>{assertOpen();const scope=[...new Set(codes)].sort();const key=JSON.stringify(scope);let snapshot=snapshots.get(key);if(!snapshot){snapshot=await readInventory(client,scope);snapshots.set(key,snapshot);}return structuredClone(snapshot);};
+    const client=await acquireClient(pool);let broken=false,active=true,replaced=false;
+    const deadline=Date.now()+TRANSACTION_BUDGET_MS;
+    let scopeKey:string|undefined,snapshot:PropertyItem[]|undefined,failed=false;
+    const assertOpen=()=>{if(!active||failed||Date.now()>deadline)throw Error('Selection transaction unavailable');};
+    const guarded=async<T>(fn:()=>Promise<T>):Promise<T>=>{assertOpen();try{return await fn();}catch(err){failed=true;throw err;}};
+    const load=()=>guarded(async()=>{const r=await client.query<{account_id:string;version:string;codes:unknown}>(
+      'SELECT account_id,version::text AS version,codes FROM public.tlc_account_selections WHERE account_id=$1 FOR UPDATE',[owner]);return parseSnapshot(r.rows[0],owner);});
+    const inventory=(codes:readonly string[])=>guarded(async()=>{
+      // One bounded canonical scope per transaction. Prevent unbounded cached
+      // snapshots and out-of-order acquisition of separate key batches.
+      if(codes.length>MAX_SELECTION_KEYS)throw Error('Invalid selection inventory scope');
+      const scope=[...new Set(codes)].sort(),key=JSON.stringify(scope);
+      if(scopeKey!==undefined&&scopeKey!==key)throw Error('Selection inventory scope changed');
+      scopeKey=key;snapshot??=await readInventory(client,scope);return structuredClone(snapshot);
+    });
     try{
       await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
       await client.query("SET LOCAL lock_timeout = '3s'");
       await client.query("SET LOCAL statement_timeout = '8s'");
       await client.query("SET LOCAL idle_in_transaction_session_timeout = '10s'");
       await assertAuthority(client,owner,role,digest);
-      const result=await operation({load,inventory,async replace(expectedVersion,codes){
-        assertOpen();if(replaced)throw Error('One replace per transaction');
+      const result=await operation({load,inventory,replace(expectedVersion,codes){return guarded(async()=>{
+        if(replaced)throw Error('One replace per transaction');
         const validated=decodeSelectionCodes(codes);
         if(!validated||!Number.isSafeInteger(expectedVersion)||expectedVersion<0||expectedVersion>=Number.MAX_SAFE_INTEGER-1)throw Error('Invalid selection update');
         await assertAuthority(client,owner,role,digest);
@@ -133,11 +159,15 @@ export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSele
           :await client.query('UPDATE public.tlc_account_selections SET version=version+1,codes=$3::jsonb WHERE account_id=$1 AND version=$2::bigint RETURNING account_id',[owner,String(expectedVersion),JSON.stringify(validated)]);
         if(write.rowCount!==1)return false;
         replaced=true;return true;
-      }});
+      });}});
       // Recheck guard presence and persisted session expiry before commit.
-      if(snapshots.size&&[...snapshots.keys()].some(k=>k!=='[]'))await assertInventoryProtocol(client);
+      assertOpen();
+      if(scopeKey!==undefined&&scopeKey!=='[]')await assertInventoryProtocol(client);
       await assertAuthority(client,owner,role,digest);
-      await client.query('COMMIT');return result;
+      assertOpen();
+      const committed=await client.query('COMMIT');
+      if(committed.command!=='COMMIT')throw Error('Selection commit not confirmed');
+      return result;
     }catch(err){try{await client.query('ROLLBACK');}catch{broken=true;}throw err;}
     finally{active=false;client.release(broken);}
   }};

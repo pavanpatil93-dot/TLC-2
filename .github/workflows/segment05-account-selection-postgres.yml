@@ -6,6 +6,7 @@ on:
       - 'server/accountSelectionPostgres.ts'
       - 'server/accountSelectionHttp.ts'
       - 'scripts/test-account-selection-postgres.mts'
+      - 'scripts/test-account-selection-postgres-scale.mts'
       - 'scripts/fixtures/segment05-account-selections.sql'
       - 'src/utils/accountSelections.ts'
       - 'server/projections.ts'
@@ -37,5 +38,9 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npx --no-install tsx scripts/test-account-selection-postgres.mts
+        env:
+          SEGMENT05_DISPOSABLE_PG: '1'
+
+      - run: npx --no-install tsx scripts/test-account-selection-postgres-scale.mts
         env:
           SEGMENT05_DISPOSABLE_PG: '1'
