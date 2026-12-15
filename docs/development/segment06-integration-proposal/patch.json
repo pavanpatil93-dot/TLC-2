@@ -163,6 +163,8 @@
     "tests/fixtures/segment06-operational-browser.html",
     "tests/fixtures/segment06-operational-browser.tsx",
     "tests/segment06-operational-browser.test.py",
-    "tests/super-admin-consolidated.test.ts"
+    "tests/super-admin-consolidated.test.ts",
+    "server/superAdminCanonicalInventoryReader.ts",
+    "tests/super-admin-canonical-inventory.test.ts"
   ]
 }
