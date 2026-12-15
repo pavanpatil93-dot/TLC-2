@@ -168,6 +168,8 @@
     "tests/super-admin-canonical-inventory.test.ts",
     "server/superAdminTransactionalPublication.ts",
     "server/superAdminPublicationPostgres.ts",
-    "tests/super-admin-transactional-publication.test.ts"
+    "tests/super-admin-transactional-publication.test.ts",
+    "server/superAdminRuntime.ts",
+    "tests/super-admin-runtime.test.ts"
   ]
 }
