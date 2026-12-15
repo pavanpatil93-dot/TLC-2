@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'server/ownerListings*.ts'
+      - 'server/ownerClaims*.ts'
       - 'scripts/test-owner-listings*.mjs'
       - '.github/workflows/segment08-owner-listings.yml'
 permissions:
