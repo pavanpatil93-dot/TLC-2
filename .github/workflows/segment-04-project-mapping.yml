@@ -13,6 +13,7 @@ on:
       - 'scripts/segment-04-gia-express-integration.test.ts'
       - 'scripts/segment-04-gia-source-evidence.test.ts'
       - 'scripts/segment-04-gia-google-transport.test.ts'
+      - 'scripts/segment-04-gia-durable-evidence.test.ts'
       - '.github/workflows/segment-04-project-mapping.yml'
 permissions:
   contents: read
@@ -73,13 +74,27 @@ jobs:
   express-strict-candidate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: segment04
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: segment04_fixture
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U segment04 -d segment04_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: dc62ad9c98ca67e8373b4cbef3ba203e55537353
+          ref: b6620a8f391db3947f7fbd4de41ee6e1746cae01
           path: strict-fixture
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -91,7 +106,8 @@ jobs:
           cp scripts/segment-04-gia-transaction-contract.mjs strict-fixture/scripts/
           cp scripts/segment-04-gia-source-evidence.test.ts strict-fixture/tests/
           cp scripts/segment-04-gia-google-transport.test.ts strict-fixture/tests/
+          cp scripts/segment-04-gia-durable-evidence.test.ts strict-fixture/tests/
           cd strict-fixture
           npm ci --ignore-scripts --no-audit --no-fund
           npm run lint
-          SEG04_ENFORCE_STRICT=1 node --import tsx --test tests/segment-04-gia-express-integration.test.ts tests/segment-04-gia-source-evidence.test.ts tests/segment-04-gia-google-transport.test.ts
+          SEG04_ENFORCE_STRICT=1 node --import tsx --test tests/segment-04-gia-express-integration.test.ts tests/segment-04-gia-source-evidence.test.ts tests/segment-04-gia-google-transport.test.ts tests/segment-04-gia-durable-evidence.test.ts
