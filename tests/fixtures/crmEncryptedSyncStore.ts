@@ -121,3 +121,16 @@ export class EncryptedSyncStore implements FencedSyncStorage{
     this.key.fill(0);this.guard.close();
   }
 }
+
+/** Recovery after an uncertain rotation. Candidate keys come from an approved
+ * external key store, never from the encrypted file. No reset on missing/corrupt data.
+ * The caller may retire old keys only after verifying the recovered state. */
+export async function reopenExistingWithKeys(dir:string,candidates:readonly {id:string;key:Buffer}[]){
+  if(candidates.length<1||candidates.length>3||new Set(candidates.map(c=>c.id)).size!==candidates.length||
+    candidates.some(c=>!valid(c.id)||c.key.length!==32))throw Error('INVALID_RECOVERY_KEYS');
+  for(const candidate of candidates){
+    try{return {keyId:candidate.id,store:await EncryptedSyncStore.reopen(dir,candidate.key,true)};}
+    catch(e){if((e as Error).message!=='ENCRYPTED_STORE_INVALID')throw e;}
+  }
+  throw Error('ENCRYPTED_STORE_INVALID');
+}
