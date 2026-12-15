@@ -38,9 +38,22 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
    if(!action.shortId)return;
    const node=cards.current.get(action.shortId);
    if(!node){actions.close();return}
-   if(typeof IntersectionObserver==='undefined')return;
-   const observer=new IntersectionObserver(entries=>{if(entries.some(e=>!e.isIntersecting))actions.close()});
-   observer.observe(node);return()=>observer.disconnect();
+   const viewport=node.closest('.tlc-shorts__list');
+   // Scroll fallback also handles delayed or unavailable observer delivery.
+   // Check the card against both the clipped feed and the window.
+   const checkVisibility=()=>{
+     if(actions.getSnapshot().shortId!==action.shortId)return;
+     const a=node.getBoundingClientRect(),v=viewport?.getBoundingClientRect();
+     const top=Math.max(0,v?.top??0),bottom=Math.min(window.innerHeight,v?.bottom??window.innerHeight);
+     const left=Math.max(0,v?.left??0),right=Math.min(window.innerWidth,v?.right??window.innerWidth);
+     if(a.bottom<=top||a.top>=bottom||a.right<=left||a.left>=right||bottom<=top||right<=left)actions.close();
+   };
+   const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{if(entries.some(e=>!e.isIntersecting)&&actions.getSnapshot().shortId===action.shortId)actions.close()});
+   observer?.observe(node);
+   viewport?.addEventListener('scroll',checkVisibility,{passive:true});
+   window.addEventListener('scroll',checkVisibility,{passive:true,capture:true});
+   window.addEventListener('resize',checkVisibility,{passive:true});
+   return()=>{observer?.disconnect();viewport?.removeEventListener('scroll',checkVisibility);window.removeEventListener('scroll',checkVisibility,true);window.removeEventListener('resize',checkVisibility)};
  },[action.shortId,actions,state.items]);
  const closeAndFocus=(shortId:string)=>{actions.close();cards.current.get(shortId)?.querySelector<HTMLButtonElement>('[data-shorts-prepare]')?.focus()};
  const refresh=()=>{actions.close();void controller.refresh()};

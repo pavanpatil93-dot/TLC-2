@@ -77,8 +77,8 @@ async function run(){
  deny=true;click('Retry player');await wait(()=>document.body.textContent?.includes('Video or link is unavailable'));check(requests===3&&!document.querySelector('[data-synthetic-player]'),'revoked retry denied');
  deny=false;allow(0);await wait(()=>document.body.textContent?.includes('Player reports ready'));click('Use original platform instead');await wait(()=>cards()[0].querySelector('a[href^="https://www.youtube.com/watch"]'));check(requests===5&&!document.querySelector('[data-synthetic-player]'),'fallback revalidated');
  allow(0);await wait(()=>document.querySelector('[data-synthetic-player]'));
- const viewport=document.querySelector<HTMLElement>('.tlc-shorts__list')!;viewport.style.scrollSnapType='none';viewport.style.height='180px';viewport.style.maxHeight='180px';
- viewport.scrollTop=viewport.scrollHeight;await wait(()=>{const a=cards()[0].getBoundingClientRect(),v=viewport.getBoundingClientRect();return a.bottom<=v.top});
+ const viewport=document.querySelector<HTMLElement>('.tlc-shorts__list')!;viewport.style.scrollSnapType='none';viewport.style.height='180px';viewport.style.maxHeight='180px';viewport.style.gridAutoRows='max-content';
+ viewport.scrollTop=viewport.scrollHeight;check(cards()[0].getBoundingClientRect().bottom<=viewport.getBoundingClientRect().top,'first card actually clipped');viewport.dispatchEvent(new Event('scroll'));
  await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'offscreen removal with no provider requests');
  const detail:ShortsItem={shortId:'s1',provider:'facebook',sourceUrl:'https://www.facebook.com/reel/1/',category:'property-tour',associations:[{type:'property',publicRef:'listing-1'},{type:'project',publicRef:'project-1'}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/1/'}};
  let intents=0,last:unknown=null,shares=0,resolveShare:((v:unknown)=>void)|undefined;
