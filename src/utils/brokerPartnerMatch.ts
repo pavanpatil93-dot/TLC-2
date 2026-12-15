@@ -138,6 +138,7 @@ export function getBrokerOnboardingReadiness(broker: BrokerProfile) {
     : broker.claimStatus === 'Approved' ? 'Approval without linked account — review required'
     : broker.claimStatus === 'Rejected' ? 'Rejected claim — TLC review required'
     : broker.claimStatus !== 'None' ? 'Unknown claim state — review required'
+    : broker.verificationStatus === 'Pending Verification' ? 'Verification awaiting TLC review'
     : complete === checks.length ? 'Ready for assisted invitation' : 'Profile details incomplete';
   return { checks, complete, total: checks.length, stage, canPrepareInvitation: stage === 'Ready for assisted invitation' };
 }
