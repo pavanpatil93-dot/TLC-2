@@ -407,3 +407,24 @@ test('actual property CAS, reverification resolution and required audit commit o
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_audit_logs')).rows[0].n,1);
   }finally{try{await repo.close();await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await pool.end();}}
 });
+
+test('actual insert-only creation rejects normalized duplicates and rolls back missing audit',async()=>{
+  const pool=syntheticInventoryPool(),schema='runtime_insert_'+randomUUID().replace(/-/g,'');
+  const url=new URL('postgresql://tlc_fixture:fixture-only-password@localhost:55433/tlc_inventory_fixture');
+  url.searchParams.set('options','-c search_path='+schema);
+  const repo=createPostgresRepository({databaseUrl:url.toString(),isVercel:false} as ServerRuntimeConfig);
+  try{
+    await pool.query('CREATE SCHEMA '+schema);
+    await pool.query('CREATE TABLE '+schema+'.tlc_properties (id text PRIMARY KEY,property_code text NOT NULL,verification_status text NOT NULL,availability_status text NOT NULL,payload jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT NOW())');
+    await pool.query('CREATE TABLE '+schema+".tlc_audit_logs (actor_id text,actor_email text,actor_role text,action text CHECK(action<>'FAIL'),resource_type text,resource_id text,metadata jsonb,created_at timestamptz)");
+    const a={...priced,id:'insert-a',propertyCode:'INSERT-A',tab:InventoryTab.OFFICE_LEASE,transactionType:'Lease',availabilityStatus:AvailabilityStatus.AVAILABLE,verificationStatus:VerificationStatus.PENDING} as unknown as PropertyItem;
+    const b={...a,id:'insert-b',propertyCode:' insert-a '};
+    const audit=(id:string,action='CREATE')=>({actorId:'fixture-admin',actorEmail:'fixture@example.invalid',actorRole:'Admin',action,resourceType:'property',resourceId:id});
+    await assert.rejects(()=>repo.createPropertyWithAudit(a,audit(a.id,'FAIL')));
+    assert.equal(await repo.getPropertyByIdOrCode(a.id),null);
+    const result=await Promise.all([repo.createPropertyWithAudit(a,audit(a.id)),repo.createPropertyWithAudit(b,audit(b.id))]);
+    assert.equal(result.filter(Boolean).length,1);assert.equal(result.filter(x=>x===null).length,1);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_properties')).rows[0].n,1);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_audit_logs')).rows[0].n,1);
+  }finally{try{await repo.close();await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await pool.end();}}
+});
