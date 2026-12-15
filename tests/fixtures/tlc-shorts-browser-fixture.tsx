@@ -48,6 +48,21 @@ async function run(){
  allow(0);await wait(()=>cards()[0].querySelector('[data-synthetic-player]'));
  allow(1);await wait(()=>cards()[1].querySelector('[data-synthetic-player]'));check(document.querySelectorAll('[data-synthetic-player]').length===1,'one active player');
  click('Close playback');await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'no external player requests');
+ // Separate mounted surfaces share the document-scoped playback lease.
+ const player=(p:import('../../src/features/shorts/shortsActionController.mjs').PlaybackResult)=> <div data-synthetic-player={p.mode}>Synthetic player</div>;
+ const oneYT:ShortsLoader=async()=>({items:[yt(1)],nextCursor:null});
+ const twoYT:ShortsLoader=async()=>({items:[yt(2)],nextCursor:null});
+ root.render(<div key="multi-feed" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:4}}><div data-surface="a"><ShortsFeed loadPage={oneYT} loadAction={actionYT} renderPlayer={player}/></div><div data-surface="b"><ShortsFeed loadPage={twoYT} loadAction={actionYT} renderPlayer={player}/></div></div>);
+ await wait(()=>document.querySelectorAll('[data-surface] .tlc-shorts__card').length===2);
+ const surface=(id:string)=>document.querySelector<HTMLElement>('[data-surface="'+id+'"]')!;
+ const allowSurface=(id:string)=>{const node=surface(id).querySelector<HTMLElement>('.tlc-shorts__card')!;node.scrollIntoView({block:'center'});[...node.querySelectorAll('button')].find(b=>b.textContent==='Allow YouTube player')!.click()};
+ check(!document.querySelector('[data-synthetic-player]'),'no provider before consent across surfaces');
+ allowSurface('a');await wait(()=>surface('a').querySelector('[data-synthetic-player]'));
+ allowSurface('b');await wait(()=>surface('b').querySelector('[data-synthetic-player]'));check(!surface('a').querySelector('[data-synthetic-player]'),'cross-surface old player removed');
+ const activeClose=[...surface('b').querySelectorAll('button')].find(b=>b.textContent==='Close playback')!;
+ activeClose.focus();activeClose.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(()=>!document.querySelector('[data-synthetic-player]'));check(document.activeElement?.hasAttribute('data-shorts-prepare'),'Escape restores focus');
+ allowSurface('b');await wait(()=>surface('b').querySelector('[data-synthetic-player]'));
+ window.dispatchEvent(new PageTransitionEvent('pagehide'));await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'pagehide removes players without provider requests');
  const detail:ShortsItem={shortId:'s1',provider:'facebook',sourceUrl:'https://www.facebook.com/reel/1/',category:'property-tour',associations:[{type:'property',publicRef:'listing-1'},{type:'project',publicRef:'project-1'}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/1/'}};
  let intents=0,last:unknown=null,shares=0,resolveShare:((v:unknown)=>void)|undefined;
  const prepare=(id:string)=>{shares++;return new Promise<unknown>(r=>{resolveShare=r})};
