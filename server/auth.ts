@@ -165,6 +165,20 @@ export function createSupabaseAuthService(
     });
   }
 
+  // Session issuance must use the same provider-verified liveness boundary as API access.
+  async function issuedSessionIsLive(client: SupabaseClient, token: string, userId: string): Promise<boolean> {
+    if (!sessionLookup) return false;
+    return verifyLiveSession(token, async candidate => {
+      const { data, error } = await client.auth.getUser(candidate);
+      return !error && data.user?.id === userId ? data.user : null;
+    }, sessionLookup);
+  }
+
+  function sessionNotConfirmed(): AuthServiceResult<never> {
+    return { ok: false, statusCode: 503, code: 'SESSION_LIVENESS_UNCONFIRMED',
+      message: 'Session could not be confirmed. Please sign in again.' };
+  }
+
   function notConfiguredResult(): AuthServiceResult<never> {
     if (config.supabaseUrl && !config.supabaseProjectMatchesExpected) {
       return {
@@ -217,6 +231,7 @@ export function createSupabaseAuthService(
         const invalid = status === 400 || status === 401 || status === 403;
         return { ok: false, statusCode: invalid ? 401 : status === 429 ? 429 : 503, message: invalid ? 'Session expired. Please sign in again.' : 'Session renewal temporarily unavailable.' };
       }
+      if (!await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
       const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
       if (principal.status === 'Suspended' || (isStaffRole(principal.role) && !config.staffSignInEnabled)) {
         return { ok: false, statusCode: 403, message: 'Account access is restricted.' };
@@ -257,9 +272,10 @@ export function createSupabaseAuthService(
         };
       }
 
+      if (!await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
       const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
 
-      if (principal.status === 'Suspended') {
+      if (principal.status === 'Suspended' || (isStaffRole(principal.role) && !config.staffSignInEnabled)) {
         return {
           ok: false,
           statusCode: 403,
@@ -346,6 +362,7 @@ export function createSupabaseAuthService(
       if (!data.session && (!Array.isArray(data.user.identities) || data.user.identities.length === 0)) {
         return { ok: true, statusCode: 201, message: 'If registration is available, check your email for verification instructions.' };
       }
+      if (data.session && !await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
       const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup, payload.role);
 
       if (!data.session) {
@@ -434,8 +451,9 @@ export function createSupabaseAuthService(
         };
       }
 
+      if (!await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
       const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
-      if (principal.status === 'Suspended') {
+      if (principal.status === 'Suspended' || (isStaffRole(principal.role) && !config.staffSignInEnabled)) {
         return {
           ok: false,
           statusCode: 403,
