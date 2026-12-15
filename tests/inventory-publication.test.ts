@@ -192,3 +192,106 @@ test('explicit INR and ordinary commercial sale amounts are not multiplied',()=>
 test('price unit safeguard does not alter historical residential calculation',()=>{
   assert.equal(primaryAmountForProperty({...saleFixture,portfolio:'Residential',tab:InventoryTab.RESIDENTIAL_RESALE}),12500000);
 });
+
+import { buildInventoryRetentionPlan, recordInventoryRetentionAudit, INVENTORY_EVIDENCE_MAX_AGE_MS, type InventoryEvidence, type InventoryAuditRepository, type InventoryAuditTransaction, type InventoryAuditRecord, type SourceEvidence, type StagingEvidence } from '../server/inventoryReconciliationContract.js';
+const now=1700000000000;
+const sourceRow:SourceEvidence={...identity,disposition:'eligible',rowDigest:'a'.repeat(64)};
+const stagedRow:StagingEvidence={...stored,portfolio:'Commercial',version:'v1',payloadDigest:'b'.repeat(64)};
+function evidence(source:SourceEvidence[]=[sourceRow],staging:StagingEvidence[]=[stagedRow]):InventoryEvidence {
+  return {sheetId:sourceSheet,revisionBefore:'rev1',revisionAfter:'rev1',sourceCapturedAt:now-100,stagingCapturedAt:now-100,
+    fullSourcePopulation:true,fullStagingPopulation:true,expectedLeaseCount:source.filter(s=>s.sourceRef.startsWith('Commercial Lease')).length,
+    expectedResaleCount:source.filter(s=>s.sourceRef.startsWith('Commercial Resale')).length,
+    expectedStagingCount:staging.length,source,staging};
+}
+test('retention requires authorized full-population counts and nonduplicated staging IDs',()=>{
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),expectedLeaseCount:2},now),/Population count/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),expectedStagingCount:0},now),/Population count/);
+  assert.throws(()=>buildInventoryRetentionPlan(evidence([sourceRow],[stagedRow,stagedRow]),now),/repeated staging/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),sheetId:'wrong'},now),/authorized/);
+});
+test('stale, future and torn source snapshots fail closed',()=>{
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),sourceCapturedAt:now-INVENTORY_EVIDENCE_MAX_AGE_MS-1},now),/Stale/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),stagingCapturedAt:now+1},now),/future/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),revisionAfter:'rev2'},now),/revision changed/);
+});
+test('excluded source rows are retained instead of incorrectly marked missing',()=>{
+  for(const disposition of ['incomplete','duplicate','closed','unverified','invalid'] as const) {
+    const plan=buildInventoryRetentionPlan(evidence([{...sourceRow,disposition}]),now);
+    assert.equal(plan.staging[0].decision,'retain-excluded');
+  }
+});
+test('absent and noncommercial rows remain intact and review-only',()=>{
+  const other={...stagedRow,id:'residential',portfolio:'Residential' as const,sourceRef:'Residential Inventory!R2'};
+  const plan=buildInventoryRetentionPlan(evidence([],[stagedRow,other]),now);
+  assert.deepEqual(plan.staging.map(s=>s.decision),['retain-absent','retain-out-of-scope']);
+});
+test('unit-only collision cannot replace existing identity or cause source-missing',()=>{
+  const other={...sourceRow,code:'CL-TEST-B',sourceRef:'Commercial Lease Inventory!R3'};
+  const plan=buildInventoryRetentionPlan(evidence([other]),now);
+  assert.equal(plan.source[0].decision,'unit-review');
+  assert.equal(plan.staging[0].decision,'retain-conflict');
+});
+test('canonical project-unit aliases and slug collisions detected across full population',()=>{
+  const alias={...stagedRow,id:'alias',code:'CL-OTHER',sourceRef:'Commercial Lease Inventory!R9',projectName:'Different spelling'};
+  const plan=buildInventoryRetentionPlan(evidence([sourceRow],[stagedRow,alias]),now);
+  assert.equal(plan.source[0].decision,'identity-conflict');
+  assert.deepEqual(plan.staging.map(s=>s.decision),['retain-conflict','retain-conflict']);
+  const slugCollision={...stagedRow,id:'slug-conflict',code:'CL_TEST_A',sourceRef:'Commercial Lease Inventory!R10',unit:'999',projectId:'CP-OTHER'};
+  assert.equal(buildInventoryRetentionPlan(evidence([sourceRow],[stagedRow,slugCollision]),now).source[0].decision,'identity-conflict');
+});
+test('cross-portfolio exact identity cannot be considered safe',()=>{
+  const plan=buildInventoryRetentionPlan(evidence([sourceRow],[{...stagedRow,portfolio:'Residential'}]),now);
+  assert.equal(plan.source[0].decision,'identity-conflict');
+  assert.equal(plan.staging[0].decision,'retain-out-of-scope');
+});
+function fakeAuditRepository(options:{before?:InventoryEvidence;after?:InventoryEvidence;revisions?:string[];failAppend?:boolean}={}) {
+  let journal:InventoryAuditRecord[]=[];
+  const repo:InventoryAuditRepository={async transaction<T>(fn:(tx:InventoryAuditTransaction)=>Promise<T>) {
+    const pending=[...journal];let reads=0,revisions=0;
+    const result=await fn({
+      async readLockedEvidence(){return structuredClone(++reads===1?(options.before??evidence()):(options.after??options.before??evidence()));},
+      async readCurrentSourceRevision(){return options.revisions?.[revisions++]??'rev1';},
+      async appendAuditOnce(record){
+        if(options.failAppend)throw Error('Synthetic journal failure');
+        if(pending.some(r=>r.evidenceDigest===record.evidenceDigest))return 'already-present';
+        pending.push(structuredClone(record));return 'inserted';
+      }
+    });
+    journal=pending;return result;
+  }};
+  return {repo,journal:()=>journal};
+}
+test('transaction records aggregate retention audit once with no property mutation',async()=>{
+  const f=fakeAuditRepository();
+  const first=await recordInventoryRetentionAudit(f.repo,evidence(),()=>now);
+  const retry=await recordInventoryRetentionAudit(f.repo,evidence(),()=>now);
+  assert.equal(first.journal,'inserted');assert.equal(retry.journal,'already-present');
+  assert.equal(f.journal().length,1);assert.equal(first.record.retainedCount,1);
+  assert.doesNotMatch(JSON.stringify(first.record),/stored-a|CL-TEST-A|Synthetic Tower/);
+});
+test('concurrent property payload or version drift blocks journal before commit',async()=>{
+  for(const patch of [{version:'v2'},{payloadDigest:'c'.repeat(64)}]){
+    const f=fakeAuditRepository({before:evidence([sourceRow],[{...stagedRow,...patch}])});
+    await assert.rejects(()=>recordInventoryRetentionAudit(f.repo,evidence(),()=>now),/changed before/);
+    assert.equal(f.journal().length,0);
+  }
+});
+test('phantom row or missing record during transaction forces rollback',async()=>{
+  for(const staging of [[],[stagedRow,{...stagedRow,id:'new-row',code:'NEW'}]]){
+    const f=fakeAuditRepository({after:evidence([sourceRow],staging)});
+    await assert.rejects(()=>recordInventoryRetentionAudit(f.repo,evidence(),()=>now),/rollback required/);
+    assert.equal(f.journal().length,0);
+  }
+});
+test('source row digest changes or external revision drift force rollback',async()=>{
+  const a=fakeAuditRepository({after:evidence([{...sourceRow,rowDigest:'d'.repeat(64)}])});
+  await assert.rejects(()=>recordInventoryRetentionAudit(a.repo,evidence(),()=>now),/rollback required/);
+  const b=fakeAuditRepository({revisions:['rev1','rev2']});
+  await assert.rejects(()=>recordInventoryRetentionAudit(b.repo,evidence(),()=>now),/rollback required/);
+  assert.equal(a.journal().length+b.journal().length,0);
+});
+test('failed journal persistence does not commit retention audit',async()=>{
+  const f=fakeAuditRepository({failAppend:true});
+  await assert.rejects(()=>recordInventoryRetentionAudit(f.repo,evidence(),()=>now),/journal failure/);
+  assert.equal(f.journal().length,0);
+});
