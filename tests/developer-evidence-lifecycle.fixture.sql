@@ -55,4 +55,4 @@ BEGIN
  RAISE NOTICE 'PASS: audit truncate blocked';
 END $$;
 SELECT public.assert_equal(has_function_privilege('segment10_browser_fixture','tlc_developer_sales.review_membership(text,text,text,text,boolean,bigint,text)','EXECUTE')::text,'false','no public reviewer execution');
-SELECT public.assert_equal(has_function_privilege('segment10_browser_fixture','tlc_developer_sales.register_reviewed_visit(text,text,text,text,text,text,timestamptz,text)','EXECUTE')::text,'false','no public registration execution');
+SELECT public.assert_equal(has_function_privilege('segment10_browser_fixture','tlc_developer_sales.register_reviewed_visit(text,text,text,text,text,text,text,timestamptz,text)','EXECUTE')::text,'false','no public registration execution');
