@@ -35,6 +35,8 @@ import {
 import { isReverificationRequiredProperty } from '../utils/masterSheetSync';
 import { getListingsForAccount } from '../screens/RoleDashboardScreen';
 import { TlcLogo } from './TlcLogo';
+import { InstallAppButton } from './InstallAppButton';
+import { OfflineNotice } from './OfflineNotice';
 
 interface NavItem {
   id: AppRoute;
@@ -675,6 +677,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       </div>
 
       <div className="p-4 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2.5">
+        <InstallAppButton />
         {isAuthenticated ? (
           <>
             <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
@@ -892,6 +895,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
         {/* Main Viewport */}
         <main className="flex-1 min-w-0 p-3 sm:p-5 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 max-w-[1560px] w-full mx-auto">
+          <OfflineNotice />
           {children}
         </main>
       </div>

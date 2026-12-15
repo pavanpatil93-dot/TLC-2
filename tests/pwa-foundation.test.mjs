@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+const read = path => readFileSync(new URL('../' + path, import.meta.url));
+test('manifest identity and icon dimensions', () => {
+  const m = JSON.parse(read('public/manifest.webmanifest'));
+  assert.equal(m.id, '/'); assert.equal(m.scope, '/'); assert.equal(m.start_url, '/'); assert.equal(m.display, 'standalone');
+  assert.equal(m.name, 'The Leasing Company'); assert.equal(m.short_name, 'TLC');
+  for (const icon of [...m.icons, { src: '/pwa/icon-180.png', sizes: '180x180' }]) {
+    const png = read('public' + icon.src);
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16) + 'x' + png.readUInt32BE(20), icon.sizes);
+  }
+  assert.ok(m.icons.some(icon => icon.purpose === 'maskable'));
+});
+test('static PWA paths bypass SPA fallback', () => {
+  const config = JSON.parse(read('vercel.json'));
+  const fallback = new RegExp('^' + config.rewrites.at(-1).source + '$');
+  for (const path of ['/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png']) assert.equal(fallback.test(path), false);
+  assert.equal(fallback.test('/settings'), true);
+  assert.match(read('index.html').toString(), /rel="manifest" href="\/manifest\.webmanifest"/);
+});
+function worker() {
+  const events = {};
+  const sandbox = { URL, self: { location: { origin: 'https://tlc.example' }, addEventListener: (name, fn) => { events[name] = fn; } } };
+  runInNewContext(read('public/sw.js').toString(), sandbox);
+  return { events, sandbox };
+}
+const request = (path, destination = 'script', method = 'GET', headers = {}) => ({
+  url: new URL(path, 'https://tlc.example').href, destination, method, headers: new Headers(headers)
+});
+test('service worker intercepts only public fingerprinted entry assets', () => {
+  const { sandbox } = worker();
+  const allowed = sandbox.isPublicAsset;
+  assert.equal(allowed(request('/assets/index-Abcd1234.js')), true);
+  assert.equal(allowed(request('/assets/index-Abcd1234.css', 'style')), true);
+  for (const req of [
+    request('/api/admin'), request('/api/properties'), request('/properties', 'document'),
+    request('/settings', 'document'), request('/assets/aistudio/photo.png', 'image'),
+    request('/assets/index-Abcd1234.js?token=x'), request('/assets/index-Abcd1234.js', 'script', 'POST'),
+    request('/assets/index-Abcd1234.js', 'script', 'GET', { authorization: 'Bearer x' }),
+    request('https://external.example/assets/index-Abcd1234.js'),
+    request('/assets/index-Abcd1234.js', 'document')
+  ]) assert.equal(allowed(req), false, req.url);
+});
+test('worker accepts only anonymous public immutable responses with matching MIME', () => {
+  const { sandbox } = worker();
+  const req = request('/assets/index-Abcd1234.js');
+  const response = (headers, status = 200, redirected = false) => ({
+    headers: new Headers(headers), status, redirected, type: 'basic'
+  });
+  const good = { 'content-type': 'application/javascript', 'cache-control': 'public, max-age=31536000, immutable' };
+  assert.equal(sandbox.cacheable(req, response(good)), true);
+  for (const res of [response({...good, 'cache-control': 'private, immutable'}), response({...good, 'cache-control': 'public, immutable, no-store'}), response({...good, 'content-type': 'text/html'}), response({...good, vary: 'Cookie'}), response({...good, vary: 'Authorization'}), response(good, 404), response(good, 200, true)]) {
+    assert.equal(sandbox.cacheable(req, res), false);
+  }
+});
+test('worker cache uses anonymous requests and falls back without caching private responses', async () => {
+  const { sandbox } = worker();
+  const req = request('/assets/index-Abcd1234.js');
+  let writes = 0, calls = [];
+  sandbox.Request = class { constructor(original, opts) { Object.assign(this, original, opts); } };
+  const response = { status: 200, redirected: false, type: 'basic', headers: new Headers({'content-type':'application/javascript','cache-control':'private'}) };
+  sandbox.caches = {open: async () => ({match: async () => undefined, put: async () => { writes++; }})};
+  sandbox.fetch = async r => { calls.push(r); return response; };
+  assert.equal(await sandbox.publicAsset(req), response);
+  assert.equal(calls[0].credentials, 'omit');
+  assert.equal(calls[1], req);
+  assert.equal(writes, 0);
+});
+
+test('immutable response headers are restricted to fingerprinted entry JS/CSS', () => {
+  const config = JSON.parse(read('vercel.json'));
+  const rules = config.headers.filter(rule => rule.headers.some(h => h.key.toLowerCase() === 'cache-control' && /\bimmutable\b/.test(h.value)));
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].source, '/assets/index-:hash([A-Za-z0-9_-]{8,}).:ext(js|css)');
+  assert.equal(rules[0].headers[0].value, 'public, max-age=31536000, immutable');
+  assert.ok(config.headers.some(rule => rule.source.startsWith('/api/') && rule.headers.some(h => /no-store/.test(h.value))));
+});
+function installHarness(nav = {}) {
+  const events = {}, displayEvents = {};
+  const display = { matches: false, addEventListener: (name, fn) => { displayEvents[name] = fn; } };
+  const exports = {};
+  const sandbox = { exports, navigator: { userAgent: 'Chrome', platform: '', maxTouchPoints: 0, ...nav },
+    window: { matchMedia: () => display, addEventListener: (name, fn) => { events[name] = fn; } } };
+  const code = ts.transpileModule(read('src/pwa/install.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, sandbox);
+  return { api: exports, events, display, displayEvents };
+}
+test('install lifecycle captures and consumes native prompt, hides installed state', async () => {
+  const { api, events } = installHarness();
+  let prevented = false, prompts = 0;
+  const states = [];
+  const unsubscribe = api.subscribeInstall(state => states.push(state));
+  events.beforeinstallprompt({ preventDefault: () => { prevented = true; }, prompt: async () => { prompts++; }, userChoice: Promise.resolve({ outcome: 'dismissed' }) });
+  assert.equal(prevented, true);
+  assert.equal(api.installState().prompt, true);
+  assert.equal(await api.requestInstall(), 'dismissed');
+  assert.equal(api.installState().prompt, false);
+  assert.equal(await api.requestInstall(), undefined);
+  assert.equal(prompts, 1);
+  events.appinstalled();
+  assert.equal(api.installState().installed, true);
+  assert.equal(states.at(-1).installed, true);
+  unsubscribe();
+});
+test('install lifecycle detects iPhone, iPadOS and standalone display', () => {
+  assert.equal(installHarness({ userAgent: 'iPhone' }).api.installState().ios, true);
+  assert.equal(installHarness({ platform: 'MacIntel', maxTouchPoints: 5 }).api.installState().ios, true);
+  assert.equal(installHarness({ standalone: true }).api.installState().installed, true);
+  const { api, display, displayEvents } = installHarness();
+  let latest; api.subscribeInstall(s => { latest = s; });
+  display.matches = true; displayEvents.change();
+  assert.equal(latest.installed, true);
+});
+test('manual install guidance remains available without native prompt event', () => {
+  const code = read('src/components/InstallAppButton.tsx').toString();
+  assert.match(code, /if \(state\.installed\) return null;/);
+  assert.match(code, /Add to Home Screen/);
+  assert.match(code, /Add to Dock/);
+});
+
+test('authentication and confidential routes are never intercepted by the worker', () => {
+  const { events } = worker();
+  const paths = ['/api/auth/login', '/api/auth/refresh', '/api/auth/logout', '/api/auth/me', '/api/crm', '/api/admin/properties', '/api/staff/drafts', '/api/owner/contacts', '/properties', '/settings'];
+  for (const path of paths) {
+    for (const method of ['GET', 'POST']) {
+      let intercepted = false;
+      events.fetch({ request: request(path, 'document', method), respondWith: () => { intercepted = true; } });
+      assert.equal(intercepted, false, method + ' ' + path);
+    }
+  }
+});
+test('connectivity status subscribes and unsubscribes without caching data or changing auth', () => {
+  const listeners = new Map(), exports = {}, navigator = { onLine: true };
+  const sandbox = { exports, navigator, window: { addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: (type, fn) => { if (listeners.get(type) === fn) listeners.delete(type); } } };
+  const code = ts.transpileModule(read('src/pwa/connectivity.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, sandbox);
+  const observed = [];
+  const unsub = exports.subscribeOnlineStatus(() => observed.push(exports.getOnlineStatus()));
+  assert.equal(exports.getOnlineStatus(), true);
+  navigator.onLine = false; listeners.get('offline')();
+  navigator.onLine = true; listeners.get('online')();
+  assert.deepEqual(observed, [false, true]);
+  unsub(); assert.equal(listeners.size, 0);
+  assert.match(read('src/components/OfflineNotice.tsx').toString(), /availability may be out of date/);
+  assert.match(read('src/components/AppShell.tsx').toString(), /<OfflineNotice \/>/);
+});
+test('public static cache actually writes eligible responses, reuses hits, and bounds retention', async () => {
+  const { sandbox } = worker();
+  const req = request('/assets/index-Abcd1234.js');
+  sandbox.Request = class { constructor(original, opts) { Object.assign(this, original, opts); } };
+  const response = { status: 200, redirected: false, type: 'basic', headers: new Headers({'content-type':'application/javascript','cache-control':'public, max-age=31536000, immutable'}), clone() { return this; } };
+  let hit, writes = 0, fetches = 0, deleted = [];
+  const cache = { match: async () => hit, put: async (key, value) => { assert.equal(key.credentials, 'omit'); writes++; hit = value; }, keys: async () => Array.from({length: 13}, (_, i) => 'old-' + i), delete: async key => { deleted.push(key); } };
+  sandbox.caches = { open: async () => cache };
+  sandbox.fetch = async () => { fetches++; return response; };
+  assert.equal(await sandbox.publicAsset(req), response);
+  assert.equal(await sandbox.publicAsset(req), response);
+  assert.equal(writes, 1); assert.equal(fetches, 1); assert.deepEqual(deleted, ['old-0']);
+});
