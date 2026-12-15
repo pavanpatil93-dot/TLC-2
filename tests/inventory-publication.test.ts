@@ -498,6 +498,8 @@ test('runtime create rejects pending staff and nonadmin publish before persisten
   assert.equal(a.status,403);assert.equal(a.writes,0);
   const b=await inventoryMutationHttp('POST','/api/properties',{...fixture,rent:40000,priceSale:null},UserRole.OWNER,'Active',fixture,true);
   assert.equal(b.status,422);assert.equal(b.writes,0);
+  const c=await inventoryMutationHttp('POST','/api/properties',{...fixture,tab:InventoryTab.OFFICE_OUTRIGHT,transactionType:'Lease',rent:40000,priceSale:null},UserRole.ADMIN);
+  assert.equal(c.status,422);assert.equal(c.writes,0);
 });
 test('runtime edit protects canonical identity and rejects conflicting primary INR mirrors',async()=>{
   const route='/api/properties/'+fixture.id;
