@@ -2,9 +2,13 @@ name: Super Admin Permissions Regression
 on:
   pull_request:
     paths:
+      - 'server/app.ts'
+      - 'server/auth.ts'
+      - 'server/db.ts'
       - 'server/roles.ts'
       - 'server/projections.ts'
       - 'tests/super-admin-permissions.test.ts'
+      - 'tests/super-admin-http.test.ts'
       - '.github/workflows/segment06-super-admin.yml'
   push:
     branches:
@@ -20,5 +24,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/super-admin-permissions.test.ts
+      - run: npx --no-install tsx --test tests/super-admin-permissions.test.ts tests/super-admin-http.test.ts
       - run: npm run lint
