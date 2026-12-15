@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {randomUUID} from 'node:crypto';
+import {createServer} from 'node:http';
+import {createShortsConversionHttp,createShortsSessionResolvers} from '../server/tlcShortsConversionHttp.mjs';
+import {createShortsConversionNodeHandler} from '../server/tlcShortsConversionNode.mjs';
 import {createAtomicShortsVisitService} from '../server/tlcShortsAtomicVisit.mjs';
 import {createPostgresShortsAdapter} from '../server/tlcShortsPostgresAdapter.mjs';
 import {createPolicyBackedShortsCommitter} from '../server/tlcShortsModerationPolicy.mjs';
@@ -152,6 +155,23 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
   await t.test('atomic visit: revoked rights prevent new visit or replay',async()=>{
     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"permissionVerified\":false}'::jsonb WHERE kind='rights' AND evidence_key='facebook:991'");
     assert.equal(await visitB.submit(visitCommand,'b'),null);assert.equal(await visitB.submit({...visitCommand,requestKey:'req-new'},'b'),null);assert.equal((await visitRows()).audit.length,2);
+  });
+  await t.test('authenticated loopback concurrent visits and revoked session replay denial',async()=>{
+    const k='facebook:992';await evidence('rights',k,{identityKey:k,evidenceId:'http-rights',basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,checkedAtMs:500,validUntilMs:2000});
+    await sub(a,'sHttp','https://facebook.com/reel/992');await act(a,'sHttp','approve',1);await act(a,'sHttp','publish',2);
+    await evidence('principal','session-b',{kind:'verified-shorts-session',requesterId:'b',transport:'bearer',status:'Active',tokenVerified:true,expiresAtMs:2000,requesterEvidenceKey:'visit-b',requesterVersion:1,consentRevision:1,referral:{status:'verified',brokerId:'broker-v',evidenceKey:'ref-v',version:1}});
+    const visit=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),{...createShortsSessionResolvers({clock:()=>1000}),clock:()=>1000,newReceiptId:randomUUID});
+    const http=createShortsConversionHttp({authenticate:async({transport,credential})=>credential==='bearer-fixture-token-1'?{transport,sessionKey:'session-b',requesterId:'b',sessionVersion:1}:null,verifyCsrf:async()=>false,visit});
+    const server=createServer(createShortsConversionNodeHandler(http));server.requestTimeout=5000;await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    try{
+     const url='http://127.0.0.1:'+server.address().port+'/api/shorts/conversion/visit';
+     const cmd={...visitCommand,shortId:'sHttp',requestKey:'http-race'};
+     const send=()=>fetch(url,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer bearer-fixture-token-1'},body:JSON.stringify(cmd)});
+     const before=await visitRows(),responses=await Promise.all([send(),send()]);assert.deepEqual(responses.map(x=>x.status).sort(),[200,201]);
+     const receipts=await Promise.all(responses.map(x=>x.json()));assert.equal(receipts[0].receiptId,receipts[1].receiptId);assert.equal((await visitRows()).visits.length,before.visits.length+1);assert.equal((await visitRows()).audit.length,before.audit.length+1);
+     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"status\":\"Suspended\"}'::jsonb WHERE kind='principal' AND evidence_key='session-b'");
+     const revoked=await send();assert.equal(revoked.status,409);assert.deepEqual(await revoked.json(),{error:'visit-not-available'});assert.equal((await visitRows()).audit.length,before.audit.length+1);
+    }finally{await new Promise(r=>server.close(r))}
   });
  }finally{await pool.end()}
 });

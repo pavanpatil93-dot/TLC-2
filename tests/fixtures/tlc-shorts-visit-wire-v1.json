@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "method": "POST",
+  "path": "/api/shorts/conversion/visit",
+  "contentType": "application/json",
+  "maxBodyBytes": 4096,
+  "web": {
+    "credentials": "cookie",
+    "origin": "https://www.theleasingcompany.in",
+    "csrfHeader": "x-csrf-token"
+  },
+  "android": {
+    "credentials": "Authorization: Bearer <verified token>",
+    "cookies": false,
+    "origin": false
+  },
+  "request": {
+    "shortId": "s1",
+    "association": {
+      "type": "property",
+      "publicRef": "listing-1"
+    },
+    "requestKey": "request-1",
+    "contactConsent": true
+  },
+  "responses": {
+    "200": {
+      "receiptId": "receipt-1",
+      "status": "replayed"
+    },
+    "201": {
+      "receiptId": "receipt-1",
+      "status": "accepted"
+    },
+    "409": {
+      "error": "visit-not-available"
+    }
+  },
+  "idPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+  "associationTypes": [
+    "property",
+    "project"
+  ],
+  "unknownOrDuplicateFields": "reject",
+  "cacheControl": "private, no-store, max-age=0"
+}
