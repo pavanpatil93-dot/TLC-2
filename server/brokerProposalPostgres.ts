@@ -1,9 +1,10 @@
 import type { Pool, PoolClient } from 'pg';
+import { lockProposalCrmEvidence } from './brokerProposalLifecyclePostgres.ts';
 import { readRequirementAuditSnapshot, readRequirementInventorySnapshot } from '../src/utils/brokerPartnerMatch.ts';
 import type { BrokerProposalActor, BrokerProposalRecord, BrokerProposalRepository, BrokerProposalTransaction } from './brokerProposalRepository.ts';
 
 /** Disposable-schema adapter only. Caller owns pool; no DDL, credential lookup or runtime wiring. */
-export function createBrokerProposalPostgresRepository(pool: Pool, schema: string): BrokerProposalRepository {
+export function createBrokerProposalPostgresRepository(pool: Pool, schema: string, options: { canonicalConsent?: boolean } = {}): BrokerProposalRepository {
   if (!/^broker_proposal_test_[a-f0-9]{32}$/.test(schema)) throw new Error('Disposable proposal schema required');
   const t=(name:string)=>'"'+schema+'"."'+name+'"';
   const actors=t('actors'), requirements=t('requirements'), properties=t('properties');
@@ -20,6 +21,13 @@ export function createBrokerProposalPostgresRepository(pool: Pool, schema: strin
   }
   function port(c:PoolClient):BrokerProposalTransaction{
     return {
+      ...(options.canonicalConsent===true?{
+        resolveConsentEvidence: (base:import('./brokerProposalLifecycle.ts').ProposalLifecycleBase)=>lockProposalCrmEvidence(c,schema,base),
+        async appendConsentProof(proof:import('./brokerProposalRepository.ts').BrokerProposalConsentProof){
+          await c.query(`INSERT INTO ${t('proposal_consent_proofs')} (proposal_id,crm_requirement_id,crm_requirement_version,consent_source_id,consent_version,consented_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+          [proof.proposalId,proof.crmRequirementId,proof.crmRequirementVersion,proof.consentSourceId,proof.consentVersion,proof.consentAt]);
+        }
+      }:{}),
       async resolveActor(id){
         const row=(await c.query<BrokerProposalActor>(`SELECT id,role,status,division FROM ${actors} WHERE id=$1 FOR SHARE`,[id])).rows[0];
         return row||null;
@@ -78,6 +86,7 @@ export function createBrokerProposalPostgresRepository(pool: Pool, schema: strin
           // Conservative fixture-only lock: prevent evidence phantoms, revocations and updates
           // while resolving identities. A production adapter needs indexed canonical locks.
           await c.query(`LOCK TABLE ${actors},${requirements},${properties} IN SHARE MODE`);
+          if(options.canonicalConsent===true)await c.query(`LOCK TABLE ${t('crm_links')},${t('crm_requirements')},${t('crm_clients')},${t('crm_consents')} IN SHARE MODE`);
           const result=await work(port(c));
           await c.query('COMMIT');return result;
         }catch(error){
