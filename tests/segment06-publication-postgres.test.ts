@@ -1,6 +1,10 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {Pool} from 'pg';
+import {once} from 'node:events';
+import express from 'express';
+import {createAuthMiddlewares,type AuthService} from '../server/auth.js';
+import {createOperationalDashboardRouter,OPERATIONAL_DASHBOARD_PATH} from '../server/superAdminOperationalRoute.js';
 import {executePublication,type PublicationEvidence, type PublicationContinuity, publicationEvidenceDigest} from '../server/superAdminTransactionalPublication.js';
 import {createSuperAdminRuntime,type AuthorizedEvidenceRepository} from '../server/superAdminRuntime.js';
 import {createTransactionalPublicationRepository} from '../server/superAdminPublicationPostgres.js';
@@ -151,9 +155,30 @@ test('composed runtime publishes and resolves the same committed lineage through
  const scope={actorId:principal.id,segment:'Commercial',coverage:'commercial-management'} as const;
  const report=await runtime.operationalReader.readInventory(scope);assert.equal(report.state,'complete');
  if(report.state==='complete')assert.equal(report.records[0].approvalStatus,'Approved');
- await pool.query("UPDATE fixture_actors SET division='Residential'");
- assert.equal((await runtime.operationalReader.readInventory(scope)).state,'unavailable');
- await pool.query("UPDATE fixture_actors SET division='Commercial'");
- await pool.query("UPDATE fixture_evidence SET current_revision='rev-b'");
- assert.equal((await runtime.operationalReader.readInventory(scope)).state,'unavailable');
+ const app=express();
+ const auth=createAuthMiddlewares({verifyAccessToken:async(token:string)=>token==='fixture-admin'?principal:null} as unknown as AuthService);
+ app.use(auth.attachPrincipal);
+ app.use(OPERATIONAL_DASHBOARD_PATH,createOperationalDashboardRouter(runtime.operationalReader));
+ const server=app.listen(0,'127.0.0.1');
+ try{
+  await once(server,'listening');const address=server.address();assert.ok(address&&typeof address!=='string');
+  const url='http://127.0.0.1:'+address.port+OPERATIONAL_DASHBOARD_PATH;
+  const request=async(token?:string)=>{
+    const response=await fetch(url,{headers:token?{Authorization:'Bearer '+token}:{}});
+    assert.match(response.headers.get('cache-control')??'',/no-store/);
+    return {status:response.status,body:await response.json()};
+  };
+  assert.equal((await request()).status,401);
+  const http=await request('fixture-admin');assert.equal(http.status,200);
+  assert.equal(http.body.report.inventory.metrics.publicEligible,1);
+  assert.equal(http.body.report.daily.receivables.outstandingPaise,null);
+  await pool.query("UPDATE fixture_actors SET division='Residential'");
+  assert.equal((await runtime.operationalReader.readInventory(scope)).state,'unavailable');
+  assert.equal((await request('fixture-admin')).status,503);
+  await pool.query("UPDATE fixture_actors SET division='Commercial'");
+  await pool.query("UPDATE fixture_evidence SET current_revision='rev-b'");
+  assert.equal((await runtime.operationalReader.readInventory(scope)).state,'unavailable');
+  const invalid=await request('fixture-admin');assert.equal(invalid.status,503);
+  assert.equal(invalid.body.report.inventory.metrics,null);
+ }finally{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
