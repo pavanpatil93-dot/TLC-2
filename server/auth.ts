@@ -681,6 +681,16 @@ export function createAuthMiddlewares(authService: AuthService) {
         });
         return;
       }
+      // All permission-gated routes must reject suspended principals, even when
+      // their route-specific predicate checks role only.
+      if (req.principal.status === 'Suspended') {
+        res.status(403).json({
+          ok: false,
+          code: 'ACCOUNT_SUSPENDED',
+          message: 'Your account is suspended. Contact TLC Administration.',
+        });
+        return;
+      }
       if (!check(req.principal)) {
         res.status(403).json({
           ok: false,
