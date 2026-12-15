@@ -1,3 +1,4 @@
+import type { GiaVersionLedger } from './giaPostgresEvidence.js';
 import { GIA_SOURCE_SHEET, type GiaTrustedEvidence, type GiaSourceRow, type GiaEvidenceProvider } from './giaStrictEligibility.js';
 
 // Server-owned transport boundary: authenticate must obtain a read-only service
@@ -19,7 +20,7 @@ export interface GiaReadSession {
 export interface GiaAuthenticatedTransport {
  authenticate(request:{sheetId:string; scopes:readonly string[]; signal:AbortSignal}):Promise<GiaReadSession>;
 }
-interface Options { timeoutMs?:number; ttlMs?:number; now?:()=>number; }
+interface Options { timeoutMs?:number; ttlMs?:number; now?:()=>number; ledger?:GiaVersionLedger; }
 export type GiaInvalidatableEvidenceProvider=GiaEvidenceProvider & { invalidate():void };
 const normalize=(x:unknown)=>String(x??'').trim().toLowerCase().replace(/\s+/g,' ');
 const cell=(x:unknown)=>typeof x==='string'?x.trim():typeof x==='number'&&Number.isFinite(x)?String(x):'';
@@ -94,6 +95,8 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
    if(signal.aborted)throw Error('aborted');
    const grids=validateMetadata(before,now());
    if(epoch!==generation)throw Error('invalidated');observe(before);
+   if(options.ledger){if(!before.version)throw Error('missing-durable-version');await options.ledger.observe({sheetId:GIA_SOURCE_SHEET,version:before.version,revision:before.revision},signal);}
+   if(signal.aborted||epoch!==generation)throw Error('invalidated');
    const hit=cached;
    if(hit&&hit.e.revision===before.revision&&hit.version===before.version&&sameGrid(hit.grids,grids)&&now()-Date.parse(hit.e.fetchedAt)>=0&&now()-Date.parse(hit.e.fetchedAt)<ttl){
     return {e:hit.e,grids,version:before.version};
@@ -102,6 +105,7 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
    const values=ranges.map((range,i)=>validateRange(range,grids[i]));
    const after=await session.metadata(signal),endGrids=validateMetadata(after,now());
    if(signal.aborted||epoch!==generation)throw Error('invalidated');observe(after);
+   if(options.ledger){if(!after.version)throw Error('missing-durable-version');await options.ledger.observe({sheetId:GIA_SOURCE_SHEET,version:after.version,revision:after.revision},signal);}
    if(signal.aborted||before.revision!==after.revision||before.version!==after.version||!sameGrid(grids,endGrids))throw Error('revision-drift');
    const count=canonicalCount(values[2]);if(count!==1)throw Error('canonical-project-unconfirmed');
    const e=immutable({sheetId:GIA_SOURCE_SHEET,revision:before.revision,currentRevision:after.revision,fetchedAt:new Date(now()).toISOString(),complete:true,canonicalProjectCount:count,rows:[...parseInventory(values[0],tabs[0]),...parseInventory(values[1],tabs[1])]});
