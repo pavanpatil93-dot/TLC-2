@@ -6,8 +6,6 @@ import {
   AuthenticatedPrincipal,
   isAllowedPublicRegistrationRole,
   isStaffRole,
-  normalizeAccountStatus,
-  normalizeRole,
   resolveAuthoritativeRole,
 } from './roles.js';
 
@@ -86,23 +84,32 @@ function normalizeIndianPhoneE164(phone: string): { digits: string; e164: string
   return { digits, e164: `+91${digits}` };
 }
 
-async function buildPrincipalFromSupabaseUser(
+export async function buildPrincipalFromSupabaseUser(
   user: User,
-  profileLookup?: ProfileLookupFn
+  profileLookup?: ProfileLookupFn,
+  registrationRole?: UserRole
 ): Promise<AuthenticatedPrincipal> {
   const email = (user.email || '').trim().toLowerCase();
   const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
   const userMeta = (user.user_metadata ?? {}) as Record<string, unknown>;
   const dbProfile = profileLookup ? await profileLookup(user.id, email) : null;
 
-  // Role precedence: DB authoritative profile > Supabase app_metadata (server-managed) > restricted user_metadata
-  // Never allow a non-@theleasingcompany.in user to receive an internal staff/admin role.
-  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? (isStaffRole(normalizeRole(userMeta.role)) ? UserRole.CLIENT : userMeta.role) ?? UserRole.CLIENT;
+  // User metadata is editable by the user and never establishes authorization.
+  // The registration role is supplied only by the validated server signup flow.
+  const enrollmentRole = registrationRole && isAllowedPublicRegistrationRole(registrationRole)
+    ? registrationRole : UserRole.CLIENT;
+  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? enrollmentRole;
   const resolvedRole = resolveAuthoritativeRole(rawRoleCandidate, email);
   const authoritativeRole = isStaffRole(resolvedRole) && (!user.email_confirmed_at || (!dbProfile && !appMeta.role)) ? UserRole.CLIENT : resolvedRole;
 
-  const statusCandidate = dbProfile?.status ?? appMeta.status ?? userMeta.account_status ?? 'Active';
-  const status = normalizeAccountStatus(statusCandidate);
+  const statusCandidate = dbProfile?.status ?? appMeta.status;
+  // Incomplete or malformed authoritative status cannot grant staff access.
+  // External applicants retain the established pending-approval workflow.
+  const status: AccountStatus =
+    statusCandidate === 'Active' || statusCandidate === 'Pending Approval' || statusCandidate === 'Suspended'
+      ? (isStaffRole(authoritativeRole) && statusCandidate === 'Pending Approval' ? 'Suspended' : statusCandidate)
+      : statusCandidate != null || isStaffRole(authoritativeRole) ? 'Suspended'
+      : authoritativeRole === UserRole.CLIENT ? 'Active' : 'Pending Approval';
 
   const phoneRaw = dbProfile?.phone || user.phone || String(userMeta.phone || '');
   const phoneDigits = phoneRaw.replace(/\D/g, '').slice(-10);
@@ -325,7 +332,12 @@ export function createSupabaseAuthService(
         };
       }
 
-      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      // Supabase may return an obfuscated user for an existing email. Do not
+      // create or update a TLC profile from that response.
+      if (!data.session && (!Array.isArray(data.user.identities) || data.user.identities.length === 0)) {
+        return { ok: true, statusCode: 201, message: 'If registration is available, check your email for verification instructions.' };
+      }
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup, payload.role);
 
       if (!data.session) {
         return {
