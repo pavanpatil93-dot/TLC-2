@@ -23,9 +23,9 @@ function eq(actual: unknown, expected: unknown, name: string) { assert.deepEqual
 eq(isVerifiedPublicAvailable(raw), true, 'server verified eligible');
 eq(isPublicDiscoveryRow(pub), true, 'public projection accepted');
 eq(isPublicDiscoveryRow(raw), false, 'raw private row rejected');
-eq(isVerifiedPublicAvailable(pending), true, 'existing exact-source WhatsApp policy');
+eq(isVerifiedPublicAvailable(pending), false, 'pending WhatsApp provenance never substitutes for verification');
 eq(isVerifiedPublicAvailable({ ...pending, sourceRef: 'unapproved' }), false, 'unapproved source rejected server-side');
-eq(isPublicDiscoveryRow(waPub), true, 'existing public WA exception retained');
+eq(isPublicDiscoveryRow(waPub), false, 'pending public projection rejected under verified-only policy');
 eq(isPublicDiscoveryRow(staff), false, 'staff reverification projection rejected');
 eq(isPublicDiscoveryRow({ ...waPub, availabilityRequiresReconfirmation: true } as PropertyItem), false, 'even redacted reverification row rejected');
 eq(discoveryRows([pub, staff, raw], false), [pub], 'public scope');
