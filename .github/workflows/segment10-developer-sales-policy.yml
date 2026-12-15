@@ -6,6 +6,8 @@ on:
       - 'tests/developer-sales-policy.test.ts'
       - 'server/developerSalesEvidence.ts'
       - 'tests/developer-sales-evidence.test.ts'
+      - 'docs/development/sql/segment10-developer-visit-persistence.proposal.sql'
+      - 'tests/developer-visit-persistence.fixture.sql'
       - '.github/workflows/segment10-developer-sales-policy.yml'
 permissions:
   contents: read
@@ -18,3 +20,40 @@ jobs:
         with:
           node-version: '22'
       - run: node --experimental-strip-types --test tests/developer-sales-policy.test.ts tests/developer-sales-evidence.test.ts
+  persistence:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: segment10_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d segment10_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+      PGDATABASE: segment10_fixture
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic PostgreSQL authorization and privacy tests
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-persistence.fixture.sql
+      - name: Concurrent acknowledgement retries
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.acknowledge_visit('acct1','v-race')" > /tmp/seg10-a &
+          a=$!
+          psql -XAt -v ON_ERROR_STOP=1 -c "SELECT tlc_developer_sales.acknowledge_visit('acct1','v-race')" > /tmp/seg10-b &
+          b=$!
+          wait "$a"
+          wait "$b"
+          diff <(printf '%s\n' acknowledged already_acknowledged | sort) <(cat /tmp/seg10-a /tmp/seg10-b | sort)
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM tlc_developer_sales.acknowledgements WHERE visit_id='v-race'")" = 1
+          echo 'PASS: concurrent retries create exactly one acknowledgement'
