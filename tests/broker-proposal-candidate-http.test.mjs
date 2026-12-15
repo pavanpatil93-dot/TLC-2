@@ -16,7 +16,7 @@ async function setup(t,override){
  const candidate=createProposalCandidateService(repo);
  const app=express();app.use('/isolated',createCombinedBrokerProposalRouter({
   candidate:override?override(f,candidate):candidate,submission:createConsentBoundBrokerProposalService(repo),lifecycle:f.service
- },async req=>req.headers.authorization==='Bearer staff'?staff:req.headers.authorization==='Bearer broker'?{...staff,id:'broker-a',role:'Broker',division:'External Portal'}:null));
+ },async req=>req.headers.authorization==='Bearer staff'?staff:req.headers.authorization==='Bearer other'?{...staff,id:'staff-b',role:'Commercial Manager'}:req.headers.authorization==='Bearer broker'?{...staff,id:'broker-a',role:'Broker',division:'External Portal'}:null));
  server=app.listen(0,'127.0.0.1');await once(server,'listening');
  const base='http://127.0.0.1:'+server.address().port+'/isolated';
  const request=(path,method='GET',body,auth='staff')=>fetch(base+path,{method,headers:{authorization:'Bearer '+auth,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -89,4 +89,31 @@ test('canonical lookup finds existing pair independently of stored JSON whitespa
  await f.pool.query(`INSERT INTO ${q}(id,requirement_id,property_id,requirement_code,property_code,pair_key,reference_key,requirement_version,property_version,transaction_type,carpet_sqft,amount_inr,actor_id,created_at,status) VALUES(gen_random_uuid(),'REQ-A','PROP-A','REQ-1','PROP-1','["req-a", "prop-a"]','["req-1", "prop-1"]',1,1,'Lease',1000,75000,'staff-a',now(),'Prepared for review')`);
  await failure(await f.select(),409,'PROPOSAL_EXISTS');await failure(await f.request('/proposals','POST',f.input),409,'PROPOSAL_EXISTS');
  assert.deepEqual(await f.counts(),[1,0,0]);
+});
+
+test('actor-scoped committed receipt recovery is read-only and returns same historical receipt',async t=>{
+ const f=await setup(t);const path='/proposal-operations/'+f.input.operationId;
+ await failure(await f.request(path),404,'NOT_FOUND');
+ const original=await (await f.request('/proposals','POST',f.input)).json();
+ const recovered=await f.request(path);assert.equal(recovered.status,200);assert.deepEqual(await recovered.json(),original);
+ await failure(await f.request(path,'GET',undefined,'other'),404,'NOT_FOUND');
+ await failure(await f.request(path,'GET',undefined,'none'),401,'UNAUTHORIZED');
+ assert.deepEqual(await f.counts(),[1,1,1]);assert.equal(await f.proofs(),1);
+});
+test('historical recovery survives revoked consent but not revoked actor permission',async t=>{
+ const f=await setup(t);const original=await (await f.request('/proposals','POST',f.input)).json(),path='/proposal-operations/'+f.input.operationId;
+ await f.pool.query(`UPDATE ${f.t('crm_consents')} SET revoked=true`);
+ assert.deepEqual(await (await f.request(path)).json(),original);
+ await f.pool.query(`UPDATE ${f.t('actors')} SET status='Suspended' WHERE id='staff-a'`);
+ await failure(await f.request(path),403,'FORBIDDEN');assert.equal(await f.proofs(),1);
+});
+test('legacy proposal receipts are not recoverable via strict operation endpoint',async t=>{
+ const f=await setup(t);const {createBrokerProposalService}=await import('../server/brokerProposalRepository.ts');
+ await createBrokerProposalService(f.repo).submit('staff-a',f.input);
+ await failure(await f.request('/proposal-operations/'+f.input.operationId),404,'NOT_FOUND');
+ assert.deepEqual(await f.counts(),[1,1,1]);assert.equal(await f.proofs(),0);
+});
+test('recovery rejects identity query injection and malformed operation path',async t=>{
+ const f=await setup(t);await failure(await f.request('/proposal-operations/op-a?actorId=staff-b'),400,'INVALID_INPUT');
+ await failure(await f.request('/proposal-operations/bad%20id'),400,'INVALID_INPUT');assert.deepEqual(await f.counts(),[0,0,0]);
 });
