@@ -12,7 +12,7 @@ export interface GiaSourceRow {
   verification: string; approval: string; availability: string;
 }
 export interface GiaTrustedEvidence {
-  sheetId: string; revision: string; currentRevision: string; fetchedAt: string;
+  sheetId: string; revision: string; currentRevision: string; driveVersion?: string; fetchedAt: string;
   complete: boolean; canonicalProjectCount: number;
   rows: readonly GiaSourceRow[];
   projectMediaGrants?: readonly { assetId: string; projectId: string; url: string; permissionEvidenceId: string }[];
@@ -96,6 +96,7 @@ export interface GiaRepositorySnapshotOptions {
   // Optional authoritative repository adapter; must attest a complete full-population
   // snapshot with server-side acquisition timestamp. Never accept request fields.
   readSnapshot?:(signal:AbortSignal)=>Promise<{items:PropertyItem[];readAt:string;complete:boolean}>;
+  assertEvidenceCurrent?:(evidence:GiaTrustedEvidence,signal:AbortSignal)=>Promise<void>;
 }
 export async function createGiaPublicReadRepository(db:TlcDataRepository, provider?:GiaEvidenceProvider, options:GiaRepositorySnapshotOptions={}):Promise<TlcDataRepository> {
   const clock=options.now??Date.now, started=clock();
@@ -124,20 +125,32 @@ export async function createGiaPublicReadRepository(db:TlcDataRepository, provid
   const allowed=all.filter(r=>!relatedIndexed(r,x)||eligibleIndexed(r,x,fresh));
   const allowedSet=new Set(allowed);
   const usable=()=>{const t=clock();if(t<now||t-readAt>maxAge)throw Error('GIA repository snapshot unavailable');return t;};
+  const current=async()=>{
+    const t=usable();
+    if(!isFreshGiaEvidence(e,t))return false;
+    if(!options.assertEvidenceCurrent)return true;
+    const controller=new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    const limit=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('GIA evidence unavailable'));},Math.max(1,Math.min(timeout,maxAge-(t-readAt))));});
+    try{await Promise.race([options.assertEvidenceCurrent(e,controller.signal),limit]);return isFreshGiaEvidence(e,usable());}
+    catch{return false;}finally{clearTimeout(timer!);}
+  };
   const stillAllowed=(r:PropertyItem,sourceFresh:boolean)=>allowedSet.has(r)&&(!relatedIndexed(r,x)||sourceFresh);
   return {
     ...db,
-    listProperties:async()=>{const t=usable(),sourceFresh=isFreshGiaEvidence(e,t);return structuredClone(allowed.filter(r=>stillAllowed(r,sourceFresh)));},
+    listProperties:async()=>{const sourceFresh=await current();usable();return structuredClone(allowed.filter(r=>stillAllowed(r,sourceFresh)));},
     getPropertyByIdOrCode:async(key:string)=>{
-      const t=usable(),matches=x.lookup.get(norm(key))??[];
-      return matches.length===1&&stillAllowed(matches[0],isFreshGiaEvidence(e,t))?structuredClone(matches[0]):null;
+      usable();const matches=x.lookup.get(norm(key))??[];
+      if(matches.length!==1||!allowedSet.has(matches[0]))return null;
+      const sourceFresh=relatedIndexed(matches[0],x)?await current():true;usable();
+      return stillAllowed(matches[0],sourceFresh)?structuredClone(matches[0]):null;
     },
     listCentralMedia:async()=>{
       usable();
-      const media=await db.listCentralMedia(),t=usable();
+      const media=await db.listCentralMedia(),sourceFresh=await current(),t=usable();
       return media.filter(m=>{
         const gia=knownId(m.projectId)||knownName(m.projectName)||relatedIds.has(m.propertyId??'')||relatedCodes.has(norm(m.propertyCode));
-        return !gia || strictGiaProjectMedia(m,e,t);
+        return !gia || (sourceFresh&&strictGiaProjectMedia(m,e,t));
       });
     }
   };
