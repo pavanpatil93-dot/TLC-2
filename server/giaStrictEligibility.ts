@@ -22,9 +22,10 @@ const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 const name = (v: unknown) => norm(v).replace(/[^a-z0-9]+/g,' ').trim();
 const knownId = (v: unknown) => ['prj-cp-0197','cp-0197','prj-cp-0135','cp-0135','prj-cp-0396','cp-0396'].includes(norm(v));
 const knownName = (v: unknown) => /^(?:gera|geras|gera s) imperium alpha(?: |$)/.test(name(v));
+const validRow=(r:unknown):r is GiaSourceRow=>!!r&&typeof r==='object'&&['code','ref','projectId','verification','approval','availability'].every(k=>typeof (r as Record<string,unknown>)[k]==='string');
 const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 export function isFreshGiaEvidence(e: GiaTrustedEvidence | null | undefined, now=Date.now()): e is GiaTrustedEvidence {
-  if (!e || e.sheetId !== GIA_SOURCE_SHEET || e.complete !== true || e.canonicalProjectCount !== 1 || !Array.isArray(e.rows)) return false;
+  if (!e || e.sheetId !== GIA_SOURCE_SHEET || e.complete !== true || e.canonicalProjectCount !== 1 || !Array.isArray(e.rows) || e.rows.length>100000 || !e.rows.every(validRow)) return false;
   const fetched = Date.parse(e.fetchedAt), revision = Date.parse(e.revision);
   return typeof e.revision === 'string' && e.revision === e.currentRevision && Number.isFinite(revision) &&
     Number.isFinite(fetched) && fetched <= now && revision <= fetched && now-fetched <= 15*60*1000;
@@ -42,7 +43,7 @@ function lookupIndex(rows: readonly PropertyItem[]) {
   return result;
 }
 function buildIndexes(all: readonly PropertyItem[], evidence?: GiaTrustedEvidence | null) {
-  const sourceRows=Array.isArray(evidence?.rows)?evidence.rows:[];
+  const sourceRows=Array.isArray(evidence?.rows)?evidence.rows.filter(validRow):[];
   const giaRows=sourceRows.filter(r=>r.projectId==='CP-0197');
   return {
     codes:index(all,r=>norm(r.propertyCode)),ids:index(all,r=>norm(r.id)),refs:index(all,r=>String(r.sourceRef??'')),
@@ -84,32 +85,59 @@ function eligibleIndexed(item:PropertyItem,x:Indexes,fresh:boolean):boolean {
 export function strictGiaProjectMedia(media: PropertyMediaItem, evidence: GiaTrustedEvidence | null | undefined, now=Date.now()): boolean {
   if (!isFreshGiaEvidence(evidence,now)) return false;
   if(media.projectId!==STRICT_GIA_ID||media.scope!=='PROJECT'||media.approvalStatus!=='Approved'||media.approvedForPublic!==true)return false;
-  const grants=(evidence.projectMediaGrants??[]).filter(g=>g.assetId===media.id);
+  const grants=Array.isArray(evidence.projectMediaGrants)?evidence.projectMediaGrants.filter(g=>g&&g.assetId===media.id):[];
   return grants.length===1&&grants[0].projectId===STRICT_GIA_ID&&grants[0].url===media.url&&!!norm(grants[0].permissionEvidenceId);
 }
 // A per-handler snapshot wrapper: all public list/detail/OG/enquiry reads use
 // the same full population; normal private/admin repository methods are untouched.
 // Provider failure denies GIA only; no production provider is implemented here.
-export async function createGiaPublicReadRepository(db:TlcDataRepository, provider?:GiaEvidenceProvider):Promise<TlcDataRepository> {
-  const [all,evidence]=await Promise.all([db.listProperties(),provider?Promise.resolve().then(provider).catch(()=>null):Promise.resolve(null)]);
-  const now=Date.now();
-  const x=buildIndexes(all,evidence),fresh=isFreshGiaEvidence(evidence,now);
+export interface GiaRepositorySnapshotOptions {
+  now?:()=>number; timeoutMs?:number; maxAgeMs?:number;
+  // Optional authoritative repository adapter; must attest a complete full-population
+  // snapshot with server-side acquisition timestamp. Never accept request fields.
+  readSnapshot?:(signal:AbortSignal)=>Promise<{items:PropertyItem[];readAt:string;complete:boolean}>;
+}
+export async function createGiaPublicReadRepository(db:TlcDataRepository, provider?:GiaEvidenceProvider, options:GiaRepositorySnapshotOptions={}):Promise<TlcDataRepository> {
+  const clock=options.now??Date.now, started=clock();
+  const bound=(v:number|undefined,d:number,max:number)=>Number.isFinite(v)&&v!>0?Math.max(1,Math.min(Math.floor(v!),max)):d;
+  const timeout=bound(options.timeoutMs,5000,15000),maxAge=bound(options.maxAgeMs,10000,60000);
+  const controller=new AbortController();
+  let timer:ReturnType<typeof setTimeout>;
+  const limit=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('GIA repository snapshot unavailable'));},timeout);});
+  let snapshot:{items:PropertyItem[];readAt:string;complete:boolean},evidence:GiaTrustedEvidence|null;
+  try{
+    [snapshot,evidence]=await Promise.race([Promise.all([
+      options.readSnapshot?options.readSnapshot(controller.signal):db.listProperties().then(items=>({items,readAt:new Date(started).toISOString(),complete:true})),
+      provider?Promise.resolve().then(provider).catch(()=>null):Promise.resolve(null)
+    ]),limit]);
+  }finally{clearTimeout(timer!);}
+  const now=clock(),readAt=Date.parse(snapshot?.readAt);
+  if(!snapshot||snapshot.complete!==true||!Array.isArray(snapshot.items)||snapshot.items.length>100000||
+    snapshot.items.some(r=>!r||typeof r!=='object'||typeof r.id!=='string'||typeof r.propertyCode!=='string')||
+    !Number.isFinite(readAt)||readAt>now||now-readAt>maxAge||now<started||now-started>timeout)throw Error('GIA repository snapshot unavailable');
+  // Clone so a later upstream mutation cannot alter a verified request snapshot.
+  const all=structuredClone(snapshot.items);
+  const e=evidence?structuredClone(evidence):null;
+  const x=buildIndexes(all,e),fresh=isFreshGiaEvidence(e,now);
   const related=all.filter(r=>relatedIndexed(r,x));
   const relatedIds=new Set(related.map(r=>r.id)),relatedCodes=new Set(related.map(r=>norm(r.propertyCode)).filter(Boolean));
   const allowed=all.filter(r=>!relatedIndexed(r,x)||eligibleIndexed(r,x,fresh));
   const allowedSet=new Set(allowed);
+  const usable=()=>{const t=clock();if(t<now||t-readAt>maxAge)throw Error('GIA repository snapshot unavailable');return t;};
+  const stillAllowed=(r:PropertyItem,t:number)=>allowedSet.has(r)&&(!relatedIndexed(r,x)||isFreshGiaEvidence(e,t));
   return {
     ...db,
-    listProperties:async()=>allowed,
+    listProperties:async()=>{const t=usable();return structuredClone(allowed.filter(r=>stillAllowed(r,t)));},
     getPropertyByIdOrCode:async(key:string)=>{
-      const matches=x.lookup.get(norm(key))??[];
-      return matches.length===1&&allowedSet.has(matches[0])?matches[0]:null;
+      const t=usable(),matches=x.lookup.get(norm(key))??[];
+      return matches.length===1&&stillAllowed(matches[0],t)?structuredClone(matches[0]):null;
     },
     listCentralMedia:async()=>{
-      const media=await db.listCentralMedia();
+      usable();
+      const media=await db.listCentralMedia(),t=usable();
       return media.filter(m=>{
         const gia=knownId(m.projectId)||knownName(m.projectName)||relatedIds.has(m.propertyId??'')||relatedCodes.has(norm(m.propertyCode));
-        return !gia || strictGiaProjectMedia(m,evidence,now);
+        return !gia || strictGiaProjectMedia(m,e,t);
       });
     }
   };
