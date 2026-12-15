@@ -74,8 +74,9 @@ function knownFailure(r:{status:number;data:unknown}):string|null{
   return null;
 }
 export type ProposalWorkflowState={
-  phase:'idle'|'submitting'|'uncertain'|'blocked'|'receipt'|'loading'|'ready'|'transitioning'|'refresh-required';
+  phase:'idle'|'selecting'|'recovering'|'submitting'|'uncertain'|'blocked'|'receipt'|'loading'|'ready'|'transitioning'|'refresh-required';
   message:string;receipt:ProposalReceipt|null;history:ProposalHistory|null;proposalId:string|null;checkedAt:number|null;
+  selection:ProposalCandidate|null;operationId:string|null;retryAvailable:boolean;
 };
 /** One mounted-account controller. No auto retries; a lost creation receipt retains the exact original command.
  * Server revisions and consent are still authoritative. Lost transition response requires a GET, never blind PATCH replay.
@@ -83,7 +84,7 @@ export type ProposalWorkflowState={
  */
 export function createProposalWorkflow(options:{transport:ProposalTransport;isCurrentScope:()=>boolean;newOperationId:()=>string;now?:()=>number;timeoutMs?:number}){
   const clock=options.now??Date.now;
-  let state:ProposalWorkflowState={phase:'idle',message:'',receipt:null,history:null,proposalId:null,checkedAt:null};
+  let state:ProposalWorkflowState={phase:'idle',message:'',receipt:null,history:null,proposalId:null,checkedAt:null,selection:null,operationId:null,retryAvailable:false};
   let pending:Readonly<ProposalCommand>|null=null,disposed=false,busy=false,controller:AbortController|null=null;
   const listeners=new Set<()=>void>();
   const active=()=>!disposed&&options.isCurrentScope();
@@ -101,15 +102,15 @@ export function createProposalWorkflow(options:{transport:ProposalTransport;isCu
   }
   async function send(){
     if(!pending||busy||!active())return;
-    publish({phase:'submitting',message:'',history:null,checkedAt:null});
+    publish({phase:'submitting',message:'',history:null,checkedAt:null,operationId:pending.operationId,retryAvailable:true});
     const r=await request('POST','/proposals',JSON.stringify(pending));
     if(!active())return;
     const receipt=r?.status===200?readProposalReceipt(r.data):null;
-    if(receipt){pending=null;publish({phase:'receipt',receipt,proposalId:receipt.proposalId,message:'Recorded for internal review only. Load current status before any transition.'});return;}
+    if(receipt){pending=null;publish({phase:'receipt',receipt,proposalId:receipt.proposalId,retryAvailable:false,message:'Recorded for internal review only. Load current status before any transition.'});return;}
     const failure=r?knownFailure(r):null;
     // Permission failures can follow a lost response. Keep the same command for a later authorized reconciliation.
     if(failure&&failure!=='UNAUTHORIZED'&&failure!=='FORBIDDEN'){
-      pending=null;publish({phase:'blocked',message:failure+' — refresh authoritative evidence before a new action.'});return;
+      pending=null;publish({phase:'blocked',retryAvailable:false,message:failure+' — refresh authoritative evidence before a new action.'});return;
     }
     publish({phase:'uncertain',message:'Creation outcome unconfirmed. Retry the identical operation only after authorization is restored; do not create a new operation.'});
   }
@@ -124,8 +125,31 @@ export function createProposalWorkflow(options:{transport:ProposalTransport;isCu
       expectedRequirementVersion:c.requirementVersion,expectedPropertyVersion:c.propertyVersion});
     await send();
   }
+  async function select(requirementId:string,propertyId:string){
+    if(busy||pending||!active()||state.phase!=='idle'||!id(requirementId)||!id(propertyId))return;
+    publish({phase:'selecting',selection:null,message:''});
+    const r=await request('GET','/proposal-candidates/'+requirementId+'/'+propertyId);
+    if(!active())return;
+    const c=r?.status===200&&exact(r.data,['ok','candidate'])&&r.data.ok===true?readProposalCandidate(r.data.candidate,clock()):null;
+    if(!c||c.requirementId!==requirementId||c.propertyId!==propertyId){
+      publish({phase:'idle',selection:null,message:'Candidate verification unavailable. Recheck the authoritative pair.'});return;
+    }
+    publish({phase:'idle',selection:c,message:'Candidate verified for internal proposal creation.'});
+  }
+  async function recover(operationId:string){
+    if(busy||!active()||!uuid(operationId)||!['idle','uncertain','blocked'].includes(state.phase)||
+      (pending&&pending.operationId!==operationId))return;
+    publish({phase:'recovering',operationId,selection:null,history:null,checkedAt:null,message:''});
+    const r=await request('GET','/proposal-operations/'+operationId);
+    if(!active())return;
+    const receipt=r?.status===200?readProposalReceipt(r.data):null;
+    if(receipt){pending=null;publish({phase:'receipt',receipt,proposalId:receipt.proposalId,retryAvailable:false,
+      message:'Committed historical receipt recovered. Load current status before acting.'});return;}
+    publish({phase:'uncertain',retryAvailable:!!pending,
+      message:'No committed receipt confirmed. This does not prove failure. Recheck the original operation; do not create a replacement.'});
+  }
   async function load(proposalId:string){
-    if(busy||pending||!active()||!uuid(proposalId))return;
+    if(busy||pending||!active()||state.phase==='uncertain'||!uuid(proposalId))return;
     publish({phase:'loading',proposalId,history:null,checkedAt:null,message:'',receipt:state.receipt?.proposalId===proposalId?state.receipt:null});
     const startedAt=clock(),r=await request('GET','/proposals/'+proposalId);
     if(!active())return;
@@ -152,7 +176,7 @@ export function createProposalWorkflow(options:{transport:ProposalTransport;isCu
       'Transition not confirmed'+(r&&knownFailure(r)?' ('+knownFailure(r)+')':'')+'. Refresh current status; do not blindly retry.'});
   }
   return {getState:()=>state,subscribe(fn:()=>void){listeners.add(fn);return()=>{listeners.delete(fn);};},
-    create,retry:async()=>{if(state.phase==='uncertain')await send();},load,transition,
-    reset(){if(!busy&&!pending&&active()){publish({phase:'idle',message:'',receipt:null,history:null,proposalId:null,checkedAt:null});}},
-    dispose(){disposed=true;controller?.abort();pending=null;listeners.clear();state={phase:'idle',message:'',receipt:null,history:null,proposalId:null,checkedAt:null};}};
+    create,select,recover,retry:async()=>{if(state.phase==='uncertain')await send();},load,transition,
+    reset(){if(!busy&&!pending&&active()&&state.phase!=='uncertain'){publish({phase:'idle',message:'',receipt:null,history:null,proposalId:null,checkedAt:null,selection:null,operationId:null,retryAvailable:false});}},
+    dispose(){disposed=true;controller?.abort();pending=null;listeners.clear();state={phase:'idle',message:'',receipt:null,history:null,proposalId:null,checkedAt:null,selection:null,operationId:null,retryAvailable:false};}};
 }
