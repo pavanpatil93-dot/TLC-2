@@ -47,11 +47,9 @@ export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
   if (isClosedProperty(item)) return false;
   if (item.sourceMissingFromMasterSheet) return false;
   if (item.approvalStatus !== 'Approved') return false;
-  const approvedWhatsApp = item.verificationStatus === VerificationStatus.PENDING &&
-    /^WA-/i.test(item.propertyCode) &&
-    /^Commercial (Lease|Resale) Inventory!R\d+$/i.test(item.sourceRef || '') &&
-    item.availabilityStatus === AvailabilityStatus.AVAILABLE;
-  if (item.verificationStatus !== VerificationStatus.VERIFIED && !approvedWhatsApp) return false;
+  // Publication approval and verification are independent. Source provenance,
+  // including an approved WhatsApp import, cannot substitute for verification.
+  if (item.verificationStatus !== VerificationStatus.VERIFIED) return false;
   if (!CONFIRMED_LIVE_AVAILABILITY.has(item.availabilityStatus)) return false;
   if (!item.projectName?.trim() || !item.location?.trim()) return false;
   const hasArea =
