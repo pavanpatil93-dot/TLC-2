@@ -14,4 +14,11 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npx --no-install tsx scripts/test-public-detail-discovery.mts
+      - run: npx --no-install tsx scripts/test-public-property-search.mts
+      - run: npx --no-install tsx scripts/test-public-discovery-privacy.mts
+      - run: npx --no-install tsx scripts/test-public-search-relevance.mts
+      - run: npx --no-install tsx scripts/test-public-search-url.mts
+      - run: npx --no-install tsx scripts/test-public-pagination.mts
+      - run: npx --no-install tsx scripts/test-public-recommendations.mts
+      - run: npx --no-install tsx scripts/test-public-geography.mts
       - run: npx --no-install tsc --noEmit
