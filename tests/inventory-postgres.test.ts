@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { InventoryPostgresFixture, syntheticInventoryPool, type FixtureProperty } from './support/inventory-postgres-fixture.js';
+import { InventoryPostgresFixture, syntheticInventoryPool, type FixtureProperty, type FixtureSetup } from './support/inventory-postgres-fixture.js';
 import { recordInventoryRetentionAudit, type SourceEvidence } from '../server/inventoryReconciliationContract.js';
 
 const source:SourceEvidence={code:'CL-FIXTURE',sourceRef:'Commercial Lease Inventory!R2',projectId:'CP-FIXTURE',projectName:'Synthetic Tower',location:'Synthetic Locality',unit:'101',tower:'A',tab:'Off Lease',disposition:'eligible',rowDigest:'a'.repeat(64)};
 const property:FixtureProperty={id:'fixture-property',code:source.code,sourceRef:source.sourceRef,projectName:source.projectName!,location:source.location!,unit:source.unit!,tower:source.tower,tab:source.tab!,portfolio:'Commercial',approvalStatus:'Pending Review',verificationStatus:'Pending',archiveStatus:'Active',media:[{id:'fixture-media',approved:false}],ownerPhone:'SYNTHETIC_OWNER',brokerPhone:'SYNTHETIC_BROKER',sourceMissingFromMasterSheet:false};
 const now=1700000000000;
-async function fixture(fn:(f:InventoryPostgresFixture)=>Promise<void>,sources=[source],properties=[property]){
+async function fixture(fn:(f:InventoryPostgresFixture)=>Promise<void>,sources=[source],properties=[property],options:FixtureSetup={}){
   const pool=syntheticInventoryPool(),f=new InventoryPostgresFixture(pool,()=>now);
-  try{await f.setup(sources,properties);await fn(f);}
+  try{await f.setup(sources,properties,options);await fn(f);}
   finally{try{await f.close();}finally{await pool.end();}}
 }
 test('PostgreSQL audit persists once under concurrent independent transactions',async()=>fixture(async f=>{
@@ -70,3 +70,90 @@ test('PostgreSQL audit and project CAS serialize with stale evidence rejection',
   release();await mapping;await audit;
   assert.equal(await f.journalCount(),0);
 }));
+
+const actors:NonNullable<FixtureSetup['actors']>=[
+  {id:'fixture-admin',token:'synthetic-admin-token',active:true,role:'admin'},
+  {id:'fixture-owner',token:'synthetic-owner-token',active:true,role:'submitter'},
+  {id:'fixture-other',token:'synthetic-other-token',active:true,role:'submitter'},
+  {id:'fixture-readonly',token:'synthetic-readonly-token',active:true,role:'readonly'},
+  {id:'fixture-inactive',token:'synthetic-inactive-token',active:false,role:'admin'}
+];
+const directory:NonNullable<FixtureSetup['directory']>=[{id:'CP-FIXTURE',portfolio:'Commercial',status:'Active',version:'p1'}];
+const opts:FixtureSetup={actors,directory};
+const admin=actors[0].token,owner=actors[1].token;
+const priced:FixtureProperty={...property,submittedById:'fixture-owner',priceOrRent:40000,priceSale:null,rent:40000,askingPriceUnit:'INR'};
+test('trusted PostgreSQL mapping integrates canonical directory and actor audit',async()=>fixture(async f=>{
+  const before=await f.snapshot();
+  assert.equal(await f.applyTrustedFixtureMapping(admin,before,property.id,'1','CP-FIXTURE'),'2');
+  assert.deepEqual(await f.readProperties(),[{payload:{...property,projectId:'CP-FIXTURE'},version:'2'}]);
+  assert.deepEqual(await f.mutationAudits(),[{actor_id:'fixture-admin',property_id:property.id,old_version:'1',new_version:'2',action:'project-link'}]);
+},[source],[property],opts));
+test('trusted PostgreSQL mapping rejects absent archived residential or duplicate canonical targets',async()=>{
+  for(const projects of [[],[{...directory[0],status:'Archived' as const}],[{...directory[0],portfolio:'Residential' as const}],[directory[0],{...directory[0],id:'cp-fixture'}]]){
+    await fixture(async f=>{
+      const before=await f.snapshot(),records=await f.readProperties();
+      await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,before,property.id,'1','CP-FIXTURE'),/active commercial|Duplicate/);
+      assert.deepEqual(await f.readProperties(),records);assert.deepEqual(await f.mutationAudits(),[]);
+    },[source],[property],{actors,directory:projects});
+  }
+});
+test('trusted mapping requires active administrator and exact current evidence',async()=>fixture(async f=>{
+  const before=await f.snapshot();
+  for(const token of [owner,actors[2].token,actors[3].token,actors[4].token,'forged'])
+    await assert.rejects(()=>f.applyTrustedFixtureMapping(token,before,priced.id,'1','CP-FIXTURE'),/Forbidden/);
+  await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit');
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,before,priced.id,'1','CP-FIXTURE'),/Stale full-population/);
+  assert.equal((await f.mutationAudits()).length,1);
+},[source],[priced],opts));
+test('authenticated submitter edits only own pending commercial draft',async()=>fixture(async f=>{
+  for(const token of [actors[2].token,actors[3].token,actors[4].token,'forged'])
+    await assert.rejects(()=>f.applyFixturePrice(token,priced.id,'1',{priceOrRent:45000},'edit'),/Forbidden/);
+  await assert.rejects(()=>f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'reverify'),/Forbidden/);
+  const result=await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit');
+  assert.equal(result.version,'2');assert.equal(result.amounts.rent,45000);
+  assert.deepEqual(await f.readProperties(),[{payload:{...priced,priceOrRent:45000,rent:45000},version:'2'}]);
+  assert.equal((await f.mutationAudits())[0].actor_id,'fixture-owner');
+},[source],[priced],opts));
+test('approved or residential records cannot be changed by external submitter',async()=>{
+  for(const patch of [{approvalStatus:'Approved',verificationStatus:'Verified'},{portfolio:'Residential' as const},{archiveStatus:'Archived'}]){
+    await fixture(async f=>{
+      await assert.rejects(()=>f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit'),/Forbidden/);
+      assert.deepEqual(await f.mutationAudits(),[]);
+    },[source],[{...priced,...patch}],opts);
+  }
+});
+test('price CAS refuses forged identity, provenance and protected fields without audit',async()=>fixture(async f=>{
+  const before=await f.readProperties();
+  for(const patch of [{id:'other'},{code:'other'},{propertyCode:'other'},{askingPriceUnit:'INR'},{approvalStatus:'Approved'},{media:[]},{ownerPhone:'forged'},{rent:45000}]){
+    await assert.rejects(()=>f.applyFixturePrice(admin,priced.id,'1',patch,'reverify'),/Price rejected/);
+  }
+  await assert.rejects(()=>f.applyFixturePrice(admin,priced.id,'0',{priceOrRent:45000},'reverify'),/Stale price version/);
+  assert.deepEqual(await f.readProperties(),before);assert.deepEqual(await f.mutationAudits(),[]);
+},[source],[priced],opts));
+test('admin reverification price CAS synchronizes preleased sale amount without touching rent or publication',async()=>{
+  const investment:FixtureProperty={...priced,tab:'Pre - Leased',priceOrRent:8000000,priceSale:8000000,rent:50000};
+  await fixture(async f=>{
+    const r=await f.applyFixturePrice(admin,investment.id,'1',{priceOrRent:9000000},'reverify');
+    assert.equal(r.amounts.priceSale,9000000);assert.equal(r.amounts.rent,50000);
+    assert.deepEqual(await f.readProperties(),[{payload:{...investment,priceOrRent:9000000,priceSale:9000000},version:'2'}]);
+    assert.equal((await f.mutationAudits())[0].action,'price-reverify');
+  },[source],[investment],opts);
+});
+test('concurrent price CAS produces one winner and one audit',async()=>fixture(async f=>{
+  const results=await Promise.allSettled([f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit'),f.applyFixturePrice(admin,priced.id,'1',{priceOrRent:50000},'reverify')]);
+  const winner=results.find(r=>r.status==='fulfilled');assert.ok(winner&&winner.status==='fulfilled');
+  assert.equal(results.filter(r=>r.status==='rejected').length,1);
+  assert.equal((await f.mutationAudits()).length,1);
+  assert.deepEqual(await f.readProperties(),[{payload:{...priced,...winner.value.amounts},version:'2'}]);
+},[source],[priced],opts));
+test('price rollback after audit preserves original version, payload and empty audit',async()=>fixture(async f=>{
+  const before=await f.readProperties();
+  await assert.rejects(()=>f.applyFixturePrice(admin,priced.id,'1',{priceOrRent:45000},'reverify',async()=>{throw Error('fixture rollback');}),/fixture rollback/);
+  assert.deepEqual(await f.readProperties(),before);assert.deepEqual(await f.mutationAudits(),[]);
+  assert.equal((await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:46000},'edit')).version,'2');
+},[source],[priced],opts));
+test('trusted mapping rollback after audit leaves price and identity untouched',async()=>fixture(async f=>{
+  const before=await f.snapshot(),records=await f.readProperties();
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,before,property.id,'1','CP-FIXTURE',async()=>{throw Error('fixture rollback');}),/fixture rollback/);
+  assert.deepEqual(await f.readProperties(),records);assert.deepEqual(await f.mutationAudits(),[]);
+},[source],[property],opts));
