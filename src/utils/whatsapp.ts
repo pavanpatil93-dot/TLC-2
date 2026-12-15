@@ -66,9 +66,8 @@ export function formatPropertyForWhatsApp(
   } = options;
   const isRental = isRentalTab(property.tab);
   const amount = primaryAmountForProperty(property);
-  // Commercial rent/sq.ft. MUST always use Carpet Area
-  const effectiveBasis =
-    property.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : areaBasis;
+  // Commercial asking rates use the recorded built-up area, with no carpet fallback.
+  const effectiveBasis = property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
   const lines: string[] = [];
 
   if (customIntro?.trim()) {
@@ -83,7 +82,7 @@ export function formatPropertyForWhatsApp(
 
   lines.push(`*${headerType}*`);
   lines.push(`*Ref Code:* ${property.propertyCode}`);
-  lines.push(`*Building:* ${property.projectName || 'Prime Commercial Tower'}`);
+  lines.push(`*Building:* ${property.projectName || 'Not recorded'}`);
   lines.push(`*Micro-Market:* ${property.location}, Pune`);
 
   if (property.floor && property.floor !== '-') {
@@ -106,7 +105,7 @@ export function formatPropertyForWhatsApp(
 
   const rateText = formatRateForBasis(property, effectiveBasis, true);
   if (rateText !== 'Not Available') {
-    lines.push(`*Indicative Rate:* ${rateText}`);
+    lines.push(`*Indicative Rate:* ${rateText}${isRental ? ' / month' : ''}`);
   }
 
   if (isRental && (property.deposit || property.depositText)) {
@@ -116,7 +115,7 @@ export function formatPropertyForWhatsApp(
 
   if (property.tab === InventoryTab.PRE_LEASED) {
     if (property.rent && property.rent > 0) {
-      lines.push(`*Monthly Rental Yield:* ${formatIndianCurrency(property.rent, true)}`);
+      lines.push(`*Monthly Rental Income:* ${formatIndianCurrency(property.rent, true)}`);
     }
     if (property.roiPercent && property.roiPercent > 0) {
       lines.push(`*Gross ROI:* ${property.roiPercent.toFixed(2)}% p.a.`);
@@ -183,7 +182,7 @@ export function formatProjectForWhatsApp(
   lines.push(`*${project.officialName}* (${project.division} Project)`);
   lines.push(`*Developer:* ${project.developerName}`);
   lines.push(`*Micro-Market:* ${project.locality}, Pune`);
-  lines.push(`*Status:* ${project.constructionStatus} · Possession: ${project.expectedPossession || 'Active'}`);
+  lines.push(`*Status:* ${project.constructionStatus} · Possession: ${project.expectedPossession || 'Not recorded'}`);
   if (project.areaRange) {
     lines.push(`*Configurations / Area:* ${project.areaRange}`);
   }
@@ -226,14 +225,13 @@ export function formatShortlistForWhatsApp(
   const blocks = properties.map((p, idx) => {
     const isRental = isRentalTab(p.tab);
     const amount = primaryAmountForProperty(p);
-    const effectiveBasis =
-      p.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : areaBasis;
-    const rate = formatRateForBasis(p, effectiveBasis, false);
+    const effectiveBasis = p.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
+    const rate = formatRateForBasis(p, effectiveBasis, true);
     const parts = [
       `*${idx + 1}. ${p.projectName || p.propertyType}* (${p.location}) · Ref: ${p.propertyCode}`,
-      `   Area: ${formatNumber(p.carpetAreaSqFt)} sq.ft. Carpet${p.builtUpAreaSqFt ? ` / ${formatNumber(p.builtUpAreaSqFt)} sq.ft. BUA` : ''}`,
-      `   ${isRental ? 'Rent' : 'Price'}: ${formatIndianCurrency(amount, isRental)}${rate !== 'Not Available' ? ` (${rate}/sq.ft. ${effectiveBasis})` : ''}`,
-      `   Condition: ${p.furnishing} · Possession: ${p.possession || 'Immediate'}`,
+      `   Area: ${p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft. Carpet` : 'Carpet not recorded'}${p.builtUpAreaSqFt && p.builtUpAreaSqFt > 0 ? ` / ${formatNumber(p.builtUpAreaSqFt)} sq.ft. BUA` : ''}`,
+      `   ${isRental ? 'Rent' : 'Price'}: ${amount > 0 ? formatIndianCurrency(amount, isRental) : 'On request'}${rate !== 'Not Available' ? ` · ${rate}${isRental ? ' / month' : ''}` : ''}`,
+      `   Condition: ${p.furnishing} · Possession: ${p.possession || 'Not recorded'}`,
       `   Link: ${getCanonicalPropertyUrl(p, sender?.refToken)}`,
     ];
     return parts.join('\n');
