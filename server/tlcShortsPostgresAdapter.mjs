@@ -1,0 +1,55 @@
+// TLC-SHORTS-001 disposable PostgreSQL adapter for existing durable contract.
+export function createPostgresShortsAdapter(pool){
+  // Proposed internal adapter only; never instantiate against a live database
+  // until schema, auth/evidence sources, RLS and release gates are approved.
+  if(typeof pool?.connect!=='function')throw Error('invalid-pool');
+  return Object.freeze({
+    async transaction(callback){
+      const c=await pool.connect();
+      let active=true,releaseError;
+      const query=async(sql,args=[])=>{if(!active)throw Error('transaction-closed');return c.query(sql,args)};
+      try{
+        await query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+        const tx=Object.freeze({
+          async readVideo(id){
+            const r=await query('SELECT record FROM tlc_shorts_p1_video WHERE id=$1 FOR UPDATE',[id]);
+            return r.rows[0]?.record??null;
+          },
+          async readEvidence(kind,key){
+            const r=await query('SELECT version, payload FROM tlc_shorts_p1_evidence WHERE kind=$1 AND evidence_key=$2 FOR SHARE',[kind,key]);
+            const row=r.rows[0];return row?{...row.payload,version:row.version}:null;
+          },
+          async insertUnique(r){
+            const result=await query('INSERT INTO tlc_shorts_p1_video (id,provider,content_id,version,record) VALUES ($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING',[r.id,r.provider,r.contentId,r.version,JSON.stringify(r)]);
+            return result.rowCount===1;
+          },
+          async compareAndSet(id,version,r){
+            const result=await query('UPDATE tlc_shorts_p1_video SET version=$2,record=$3::jsonb WHERE id=$1 AND version=$4 AND provider=$5 AND content_id=$6',[id,r.version,JSON.stringify(r),version,r.provider,r.contentId]);
+            return result.rowCount===1;
+          },
+          async appendAudit(e){
+            const result=await query('INSERT INTO tlc_shorts_p1_audit (video_id,version,actor_id,action) VALUES ($1,$2,$3,$4)',[e.videoId,e.version,e.actorId,e.action]);
+            return result.rowCount===1;
+          },
+          async assertEvidenceVersions(refs){
+            // Same connection and lock held through COMMIT. Writers must update
+            // the authoritative evidence row/version in the same DB transaction.
+            for(const r of [...refs].sort((a,b)=>JSON.stringify([a.kind,a.key]).localeCompare(JSON.stringify([b.kind,b.key])))){
+              const result=await query('SELECT version FROM tlc_shorts_p1_evidence WHERE kind=$1 AND evidence_key=$2 FOR SHARE',[r.kind,r.key]);
+              if(result.rows[0]?.version!==r.version)return false;
+            }
+            return true;
+          }
+        });
+        const result=await callback(tx);
+        await query('COMMIT');active=false;return result;
+      }catch(e){
+        try{await query('ROLLBACK')}catch(rb){releaseError=rb;}
+        active=false;
+        // No automatic retry: caller must re-read evidence and re-plan.
+        if(e?.code==='40001'||e?.code==='40P01'){const conflict=Error('serialization-conflict');conflict.code='serialization-conflict';throw conflict;}
+        throw e;
+      }finally{active=false;c.release(releaseError);}
+    }
+  });
+}
