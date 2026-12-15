@@ -86,7 +86,7 @@ class PublicBrowserTests(unittest.TestCase):
         self.page.goto(ORIGIN+'/properties'+query)
         self.page.get_by_role('navigation',name='Property search results').wait_for()
         expect(self.page.get_by_role('navigation',name='Property search results')).to_contain_text('1–24 of 59')
-        if 'ref=' in query:
+        if 'ref='+TOKEN in query:
             self.page.wait_for_function("sessionStorage.getItem('tlc_active_referral_v1') !== null")
         self.assert_private_absent()
 
@@ -160,13 +160,13 @@ class PublicBrowserTests(unittest.TestCase):
 
     def test_geography_and_recommendation_pages(self):
         self.open_inventory()
-        self.page.get_by_role('button',name='Locations',exact=True).click()
+        self.page.get_by_role('button',name='Locations — geographic discovery',exact=True).click()
         geo=self.page.get_by_role('region',name='Geographic property discovery')
         expect(geo.get_by_role('navigation',name='Project groups')).to_contain_text('1–12 of 59')
         expect(geo.locator('article')).to_have_count(12)
         expect(geo.locator('details button')).to_have_count(0)
         geo.locator('summary').first.click()
-        expect(geo.locator('details button')).not_to_have_count(0)
+        expect(geo.locator('details button').first).to_be_visible()
         geo.get_by_role('navigation',name='Project groups').get_by_role('button',name='Next page: Project groups').click()
         expect(geo.get_by_role('navigation',name='Project groups')).to_contain_text('13–24 of 59')
         self.page.get_by_role('button',name='Find matches',exact=True).click()
@@ -182,6 +182,38 @@ class PublicBrowserTests(unittest.TestCase):
         matcher.get_by_role('button',name='Find matching properties').click()
         expect(matcher.get_by_text('No eligible match.',exact=False)).to_be_visible()
         self.assert_private_absent()
+
+    def test_large_project_group_and_filter_reset(self):
+        # 60 eligible rows in one project. Nested pages must not mount all rows.
+        for row in self.rows:
+            if row['id'].startswith('fixture-') and int(row['id'].split('-')[-1]) <= 60:
+                row['projectName'] = 'Synthetic Large Project'
+        self.open_inventory()
+        self.page.get_by_role('button',name='Locations — geographic discovery',exact=True).click()
+        geo=self.page.get_by_role('region',name='Geographic property discovery')
+        expect(geo.locator('article')).to_have_count(1)
+        expect(geo.locator('details button')).to_have_count(0)
+        geo.locator('summary').click()
+        nested=geo.get_by_role('navigation',name='Listings in Synthetic Large Project')
+        expect(nested).to_contain_text('1–12 of 59')
+        expect(geo.locator('details div.space-y-1 > button')).to_have_count(12)
+        nested.get_by_role('button',name='Next page: Listings in Synthetic Large Project').click()
+        expect(nested).to_contain_text('13–24 of 59')
+        self.page.get_by_role('searchbox',name='Search commercial properties').fill('LO-0060')
+        expect(nested).to_contain_text('1–1 of 1')
+        expect(geo.locator('details div.space-y-1 > button')).to_have_count(1)
+        geo.locator('summary').click()
+        expect(geo.locator('details button')).to_have_count(0)
+        self.assert_private_absent()
+
+    def test_invalid_referral_not_forwarded(self):
+        self.open_inventory('?ref=untrusted-raw-id')
+        # Wait for the intercepted resolve response and clear invalid storage.
+        self.page.wait_for_function("sessionStorage.getItem('tlc_active_referral_v1') === null")
+        self.page.get_by_role('button',name='Table view',exact=True).click()
+        self.page.get_by_role('button',name='LO-0001',exact=True).click()
+        expect(self.page.get_by_role('heading',name='Listing Unavailable or Under Verification')).to_be_visible()
+        self.assertNotIn('ref',parse_qs(urlparse(self.page.url).query))
 
     def test_initial_refresh_error_and_recovery(self):
         self.fail_inventory=True

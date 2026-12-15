@@ -350,7 +350,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             {viewMode !== 'requirements' && <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>}
             <button type="button" aria-label="Grid view" aria-pressed={viewMode==='grid'} className={chip(viewMode==='grid')} onClick={()=>setViewMode('grid')}><LayoutGrid className="w-4 h-4"/></button>
             <button type="button" aria-label="Table view" aria-pressed={viewMode==='table'} className={chip(viewMode==='table')} onClick={()=>setViewMode('table')}><List className="w-4 h-4"/></button>
-            <button type="button" aria-label="Geographic discovery" aria-pressed={viewMode==='geography'} className={chip(viewMode==='geography')} onClick={()=>setViewMode('geography')}>Locations</button>
+            <button type="button" aria-label="Locations — geographic discovery" aria-pressed={viewMode==='geography'} className={chip(viewMode==='geography')} onClick={()=>setViewMode('geography')}>Locations</button>
             <button type="button" aria-pressed={viewMode==='requirements'} className={chip(viewMode==='requirements')} onClick={()=>setViewMode('requirements')}>Find matches</button>
           </div>
         </section>
