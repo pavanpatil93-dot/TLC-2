@@ -7,6 +7,9 @@ on:
       - 'server/brokerProposalRepository.ts'
       - 'tests/broker-proposal-repository.test.mjs'
       - 'tests/fixtures/brokerProposalSqlite.mjs'
+      - 'server/brokerProposalPostgres.ts'
+      - 'tests/broker-proposal-postgres.test.mjs'
+      - 'tests/fixtures/brokerProposalPostgresFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
   push:
     branches: [main]
@@ -16,6 +19,9 @@ on:
       - 'server/brokerProposalRepository.ts'
       - 'tests/broker-proposal-repository.test.mjs'
       - 'tests/fixtures/brokerProposalSqlite.mjs'
+      - 'server/brokerProposalPostgres.ts'
+      - 'tests/broker-proposal-postgres.test.mjs'
+      - 'tests/fixtures/brokerProposalPostgresFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
 permissions:
   contents: read
@@ -30,3 +36,30 @@ jobs:
         with:
           node-version: '22'
       - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs tests/broker-proposal-repository.test.mjs
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tlc_test
+          POSTGRES_PASSWORD: tlc_test
+          POSTGRES_DB: tlc_proposal_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tlc_test -d tlc_proposal_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TLC_BROKER_PROPOSAL_LOCAL_PG_TEST: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs
