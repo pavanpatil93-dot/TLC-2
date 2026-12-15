@@ -40,6 +40,7 @@ import {
 import { buildPublicSearchIndex, discoveryRows, publicSearchScore, publicSearchSuggestions } from '../utils/publicPropertySearch';
 import { normalizeProjectKey } from '../utils/projectMedia';
 import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
+import { selectPublicShortlist } from '../utils/publicShortlist';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -255,8 +256,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   }, [scopedProperties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType, publicScores]);
 
   const shortlistedItems = useMemo(
-    () => scopedProperties.filter((p) => shortlistIds.includes(p.id)),
-    [scopedProperties, shortlistIds]
+    () => selectPublicShortlist(properties, shortlistIds).items,
+    [properties, shortlistIds]
   );
 
   const toggleLocation = (loc: string) => {
@@ -706,11 +707,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => onShareProperties(shortlistedItems)}
+              onClick={() => setRoute('saved')}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white font-semibold"
             >
               <WhatsAppIcon className="w-3.5 h-3.5" />
-              <span>Share ({shortlistedItems.length})</span>
+              <span>Review shortlist ({shortlistedItems.length})</span>
             </button>
             <button
               type="button"

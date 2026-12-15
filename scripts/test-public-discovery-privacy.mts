@@ -54,7 +54,7 @@ const screen = readFileSync(new URL('../src/screens/ExploreScreen.tsx', import.m
 const card = readFileSync(new URL('../src/components/PropertyCard.tsx', import.meta.url), 'utf8');
 const store = readFileSync(new URL('../src/store/useTlcStore.ts', import.meta.url), 'utf8');
 eq(screen.includes('discoveryRows(properties, isStaff)'), true, 'screen scope wiring');
-eq(screen.includes('scopedProperties.filter((p) => shortlistIds.includes(p.id))'), true, 'shortlist scope wiring');
+eq(screen.includes('selectPublicShortlist(properties, shortlistIds).items'), true, 'shortlist scope wiring');
 eq(screen.split('isStaff ? onOpenProperty(p) : openPropertyPage(p)').length - 1, 2, 'table canonical routing wiring');
 eq(card.includes('openPropertyPage(property)'), true, 'grid canonical routing wiring');
 eq(screen.includes('formatRateForBasis(p, AreaRateBasis.BUILT_UP, false)'), true, 'table built-up PSF wiring');

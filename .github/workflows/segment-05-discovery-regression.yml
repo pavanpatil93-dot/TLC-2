@@ -19,6 +19,10 @@ on:
       - 'src/screens/CompareScreen.tsx'
       - 'src/utils/propertyComparison.ts'
       - 'scripts/test-property-comparison.mts'
+      - 'src/screens/SavedScreen.tsx'
+      - 'src/utils/publicShortlist.ts'
+      - 'server/combinedShortlistSelection.ts'
+      - 'scripts/test-public-shortlist.mts'
       - 'src/utils/matching.ts'
       - 'src/utils/projectMedia.ts'
       - '.github/workflows/segment-05-discovery-regression.yml'
@@ -41,3 +45,5 @@ jobs:
       - run: npx --no-install tsx scripts/test-public-search-url.mts
 
       - run: npx --no-install tsx scripts/test-property-comparison.mts
+
+      - run: npx --no-install tsx scripts/test-public-shortlist.mts
