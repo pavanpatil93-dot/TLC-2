@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {createPostgresShortsAdapter} from '../server/tlcShortsPostgresAdapter.mjs';
 import {createPolicyBackedShortsCommitter} from '../server/tlcShortsModerationPolicy.mjs';
+import {createPublicShortsReader} from '../server/tlcShortsPublicRead.mjs';
 
 test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_DISPOSABLE_PG!=='1'}, async t=>{
  const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'tlc_shorts_ci',user:'shorts_ci',password:'shorts_ci_fixture_only',max:8,connectionTimeoutMillis:5000,ssl:false});
@@ -72,6 +73,30 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
     const corrected=await b.commit('owner',{id:'s5',action:'replace-associations',expectedVersion:2,associations:cmd.associations});
     assert.equal(corrected.reviewStatus,'Pending Review');assert.equal(corrected.version,3);
     const result=await pool.query('SELECT action FROM tlc_shorts_p1_audit WHERE video_id=$1 ORDER BY version',['s5']);assert.deepEqual(result.rows.map(x=>x.action),['submit','reject','replace-associations']);
+  });
+  await t.test('public read revalidates rights and commercial eligibility against committed rows without writes',async()=>{
+    const now=1000, fresh={checkedAtMs:500,validUntilMs:2000};
+    const reader=createPublicShortsReader(createPostgresShortsAdapter(pool),{clock:()=>now});
+    assert.equal(await reader.getPublicShort(id),null); // withdrawn
+    const igKey='instagram:AbCdEf123_-';
+    await evidence('rights',igKey,{identityKey:igKey,evidenceId:'r2',basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,...fresh});
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||$2::jsonb WHERE kind='entity' AND evidence_key=$1",[entityKey,JSON.stringify({...fresh,publicRef:'listing-public-1',privateContact:'SECRET'})]);
+    await sub(a,'s6','https://instagram.com/reel/AbCdEf123_-/');
+    assert.equal(await reader.getPublicShort('s6'),null);
+    await act(a,'s6','approve',1);await act(a,'s6','publish',2);
+    const before=await snapshot();
+    assert.deepEqual(await reader.getPublicShort('s6'),{shortId:'s6',provider:'instagram',sourceUrl:'https://www.instagram.com/reel/AbCdEf123_-/',associations:[{type:'property',publicRef:'listing-public-1'}]});
+    assert.deepEqual(await snapshot(),before);
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=3,payload=payload||'{\"publicEligible\":false}'::jsonb WHERE kind='entity' AND evidence_key=$1",[entityKey]);
+    assert.equal(await reader.getPublicShort('s6'),null);
+    // Independent new published record for rights revocation; monotonic fixture revisions.
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=4,payload=payload||'{\"publicEligible\":true}'::jsonb WHERE kind='entity' AND evidence_key=$1",[entityKey]);
+    const fbKey='facebook:456';
+    await evidence('rights',fbKey,{identityKey:fbKey,evidenceId:'r3',basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,...fresh});
+    await sub(a,'s7','https://facebook.com/reel/456');await act(a,'s7','approve',1);await act(a,'s7','publish',2);
+    assert.ok(await reader.getPublicShort('s7'));
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"permissionVerified\":false}'::jsonb WHERE kind='rights' AND evidence_key=$1",[fbKey]);
+    assert.equal(await reader.getPublicShort('s7'),null);
   });
  }finally{await pool.end()}
 });
