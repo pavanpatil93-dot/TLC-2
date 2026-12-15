@@ -1,7 +1,7 @@
 // Run with Node 22: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
+import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
 
 const broker = { workingLocations: ['Kharadi', 'Hinjewadi'], specializations: ['Office Lease'], accessStatus: 'Active' };
 const property = { id: 'fixture', propertyCode: 'TEST-1', portfolio: 'Commercial', propertyType: 'Office', location: 'Kharadi', transactionType: 'Lease', tab: 'Off Lease', archiveStatus: 'Active', availabilityStatus: 'Available', verificationStatus: 'Verified', approvalStatus: 'Approved' };
@@ -119,4 +119,22 @@ test('classification gaps overlap and unknown or inconsistent claim states are n
   assert.equal(summary.missingMobile,1);
   assert.deepEqual(summary.queues.review.map(p=>p.id),['a']);
   assert.deepEqual(summary.queues.ready.map(p=>p.id),['b']);
+});
+
+const directoryFixture = {...onboardingBroker, id:'read-1', name:'Asha', company:'Example Agency', dataSource:'Admin Added', createdAt:'2026-12-15', updatedAt:'2026-12-15', contactSharingEnabled:false, segments:['Commercial'], associatedProjects:[]};
+test('directory snapshot distinguishes confirmed empty results from unavailable or partial data', () => {
+  assert.deepEqual(readBrokerDirectorySnapshot({ok:true,count:0,items:[]}),[]);
+  assert.deepEqual(readBrokerDirectorySnapshot({ok:true,count:1,items:[directoryFixture]}),[directoryFixture]);
+  for (const payload of [
+    null, {}, {ok:false,count:0,items:[]}, {ok:true,items:[]}, {ok:true,count:2,items:[directoryFixture]},
+    {ok:true,count:1,items:[null]}, {ok:true,count:1,items:[{...directoryFixture,workingLocations:[7]}]},
+    {ok:true,count:1,items:[{...directoryFixture,name:undefined}]},
+  ]) assert.equal(readBrokerDirectorySnapshot(payload),null);
+});
+test('queue search sorts deterministically and never matches private phone, email or account identifiers', () => {
+  const profiles = [{...directoryFixture,id:'b',name:'Zed',phone:'9999999999',email:'private@example.invalid',claimedByAccountId:'hidden-account'}, {...directoryFixture,id:'a',name:'Asha'}];
+  assert.deepEqual(filterBrokerOnboardingQueue(profiles,'').map(p=>p.id),['a','b']);
+  assert.deepEqual(filterBrokerOnboardingQueue(profiles,' ASHA ').map(p=>p.id),['a']);
+  assert.equal(filterBrokerOnboardingQueue(profiles,'kharadi').length,2);
+  for(const query of ['9999999999','private@example.invalid','hidden-account']) assert.deepEqual(filterBrokerOnboardingQueue(profiles,query),[]);
 });
