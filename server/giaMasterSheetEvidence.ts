@@ -1,0 +1,103 @@
+import { GIA_SOURCE_SHEET, type GiaTrustedEvidence, type GiaSourceRow, type GiaEvidenceProvider } from './giaStrictEligibility.js';
+
+// Server-owned transport boundary: authenticate must obtain a read-only service
+// identity; the session must pin all reads to the supplied sheet and honor abort.
+// No browser credentials, environment secret reads, Google SDK calls or writes here.
+export const GIA_READ_SCOPE='https://www.googleapis.com/auth/spreadsheets.readonly';
+export const GIA_REVISION_SCOPE='https://www.googleapis.com/auth/drive.metadata.readonly';
+const tabs=['Commercial Lease Inventory','Commercial Resale Inventory','Commercial Projects'] as const;
+type Tab=typeof tabs[number];
+interface Grid { title:string; rowCount:number; columnCount:number; }
+interface Metadata { sheetId:string; revision:string; grids:readonly Grid[]; }
+interface FullRange { sheetId:string; title:Tab; startRow:1; startColumn:1; endRow:number; endColumn:number; values:readonly (readonly unknown[])[]; complete:true; }
+export interface GiaReadSession {
+ metadata(signal:AbortSignal):Promise<Metadata>;
+ // Adapter attests that the full requested grid was fetched, including trailing
+ // blank cells omitted by Google Values API; never a filtered GIA-only export.
+ readFullGrid(grid:Grid & {title:Tab},signal:AbortSignal):Promise<FullRange>;
+}
+export interface GiaAuthenticatedTransport {
+ authenticate(request:{sheetId:string; scopes:readonly string[]; signal:AbortSignal}):Promise<GiaReadSession>;
+}
+interface Options { timeoutMs?:number; ttlMs?:number; now?:()=>number; }
+const normalize=(x:unknown)=>String(x??'').trim().toLowerCase().replace(/\s+/g,' ');
+const cell=(x:unknown)=>typeof x==='string'?x.trim():typeof x==='number'&&Number.isFinite(x)?String(x):'';
+const bounded=(value:number|undefined,fallback:number,max:number)=>Number.isFinite(value)&&value!>0?Math.min(Math.floor(value!),max):fallback;
+function validateMetadata(m:Metadata,now:number){
+ if(!m||m.sheetId!==GIA_SOURCE_SHEET||typeof m.revision!=='string'||!Number.isFinite(Date.parse(m.revision))||Date.parse(m.revision)>now||!Array.isArray(m.grids))throw Error('invalid-metadata');
+ return tabs.map(title=>{
+  const matches=m.grids.filter(g=>g.title===title);
+  if(matches.length!==1)throw Error('missing-or-duplicate-tab');
+  const g=matches[0];
+  if(!Number.isInteger(g.rowCount)||g.rowCount<1||g.rowCount>50000||!Number.isInteger(g.columnCount)||g.columnCount<1||g.columnCount>128||g.rowCount*g.columnCount>2000000)throw Error('grid-limit');
+  return {...g,title};
+ });
+}
+function validateRange(r:FullRange,g:Grid & {title:Tab}){
+ if(!r||r.sheetId!==GIA_SOURCE_SHEET||r.title!==g.title||r.startRow!==1||r.startColumn!==1||r.endRow!==g.rowCount||r.endColumn!==g.columnCount||r.complete!==true||!Array.isArray(r.values)||r.values.length<1||r.values.length>g.rowCount||r.values.some(row=>!Array.isArray(row)||row.length>g.columnCount))throw Error('incomplete-grid');
+ return r.values;
+}
+function columns(header:readonly unknown[],required:readonly string[]){
+ const names=header.map(normalize);
+ return Object.fromEntries(required.map(key=>{
+  const indices=names.flatMap((h,i)=>h===normalize(key)?[i]:[]);
+  if(indices.length!==1)throw Error('missing-or-duplicate-header');
+  return [key,indices[0]];
+ }));
+}
+function parseInventory(values:readonly (readonly unknown[])[],tab:Tab):GiaSourceRow[]{
+ const h=columns(values[0],['Unit ID','Project ID','Verification Status','Publication Approval','Inventory Status']);
+ const rows:GiaSourceRow[]=[];
+ for(let i=1;i<values.length;i++){
+  const r=values[i],code=cell(r[h['Unit ID']]),projectId=cell(r[h['Project ID']]);
+  // Retain all populated identity rows across both commercial tabs, including
+  // unrelated projects, pending and duplicate records. Never infer missing IDs.
+  if(!code&&!projectId&&!r.some(v=>cell(v)!==''))continue;
+  rows.push({code,ref:tab+'!R'+(i+1),projectId,verification:cell(r[h['Verification Status']]),approval:cell(r[h['Publication Approval']]),availability:cell(r[h['Inventory Status']])});
+ }
+ return rows;
+}
+function canonicalCount(values:readonly (readonly unknown[])[]){
+ const h=columns(values[0],['Project ID','Project Name','Location']);
+ const candidates=values.slice(1).filter(r=>normalize(r[h['Project ID']])==='cp-0197');
+ return candidates.length===1&&cell(candidates[0][h['Project ID']])==='CP-0197'&&normalize(candidates[0][h['Project Name']])==='gera imperium alpha'&&normalize(candidates[0][h['Location']])==='kharadi'?1:0;
+}
+function sameGrid(a:readonly Grid[],b:readonly Grid[]){return a.every((g,i)=>g.title===b[i]?.title&&g.rowCount===b[i]?.rowCount&&g.columnCount===b[i]?.columnCount);}
+function immutable(e:GiaTrustedEvidence):GiaTrustedEvidence {
+ return Object.freeze({...e,rows:Object.freeze(e.rows.map(row=>Object.freeze({...row})))});
+}
+// Cache is process-local, only successful immutable snapshots, revision checked
+// on EVERY acquisition (including hits), never stale-if-error. Single flight
+// limits concurrent fetches. Timeout covers authentication, metadata and reads.
+export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedTransport,options:Options={}):GiaEvidenceProvider {
+ const now=options.now??Date.now,ttl=bounded(options.ttlMs,60000,15*60*1000),timeout=bounded(options.timeoutMs,4000,15000);
+ let cached:{e:GiaTrustedEvidence; grids:readonly Grid[]}|null=null,inflight:Promise<GiaTrustedEvidence|null>|null=null;
+ return ()=>{
+  if(inflight)return inflight;
+  const controller=new AbortController(),signal=controller.signal;
+  let timer:ReturnType<typeof setTimeout>;
+  const acquire=async()=>{
+   const session=await transport.authenticate({sheetId:GIA_SOURCE_SHEET,scopes:[GIA_READ_SCOPE,GIA_REVISION_SCOPE],signal});
+   if(signal.aborted)throw Error('aborted');
+   const before=await session.metadata(signal),grids=validateMetadata(before,now());
+   const hit=cached;
+   if(hit&&hit.e.revision===before.revision&&sameGrid(hit.grids,grids)&&now()-Date.parse(hit.e.fetchedAt)>=0&&now()-Date.parse(hit.e.fetchedAt)<ttl){
+    return {e:hit.e,grids};
+   }
+   cached=null;
+   const ranges=await Promise.all(grids.map(g=>session.readFullGrid(g,signal)));
+   const values=ranges.map((range,i)=>validateRange(range,grids[i]));
+   const after=await session.metadata(signal),endGrids=validateMetadata(after,now());
+   if(signal.aborted||before.revision!==after.revision||!sameGrid(grids,endGrids))throw Error('revision-drift');
+   const count=canonicalCount(values[2]);if(count!==1)throw Error('canonical-project-unconfirmed');
+   const e=immutable({sheetId:GIA_SOURCE_SHEET,revision:before.revision,currentRevision:after.revision,fetchedAt:new Date(now()).toISOString(),complete:true,canonicalProjectCount:count,rows:[...parseInventory(values[0],tabs[0]),...parseInventory(values[1],tabs[1])]});
+   return {e,grids:endGrids};
+  };
+  const limit=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('evidence-timeout'));},timeout);});
+  inflight=Promise.race([acquire(),limit]).then(result=>{
+   if(signal.aborted){cached=null;return null;}
+   cached=result;return result.e;
+  }).catch(()=>{cached=null;return null;}).finally(()=>{clearTimeout(timer);inflight=null;});
+  return inflight;
+ };
+}
