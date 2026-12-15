@@ -49,6 +49,46 @@
         {
           "before": "        const saved = await db.upsertProperty(updated);\n        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {",
           "after": "        const saved = await db.upsertProperty(updated);\n        if (!confirmPropertyPublication(updated,saved).ok ||\n            (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {"
+        },
+        {
+          "before": "  app.patch(\n    '/api/admin/reverification/:propertyId/approve',\n    requirePermission(\n      (p) => isApprovalRole(p.role),\n      'Only TLC Admins and Approval Managers can verify and publish properties.'",
+          "after": "  app.patch(\n    '/api/admin/reverification/:propertyId/approve',\n    requirePermission(\n      (p) => p.status === 'Active' && isApprovalRole(p.role) && (p.division === 'Commercial' || p.division === 'All Businesses'),\n      'Only TLC Admins and Approval Managers can verify and publish properties.'"
+        },
+        {
+          "before": "  app.post(\n    '/api/admin/incomplete-inventory/:tempId/complete',\n    requirePermission(\n      (p) => isApprovalRole(p.role),\n      'Only authorized TLC Admins and Managers can complete and import incomplete records.'",
+          "after": "  app.post(\n    '/api/admin/incomplete-inventory/:tempId/complete',\n    requirePermission(\n      (p) => p.status === 'Active' && isApprovalRole(p.role) && (p.division === 'Commercial' || p.division === 'All Businesses'),\n      'Only authorized TLC Admins and Managers can complete and import incomplete records.'"
+        },
+        {
+          "before": "  app.post(\n    '/api/admin/properties/:id/reconfirm',\n    requirePermission(\n      (p) => isApprovalRole(p.role),\n      'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'",
+          "after": "  app.post(\n    '/api/admin/properties/:id/reconfirm',\n    requirePermission(\n      (p) => p.status === 'Active' && isApprovalRole(p.role) && (p.division === 'Commercial' || p.division === 'All Businesses'),\n      'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'"
+        },
+        {
+          "before": "        const today = new Date().toISOString().slice(0, 10);\n        const resolvedAvailability = availabilityStatus || AvailabilityStatus.AVAILABLE;\n        const updated = await db.updatePropertyVerification(propertyId, {\n          verificationStatus: VerificationStatus.VERIFIED,\n          availabilityStatus: resolvedAvailability,\n          verifiedBy: principal.name,\n          lastVerifiedDate: today,\n          priceOrRent: typeof priceOrRent === 'number' && priceOrRent > 0 ? priceOrRent : undefined,\n          remarks: typeof remarks === 'string' ? remarks : undefined,\n        });\n\n        if (!updated) {\n          res.status(404).json({ ok: false, message: 'Property not found.' });\n          return;\n        }",
+          "after": "        // Reconcile the Segment03 reverification preflight with Segment06 readback confirmation.\n        const existing = await db.getPropertyByIdOrCode(propertyId);\n        if (!existing) {\n          res.status(404).json({ok:false,message:'Property not found.'}); return;\n        }\n        const today = new Date().toISOString().slice(0, 10);\n        const resolvedAvailability = availabilityStatus ?? existing.availabilityStatus;\n        if (priceOrRent !== undefined && (typeof priceOrRent !== 'number' || !Number.isFinite(priceOrRent) || priceOrRent <= 0)) {\n          res.status(400).json({ok:false,message:'Invalid asking price or rent.'}); return;\n        }\n        const candidate:PropertyItem = {...existing,verificationStatus:VerificationStatus.VERIFIED,\n          approvalStatus:'Approved',availabilityStatus:resolvedAvailability,verifiedBy:principal.name,\n          lastVerifiedDate:today,lastUpdated:today,priceOrRent:priceOrRent??existing.priceOrRent,\n          remarks:typeof remarks==='string'?remarks:existing.remarks};\n        if (!Number.isFinite(candidate.priceOrRent) || !isVerifiedPublicAvailable(candidate)) {\n          res.status(422).json({ok:false,message:'Cannot publish: review source, availability, area and asking price.'}); return;\n        }\n        const updated=await db.upsertProperty(candidate);\n        if (!confirmPropertyPublication(candidate,updated).ok) {\n          res.status(409).json({ok:false,message:'Saved publication state could not be confirmed.'}); return;\n        }"
+        },
+        {
+          "before": "        const today = new Date().toISOString().slice(0, 10);\n        const merged: PropertyItem = {\n          ...queueItem.candidateProperty,\n          ...(patch ?? {}),\n          id: queueItem.candidateProperty.id,\n          sourceRef: queueItem.sourceRef,\n          lastUpdated: today,\n        };",
+          "after": "        if (queueItem.candidateProperty.portfolio !== 'Commercial' ||\n            (mode !== 'save_reverification' && mode !== 'verify_and_publish')) {\n          res.status(400).json({ok:false,message:'Invalid commercial correction mode.'}); return;\n        }\n        const today = new Date().toISOString().slice(0, 10);\n        const merged: PropertyItem = {\n          ...queueItem.candidateProperty,\n          ...(patch ?? {}),\n          id: queueItem.candidateProperty.id,\n          portfolio:queueItem.candidateProperty.portfolio,\n          tab:queueItem.candidateProperty.tab,\n          sourceRef: queueItem.sourceRef,\n          sourceMissingFromMasterSheet:queueItem.candidateProperty.sourceMissingFromMasterSheet,\n          sourceMissingDetectedAt:queueItem.candidateProperty.sourceMissingDetectedAt,\n          submittedById:queueItem.candidateProperty.submittedById,\n          submittedByName:queueItem.candidateProperty.submittedByName,\n          submittedByRole:queueItem.candidateProperty.submittedByRole,\n          lastUpdated: today,\n        };"
+        },
+        {
+          "before": "          propertyCode,\n          verificationStatus: publishNow ? VerificationStatus.VERIFIED : VerificationStatus.PENDING,",
+          "after": "          propertyCode,\n          availabilityStatus:avail,\n          verificationStatus: publishNow ? VerificationStatus.VERIFIED : VerificationStatus.PENDING,"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(finalProperty);\n        await db.recordAuditLog({",
+          "after": "        if (publishNow && (!Number.isFinite(finalProperty.priceOrRent) || !isVerifiedPublicAvailable(finalProperty))) {\n          res.status(422).json({ok:false,message:'Canonical publication preflight failed.'});return;\n        }\n        const saved = await db.upsertProperty(finalProperty);\n        if(!confirmPropertyPublication(finalProperty,saved).ok){\n          res.status(409).json({ok:false,message:'Saved correction state could not be confirmed.'});return;\n        }\n        await db.recordAuditLog({"
+        },
+        {
+          "before": "        const mode = body.action || 'reverification';\n\n        let updated: PropertyItem = {\n          ...existing,\n          sourceMissingFromMasterSheet: false,\n          sourceMissingDetectedAt: undefined,",
+          "after": "        const mode = body.action || 'reverification';\n        if(existing.portfolio!=='Commercial'||!['publish','reverification','closed','archive'].includes(mode)){\n          res.status(400).json({ok:false,message:'Invalid commercial reconfirmation action.'});return;\n        }\n        // A request to reconfirm is not authoritative evidence of a restored source.\n        if(mode==='publish'&&existing.sourceMissingFromMasterSheet){\n          res.status(422).json({ok:false,message:'Verified source restoration is required before publication.'});return;\n        }\n\n        let updated: PropertyItem = {\n          ...existing,"
+        },
+        {
+          "before": "          const nextAvail = body.availabilityStatus || AvailabilityStatus.AVAILABLE;",
+          "after": "          const nextAvail = body.availabilityStatus ?? existing.availabilityStatus;"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(updated);\n        await db.recordAuditLog({\n          actorId: principal.id,\n          actorEmail: principal.email,\n          actorRole: principal.role,\n          action: 'ADMIN_RECONFIRM_SOURCE_MISSING_PROPERTY',",
+          "after": "        if (mode==='publish'&&(!Number.isFinite(updated.priceOrRent)||!isVerifiedPublicAvailable(updated))){\n          res.status(422).json({ok:false,message:'Canonical publication preflight failed.'});return;\n        }\n        const saved = await db.upsertProperty(updated);\n        if(!confirmPropertyPublication(updated,saved).ok){\n          res.status(409).json({ok:false,message:'Saved reconfirmation state could not be confirmed.'});return;\n        }\n        await db.recordAuditLog({\n          actorId: principal.id,\n          actorEmail: principal.email,\n          actorRole: principal.role,\n          action: 'ADMIN_RECONFIRM_SOURCE_MISSING_PROPERTY',"
         }
       ]
     },
