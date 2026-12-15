@@ -77,10 +77,17 @@ function commercialFormPrice(input: Partial<PropertyItem>, existing?: PropertyIt
   if (!kind) return null;
   const has = (key: keyof PropertyItem) => Object.prototype.hasOwnProperty.call(input,key);
   if (existing && !['priceOrRent','rent','priceSale'].some(key=>has(key as keyof PropertyItem))) return {};
+  const tx = existing?.transactionType ?? input.transactionType;
+  // Controlled form uses the canonical tab/transaction pair. Do not let
+  // a contradictory lease/sale label change the meaning of an INR amount.
+  const canonicalTx = kind==='lease' ? 'Lease' : kind==='sale' ? 'Sale' : 'Pre-Leased Sale';
+  if (tx !== canonicalTx) return null;
   const amount = has('priceOrRent') ? input.priceOrRent : existing?.priceOrRent;
   const primary = kind === 'lease' ? 'rent' : 'priceSale';
   const secondary = kind === 'lease' ? 'priceSale' : 'rent';
   if (has(primary) && !has('priceOrRent')) return null;
+  if (existing && !has('priceOrRent') &&
+      (existing.askingPriceUnit !== 'INR' || existing[primary] !== existing.priceOrRent)) return null;
   if (amount === 0 && !has(primary) && !has(secondary)) return {priceOrRent:0,priceSale:null,rent:null,askingPriceUnit:undefined};
   if (amount === 0 && (input[primary] == null || input[primary] === 0) && (input[secondary] == null || input[secondary] === 0)) return {priceOrRent:0,priceSale:null,rent:null,askingPriceUnit:undefined};
   if (typeof amount !== 'number' || (kind !== 'lease' && amount <= 500 && existing?.askingPriceUnit !== 'INR')) return null;
