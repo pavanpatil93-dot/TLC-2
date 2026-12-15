@@ -52,4 +52,5 @@ eq(hook.includes('pathname+search+encoded'),true,'existing referral query preser
 eq(hook.includes('window.history.replaceState(window.history.state'),true,'replace rather than spam history');
 eq(screen.includes('usePublicSearchUrl({isStaff,filter'),true,'screen hook wired');
 eq(screen.includes('Share filters on WhatsApp'),true,'share control');
+eq(hook.includes('},[isStaff,encoded,filter]);'),true,'restore same serialized state still reruns after fresh filter object');
 console.log(`${count} public search URL assertions passed`);

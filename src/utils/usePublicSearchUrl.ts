@@ -46,6 +46,6 @@ export function usePublicSearchUrl({isStaff,filter,propertyType,transaction,setF
     const {pathname,search,hash}=window.location;
     if(!mayUpdatePublicSearchHash(pathname,hash)||hash===encoded)return;
     try{window.history.replaceState(window.history.state,'',pathname+search+encoded);}catch{/* history may be restricted */}
-  },[isStaff,encoded]);
+  },[isStaff,encoded,filter]);
   return isStaff?'':publicSearchLink(snapshot);
 }
