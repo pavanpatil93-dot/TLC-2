@@ -95,6 +95,8 @@ import {
   VerifiedReferralAttribution,
   tlcApi,
   restoreSession,
+  getSessionGeneration,
+  SESSION_INVALIDATED_EVENT,
 } from '../lib/apiClient';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
@@ -1068,6 +1070,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
+    const sessionGeneration = getSessionGeneration();
     const canSeeBrokerData =
       canAccessReverificationInventory(principal.role) ||
       canAccessTlcConnect(principal.role, principal.status);
@@ -1104,6 +1107,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isStaff ? tlcApi.getSourceMissingProperties() : Promise.resolve(null),
       canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
     ]);
+
+    // Discard private workspace responses from an account that has since changed.
+    if (sessionGeneration !== getSessionGeneration()) return;
 
     if (pubRes.ok) {
       setInventoryLoadError(null);
@@ -1180,10 +1186,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const refreshLiveWorkspace = async (forceRefreshProjects = false) => {
+    const sessionGeneration = getSessionGeneration();
     const [pubRes, projRes] = await Promise.all([
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(forceRefreshProjects),
     ]);
+    if (sessionGeneration !== getSessionGeneration()) return;
     if (pubRes.ok) {
       setInventoryLoadError(null);
     } else {
@@ -1227,8 +1235,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let active = true;
     const bootstrap = async () => {
       if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
+      const sessionGeneration = getSessionGeneration();
       const restored = await restoreSession();
-      if (!active) return;
+      if (!active || sessionGeneration !== getSessionGeneration()) return;
       const principal = restored.data?.data?.principal;
       if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
       else await refreshLiveWorkspace(false);
@@ -1389,9 +1398,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`Account role updated to ${role}`, 'success');
   };
 
-  const signOut = async () => {
-    await tlcApi.logout();
+  const clearAuthenticatedWorkspace = () => {
     setAdminSummary(null);
+    setEditingUploadProperty(null);
     setSourceMissingProperties([]);
     setMyReferralToken(null);
     setDryRunPreview(null);
@@ -1404,6 +1413,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeAccountId: 'GUEST',
       currentEmployeeId: 'GUEST',
       accounts: [],
+      properties: [],
+      centralMediaLibrary: [],
       brokerProfiles: [],
       brokerRequirements: [],
       reverificationRequests: [],
@@ -1412,7 +1423,24 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPortalViewRaw('public');
     resetRootBrowserPathIfDetail();
     setRouteRaw('dashboard');
-    notify('Signed out', 'info');
+  };
+
+  useEffect(() => {
+    const onInvalidated = () => {
+      clearAuthenticatedWorkspace();
+      openAuthModal('signin');
+      notify('Session or account permissions changed. Please sign in again.', 'warning');
+      void refreshLiveWorkspace(false);
+    };
+    window.addEventListener(SESSION_INVALIDATED_EVENT, onInvalidated);
+    return () => window.removeEventListener(SESSION_INVALIDATED_EVENT, onInvalidated);
+  }, []);
+
+  const signOut = async () => {
+    const logoutResult = await tlcApi.logout();
+    clearAuthenticatedWorkspace();
+    if (logoutResult.ok) notify('Signed out', 'info');
+    else notify('Local session cleared, but server sign-out was not confirmed. Reconnect and sign out before leaving this device.', 'warning');
     void refreshLiveWorkspace(false);
   };
 
