@@ -39,6 +39,8 @@ on:
       - 'scripts/test-account-selections.mts'
       - 'server/accountSelectionHttp.ts'
       - 'scripts/test-account-selection-http.mts'
+      - 'src/utils/accountSelectionTransport.ts'
+      - 'scripts/test-account-selection-transport.mts'
       - 'src/utils/matching.ts'
       - 'src/utils/projectMedia.ts'
       - '.github/workflows/segment-05-discovery-regression.yml'
@@ -75,3 +77,5 @@ jobs:
       - run: npx --no-install tsx scripts/test-account-selections.mts
 
       - run: npx --no-install tsx scripts/test-account-selection-http.mts
+
+      - run: npx --no-install tsx scripts/test-account-selection-transport.mts

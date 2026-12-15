@@ -26,3 +26,6 @@ Baseline e4c2336 (Cycle 13): exact 511/511 regression, 8/8 real Chromium built-a
 - [ ] Segment11 SEO canonical/indexability and project metadata regression on exact candidate.
 - [ ] Full Specification v1.1 traceability reviewed; release authority DEV1; no promotion without approval.
 Cycle14 changes are isolated comparison safety and test improvements; checklist is a release gate, not certification.
+
+## Cycle 15 exact-source review
+3aa7c79 all 516 assertions and nine Chromium scenarios confirmed. Main independently advanced to 7130b68. Exact review patch targets DEV1 PR121 0b22b8c, not current main or DEV2 #125 b22a55d. Apply only in disposable clean checkout; all edited source blobs and anchors verified. Candidate CI tests patched real detail/matcher components, but does not mount durable account API or modify shared auth/store. AccountSelectionTransport uses captured session and no auto renewal/replay; proposed apiClient capture patch requires DEV1/02 acceptance. Reconcile DEV2 StickyEnquiryBookingRail changes before accepting map patch. Actual integrated release gates remain unchecked.

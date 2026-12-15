@@ -1,0 +1,142 @@
+{
+  "base": "0b22b8cb9f5e5e6779790cced8eafd7bd187f024",
+  "overlays": [
+    "scripts/test-account-selection-http.mts",
+    "scripts/test-account-selections.mts",
+    "scripts/test-property-comparison.mts",
+    "scripts/test-public-detail-discovery.mts",
+    "scripts/test-public-discovery-privacy.mts",
+    "scripts/test-public-geography.mts",
+    "scripts/test-public-pagination.mts",
+    "scripts/test-public-property-search.mts",
+    "scripts/test-public-recommendations.mts",
+    "scripts/test-public-search-relevance.mts",
+    "scripts/test-public-search-url.mts",
+    "scripts/test-public-shortlist.mts",
+    "server/accountSelectionHttp.ts",
+    "server/combinedShortlistSelection.ts",
+    "src/components/GeographicDiscovery.tsx",
+    "src/components/PublicPagination.tsx",
+    "src/components/PublicRequirementRecommendations.tsx",
+    "src/screens/CompareScreen.tsx",
+    "src/screens/ExploreScreen.tsx",
+    "src/screens/SavedScreen.tsx",
+    "src/utils/accountSelections.ts",
+    "src/utils/propertyComparison.ts",
+    "src/utils/publicDetailDiscovery.ts",
+    "src/utils/publicGeography.ts",
+    "src/utils/publicPagination.ts",
+    "src/utils/publicPropertySearch.ts",
+    "src/utils/publicRecommendations.ts",
+    "src/utils/publicSearchUrl.ts",
+    "src/utils/publicShortlist.ts",
+    "src/utils/useBoundedPage.ts",
+    "src/utils/usePublicSearchUrl.ts",
+    "tests/segment05-public-browser.test.py",
+    "src/utils/accountSelectionTransport.ts",
+    "scripts/test-account-selection-transport.mts",
+    "tests/segment05-integration-patch-browser.test.py"
+  ],
+  "changes": [
+    {
+      "path": "src/screens/PropertyDetailPage.tsx",
+      "blob": "8f236b5ed14a8baa2dfd129e1dd4f223683637ea",
+      "edits": [
+        {
+          "from": "import { getCanonicalPropertyUrl } from '../utils/whatsapp';",
+          "to": "import { getCanonicalPropertyUrl } from '../utils/whatsapp';\nimport { selectPublicDetailResponse, selectRelatedPublicProperties, publicDetailMap } from '../utils/publicDetailDiscovery';"
+        },
+        {
+          "from": "    centralMediaLibrary,\n    activeReferral,",
+          "to": "    centralMediaLibrary,\n    inventoryLoadError,\n    activeReferral,"
+        },
+        {
+          "from": "      if (res.ok && res.data?.property) {\n        setFetchedProperty(res.data.property);",
+          "to": "      const accepted=res.ok&&res.data?.property?(isStaff?res.data.property:selectPublicDetailResponse(res.data.property,slug)):null;\n      if (accepted && res.data) {\n        setFetchedProperty(accepted);"
+        },
+        {
+          "from": "    if (fetchedProperty) return fetchedProperty;",
+          "to": "    if (fetchedProperty) return isStaff?fetchedProperty:selectPublicDetailResponse(fetchedProperty,selectedPropertySlug);"
+        },
+        {
+          "from": "  const similarProperties = properties.filter((p) =>\n    p.id !== property.id && p.tab === property.tab && p.portfolio === property.portfolio &&\n    p.location.trim().toLowerCase() === property.location.trim().toLowerCase() &&\n    p.verificationStatus === VerificationStatus.VERIFIED && !p.sourceMissingFromMasterSheet &&\n    !isClosedOrArchived(p)\n  ).slice(0, 4);\n",
+          "to": "  const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);\n"
+        },
+        {
+          "from": "  isClosedOrArchived,\n",
+          "to": ""
+        },
+        {
+          "from": "  const mapsUrl =\n    property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;",
+          "to": "  const safeMap=isStaff?null:publicDetailMap(property,properties,inventoryLoadError);\n  const mapsUrl=isStaff?(property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`):safeMap?.url??null;\n  const mapsLabel=isStaff?'Open Micro-Market on Google Maps':safeMap?.label;"
+        },
+        {
+          "from": "              <a\n                href={mapsUrl}",
+          "to": "              {mapsUrl&&<a\n                href={mapsUrl}"
+        },
+        {
+          "from": "                <span>Open Micro-Market on Google Maps</span>\n                <ExternalLink className=\"w-3 h-3\" />\n              </a>",
+          "to": "                <span>{mapsLabel}</span>\n                <ExternalLink className=\"w-3 h-3\" />\n              </a>}"
+        },
+        {
+          "from": "mapsUrl={mapsUrl}",
+          "to": "mapsUrl={mapsUrl}\n            mapsLabel={mapsLabel}"
+        }
+      ]
+    },
+    {
+      "path": "src/App.tsx",
+      "blob": "9f053beabc92573e05aa77e8eb00af751ba8cc7b",
+      "edits": [
+        {
+          "from": "import { ClientMatcherScreen } from './screens/ClientMatcherScreen';",
+          "to": "import { ClientMatcherScreen } from './screens/ClientMatcherScreen';\nimport { PublicRequirementRecommendations } from './components/PublicRequirementRecommendations';"
+        },
+        {
+          "from": "const TlcWorkspaceRouter: React.FC = () => {",
+          "to": "export const TlcWorkspaceRouter: React.FC = () => {"
+        },
+        {
+          "from": "  const {isStaffSession, selectedProjectSlug, selectedPropertySlug, portalView}=useTlcStore();",
+          "to": "  const {isStaffSession, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, toggleShortlist}=useTlcStore();"
+        },
+        {
+          "from": "      case 'matcher':\n        return (",
+          "to": "      case 'matcher':\n        if(!(isStaffSession && portalView==='admin'))return <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/>;\n        return ("
+        }
+      ]
+    },
+    {
+      "path": "src/components/StickyEnquiryBookingRail.tsx",
+      "blob": "4bad280a227c9ef04431546da33d6e5c092658bc",
+      "edits": [
+        {
+          "from": "  mapsUrl: string;",
+          "to": "  mapsUrl: string | null;\n  mapsLabel?: string;"
+        },
+        {
+          "from": "  mapsUrl,\n  canonicalUrl,",
+          "to": "  mapsUrl,\n  mapsLabel,\n  canonicalUrl,"
+        },
+        {
+          "from": "            <a\n              href={mapsUrl}",
+          "to": "            {mapsUrl&&<a\n              href={mapsUrl}"
+        },
+        {
+          "from": "              <span>Google Maps</span>\n            </a>",
+          "to": "              <span>{mapsLabel||'Google Maps'}</span>\n            </a>}"
+        }
+      ]
+    },
+    {
+      "path": "src/lib/apiClient.ts",
+      "blob": "b047f15eb39051579f330be58656de05a50aaaa6",
+      "edits": [
+        {
+          "from": "export function getSessionGeneration(): number { return sessionGeneration; }",
+          "to": "export function getSessionGeneration(): number { return sessionGeneration; }\n\n/** Proposed selection-only transport capture. No automatic token renewal or\n * cookie fallback. The captured account, credential and generation must still\n * match immediately before dispatch and after the response. */\nexport function captureAccountSelectionSession(): import('../utils/accountSelectionTransport').CapturedSelectionSession|null {\n  const principal=sessionPrincipal,token=inMemoryAccessToken,epoch=sessionGeneration;\n  if(!principal||principal.status!=='Active'||!token||authTransition||signingOut)return null;\n  const owner=principal.id;\n  const isCurrent=()=>!authTransition&&!signingOut&&sessionGeneration===epoch&&sessionPrincipal?.id===owner&&sessionPrincipal.status==='Active'&&inMemoryAccessToken===token;\n  return {accountId:owner,isCurrent,async request(method,body){\n    if(!isCurrent())throw Error('Selection session changed');\n    const response=await fetch('/api/account/selections',{method,credentials:'omit',cache:'no-store',redirect:'error',headers:{Accept:'application/json',Authorization:'Bearer '+token,'X-Requested-With':'TLC-Session',...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body})});\n    if(!isCurrent())throw Error('Selection session changed');\n    return response;\n  }};\n}"
+        }
+      ]
+    }
+  ]
+}
