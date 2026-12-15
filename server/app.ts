@@ -901,7 +901,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        const patch = (req.body ?? {}) as Partial<PropertyItem>;
+        const patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
+        if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId)) {
+          res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
+        }
+        // These fields are never assigned by the general edit body.
+        delete patch.sourceRef; delete patch.sourceMissingFromMasterSheet; delete patch.sourceMissingDetectedAt;
+        delete patch.askingPriceUnit; delete patch.submittedById; delete patch.submittedByName; delete patch.submittedByRole;
         res.set('Cache-Control', 'private, no-store');
         if (patch.adminFollowUpAt !== undefined) {
           if (principal.role !== UserRole.SUPER_ADMIN || principal.status !== 'Active') {
@@ -952,7 +958,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             ...existing,
             ...patch,
             id: existing.id,
-            propertyCode: patch.propertyCode?.trim() || existing.propertyCode,
+            propertyCode: existing.propertyCode,
             projectName: nextProject,
             location: nextLocation,
             verificationStatus: nextVerification,
@@ -991,31 +997,32 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           };
         }
 
+        if (!isAdmin && !isVerifiedPublicAvailable(existing) && isVerifiedPublicAvailable(updated)) {
+          updated.verificationStatus=VerificationStatus.PENDING;updated.approvalStatus='Pending Review';
+        }
         if (isAdmin && req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(updated)) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
           return;
         }
-        const saved = await db.upsertProperty(updated);
-        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {
-          res.status(409).json({ ok:false, message:'Listing saved but public availability was not confirmed. Reopen it to review.' });
-          return;
-        }
-        await db.recordAuditLog({
+        const saved = await db.commitPropertyChange(existing, updated, {
           actorId: principal.id,
           actorEmail: principal.email,
           actorRole: principal.role,
           action: isAdmin ? 'ADMIN_UPDATE_PROPERTY' : 'SUBMITTER_UPDATE_PROPERTY',
           resourceType: 'property',
-          resourceId: saved.id,
+          resourceId: existing.id,
           metadata: {
-            propertyCode: saved.propertyCode,
-            verificationStatus: saved.verificationStatus,
-            approvalStatus: saved.approvalStatus,
-            availabilityStatus: saved.availabilityStatus,
-            archiveStatus: saved.archiveStatus,
+            propertyCode: updated.propertyCode,
+            verificationStatus: updated.verificationStatus,
+            approvalStatus: updated.approvalStatus,
+            availabilityStatus: updated.availabilityStatus,
+            archiveStatus: updated.archiveStatus,
           },
         });
 
+        if (!saved || !confirmPropertyPublication(updated,saved).ok || (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {
+          res.status(409).json({ok:false,message:'Listing changed or publication was not confirmed. Reload and review.'});return;
+        }
         res.json({
           ok: true,
           item: isAdmin ? saved : projectPublicProperty(saved),
@@ -1173,34 +1180,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(422).json({ ok: false, message: 'Cannot publish: review confirmed availability, source, archive status, area and asking price.' });
           return;
         }
-        const updated = await db.compareAndSetProperty(existing, candidate);
+        const updated = await db.commitPropertyChange(existing, candidate, {
+          actorId: principal.id, actorEmail: principal.email, actorRole: principal.role,
+          action: 'APPROVE_REVERIFICATION_AND_PUBLISH', resourceType: 'property', resourceId: existing.id,
+          metadata: { propertyCode: existing.propertyCode, availabilityStatus: resolvedAvailability },
+        }, principal.name);
         const confirmed = confirmPropertyPublication(candidate, updated);
         if (!updated || !confirmed.ok || !confirmed.publicEligible || updated.priceOrRent !== candidate.priceOrRent || updated.priceSale !== candidate.priceSale || updated.rent !== candidate.rent || updated.askingPriceUnit !== candidate.askingPriceUnit) {
           res.status(409).json({ ok: false, message: 'Listing changed or publication could not be confirmed. Reload and review before retrying.' });
           return;
         }
 
-        await db.resolveReverificationRequestsForProperty(updated.id, principal.name);
-        await db.recordAuditLog({
-          actorId: principal.id,
-          actorEmail: principal.email,
-          actorRole: principal.role,
-          action: 'APPROVE_REVERIFICATION_AND_PUBLISH',
-          resourceType: 'property',
-          resourceId: updated.id,
-          metadata: {
-            propertyCode: updated.propertyCode,
-            availabilityStatus: resolvedAvailability,
-          },
-        });
-
-        const sheetWrite = await masterSheet.writeVerificationUpdate({
-          propertyCode: updated.propertyCode,
-          verificationStatus: VerificationStatus.VERIFIED,
-          availabilityStatus: resolvedAvailability,
-          verifiedBy: principal.email,
-          verifiedDate: today,
-        });
+        // External sheet writeback cannot share the database transaction.
+        // Keep it disabled until DEV1 approves a durable reconciliation path.
+        const sheetWrite = { ok: false, message: 'Master Sheet writeback deferred pending authorized reconciliation.' };
 
         res.json({
           ok: true,
@@ -2830,7 +2823,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/incomplete-inventory',
     requirePermission(
-      (p) => isApprovalRole(p.role),
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
       'Incomplete inventory recovery queue is restricted to authorized TLC Admins and Managers.'
     ),
     async (_req, res) => {
@@ -2851,134 +2844,25 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  // This legacy import route can overwrite a record under an ambiguous
+  // queue identity. Keep review available; require DEV1 transactional adapter.
   app.post(
     '/api/admin/incomplete-inventory/:tempId/complete',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can complete and import incomplete records.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only authorized TLC Admins and Managers can complete incomplete records.'
     ),
-    async (req, res) => {
-      try {
-        const principal = req.principal!;
-        const tempId = String(req.params.tempId || '').trim();
-        const { property: patch, mode } = (req.body ?? {}) as {
-          property?: Partial<PropertyItem>;
-          mode?: 'save_reverification' | 'verify_and_publish';
-        };
-        const state = await db.getIncompleteInventoryState();
-        const queueItem = state.incompleteRecords.find((r) => r.tempId === tempId);
-        if (!queueItem) {
-          res.status(404).json({
-            ok: false,
-            message: 'Incomplete inventory record not found in active correction queue.',
-          });
-          return;
-        }
-
-        const today = new Date().toISOString().slice(0, 10);
-        const merged: PropertyItem = {
-          ...queueItem.candidateProperty,
-          ...(patch ?? {}),
-          id: queueItem.candidateProperty.id,
-          sourceRef: queueItem.sourceRef,
-          lastUpdated: today,
-        };
-
-        const projectName = String(merged.projectName || '').trim();
-        const location = String(merged.location || '').trim();
-        const propertyCode = String(merged.propertyCode || '').trim();
-        const areaOk =
-          Number(merged.carpetAreaSqFt || 0) > 0 ||
-          Number(merged.builtUpAreaSqFt || 0) > 0 ||
-          Number(merged.saleableAreaSqFt || 0) > 0;
-        const priceOk = Number(merged.priceOrRent || 0) > 0;
-
-        const remainingMissing: string[] = [];
-        if (!projectName) remainingMissing.push('Project Name');
-        if (!location) remainingMissing.push('Location');
-        if (!areaOk) remainingMissing.push('Area (Sq.Ft)');
-        if (!priceOk) remainingMissing.push('Monthly Rent / Asking Price');
-
-        if (remainingMissing.length > 0) {
-          res.status(400).json({
-            ok: false,
-            message: `Still missing required fields: ${remainingMissing.join(', ')}.`,
-            missingFields: remainingMissing,
-          });
-          return;
-        }
-
-        const existingAll = await db.listProperties();
-        const duplicateConflict = existingAll.find(
-          (p) =>
-            p.id !== merged.id &&
-            p.propertyCode.trim().toLowerCase() === propertyCode.toLowerCase()
-        );
-        if (duplicateConflict) {
-          res.status(409).json({
-            ok: false,
-            message: `Property code ${propertyCode} already exists in active database inventory.`,
-          });
-          return;
-        }
-
-        const publishNow = mode === 'verify_and_publish';
-        const avail = merged.availabilityStatus || AvailabilityStatus.NOT_CONFIRMED;
-        if (
-          publishNow &&
-          (avail === AvailabilityStatus.NOT_CONFIRMED ||
-            avail === AvailabilityStatus.VERIFICATION_PENDING ||
-            avail === AvailabilityStatus.SOLD ||
-            avail === AvailabilityStatus.LEASED ||
-            avail === AvailabilityStatus.WITHDRAWN ||
-            avail === AvailabilityStatus.NOT_AVAILABLE)
-        ) {
-          res.status(400).json({
-            ok: false,
-            message: 'Select a confirmed live availability status (e.g. Available) before publishing.',
-          });
-          return;
-        }
-
-        const finalProperty: PropertyItem = {
-          ...merged,
-          projectName,
-          location,
-          propertyCode,
-          verificationStatus: publishNow ? VerificationStatus.VERIFIED : VerificationStatus.PENDING,
-          approvalStatus: publishNow ? 'Approved' : 'Pending Review',
-          approvalNote: `Completed from incomplete queue by ${principal.name} on ${today}`,
-          verifiedBy: publishNow ? principal.name : '',
-          lastVerifiedDate: publishNow ? today : merged.lastVerifiedDate,
-        };
-
-        const saved = await db.upsertProperty(finalProperty);
-        await db.recordAuditLog({
-          actorId: principal.id,
-          actorEmail: principal.email,
-          actorRole: principal.role,
-          action: 'RESOLVE_INCOMPLETE_PROPERTY',
-          resourceType: 'incomplete_inventory',
-          resourceId: tempId,
-          metadata: {
-            propertyId: saved.id,
-            propertyCode: saved.propertyCode,
-            sourceRef: queueItem.sourceRef,
-            mode: publishNow ? 'verify_and_publish' : 'save_reverification',
-          },
-        });
-
-        res.json({ ok: true, item: saved, resolvedTempId: tempId });
-      } catch (err) {
-        handleRouteError(res, err);
-      }
+    (_req, res) => {
+      res.set('Cache-Control','private, no-store');
+      res.status(503).json({ok:false,code:'INCOMPLETE_IMPORT_WRITE_DISABLED',
+        message:'Incomplete inventory import is disabled pending transactional identity reconciliation.'});
     }
   );
 
   app.post(
     '/api/admin/incomplete-inventory/:tempId/dismiss',
     requirePermission(
-      (p) => isApprovalRole(p.role),
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can dismiss incomplete records.'
     ),
     async (req, res) => {
@@ -3009,7 +2893,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/sync/master-sheet/dry-run',
     requirePermission(
-      (p) => isApprovalRole(p.role),
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can run Master Sheet import previews.'
     ),
     async (req, res) => {
@@ -3072,7 +2956,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/properties/source-missing',
     requirePermission(
-      (p) => isStaffRole(p.role),
+      (p) => canViewConfidentialVault(p.role, p.status),
       'Source-missing inventory review is restricted to authorized TLC staff.'
     ),
     async (_req, res) => {
@@ -3093,7 +2977,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/properties/:id/reconfirm',
     requirePermission(
-      (p) => isApprovalRole(p.role),
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'
     ),
     async (req, res) => {
@@ -3113,42 +2997,29 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         };
         const today = new Date().toISOString().slice(0, 10);
         const mode = body.action || 'reverification';
+        if (!existing.sourceMissingFromMasterSheet || existing.portfolio !== 'Commercial' || existing.archiveStatus === ArchiveStatus.ARCHIVED) {
+          res.status(409).json({ok:false,message:'Record is not an active commercial source-missing candidate.'});return;
+        }
+        if (!['publish','reverification','closed','archive'].includes(mode)) {
+          res.status(400).json({ok:false,message:'Invalid review action.'});return;
+        }
+        // Do not clear missing-source provenance or republish without
+        // independently validated source evidence.
+        if (mode === 'publish' || body.priceOrRent !== undefined) {
+          res.status(409).json({ok:false,code:'SOURCE_EVIDENCE_REQUIRED',message:'Confirm source identity and pricing through the authorized reconciliation workflow.'});return;
+        }
+        if (mode === 'closed' && body.availabilityStatus !== undefined &&
+            ![AvailabilityStatus.SOLD,AvailabilityStatus.LEASED,AvailabilityStatus.WITHDRAWN,AvailabilityStatus.NOT_AVAILABLE].includes(body.availabilityStatus)) {
+          res.status(400).json({ok:false,message:'Select a closed availability status.'});return;
+        }
 
         let updated: PropertyItem = {
           ...existing,
-          sourceMissingFromMasterSheet: false,
-          sourceMissingDetectedAt: undefined,
-          priceOrRent: typeof body.priceOrRent === 'number' && body.priceOrRent > 0 ? body.priceOrRent : existing.priceOrRent,
           remarks: typeof body.remarks === 'string' ? body.remarks : existing.remarks,
           lastUpdated: today,
         };
 
-        if (mode === 'publish') {
-          const nextAvail = body.availabilityStatus || AvailabilityStatus.AVAILABLE;
-          if (
-            nextAvail === AvailabilityStatus.SOLD ||
-            nextAvail === AvailabilityStatus.LEASED ||
-            nextAvail === AvailabilityStatus.WITHDRAWN ||
-            nextAvail === AvailabilityStatus.NOT_AVAILABLE ||
-            nextAvail === AvailabilityStatus.NOT_CONFIRMED ||
-            nextAvail === AvailabilityStatus.VERIFICATION_PENDING
-          ) {
-            res.status(400).json({
-              ok: false,
-              message: 'Select a confirmed live availability status before publishing.',
-            });
-            return;
-          }
-          updated = {
-            ...updated,
-            verificationStatus: VerificationStatus.VERIFIED,
-            availabilityStatus: nextAvail,
-            approvalStatus: 'Approved',
-            verifiedBy: principal.name,
-            lastVerifiedDate: today,
-            approvalNote: `Reconfirmed & published by ${principal.name} on ${today}`,
-          };
-        } else if (mode === 'closed') {
+        if (mode === 'closed') {
           updated = {
             ...updated,
             availabilityStatus: body.availabilityStatus || AvailabilityStatus.WITHDRAWN,
@@ -3171,21 +3042,21 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           };
         }
 
-        const saved = await db.upsertProperty(updated);
-        await db.recordAuditLog({
+        const saved = await db.commitPropertyChange(existing,updated,{
           actorId: principal.id,
           actorEmail: principal.email,
           actorRole: principal.role,
           action: 'ADMIN_RECONFIRM_SOURCE_MISSING_PROPERTY',
           resourceType: 'property',
-          resourceId: saved.id,
+          resourceId: existing.id,
           metadata: {
-            propertyCode: saved.propertyCode,
+            propertyCode: updated.propertyCode,
             mode,
-            availabilityStatus: saved.availabilityStatus,
-            verificationStatus: saved.verificationStatus,
+            availabilityStatus: updated.availabilityStatus,
+            verificationStatus: updated.verificationStatus,
           },
         });
+        if (!saved) {res.status(409).json({ok:false,message:'Record changed. Reload before retrying.'});return;}
         res.json({ ok: true, item: saved });
       } catch (err) {
         handleRouteError(res, err);
