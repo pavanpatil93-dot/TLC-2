@@ -13,6 +13,8 @@ on:
       - 'server/superAdminDailyActions.ts'
       - 'server/superAdminOperationalAssembler.ts'
       - 'server/superAdminCanonicalInventoryReader.ts'
+      - 'server/superAdminTransactionalPublication.ts'
+      - 'server/superAdminPublicationPostgres.ts'
       - 'server/superAdminOperationalRoute.ts'
       - 'src/lib/operationalDashboardClient.ts'
       - 'src/components/OperationalDashboard.tsx'
@@ -24,6 +26,7 @@ on:
       - 'tests/super-admin-daily-actions.test.ts'
       - 'tests/super-admin-operational-assembler.test.ts'
       - 'tests/super-admin-canonical-inventory.test.ts'
+      - 'tests/super-admin-transactional-publication.test.ts'
       - 'tests/super-admin-operational-route.test.ts'
       - 'tests/super-admin-operational-dashboard.test.tsx'
       - '.github/workflows/segment06-super-admin.yml'
@@ -41,5 +44,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/super-admin-permissions.test.ts tests/super-admin-http.test.ts tests/super-admin-submission.test.ts tests/super-admin-inventory-metrics.test.ts tests/super-admin-daily-actions.test.ts tests/super-admin-operational-assembler.test.ts tests/super-admin-operational-route.test.ts tests/super-admin-operational-dashboard.test.tsx tests/super-admin-canonical-inventory.test.ts
+      - run: npx --no-install tsx --test tests/super-admin-permissions.test.ts tests/super-admin-http.test.ts tests/super-admin-submission.test.ts tests/super-admin-inventory-metrics.test.ts tests/super-admin-daily-actions.test.ts tests/super-admin-operational-assembler.test.ts tests/super-admin-operational-route.test.ts tests/super-admin-operational-dashboard.test.tsx tests/super-admin-canonical-inventory.test.ts tests/super-admin-transactional-publication.test.ts
       - run: npm run lint
