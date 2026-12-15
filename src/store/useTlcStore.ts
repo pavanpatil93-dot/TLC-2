@@ -292,12 +292,12 @@ function loadState(): PersistedWorkspace {
   try {
     const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
     if (!raw) return base;
-    const prefs = JSON.parse(raw) as Partial<Pick<PersistedWorkspace, 'theme' | 'compareIds' | 'shortlistIds'>>;
+    const prefs = JSON.parse(raw) as Partial<Pick<PersistedWorkspace, 'theme'>>;
     return {
       ...base,
       theme: prefs.theme === 'dark' ? 'dark' : 'light',
-      compareIds: Array.isArray(prefs.compareIds) ? prefs.compareIds : [],
-      shortlistIds: Array.isArray(prefs.shortlistIds) ? prefs.shortlistIds : [],
+      compareIds: [],
+      shortlistIds: [],
     };
   } catch {
     return base;
@@ -716,14 +716,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         UI_PREFS_STORAGE_KEY,
         JSON.stringify({
           theme: state.theme,
-          compareIds: state.compareIds,
-          shortlistIds: state.shortlistIds,
         })
       );
     } catch {
       // ignore storage quota errors
     }
-  }, [state.theme, state.compareIds, state.shortlistIds]);
+  }, [state.theme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1232,6 +1230,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState((s) => ({
       ...s,
       activeAccountId: acc.id,
+      compareIds: [],
+      shortlistIds: [],
+      properties: s.properties.map(p => ({...p, isFavorite: false})),
       currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : s.currentEmployeeId,
       accounts: [acc, ...s.accounts.filter((a) => a.id !== acc.id)],
     }));
@@ -1422,6 +1423,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState((s) => ({
       ...s,
       activeAccountId: 'GUEST',
+      compareIds: [],
+      shortlistIds: [],
       currentEmployeeId: 'GUEST',
       accounts: [],
       properties: [],
