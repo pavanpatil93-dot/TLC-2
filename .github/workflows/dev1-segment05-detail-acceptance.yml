@@ -21,4 +21,6 @@ jobs:
       - run: npx --no-install tsx scripts/test-public-pagination.mts
       - run: npx --no-install tsx scripts/test-public-recommendations.mts
       - run: npx --no-install tsx scripts/test-public-geography.mts
+      - run: npx --no-install tsx scripts/test-account-selections.mts
+      - run: npx --no-install tsx scripts/test-account-selection-transport.mts
       - run: npx --no-install tsc --noEmit
