@@ -1,10 +1,12 @@
 import type {Pool,PoolClient} from 'pg';
 import {UserRole,type PropertyItem} from '../src/types/tlc.js';
 import {decodeSelectionCodes,resolveSelectionScope,type SelectionCodes,type SelectionSnapshot} from '../src/utils/accountSelections.js';
-import {createAccountSelectionHandler,SelectionAuthorizationError,validateSelectionAdditions,type ServerSelectionRepository,type SelectionTransaction,type SelectionHttpDependencies} from './accountSelectionHttp.js';
+import {createAccountSelectionHandler,SelectionAuthorizationError,validateSelectionAdditions,selectionAdditionCodes,type ServerSelectionRepository,type SelectionTransaction,type SelectionHttpDependencies} from './accountSelectionHttp.js';
 import type {AuthenticatedPrincipal} from './roles.js';
 
-export const MAX_SELECTION_INVENTORY=20000;
+export const MAX_SELECTION_COLLISION_ROWS=2048;
+const MAX_SELECTION_KEYS=404;
+const canonicalCode=/^[a-z]{2,12}-[a-z0-9-]{1,48}$/;
 const empty=():SelectionCodes=>({favorites:[],shortlist:[],compare:[]});
 export interface VerifiedSelectionBinding{
   principal:AuthenticatedPrincipal;
@@ -39,11 +41,44 @@ async function assertAuthority(client:PoolClient,owner:string,role:UserRole,dige
     'SELECT account_id FROM public.tlc_selection_session_authority WHERE account_id=$1 AND session_digest=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE',[owner,digest]);
   if(session.rowCount!==1)throw new SelectionAuthorizationError();
 }
-async function readInventory(client:PoolClient):Promise<PropertyItem[]>{
-  // Conservative initial approach: a SHARE table lock prevents identity,
-  // publication and phantom changes until this transaction commits.
-  // Not a high-throughput production design; review lock/latency with DEV1.
-  await client.query('LOCK TABLE public.tlc_properties IN SHARE MODE');
+/** A scoped reader requires the reviewed DB writer protocol. Missing or disabled
+ * guards fail closed. DDL/privileged bypass must be excluded by operational
+ * permissions; these catalog checks are a deployment guard, not a DDL firewall. */
+async function assertInventoryProtocol(client:PoolClient){
+  // ACCESS SHARE allows ordinary concurrent inventory DML, but prevents TRUNCATE
+  // or DROP crossing the validation window.
+  await client.query('LOCK TABLE public.tlc_properties IN ACCESS SHARE MODE');
+  const check=await client.query<{ready:boolean}>(`SELECT
+    EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.tlc_properties'::regclass
+      AND tgname='tlc_selection_identity_writer_v1' AND tgenabled='A'
+      AND tgfoid='public.tlc_selection_identity_writer_v1()'::regprocedure
+      AND tgtype=31 AND tgqual IS NULL AND tgattr::text='' AND NOT tgisinternal)
+    AND (SELECT count(*)=2 FROM pg_constraint WHERE conrelid='public.tlc_properties'::regclass
+      AND conname IN ('tlc_selection_code_domain_v1','tlc_selection_id_domain_v1') AND convalidated AND contype='c')
+    AND (SELECT count(*)=3 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+      WHERE i.indrelid='public.tlc_properties'::regclass AND i.indisvalid AND i.indisready
+      AND c.relname IN ('tlc_selection_column_code_v1','tlc_selection_payload_code_v1','tlc_selection_payload_id_v1'))
+    AS ready`);
+  if(check.rows[0]?.ready!==true)throw Error('Scoped inventory protocol unavailable');
+}
+const codeWhere="lower(property_code COLLATE \"C\")=ANY($1::text[]) OR lower((payload->>'propertyCode') COLLATE \"C\")=ANY($1::text[])";
+const idWhere="id=ANY($2::text[]) OR payload->>'id'=ANY($2::text[])";
+async function readInventory(client:PoolClient,requested:readonly string[]):Promise<PropertyItem[]>{
+  const codes=[...new Set(requested)].sort();
+  if(codes.length>MAX_SELECTION_KEYS||codes.some(c=>typeof c!=='string'||!canonicalCode.test(c)))throw Error('Invalid selection inventory scope');
+  if(!codes.length)return [];
+  await assertInventoryProtocol(client);
+  // Shared locks on all requested codes include absent keys. The BEFORE DML
+  // trigger obtains exclusive locks on old/new column and payload identities.
+  await client.query("SELECT public.tlc_selection_lock_keys_v1($1::text[],true)",[codes.map(c=>'code:'+c)]);
+  const identities=await client.query<{id:string;payload_id:string}>(
+    `SELECT id,payload->>'id' AS payload_id FROM public.tlc_properties WHERE ${codeWhere} ORDER BY id LIMIT $2`,[codes,MAX_SELECTION_COLLISION_ROWS+1]);
+  if(identities.rows.length>MAX_SELECTION_COLLISION_ROWS)throw Error('Inventory collision bound exceeded');
+  const ids=[...new Set(identities.rows.flatMap(r=>[r.id,r.payload_id]))].sort();
+  // Readers acquire code keys first, then IDs, exactly as the writer trigger.
+  // No inventory row FOR UPDATE: a writer waiting on an advisory lock may
+  // already hold a row lock. READ COMMITTED sees the last committed row.
+  await client.query("SELECT public.tlc_selection_lock_keys_v1($1::text[],true)",[ids.map(id=>'id:'+id)]);
   const result=await client.query<{id:string;property_code:string;verification_status:string;availability_status:string;payload:PropertyItem}>(
     `SELECT id, property_code, verification_status, availability_status,
       jsonb_build_object(
@@ -56,11 +91,10 @@ async function readInventory(client:PoolClient):Promise<PropertyItem[]>{
         'sourceRef',payload->'sourceRef','remarks',payload->'remarks',
         'priceOrRent',payload->'priceOrRent','carpetAreaSqFt',payload->'carpetAreaSqFt',
         'builtUpAreaSqFt',payload->'builtUpAreaSqFt','saleableAreaSqFt',payload->'saleableAreaSqFt'
-      ) AS payload FROM public.tlc_properties ORDER BY id LIMIT $1`,[MAX_SELECTION_INVENTORY+1]);
-  if(result.rows.length>MAX_SELECTION_INVENTORY)throw Error('Inventory snapshot too large');
+      ) AS payload FROM public.tlc_properties WHERE (${codeWhere}) OR (${idWhere}) ORDER BY id LIMIT $3`,[codes,ids,MAX_SELECTION_COLLISION_ROWS+1]);
+  if(result.rows.length>MAX_SELECTION_COLLISION_ROWS)throw Error('Inventory collision bound exceeded');
   return result.rows.map(row=>{
     const p=row.payload;
-    // Column/payload disagreement is never silently repaired or substituted.
     if(!p||p.id!==row.id||p.propertyCode!==row.property_code||p.verificationStatus!==row.verification_status||p.availabilityStatus!==row.availability_status||
        typeof p.projectName!=='string'||typeof p.location!=='string')throw Error('Inconsistent canonical inventory');
     return p;
@@ -74,11 +108,11 @@ export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSele
   return {async transaction<T>(requestedOwner:string,operation:(tx:SelectionTransaction)=>Promise<T>):Promise<T>{
     if(requestedOwner!==owner)throw new SelectionAuthorizationError();
     const client=await pool.connect();let broken=false,active=true,replaced=false;
-    let snapshot:PropertyItem[]|undefined;
+    const snapshots=new Map<string,PropertyItem[]>();
     const assertOpen=()=>{if(!active)throw Error('Transaction closed');};
     const load=async()=>{assertOpen();const r=await client.query<{account_id:string;version:string;codes:unknown}>(
       'SELECT account_id,version::text AS version,codes FROM public.tlc_account_selections WHERE account_id=$1 FOR UPDATE',[owner]);return parseSnapshot(r.rows[0],owner);};
-    const inventory=async()=>{assertOpen();snapshot??=await readInventory(client);return structuredClone(snapshot);};
+    const inventory=async(codes:readonly string[])=>{assertOpen();const scope=[...new Set(codes)].sort();const key=JSON.stringify(scope);let snapshot=snapshots.get(key);if(!snapshot){snapshot=await readInventory(client,scope);snapshots.set(key,snapshot);}return structuredClone(snapshot);};
     try{
       await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
       await client.query("SET LOCAL lock_timeout = '3s'");
@@ -92,14 +126,16 @@ export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSele
         await assertAuthority(client,owner,role,digest);
         const current=await load();
         if((current?.version??0)!==expectedVersion)return false;
-        if(!validateSelectionAdditions(current?.codes??empty(),validated,await inventory()))throw Error('Ineligible selection');
+        const previous=current?.codes??empty(),additions=selectionAdditionCodes(previous,validated);
+        if(additions.length&&!validateSelectionAdditions(previous,validated,await inventory(additions)))throw Error('Ineligible selection');
         const write=expectedVersion===0
           ?await client.query('INSERT INTO public.tlc_account_selections(account_id,version,codes) VALUES($1,1,$2::jsonb) ON CONFLICT(account_id) DO NOTHING RETURNING account_id',[owner,JSON.stringify(validated)])
           :await client.query('UPDATE public.tlc_account_selections SET version=version+1,codes=$3::jsonb WHERE account_id=$1 AND version=$2::bigint RETURNING account_id',[owner,String(expectedVersion),JSON.stringify(validated)]);
         if(write.rowCount!==1)return false;
         replaced=true;return true;
       }});
-      // Recheck persisted role/status and session expiry before commit, including reads.
+      // Recheck guard presence and persisted session expiry before commit.
+      if(snapshots.size&&[...snapshots.keys()].some(k=>k!=='[]'))await assertInventoryProtocol(client);
       await assertAuthority(client,owner,role,digest);
       await client.query('COMMIT');return result;
     }catch(err){try{await client.query('ROLLBACK');}catch{broken=true;}throw err;}

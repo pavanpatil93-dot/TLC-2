@@ -86,13 +86,61 @@ try{
  await pool.query("UPDATE public.tlc_selection_session_authority SET expires_at=clock_timestamp()+interval '1 hour' WHERE account_id='D'");
  // Lock proof: concurrent publication update cannot cross the eligibility window.
  let entered!:()=>void,release!:()=>void;const enteredP=new Promise<void>(r=>entered=r),releaseP=new Promise<void>(r=>release=r);
- const selection=repoD.transaction('D',async tx=>{await tx.inventory();entered();await releaseP;return tx.replace(0,{...empty(),compare:['lo-123']});});
+ const selection=repoD.transaction('D',async tx=>{await tx.inventory(['lo-123']);entered();await releaseP;return tx.replace(0,{...empty(),compare:['lo-123']});});
  await enteredP;
  const writer=await pool.connect();
- try{await writer.query("SET lock_timeout='200ms'");await reject(()=>writer.query("UPDATE public.tlc_properties SET availability_status='Sold' WHERE id='a'"),'publication write blocked by inventory lock');}
- finally{writer.release();release();}
+ try{
+   await writer.query("SET lock_timeout='200ms'");
+   await reject(()=>writer.query("UPDATE public.tlc_properties SET availability_status='Sold' WHERE id='a'"),'publication write blocked by code lock');
+   const unrelated=await writer.query("UPDATE public.tlc_properties SET payload=jsonb_set(payload,'{remarks}','\"Unrelated update\"') WHERE id='b'");
+   eq(unrelated.rowCount,1,'unrelated publication write proceeds');
+   await reject(()=>writer.query("DELETE FROM public.tlc_properties WHERE id='a'"),'relevant deletion blocked');
+   await reject(()=>writer.query("UPDATE public.tlc_properties SET property_code='LO-999' WHERE id='a'"),'old code remap blocked');
+   const duplicate={...a,id:'phantom',propertyCode:'lo-123',approvalStatus:'Draft'};
+   await reject(()=>writer.query('INSERT INTO public.tlc_properties(id,property_code,verification_status,availability_status,payload) VALUES($1,$2,$3,$4,$5)',[duplicate.id,duplicate.propertyCode,duplicate.verificationStatus,duplicate.availabilityStatus,JSON.stringify(duplicate)]),'case-folded phantom blocked');
+   const idDuplicate={...b,id:'a',propertyCode:'LO-777'};
+   await reject(()=>writer.query('INSERT INTO public.tlc_properties(id,property_code,verification_status,availability_status,payload) VALUES($1,$2,$3,$4,$5)',['id-phantom',idDuplicate.propertyCode,idDuplicate.verificationStatus,idDuplicate.availabilityStatus,JSON.stringify(idDuplicate)]),'payload ID phantom blocked');
+   const other={...b,id:'other',propertyCode:'LO-888'};
+   eq((await writer.query('INSERT INTO public.tlc_properties(id,property_code,verification_status,availability_status,payload) VALUES($1,$2,$3,$4,$5)',[other.id,other.propertyCode,other.verificationStatus,other.availabilityStatus,JSON.stringify(other)])).rowCount,1,'unrelated insertion proceeds');
+   // Shared locks allow a different owner to save the same public code.
+   eq((await put('A',3,{...empty(),compare:['lo-123']})).status,200,'same-code readers do not serialize');
+   eq((await writer.query("UPDATE public.tlc_selection_session_authority SET revoked_at=clock_timestamp() WHERE account_id='C'")).rowCount,1,'unrelated revocation proceeds');
+   await reject(()=>writer.query("UPDATE public.tlc_selection_session_authority SET revoked_at=clock_timestamp() WHERE account_id='D'"),'same-session revocation serializes');
+ }finally{await writer.query('RESET lock_timeout');writer.release();release();}
  eq(await selection,true,'selection commits under consistent inventory');
  eq((await read('D')).body.snapshot.version,1,'D saved');
+ await pool.query("UPDATE public.tlc_selection_session_authority SET revoked_at=clock_timestamp() WHERE account_id='D'");
+ eq((await read('D')).status,403,'revocation after commit denies read');
+ eq((await put('D',1,empty())).status,403,'revocation after commit denies write');
+ await pool.query("UPDATE public.tlc_selection_session_authority SET revoked_at=NULL WHERE account_id='D'");
+ // Collision existing before read is rejected, even if its column code differs.
+ const alias={...b,id:'a',propertyCode:'LO-777'};
+ await pool.query('INSERT INTO public.tlc_properties(id,property_code,verification_status,availability_status,payload) VALUES($1,$2,$3,$4,$5)',['id-duplicate',alias.propertyCode,alias.verificationStatus,alias.availabilityStatus,JSON.stringify(alias)]);
+ eq((await put('A',4,{...empty(),favorites:['lo-123']})).status,503,'cross-code payload ID collision rejected');
+ await pool.query("DELETE FROM public.tlc_properties WHERE id='id-duplicate'");
+ // An unrelated mismatched row no longer causes a global outage.
+ await pool.query("UPDATE public.tlc_properties SET property_code='LO-999' WHERE id='other'");
+ eq((await put('A',4,{...empty(),favorites:['lo-123']})).status,200,'unrelated mismatch does not block selected identity');
+ await pool.query("UPDATE public.tlc_properties SET property_code='LO-888' WHERE id='other'");
+ // Missing writer guard must never fall back to an unsafe scoped scan.
+ await pool.query('ALTER TABLE public.tlc_properties DISABLE TRIGGER tlc_selection_identity_writer_v1');
+ eq((await put('A',5,{...empty(),compare:['lo-456']})).status,503,'disabled guard fails closed');
+ eq((await read('A')).body.snapshot.version,5,'disabled guard no write');
+ await pool.query('ALTER TABLE public.tlc_properties ENABLE ALWAYS TRIGGER tlc_selection_identity_writer_v1');
+ // Existing selection removal need not read or lock inventory.
+ await pool.query('ALTER TABLE public.tlc_properties DISABLE TRIGGER tlc_selection_identity_writer_v1');
+ eq((await put('A',5,empty())).status,200,'removal skips inventory protocol');
+ await pool.query('ALTER TABLE public.tlc_properties ENABLE ALWAYS TRIGGER tlc_selection_identity_writer_v1');
+ await reject(()=>add({...a,id:'unicode',propertyCode:' LО-123'}),'noncanonical storage domain rejects whitespace/Unicode');
+ // Lock absent keys, so a phantom cannot appear during an unsuccessful lookup.
+ let missingEntered!:()=>void,missingRelease!:()=>void;
+ const missingReady=new Promise<void>(r=>missingEntered=r),missingDone=new Promise<void>(r=>missingRelease=r);
+ const missing=repoD.transaction('D',async tx=>{eq(await tx.inventory(['lo-999']),[],'absent code scope');missingEntered();await missingDone;});
+ await missingReady;const insertClient=await pool.connect();
+ try{await insertClient.query("SET lock_timeout='200ms'");const p={...a,id:'missing',propertyCode:'LO-999'};await reject(()=>insertClient.query('INSERT INTO public.tlc_properties(id,property_code,verification_status,availability_status,payload) VALUES($1,$2,$3,$4,$5)',[p.id,p.propertyCode,p.verificationStatus,p.availabilityStatus,JSON.stringify(p)]),'absent code phantom blocked');}
+ finally{await insertClient.query('RESET lock_timeout');insertClient.release();missingRelease();}
+ await missing;
+ eq((await put('A',6,{...empty(),compare:['lo-999']})).status,422,'missing code remains ineligible');
  let escaped!:SelectionTransaction;await repoA.transaction('A',async tx=>{escaped=tx;});
  await reject(()=>escaped.load(),'closed transaction handle');
  eq((await read('B')).body.snapshot.codes.compare,['lo-456'],'B remains isolated');

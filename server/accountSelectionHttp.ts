@@ -16,10 +16,10 @@ const clone=(c:SelectionCodes):SelectionCodes=>({favorites:[...c.favorites],shor
 export interface SelectionTransaction{
   /** Owner is fixed by the enclosing transaction; no cross-owner query. */
   load():Promise<SelectionSnapshot|null>;
-  /** Full authoritative inventory including collisions and unpublished rows.
-   * Publication/source identity changes must be serialized with validation
-   * until commit, using locks or an equivalent serializable snapshot. */
-  inventory():Promise<readonly PropertyItem[]>;
+  /** Complete authoritative collision set for the requested canonical codes,
+   * including unpublished records and any conflicting column/payload IDs.
+   * Publication/source identity changes must be serialized until commit. */
+  inventory(codes:readonly string[]):Promise<readonly PropertyItem[]>;
   /** Atomic owner+version CAS; exactly one version increment, no upsert
    * overwriting another account. False means conflict, no write. */
   replace(expectedVersion:number,codes:SelectionCodes):Promise<boolean>;
@@ -54,8 +54,11 @@ function checkedSnapshot(raw:SelectionSnapshot|null,owner:string):SelectionSnaps
 /** New selections use authoritative server publication rules. Existing unavailable
  * selections may be retained or removed, not reintroduced. No raw listing data
  * leaves this endpoint. Public browsing eligibility is NOT visit eligibility. */
+export function selectionAdditionCodes(previous:SelectionCodes,next:SelectionCodes):string[]{
+  return [...new Set(kinds.flatMap(k=>next[k].filter(c=>!previous[k].includes(c))))].sort();
+}
 export function validateSelectionAdditions(previous:SelectionCodes,next:SelectionCodes,inventory:readonly PropertyItem[]):boolean{
-  const additions=new Set(kinds.flatMap(k=>next[k].filter(c=>!previous[k].includes(c))));
+  const additions=new Set(selectionAdditionCodes(previous,next));
   if(!additions.size)return true;
   const valid=new Set(uniqueShortlistInventory(inventory).filter(p=>tabs.has(p.tab)&&p.archiveStatus===ArchiveStatus.ACTIVE&&isVerifiedPublicAvailable(p)&&finitePositive(p.priceOrRent)&&[p.carpetAreaSqFt,p.builtUpAreaSqFt,p.saleableAreaSqFt].some(finitePositive)).map(p=>canonicalShortlistCode(p.propertyCode)!));
   return [...additions].every(c=>valid.has(c));
@@ -115,7 +118,8 @@ export function createAccountSelectionHandler(deps:SelectionHttpDependencies){
       return await deps.repository.transaction(owner,async tx=>{
         const current=checkedSnapshot(await tx.load(),owner);
         if(current.version!==expectedVersion)return error(409,'VERSION_CONFLICT');
-        if(!validateSelectionAdditions(current.codes,codes,await tx.inventory()))return error(422,'INELIGIBLE_SELECTION');
+        const additions=selectionAdditionCodes(current.codes,codes);
+        if(additions.length&&!validateSelectionAdditions(current.codes,codes,await tx.inventory(additions)))return error(422,'INELIGIBLE_SELECTION');
         if(!await tx.replace(expectedVersion,clone(codes)))return error(409,'VERSION_CONFLICT');
         // Read back within the transaction; inconsistent persistence must throw
         // so the repository rolls back rather than acknowledge a false success.
