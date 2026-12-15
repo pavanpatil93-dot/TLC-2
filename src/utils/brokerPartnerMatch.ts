@@ -39,7 +39,10 @@ export function partnerPropertySpecialisation(p: PropertyItem): string | null {
   if (p.portfolio !== 'Commercial') return null;
   const type = normalize(p.propertyType);
   const tx = normalize(p.transactionType);
-  if (p.tab === 'Pre - Leased' || tx === 'pre leased sale' || tx === 'pre leased') return 'pre leased investment';
+  if (p.tab === 'Pre - Leased' || tx === 'pre leased sale' || tx === 'pre leased') {
+    if (['lease', 'rent', 'rental', 'leasing'].includes(tx) || ['Off Lease', 'Shop Lease'].includes(p.tab)) return null;
+    return 'pre leased investment';
+  }
   const explicitAction = ['lease', 'rent', 'rental', 'leasing'].includes(tx) ? 'leasing'
     : ['sale', 'resale', 'outright', 'buy'].includes(tx) ? 'sale' : null;
   const tabAction = ['Off Lease', 'Shop Lease'].includes(p.tab) ? 'leasing'
@@ -81,4 +84,32 @@ export function matchPropertyPartners(property: PropertyItem, brokers: readonly 
     return true;
   }).sort((a, b) => Number(b.verificationStatus === 'Verified') - Number(a.verificationStatus === 'Verified')
     || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+/** Only public canonical links; attribution identifies the channel, never a broker or account. */
+export function buildPartnerOpportunityMessage(property: PropertyItem, broker: BrokerProfile, canonicalUrl: string): string | null {
+  if (!matchPropertyPartners(property, [broker]).length) return null;
+  const market = PARTNER_MARKETS.find(tag => normalizePartnerMarket(tag) === normalizePartnerMarket(property.location));
+  const speciality = PARTNER_SPECIALISATIONS.find(tag => normalizePartnerSpecialisation(tag) === partnerPropertySpecialisation(property));
+  if (!speciality) return null;
+  let url: URL;
+  try { url = new URL(canonicalUrl); } catch { return null; }
+  const expectedPath = '/properties/' + encodeURIComponent(property.propertyCode.toLowerCase());
+  if (url.origin !== 'https://www.theleasingcompany.in' || url.pathname !== expectedPath ||
+      url.username || url.password) return null;
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('utm_source', 'whatsapp');
+  url.searchParams.set('utm_medium', 'broker_partner');
+  url.searchParams.set('utm_campaign', 'tlc_connect');
+  return [
+    'TLC CONNECT — Broker Partner Opportunity',
+    '',
+    'We have a verified commercial opportunity matching your ' + speciality.toLowerCase() + ' specialisation' + (market ? ' in ' + market : '') + '.',
+    'View property: ' + url.toString(),
+    '',
+    'Have a property to offer? Open the listing and choose Post Your Property for Free.',
+    'For profile assistance or brokerage collaboration, contact TLC Desk.',
+    'The Leasing Company',
+  ].join('\n');
 }
