@@ -33,6 +33,7 @@ import {
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
 import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
+import { logoutUnconfirmed } from './authLogout.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
 import {
@@ -644,10 +645,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.post('/api/auth/logout', async (req, res) => {
-    if (req.headers['sec-fetch-site'] === 'cross-site') { res.status(403).json({ ok: false }); return; }
+    res.set('Cache-Control', 'private, no-store');
+    if (req.headers['sec-fetch-site'] === 'cross-site' || req.headers['x-requested-with'] !== 'TLC-Session') {
+      res.status(403).json({ ok: false, message: 'Invalid session request.' }); return;
+    }
+    const refreshToken = readRefreshCookie(req);
     res.clearCookie(refreshCookieName, refreshCookieOptions);
-    await authService.signOut(req.accessToken);
-    res.json({ ok: true, message: 'Signed out.' });
+    try {
+      const result = await authService.signOut(req.accessToken, refreshToken);
+      res.status(result.statusCode).json({ ok: result.ok, code: result.code, message: result.message });
+    } catch {
+      res.status(503).json(logoutUnconfirmed());
+    }
   });
 
   // =========================================================================
