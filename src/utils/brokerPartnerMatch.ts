@@ -312,3 +312,89 @@ export function auditBrokerDirectory(profiles: readonly BrokerProfile[]) {
   }
   return { scopedRows: scoped.length, excludedRows: profiles.length - scoped.length, duplicates, quality, classification };
 }
+
+export const BROKER_DIRECTORY_ACTION_TTL_MS = 120_000;
+export type BrokerReconciliationReason = 'Snapshot unavailable or expired' | 'Missing or ambiguous profile ID' | 'Workspace profile missing or duplicated' | 'Profile changed since workspace load' | 'Duplicate evidence requires review' | 'Conflicting linked accounts require review' | 'Governance inconsistency requires review';
+export type BrokerReconciliationDecision = { reason: BrokerReconciliationReason | null; canEdit: boolean; canInvite: boolean };
+
+/** Exact comparison of editable and identity-relevant fields, not timestamp-only.
+ * Never expose the comparison value or persist it. Date-only timestamps can collide.
+ */
+function brokerSnapshotContent(profile: BrokerProfile): string {
+  const claim = profile.claimRequest;
+  return JSON.stringify([
+    profile.id, profile.updatedAt, profile.createdAt, profile.name, profile.company,
+    profile.phone ?? '', profile.whatsappPhone ?? '', profile.email ?? '', profile.reraNumber ?? '',
+    profile.directorySheet, profile.segments, profile.workingLocations, profile.specializations,
+    profile.associatedProjects, profile.bio ?? '', profile.contactSharingEnabled,
+    profile.verificationStatus, profile.accessStatus, profile.claimStatus, profile.claimedByAccountId ?? '',
+    profile.dataSource, profile.sourceRef ?? '', profile.verifiedAt ?? '', profile.verifiedBy ?? '',
+    claim ? [claim.accountId, claim.requesterName, claim.requesterPhone, claim.requesterEmail ?? '',
+      claim.company ?? '', claim.reraNumber ?? '', claim.note ?? '', claim.otpVerified, claim.requestedAt] : null,
+  ]);
+}
+
+export function brokerDirectorySnapshotFresh(receivedAt: number, now: number): boolean {
+  return Number.isFinite(receivedAt) && Number.isFinite(now) && receivedAt > 0 &&
+    now >= receivedAt && now - receivedAt < BROKER_DIRECTORY_ACTION_TTL_MS;
+}
+
+/** Compare separate server and workspace snapshots without combining duplicate buckets.
+ * A candidate is a review hold, never proof of common identity. No records are changed.
+ */
+export function reconcileBrokerDirectory(server: readonly BrokerProfile[], workspace: readonly BrokerProfile[], receivedAt: number, now: number) {
+  const byId = (rows: readonly BrokerProfile[]) => {
+    const index = new Map<string, BrokerProfile[]>();
+    for (const row of rows) {
+      const id = row.id.trim();
+      if (!id) continue;
+      const existing = index.get(id) || [];
+      existing.push(row);
+      index.set(id, existing);
+    }
+    return index;
+  };
+  const serverIds = byId(server), workspaceIds = byId(workspace);
+  const duplicateIds = new Set<string>(), conflictingIds = new Set<string>();
+  for (const snapshot of [server, workspace]) {
+    const audit = auditBrokerDirectory(snapshot);
+    for (const group of audit.duplicates) {
+      for (const p of group.profiles) {
+        duplicateIds.add(p.id.trim());
+        if (group.distinctLinkedAccounts) conflictingIds.add(p.id.trim());
+      }
+    }
+  }
+  const governanceIssues = new Set<string>();
+  for (const row of auditBrokerDirectory(server).quality) {
+    if (row.issues.some(issue => ['Unknown governance state', 'Approved claim without linked account',
+      'Linked account without approved claim', 'Approved claim not verified', 'Active access with suspended verification',
+      'Commercial directory with residential-only segment'].includes(issue))) governanceIssues.add(row.profile.id.trim());
+  }
+  const fresh = brokerDirectorySnapshotFresh(receivedAt, now);
+  const decisions = new Map<string, BrokerReconciliationDecision>();
+  for (const row of server) {
+    const key = row.id.trim();
+    if (row.directorySheet !== 'Commercial Brokers' && row.directorySheet !== 'Land & Multi-Segment') continue;
+    const local = workspaceIds.get(key) || [];
+    let reason: BrokerReconciliationReason | null = null;
+    if (!fresh) reason = 'Snapshot unavailable or expired';
+    else if (!key || row.id !== key || serverIds.get(key)?.length !== 1) reason = 'Missing or ambiguous profile ID';
+    else if (local.length !== 1 || local[0].id !== key) reason = 'Workspace profile missing or duplicated';
+    else if (!row.updatedAt.trim() || brokerSnapshotContent(row) !== brokerSnapshotContent(local[0])) reason = 'Profile changed since workspace load';
+    else if (conflictingIds.has(key)) reason = 'Conflicting linked accounts require review';
+    else if (duplicateIds.has(key)) reason = 'Duplicate evidence requires review';
+    else if (governanceIssues.has(key)) reason = 'Governance inconsistency requires review';
+    decisions.set(key, { reason, canEdit: reason === null, canInvite: reason === null && getBrokerOnboardingReadiness(row).canPrepareInvitation });
+  }
+  const base = summarizeBrokerOnboarding(server);
+  const queues = { ...base.queues, ready: [], details: [], claimed: [], review: [...base.queues.review] } as typeof base.queues;
+  for (const key of ['ready', 'details', 'claimed'] as const) {
+    for (const row of base.queues[key]) {
+      if (decisions.get(row.id.trim())?.reason) queues.review.push(row);
+      else queues[key].push(row);
+    }
+  }
+  return { ...base, queues, decisions, fresh,
+    workspaceOnlyIds: [...workspaceIds].filter(([id, rows]) => !serverIds.has(id) && rows.some(p => p.directorySheet === 'Commercial Brokers' || p.directorySheet === 'Land & Multi-Segment')).length };
+}
