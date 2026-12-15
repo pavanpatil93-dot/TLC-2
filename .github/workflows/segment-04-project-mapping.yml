@@ -10,6 +10,7 @@ on:
       - 'scripts/segment-04-gia-persistence-route.test.mjs'
       - 'scripts/segment-04-gia-postgres.test.mjs'
       - 'scripts/segment-04-gia-http-visibility.test.mjs'
+      - 'scripts/segment-04-gia-express-integration.test.ts'
       - '.github/workflows/segment-04-project-mapping.yml'
 permissions:
   contents: read
@@ -46,3 +47,24 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --test scripts/segment-04-gia-postgres.test.mjs
+  express-integration-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c4121cde89d638962284dd0c4563eb3faae63009
+          path: dev1-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          cp scripts/segment-04-gia-express-integration.test.ts dev1-fixture/tests/
+          cp scripts/segment-04-gia-transaction-contract.mjs dev1-fixture/scripts/
+          cd dev1-fixture
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --import tsx --test tests/segment-04-gia-express-integration.test.ts
