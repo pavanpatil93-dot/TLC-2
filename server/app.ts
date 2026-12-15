@@ -1,3 +1,4 @@
+import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,6 +63,7 @@ import {
 import {
   filterEnquiriesForPrincipal,
   isReverificationCandidate,
+  isApprovedPropertyMedia,
   isVerifiedPublicAvailable,
   projectBrokerProfile,
   projectBrokerRequirement,
@@ -700,12 +702,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const item = await db.getPropertyByIdOrCode(req.params.id);
       const media = item?.mediaItems?.find(m => m.id === req.params.mediaId);
       if (!item || item.id !== req.params.id || !isVerifiedPublicAvailable(item) ||
-          !media?.approvedForPublic || media.approvalStatus !== 'Approved') {
+          !media || !isApprovedPropertyMedia(item, media)) {
         res.sendStatus(404);
         return;
       }
       const image = decodeDataImageUrl(media.url);
       if (!image) { res.sendStatus(404); return; }
+      res.set('Cache-Control','private, no-store');
       res.type(image.contentType).send(image.buffer);
     } catch (err) { handleRouteError(res, err); }
   });
@@ -1684,8 +1687,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
 
       res.setHeader('Cache-Control', 'private, no-store');
-      const staffViewer = Boolean(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role));
-      if (prop.portfolio !== 'Commercial' || (!staffViewer && !isVerifiedPublicAvailable(prop))) {
+      if (!isVerifiedPublicAvailable(prop)) {
         res.status(404).json({
           ok: false,
           code: 'PROPERTY_NOT_PUBLICLY_AVAILABLE',
@@ -1699,9 +1701,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
       ]);
       const matchedProject = matchProjectForProperty(prop, projectsDb.filter(p => p.division === 'Commercial'));
-      const approvedCentral = mediaAll.filter(
-        (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
-      );
+      const approvedCentral = mediaAll.filter(m => {
+        if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
+        if (m.scope === 'UNIT') return m.propertyId === prop.id && isApprovedPropertyMedia(prop,m);
+        return !!matchedProject && m.projectId === matchedProject.id && (m.scope === 'PROJECT' || m.scope === 'TOWER');
+      });
 
       res.json({
         ok: true,
@@ -1738,7 +1742,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
       const matchingProject = projects.find(item => item.id === project.id) ?? project;
-      const publicUnits = allProps
+      const publicUnits = project.id === GIA_PROJECT_ID ? selectGiaMandateInventory(allProps) : allProps
         .filter((p) => {
           if (!isVerifiedPublicAvailable(p)) return false;
           const m = matchProjectForProperty(p, [matchingProject]);
@@ -2478,6 +2482,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
+      const shortlist = (req.body as { giaShortlistIds?: unknown })?.giaShortlistIds;
+      let shortlistNote = '';
+      if (shortlist !== undefined) {
+        const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
+          ? validateGiaShortlist(shortlist, await db.listProperties()) : null;
+        if (!selected) {
+          res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
+          return;
+        }
+        shortlistNote = '\nGIA shortlist: ' + selected.map(item => item.propertyCode).join(', ');
+      }
       const today = new Date().toISOString().slice(0, 10);
       const enquiry: PropertyEnquiry = {
         contactConsent: true,
@@ -2497,7 +2512,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ownerAccountId: resolvedProperty?.submittedById,
         preferredDate: body.preferredDate,
         preferredTime: body.preferredTime,
-        message: body.message.trim(),
+        message: body.message.trim() + shortlistNote,
         status: 'New',
         createdAt: today,
         updatedAt: today,
@@ -2625,6 +2640,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
       }
 
+      const shortlist = (req.body as { giaShortlistIds?: unknown })?.giaShortlistIds;
+      let shortlistNote = '';
+      if (shortlist !== undefined) {
+        const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
+          ? validateGiaShortlist(shortlist, await db.listProperties()) : null;
+        if (!selected) {
+          res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
+          return;
+        }
+        shortlistNote = '\nGIA shortlist: ' + selected.map(item => item.propertyCode).join(', ');
+      }
+
       const verifiedReferral = body.refToken?.trim()
         ? await verifyAndResolveReferral(body.refToken.trim(), config, db)
         : null;
@@ -2675,7 +2702,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         submissionChannel: 'Public Share Link',
         preferredDate: body.preferredDate?.trim() || undefined,
         preferredTime: body.preferredTime?.trim() || undefined,
-        message: body.message?.trim() || defaultMsg,
+        message: (body.message?.trim() || defaultMsg) + shortlistNote,
         status: 'New',
         createdAt: today,
         updatedAt: today,

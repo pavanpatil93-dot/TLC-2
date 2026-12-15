@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { parseInventoryTabRows } from '../server/masterSheet.js';
 import { calculateRateForBasis, primaryAmountForProperty } from '../src/utils/calculations.js';
 import { proposeInventoryReconciliation } from '../server/inventoryReconciliation.js';
-import { isVerifiedPublicAvailable, isReverificationCandidate } from '../server/projections.js';
+import { isVerifiedPublicAvailable, isReverificationCandidate, projectPublicProperty } from '../server/projections.js';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import { AvailabilityStatus, VerificationStatus, ArchiveStatus, UserRole, InventoryTab, AreaRateBasis, type PropertyItem } from '../src/types/tlc.js';
 
@@ -519,4 +519,41 @@ test('runtime source-missing publish cannot erase provenance through reconfirmat
   const existing={...fixture,sourceMissingFromMasterSheet:true};
   const r=await inventoryMutationHttp('POST','/api/admin/properties/'+fixture.id+'/reconfirm',{action:'publish'},UserRole.ADMIN,'Active',existing);
   assert.equal(r.status,409);assert.equal(r.body.code,'SOURCE_EVIDENCE_REQUIRED');assert.equal(r.writes,0);
+});
+
+test('public inventory projection never exposes unknown persisted fields, unreviewed legacy images or cross-property media',()=>{
+  const p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved' as const,projectId:'prj-cp-0197',images:['https://fixture.invalid/PRIVATE_LEGACY'],
+    privateExtension:'PRIVATE_EXTENSION',mediaItems:[
+      {id:'approved',url:'https://fixture.invalid/reviewed.png',category:'Cover',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,approvedForPublic:true,approvalStatus:'Approved',watermarked:true,addedAt:'2026-01-01',privateExtension:'PRIVATE_MEDIA'},
+      {id:'wrong',url:'https://fixture.invalid/PRIVATE_WRONG',category:'Cover',scope:'UNIT',propertyId:'another-property',approvedForPublic:true,approvalStatus:'Approved',watermarked:true,addedAt:'2026-01-01'},
+      {id:'pending',url:'https://fixture.invalid/PRIVATE_PENDING',category:'Cover',scope:'UNIT',approvedForPublic:true,approvalStatus:'Pending Review',watermarked:true,addedAt:'2026-01-01'}
+    ]} as unknown as PropertyItem;
+  const result=projectPublicProperty(p);
+  assert.deepEqual(result.images,['https://fixture.invalid/reviewed.png']);assert.equal(result.mediaItems?.length,1);
+  assert.doesNotMatch(JSON.stringify(result),/PRIVATE_/);
+  assert.deepEqual(projectPublicProperty({...p,mediaItems:undefined}).images,[]);
+});
+test('actual public property photo endpoint rejects unrelated approved media and pending listings',async()=>{
+  const valid={id:'media-valid',url:'data:image/png;base64,YQ==',category:'Cover',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,approvedForPublic:true,approvalStatus:'Approved',watermarked:true,addedAt:'2026-01-01'};
+  let p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',mediaItems:[valid,{...valid,id:'media-other',propertyId:'unrelated'}]} as unknown as PropertyItem;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>null},db:{getPropertyByIdOrCode:async()=>p},masterSheet:{}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const url='http://127.0.0.1:'+a.port+'/api/public/photos/'+fixture.id+'/';
+    const approved=await fetch(url+'media-valid');assert.equal(approved.status,200);assert.equal(approved.headers.get('cache-control'),'private, no-store');await approved.arrayBuffer();
+    const other=await fetch(url+'media-other');assert.equal(other.status,404);await other.text();
+    p={...p,verificationStatus:VerificationStatus.PENDING};
+    const pending=await fetch(url+'media-valid');assert.equal(pending.status,404);await pending.text();
+  }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+});
+test('actual public property detail blocks pending inventory even for active staff and filters unrelated central photos',async()=>{
+  let p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved' as const,projectId:'prj-cp-0197'};
+  const media={id:'good',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,url:'https://fixture.invalid/reviewed.png',category:'Cover',approvedForPublic:true,approvalStatus:'Approved'};
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'staff',role:UserRole.SUPER_ADMIN,status:'Active'})},
+    db:{getPropertyByIdOrCode:async()=>p,listProjects:async()=>[],listCentralMedia:async()=>[media,{...media,id:'other',propertyId:'another',url:'https://fixture.invalid/PRIVATE_OTHER'}]},masterSheet:{}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const url='http://127.0.0.1:'+a.port+'/api/public/properties/'+fixture.id;
+    const ok=await fetch(url);assert.equal(ok.status,200);const body=await ok.json();assert.equal(body.centralMediaLibrary.length,1);assert.doesNotMatch(JSON.stringify(body),/PRIVATE_/);
+    p={...p,verificationStatus:VerificationStatus.PENDING};
+    const denied=await fetch(url,{headers:{Authorization:'Bearer synthetic'}});assert.equal(denied.status,404);await denied.json();
+  }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
