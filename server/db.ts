@@ -110,6 +110,9 @@ export interface TlcDataRepository {
   searchPrivatePropertyIds(query: string): Promise<string[]>;
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
   upsertProperty(item: PropertyItem): Promise<PropertyItem>;
+  compareAndSetProperty(expected: PropertyItem, item: PropertyItem): Promise<PropertyItem | null>;
+  commitPropertyChange(expected: PropertyItem, item: PropertyItem, audit: AuditLogEntry, resolvedBy?: string): Promise<PropertyItem | null>;
+  createPropertyWithAudit(item: PropertyItem, audit: AuditLogEntry): Promise<PropertyItem | null>;
   bulkUpsertProperties(items: PropertyItem[]): Promise<number>;
   reconcileMasterSheetProperties(
     syncedItems: PropertyItem[],
@@ -690,6 +693,81 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       );
       if (rows[0]?.payload.id !== item.id) throw new Error('Property save was not confirmed.');
       return rows[0].payload;
+    },
+
+    // Existing-record-only optimistic CAS: exact stored JSONB, ID and code.
+    // No schema change, INSERT fallback, or implicit identity replacement.
+    async compareAndSetProperty(expected: PropertyItem, item: PropertyItem): Promise<PropertyItem | null> {
+      if (!expected.id || !expected.propertyCode || item.id !== expected.id || item.propertyCode !== expected.propertyCode)
+        throw new Error('Immutable property identity required.');
+      const rows = await safeQuery<{payload: PropertyItem}>(
+        `UPDATE tlc_properties SET verification_status=$3, availability_status=$4, payload=$5::jsonb, updated_at=NOW()
+         WHERE id=$1 AND property_code=$2 AND payload=$6::jsonb RETURNING payload`,
+        [expected.id, expected.propertyCode, item.verificationStatus, item.availabilityStatus, JSON.stringify(item), JSON.stringify(expected)]
+      );
+      return rows[0]?.payload ?? null;
+    },
+
+    // Atomic existing-record CAS, mandatory audit and optional request resolution.
+    // No sheet calls, migration, insert fallback or swallowed audit error.
+    async commitPropertyChange(expected, item, audit, resolvedBy) {
+      if (!expected.id || !expected.propertyCode || item.id !== expected.id || item.propertyCode !== expected.propertyCode ||
+          audit.resourceType !== 'property' || audit.resourceId !== expected.id) throw Error('Immutable property identity required.');
+      const client=await requirePool().connect();
+      try {
+        await client.query('BEGIN');
+        const result=await client.query<{payload: PropertyItem}>(
+          `UPDATE tlc_properties SET verification_status=$3, availability_status=$4, payload=$5::jsonb, updated_at=NOW()
+           WHERE id=$1 AND property_code=$2 AND payload=$6::jsonb RETURNING payload`,
+          [expected.id,expected.propertyCode,item.verificationStatus,item.availabilityStatus,JSON.stringify(item),JSON.stringify(expected)]
+        );
+        if(result.rowCount!==1){await client.query('ROLLBACK');return null;}
+        // Verify exact JSONB readback (including protected fields) before commit.
+        const confirmed=await client.query(
+          'SELECT id FROM tlc_properties WHERE id=$1 AND property_code=$2 AND payload=$3::jsonb AND verification_status=$4 AND availability_status=$5',
+          [item.id,item.propertyCode,JSON.stringify(item),item.verificationStatus,item.availabilityStatus]
+        );
+        if(confirmed.rowCount!==1)throw Error('Property persistence not confirmed.');
+        if(resolvedBy!==undefined){
+          await client.query(
+            `UPDATE tlc_reverification_requests SET status='Completed',
+             payload=payload || jsonb_build_object('status','Completed','completedAt',$2::text,'completedBy',$3::text)
+             WHERE property_id=$1 AND status='Requested'`,
+            [item.id,new Date().toISOString().slice(0,10),resolvedBy]
+          );
+        }
+        await client.query(
+          `INSERT INTO tlc_audit_logs(actor_id,actor_email,actor_role,action,resource_type,resource_id,metadata,created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,NOW())`,
+          [audit.actorId,audit.actorEmail,audit.actorRole,audit.action,audit.resourceType,audit.resourceId,JSON.stringify(audit.metadata??{})]
+        );
+        await client.query('COMMIT');
+        return result.rows[0].payload;
+      }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+    },
+
+    // Insert-only creation. Serialize against competing property writes even
+    // where a normalized code uniqueness constraint has not been approved.
+    async createPropertyWithAudit(item,audit) {
+      if(!item.id?.trim()||!item.propertyCode?.trim()||audit.resourceType!=='property'||audit.resourceId!==item.id)throw Error('Invalid property identity.');
+      const client=await requirePool().connect();
+      try{
+        await client.query('BEGIN');
+        await client.query('LOCK TABLE tlc_properties IN SHARE ROW EXCLUSIVE MODE');
+        const duplicate=await client.query('SELECT id FROM tlc_properties WHERE id=$1 OR lower(trim(property_code))=lower(trim($2))',[item.id,item.propertyCode]);
+        if(duplicate.rowCount){await client.query('ROLLBACK');return null;}
+        const saved=await client.query<{payload:PropertyItem}>(
+          'INSERT INTO tlc_properties(id,property_code,verification_status,availability_status,payload,updated_at) VALUES ($1,$2,$3,$4,$5::jsonb,NOW()) RETURNING payload',
+          [item.id,item.propertyCode,item.verificationStatus,item.availabilityStatus,JSON.stringify(item)]);
+        const confirmed=await client.query('SELECT id FROM tlc_properties WHERE id=$1 AND property_code=$2 AND payload=$3::jsonb AND verification_status=$4 AND availability_status=$5',
+          [item.id,item.propertyCode,JSON.stringify(item),item.verificationStatus,item.availabilityStatus]);
+        if(saved.rowCount!==1||confirmed.rowCount!==1)throw Error('Property creation not confirmed.');
+        await client.query(
+          `INSERT INTO tlc_audit_logs(actor_id,actor_email,actor_role,action,resource_type,resource_id,metadata,created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,NOW())`,
+          [audit.actorId,audit.actorEmail,audit.actorRole,audit.action,audit.resourceType,audit.resourceId,JSON.stringify(audit.metadata??{})]);
+        await client.query('COMMIT');return saved.rows[0].payload;
+      }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     },
 
     async bulkUpsertProperties(items: PropertyItem[]): Promise<number> {

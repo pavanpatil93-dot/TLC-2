@@ -29,6 +29,21 @@ export function usePlayback(count: number, index: number, advance: () => void, b
     () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
   );
   const [hover, setHover] = useState(false);
+  // Respect a newly enabled OS reduced-motion preference without auto-resuming
+  // when it is disabled. Users can still explicitly choose to play.
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setPaused(true);
+    };
+    if (preference.addEventListener) {
+      preference.addEventListener('change', onChange);
+      return () => preference.removeEventListener('change', onChange);
+    }
+    preference.addListener(onChange);
+    return () => preference.removeListener(onChange);
+  }, []);
   useEffect(() => {
     if (!visible || paused || hover || blocked || count < 2) return;
     const timer = window.setInterval(() => {
@@ -37,13 +52,22 @@ export function usePlayback(count: number, index: number, advance: () => void, b
     return () => clearInterval(timer);
   }, [count, index, visible, paused, hover, blocked]);
   return {
-    stage: { ref, onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false) },
+    stage: {
+      ref,
+      onMouseEnter: () => setHover(true),
+      onMouseLeave: () => setHover(false),
+      // Keyboard focus must stop autoplay until the user explicitly restarts it.
+      // Pointer focus does not toggle playback before a click on the play control.
+      onFocusCapture: (event: React.FocusEvent<HTMLDivElement>) => {
+        if (event.target.matches(':focus-visible')) setPaused(true);
+      },
+    },
     control: count > 1 && (
       <button
         type="button"
         aria-label={paused ? 'Play slideshow' : 'Pause slideshow'}
         className="absolute top-2.5 right-12 z-10 grid size-8 place-items-center rounded-lg bg-black/65 text-white"
-        onClick={() => setPaused(!paused)}
+        onClick={() => setPaused(value => !value)}
       >
         {paused ? <Play size={14} /> : <Pause size={14} />}
       </button>
