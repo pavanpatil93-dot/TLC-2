@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Pool } from 'pg';
+import {createGiaDurableRuntime} from '../server/giaDurableRuntime.js';
+import {createTlcApiApp,type TlcServerDeps} from '../server/app.js';
 import { createGiaPostgresVersionLedger,createGiaPostgresSnapshotReader } from '../server/giaPostgresEvidence.js';
 import { createGiaMasterSheetEvidenceProvider } from '../server/giaMasterSheetEvidence.js';
 import { GIA_SOURCE_SHEET,createGiaPublicReadRepository } from '../server/giaStrictEligibility.js';
@@ -101,4 +103,62 @@ test('actual evidence providers share durable floor across restart and cache hit
  assert.ok(await first());const newer=createGiaMasterSheetEvidenceProvider(transport('11') as any,{ledger:createGiaPostgresVersionLedger(f.b)});assert.ok(await newer());
  assert.equal(await first(),null);const restarted=createGiaMasterSheetEvidenceProvider(transport('10') as any,{ledger:createGiaPostgresVersionLedger(f.b)});assert.equal(await restarted(),null);
  assert.equal(await f.floor(),'11');
+});
+
+test('read-only durable floor assertion rejects old and unobserved versions without changing floor',async t=>{
+ const f=await fixture(t),ledger=f.ledger();await ledger.observe(obs('10'),signal());
+ await ledger.assertCurrent(obs('10'),signal());
+ for(const v of ['9','11'])await assert.rejects(ledger.assertCurrent(obs(v),signal()),/unavailable/);
+ assert.equal(await f.floor(),'10');
+});
+test('acquired repository view rejects GIA after another instance advances floor',async t=>{
+ const f=await fixture(t),rt=createGiaDurableRuntime({transport:transport('10') as any,ledgerPool:f.a,inventoryPool:f.a});
+ const db:any={listProperties:async()=>{throw Error('legacy fallback');},listCentralMedia:async()=>[]};
+ const view=await createGiaPublicReadRepository(db,rt.giaSourceEvidence,rt.giaSnapshotOptions);
+ assert.equal((await view.listProperties()).length,2);
+ await createGiaPostgresVersionLedger(f.b).observe(obs('11'),signal());
+ assert.equal(await view.getPropertyByIdOrCode(row.id),null);
+ assert.deepEqual((await view.listProperties()).map(p=>p.id),['fixture-2']);
+});
+async function runtimeApp(t:any,f:Awaited<ReturnType<typeof fixture>>,version:string){
+ const rt=createGiaDurableRuntime({transport:transport(version) as any,ledgerPool:f.a,inventoryPool:f.b});
+ const project={id:'prj-cp-0197',officialName:'Gera Imperium Alpha',locality:'Kharadi',division:'Commercial'};
+ const enquiries:any[]=[];
+ const deps={...rt,config:{isProduction:true,isVercel:false,resolvedAllowedOrigins:[]},authService:{},db:{
+ isConfigured:()=>true,listProperties:async()=>{throw Error('legacy fallback forbidden');},
+ getPropertyByIdOrCode:async()=>{throw Error('legacy fallback forbidden');},
+ listProjects:async()=>[project],applyProjectEdits:async(p:any)=>p,listCentralMedia:async()=>[],
+ createEnquiry:async(e:any)=>{enquiries.push(e);return e;},recordAuditLog:async()=>{}
+ },masterSheet:{isConfigured:()=>false,isAuthorizedSheet:()=>false}} as unknown as TlcServerDeps;
+ const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+ await new Promise<void>((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+ t.after(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));});
+ const addr=server.address();if(!addr||typeof addr==='string')throw Error('listener');
+ return {enquiries,rt,request:async(path:string,body?:any)=>{const res=await fetch('http://127.0.0.1:'+addr.port+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:undefined);return {status:res.status,body:res.headers.get('content-type')?.includes('json')?await res.json():await res.text()};}};
+}
+const direct='/api/public/properties/fixture-1',feed='/api/properties/public',project='/api/public/projects/prj-cp-0197',enquiry='/api/enquiries/public';
+const enquiryBody={contactConsent:true,requesterName:'Synthetic Visitor',requesterPhone:'0000000000',kind:'Site Visit',propertyId:'fixture-1'};
+test('actual Express uses opt-in durable source and database snapshot instead of legacy fallback',async t=>{
+ const f=await fixture(t),app=await runtimeApp(t,f,'10');
+ for(const path of [project,'/api/public/projects/gera-imperium-alpha']){const p=await app.request(path);assert.equal(p.status,200);assert.equal(p.body.properties.length,1);}
+ assert.equal((await app.request(direct)).status,200);assert.equal((await app.request(feed)).body.items.length,2);
+ assert.equal((await app.request(enquiry,enquiryBody)).status,201);assert.equal(app.enquiries.length,1);
+});
+test('actual Express old instance fails closed after newer instance advances durable version',async t=>{
+ const f=await fixture(t),a=await runtimeApp(t,f,'10'),b=await runtimeApp(t,f,'11');
+ assert.equal((await a.request(direct)).status,200);assert.equal((await b.request(direct)).status,200);
+ assert.equal((await a.request(direct)).status,404);assert.equal((await a.request(project)).body.properties.length,0);
+ assert.equal((await a.request(feed)).body.items.length,1);
+ assert.equal((await a.request(enquiry,enquiryBody)).status,404);assert.equal(a.enquiries.length,0);
+});
+test('actual Express repository rejects column payload mismatch without legacy fallback',async t=>{
+ const f=await fixture(t),app=await runtimeApp(t,f,'10');assert.equal((await app.request(direct)).status,200);
+ await f.a.query("UPDATE tlc_properties SET verification_status='Pending' WHERE id='fixture-1'");
+ const response=await app.request(direct);assert.ok(response.status>=400);assert.doesNotMatch(JSON.stringify(response.body),/fixture-only|SELECT |PRIVATE_FIXTURE/);
+});
+test('actual Express missing ledger table cannot grant GIA publication',async t=>{
+ const f=await fixture(t),app=await runtimeApp(t,f,'10');
+ await f.a.query('DROP TABLE tlc_gia_source_version_floor');
+ assert.equal((await app.request(direct)).status,404);assert.equal((await app.request(project)).body.properties.length,0);
+ assert.equal((await app.request(enquiry,enquiryBody)).status,404);assert.equal(app.enquiries.length,0);
 });
