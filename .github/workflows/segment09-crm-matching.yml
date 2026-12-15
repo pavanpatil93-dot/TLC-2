@@ -18,6 +18,12 @@ on:
       - 'server/crmStrictJson.ts'
       - 'src/utils/crmSyncOutbox.ts'
       - 'src/utils/crmSyncCoordinator.ts'
+      - 'src/utils/crmSyncLifecycle.ts'
+      - 'tests/crm-sync-lifecycle.test.ts'
+      - 'tests/crm-sync-crash-recovery.test.ts'
+      - 'tests/crm-sync-recovery-contract.test.ts'
+      - 'tests/fixtures/crmCrashChild.ts'
+      - 'tests/fixtures/crm-sync-recovery-v1.json'
       - 'tests/crm-sync-coordinator.test.ts'
       - 'tests/fixtures/crmEncryptedSyncStore.ts'
       - 'tests/fixtures/crmSessionHttpTransport.ts'
@@ -69,6 +75,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts tests/crm-duplicate-candidates.test.ts tests/crm-source-review.test.ts tests/crm-foundation-repository.test.ts tests/crm-foundation-postgres.test.ts tests/crm-canonical-evidence.test.ts tests/crm-canonical-evidence-postgres.test.ts tests/crm-foundation-http.test.ts tests/crm-foundation-http-postgres.test.ts tests/crm-strict-json.test.ts tests/crm-shared-contract.test.ts tests/crm-sync-outbox.test.ts tests/crm-sync-coordinator.test.ts tests/crm-encrypted-sync.test.ts tests/crm-sync-http-e2e.test.ts
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts tests/crm-duplicate-candidates.test.ts tests/crm-source-review.test.ts tests/crm-foundation-repository.test.ts tests/crm-foundation-postgres.test.ts tests/crm-canonical-evidence.test.ts tests/crm-canonical-evidence-postgres.test.ts tests/crm-foundation-http.test.ts tests/crm-foundation-http-postgres.test.ts tests/crm-strict-json.test.ts tests/crm-shared-contract.test.ts tests/crm-sync-outbox.test.ts tests/crm-sync-coordinator.test.ts tests/crm-encrypted-sync.test.ts tests/crm-sync-http-e2e.test.ts tests/crm-sync-lifecycle.test.ts tests/crm-sync-crash-recovery.test.ts tests/crm-sync-recovery-contract.test.ts
         env:
           TLC_CRM_LOCAL_PG_TEST: '1'
