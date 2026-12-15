@@ -239,6 +239,26 @@ let signingOut = false;
 let sessionGeneration = 0;
 let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;
 export const SESSION_INVALIDATED_EVENT = 'tlc:session-invalidated';
+export const CROSS_TAB_SESSION_KEY = 'tlc_auth_transition_v1';
+let remoteGeneration = 0;
+let remoteSessionBlocked = false;
+
+// Store only a non-secret invalidation marker, never identity or session tokens.
+function announceAccountTransition() {
+  if (typeof window === 'undefined') return;
+  try { window.localStorage.setItem(CROSS_TAB_SESSION_KEY, 'v1:' + Date.now() + ':' + Math.random().toString(36).slice(2)); }
+  catch { /* Storage may be unavailable; same-tab protections remain active. */ }
+}
+export function handleCrossTabSessionSignal(key: string | null, value: string | null): boolean {
+  if (key !== CROSS_TAB_SESSION_KEY || !value || !/^v1:\d+:\w+$/.test(value)) return false;
+  remoteGeneration += 1;
+  remoteSessionBlocked = true;
+  invalidateLocalSession();
+  return true;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => { handleCrossTabSessionSignal(event.key, event.newValue); });
+}
 
 function invalidateLocalSession() {
   sessionGeneration += 1;
@@ -255,15 +275,23 @@ let authTransition: Promise<unknown> | null = null;
 export function getSessionGeneration(): number { return sessionGeneration; }
 
 // Serialize explicit account changes with refresh-cookie rotation.
-function runAuthTransition<T>(operation: () => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
+function runAuthTransition<T>(operation: (isCurrent: () => boolean) => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
   const generation = ++sessionGeneration;
+  const remote = remoteGeneration;
   const previous = authTransition;
   const pendingRefresh = renewal;
   const next = (async () => {
     if (previous) await previous.catch(() => {});
     if (pendingRefresh) await pendingRefresh;
-    const result = await operation();
-    return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+    if (remote !== remoteGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+    announceAccountTransition();
+    try {
+      const result = await operation(() => generation === sessionGeneration);
+      return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+    } finally {
+      // Notify peers after the server may have changed the shared cookie.
+      announceAccountTransition();
+    }
   })();
   authTransition = next;
   void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});
@@ -272,6 +300,7 @@ function runAuthTransition<T>(operation: () => Promise<ApiResponse<T>>): Promise
 
 export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> {
   if (signingOut || authTransition) return Promise.resolve({ ok: false, status: 0, code: 'AUTH_TRANSITION' });
+  if (remoteSessionBlocked) return Promise.resolve({ ok: false, status: 401, code: 'SESSION_IDENTITY_CHANGED', message: 'Account changed in another tab. Please sign in again.' });
   if (renewal) return renewal;
   const generation = sessionGeneration;
   renewal = apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false)
@@ -315,7 +344,8 @@ export async function apiRequest<T>(
   }
   const requestToken = inMemoryAccessToken;
   const generation = sessionGeneration;
-  if (requestToken) {
+  const targetedCleanup = url === '/api/auth/logout/superseded';
+  if (requestToken && !targetedCleanup) {
     headers.set('Authorization', `Bearer ${requestToken}`);
   }
 
@@ -323,7 +353,7 @@ export async function apiRequest<T>(
     const response = await fetch(url, {
       ...options,
       headers,
-      credentials: 'same-origin',
+      credentials: targetedCleanup ? 'omit' : 'same-origin',
     });
 
     if (response.status === 401 && allowRenewal && requestToken && inMemoryAccessToken && !signingOut && !authTransition && generation === sessionGeneration && !url.startsWith('/api/auth/')) {
@@ -358,7 +388,7 @@ export async function apiRequest<T>(
 
 export const tlcApi = {
   async login(email: string, password: string, requireStaff = false) {
-    return runAuthTransition(async () => {
+    return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
         ok: boolean;
         message: string;
@@ -370,7 +400,18 @@ export const tlcApi = {
       const token = res.data?.data?.accessToken;
       const principal = res.data?.data?.principal;
       if (res.ok && token && principal) {
-        acceptSession(token, principal);
+        if (isCurrent()) {
+          remoteSessionBlocked = false;
+          acceptSession(token, principal);
+        } else {
+          // A late response must not restore a superseded account or revoke a
+          // different session currently represented by the browser cookie.
+          await apiRequest('/api/auth/logout/superseded', {
+            method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` },
+          }, false);
+          setInMemoryAccessToken(null);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
       }
       return res;
     });
@@ -385,7 +426,7 @@ export const tlcApi = {
     company?: string;
     reraNumber?: string;
   }) {
-    return runAuthTransition(async () => {
+    return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
         ok: boolean;
         message: string;
@@ -397,7 +438,18 @@ export const tlcApi = {
       const token = res.data?.data?.accessToken;
       const principal = res.data?.data?.principal;
       if (res.ok && token && principal) {
-        acceptSession(token, principal);
+        if (isCurrent()) {
+          remoteSessionBlocked = false;
+          acceptSession(token, principal);
+        } else {
+          // A late response must not restore a superseded account or revoke a
+          // different session currently represented by the browser cookie.
+          await apiRequest('/api/auth/logout/superseded', {
+            method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` },
+          }, false);
+          setInMemoryAccessToken(null);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
       }
       return res;
     });
@@ -411,7 +463,7 @@ export const tlcApi = {
   },
 
   async verifyPhoneOtp(phone: string, otp: string) {
-    return runAuthTransition(async () => {
+    return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
         ok: boolean;
         message: string;
@@ -423,7 +475,18 @@ export const tlcApi = {
       const token = res.data?.data?.accessToken;
       const principal = res.data?.data?.principal;
       if (res.ok && token && principal) {
-        acceptSession(token, principal);
+        if (isCurrent()) {
+          remoteSessionBlocked = false;
+          acceptSession(token, principal);
+        } else {
+          // A late response must not restore a superseded account or revoke a
+          // different session currently represented by the browser cookie.
+          await apiRequest('/api/auth/logout/superseded', {
+            method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` },
+          }, false);
+          setInMemoryAccessToken(null);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
       }
       return res;
     });
