@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { revokeCurrentSession } from './authLogout.js';
 import { authCallbackUrl } from './authRedirect.js';
+import { confirmEmailTokenHash } from './authEmailVerification.js';
 import { verifyLiveSession, type SessionLookup } from './sessionLiveness.js';
 import type { NextFunction, Request, Response } from 'express';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
@@ -58,6 +59,7 @@ export interface AuthService {
   }): Promise<AuthServiceResult<Partial<SessionPayload>>>;
   sendPhoneOtp(phone: string): Promise<AuthServiceResult>;
   verifyPhoneOtp(phone: string, token: string): Promise<AuthServiceResult<SessionPayload>>;
+  confirmEmailVerification(input: unknown): Promise<AuthServiceResult>;
   requestPasswordReset(email: string, redirectOrigin?: string): Promise<AuthServiceResult>;
   completePasswordReset(payload: {
     accessToken?: string;
@@ -479,6 +481,24 @@ export function createSupabaseAuthService(
           principal,
         },
       };
+    },
+
+    async confirmEmailVerification(input: unknown) {
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+      return confirmEmailTokenHash(input, {
+        async exchange(tokenHash, type) {
+          const { data, error } = await client.auth.verifyOtp({ token_hash: tokenHash, type });
+          return { user: data.user, accessToken: data.session?.access_token, error };
+        },
+        async verifyUser(token) {
+          const { data, error } = await client.auth.getUser(token);
+          return error ? null : data.user;
+        },
+        async revoke(token) {
+          return client.auth.admin.signOut(token, 'local');
+        },
+      }, sessionLookup);
     },
 
     async requestPasswordReset(email: string, redirectOrigin?: string) {
