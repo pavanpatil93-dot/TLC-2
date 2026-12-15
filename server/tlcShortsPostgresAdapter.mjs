@@ -42,6 +42,19 @@ export function createPostgresShortsAdapter(pool){
           async appendVisitAudit(e){
             const out=await query('INSERT INTO tlc_shorts_p3_visit_audit(receipt_id,requester_id,action) VALUES ($1,$2,$3)',[e.receiptId,e.requesterId,e.action]);return out.rowCount===1;
           },
+          // P5 disposable account aggregate; caller derives account from verified
+          // evidence in this transaction. Never expose this raw port to clients.
+          async readAccountLibrary(accountId){
+            const r=await query('SELECT state FROM tlc_shorts_p5_library WHERE account_id=$1 FOR UPDATE',[accountId]);return r.rows[0]?.state??null;
+          },
+          async compareAndSetAccountLibrary(accountId,expected,next){
+            if(!Number.isSafeInteger(expected)||expected<0||!Number.isSafeInteger(next?.revision)||next.revision!==expected+1)throw Error('invalid-library-revision');
+            const args=[accountId,next.revision,JSON.stringify(next),expected];
+            const result=expected===0
+              ?await query('INSERT INTO tlc_shorts_p5_library(account_id,revision,state) VALUES ($1,$2,$3::jsonb) ON CONFLICT(account_id) DO NOTHING',args.slice(0,3))
+              :await query('UPDATE tlc_shorts_p5_library SET revision=$2,state=$3::jsonb WHERE account_id=$1 AND revision=$4',args);
+            return result.rowCount===1;
+          },
           async appendAudit(e){
             const result=await query('INSERT INTO tlc_shorts_p1_audit (video_id,version,actor_id,action) VALUES ($1,$2,$3,$4)',[e.videoId,e.version,e.actorId,e.action]);
             return result.rowCount===1;

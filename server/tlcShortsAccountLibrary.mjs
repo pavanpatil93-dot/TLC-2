@@ -49,7 +49,7 @@ export function createShortsAccountLibrary(adapter,{clock=Date.now,resolveAccoun
   }catch{throw Error('shorts-library-unavailable')}
  }
  async function mutate(input,context){
-  const action=input?.action,keys=action==='save'||action==='remove'?['action','expectedRevision','shortId']:action==='clear-saves'||action==='disable-personalization'?['action','expectedRevision']:action==='set-preferences'?['action','expectedRevision','categories','consent']:null;
+  const action=input?.action,keys=action==='save'||action==='remove'?['action','expectedRevision','shortId']:['clear-saves','disable-personalization','clear-library','purge-revoked-preferences'].includes(action)?['action','expectedRevision']:action==='set-preferences'?['action','expectedRevision','categories','consent']:null;
   if(!keys||!exact(input,keys)||!rev(input.expectedRevision)||(keys.includes('shortId')&&!id(input.shortId))||
    (action==='set-preferences'&&(input.consent!==true||!validCategories(input.categories))))return null;
   const cmd={action,expectedRevision:input.expectedRevision,shortId:input.shortId,categories:action==='set-preferences'?[...input.categories].sort():null};
@@ -68,6 +68,13 @@ export function createShortsAccountLibrary(adapter,{clock=Date.now,resolveAccoun
    }else if(cmd.action==='remove')s.savedIds=s.savedIds.filter(x=>x!==cmd.shortId);
    else if(cmd.action==='clear-saves')s.savedIds=[];
    else if(cmd.action==='disable-personalization')s.preferences={enabled:false,categories:[],consentRevision:null};
+   else if(cmd.action==='clear-library'){
+    // Delete content, retain only account-scoped monotonic revision to prevent
+    // stale revision-zero requests resurrecting a deleted collection.
+    s.savedIds=[];s.preferences={enabled:false,categories:[],consentRevision:null};
+   }else if(cmd.action==='purge-revoked-preferences'){
+    if(s.preferences.enabled&&(a.consentRevision===null||s.preferences.consentRevision!==a.consentRevision))s.preferences={enabled:false,categories:[],consentRevision:null};
+   }
    else{
     if(a.consentRevision===null)return null;
     s.preferences={enabled:true,categories:cmd.categories,consentRevision:a.consentRevision};

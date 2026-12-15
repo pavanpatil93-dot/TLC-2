@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {createShortsAccountLibrary} from '../server/tlcShortsAccountLibrary.mjs';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import {createShortsConversionHttp,createShortsSessionResolvers} from '../server/tlcShortsConversionHttp.mjs';
@@ -172,6 +173,54 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
      await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"status\":\"Suspended\"}'::jsonb WHERE kind='principal' AND evidence_key='session-b'");
      const revoked=await send();assert.equal(revoked.status,409);assert.deepEqual(await revoked.json(),{error:'visit-not-available'});assert.equal((await visitRows()).audit.length,before.audit.length+1);
     }finally{await new Promise(r=>server.close(r))}
+  });
+  // Independent real connections; no application auth or real account IDs.
+  const libraryOpts={clock:()=>1000,resolveAccount:async(_tx,ctx)=>['lib-a','lib-b'].includes(ctx)?{accountId:ctx,evidenceKey:ctx,version:1}:null};
+  const libraryA=createShortsAccountLibrary(createPostgresShortsAdapter(pool),libraryOpts),libraryB=createShortsAccountLibrary(createPostgresShortsAdapter(pool),libraryOpts);
+  const save=(shortId,expectedRevision)=>({action:'save',shortId,expectedRevision});
+  const pref=(expectedRevision,categories=['property-tour'])=>({action:'set-preferences',expectedRevision,categories,consent:true});
+  const rawLibrary=async accountId=>(await pool.query('SELECT state FROM tlc_shorts_p5_library WHERE account_id=$1',[accountId])).rows[0]?.state??null;
+  await t.test('account library: concurrent first insert and duplicate prevention',async()=>{
+    for(const accountId of ['lib-a','lib-b'])await evidence('principal',accountId,{accountId,status:'Active',tokenVerified:true,sessionExpiresAtMs:2000,personalizationConsent:true,consentPurpose:'shorts-personalization',consentRevision:1,consentValidUntilMs:2000});
+    const fresh={checkedAtMs:500,validUntilMs:2000};
+    for(const [sid,content] of [['sLib1','993'],['sLib2','994']]){
+      const k='facebook:'+content;await evidence('rights',k,{identityKey:k,evidenceId:'r'+content,basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,commercialCategory:'property-tour',...fresh});
+      await sub(a,sid,'https://facebook.com/reel/'+content);await act(a,sid,'approve',1);await act(a,sid,'publish',2);
+    }
+    const r=await Promise.all([libraryA.mutate(save('sLib1',0),'lib-a'),libraryB.mutate(save('sLib1',0),'lib-a')]);
+    assert.deepEqual(r.map(x=>x.status).sort(),['conflict','updated']);assert.deepEqual((await rawLibrary('lib-a')).savedIds,['sLib1']);assert.equal((await libraryA.mutate(save('sLib1',1),'lib-a')).status,'unchanged');
+  });
+  await t.test('account library: concurrent preference and save CAS, no lost updates',async()=>{
+    const r=await Promise.all([libraryA.mutate(pref(1),'lib-a'),libraryB.mutate(save('sLib2',1),'lib-a')]);assert.deepEqual(r.map(x=>x.status).sort(),['conflict','updated']);
+    const s=await rawLibrary('lib-a');assert.equal(s.revision,2);
+    if(!s.preferences.enabled)assert.equal((await libraryA.mutate(pref(2),'lib-a')).status,'updated');
+    else assert.equal((await libraryB.mutate(save('sLib2',2),'lib-a')).status,'updated');
+    assert.deepEqual((await rawLibrary('lib-a')).savedIds,['sLib1','sLib2']);assert.equal((await rawLibrary('lib-a')).preferences.enabled,true);
+  });
+  await t.test('account library: separate account and independent pool persistence',async()=>{
+    assert.equal((await libraryB.read('lib-b')).items.length,0);assert.equal(await libraryA.mutate({...save('sLib2',0),accountId:'lib-a'},'lib-b'),null);
+    await libraryB.mutate(save('sLib2',0),'lib-b');
+    const freshPool=new pg.Pool({host:'127.0.0.1',port:5432,database:'tlc_shorts_ci',user:'shorts_ci',password:'shorts_ci_fixture_only',max:2,connectionTimeoutMillis:5000,ssl:false});
+    try{const fresh=createShortsAccountLibrary(createPostgresShortsAdapter(freshPool),libraryOpts);assert.deepEqual((await fresh.read('lib-a')).items.map(x=>x.shortId),['sLib1','sLib2']);assert.deepEqual((await fresh.read('lib-b')).items.map(x=>x.shortId),['sLib2']);assert.equal((await fresh.read('lib-a')).revision,3)}finally{await freshPool.end()}
+  });
+  await t.test('account library: revoked consent suppresses and explicit purge erases preferences',async()=>{
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||$2::jsonb WHERE kind='principal' AND evidence_key=$1",['lib-a',JSON.stringify({personalizationConsent:false})]);
+    const revoked=createShortsAccountLibrary(createPostgresShortsAdapter(pool),{...libraryOpts,resolveAccount:async(_tx,c)=>c==='lib-a'?{accountId:c,evidenceKey:c,version:2}:null});
+    assert.equal(await libraryA.read('lib-a'),null);assert.deepEqual((await revoked.read('lib-a')).preferences,{enabled:false,categories:[]});assert.equal(await revoked.mutate(pref(3),'lib-a'),null);
+    assert.deepEqual(await revoked.mutate({action:'purge-revoked-preferences',expectedRevision:3},'lib-a'),{status:'updated',revision:4});assert.deepEqual((await rawLibrary('lib-a')).preferences,{enabled:false,categories:[],consentRevision:null});assert.equal((await revoked.read('lib-a')).items.length,2);
+  });
+  await t.test('account library: constraint failure rolls back aggregate',async()=>{
+    const before=await rawLibrary('lib-b');
+    await pool.query("ALTER TABLE tlc_shorts_p5_library ADD CONSTRAINT fixture_library_no_update CHECK(revision=1) NOT VALID");
+    try{await assert.rejects(libraryB.mutate(save('sLib1',1),'lib-b'),/shorts-library-unavailable/);assert.deepEqual(await rawLibrary('lib-b'),before)}
+    finally{await pool.query('ALTER TABLE tlc_shorts_p5_library DROP CONSTRAINT fixture_library_no_update')}
+  });
+  await t.test('account library: withdrawal hides DTO and clear removes data without revision reset',async()=>{
+    await act(a,'sLib2','withdraw',3);
+    const r=await libraryB.read('lib-b');assert.equal(r.items.length,0);assert.equal(r.unavailableCount,1);assert.equal(await libraryB.mutate(save('sLib2',1),'lib-b'),null);
+    assert.deepEqual(await libraryB.mutate({action:'clear-library',expectedRevision:1},'lib-b'),{status:'updated',revision:2});
+    assert.deepEqual(await rawLibrary('lib-b'),{revision:2,savedIds:[],preferences:{enabled:false,categories:[],consentRevision:null}});
+    assert.deepEqual(await libraryB.mutate(save('sLib1',0),'lib-b'),{status:'conflict',revision:2});assert.equal((await rawLibrary('lib-a')).savedIds.length,2);
   });
  }finally{await pool.end()}
 });
