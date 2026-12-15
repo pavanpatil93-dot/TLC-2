@@ -204,13 +204,13 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       const row=saved.rows[0], {projectId:_new,...protectedAfter}=row.payload,{projectId:_old,...protectedBefore}=record.payload;
       if(row.id!==id||row.code!==record.payload.code||row.payload.projectId!==projectId||digest(protectedAfter)!==digest(protectedBefore))throw Error('Protected payload changed');
       await this.auditMutation(c,actor.id,id,version,row.version,'project-link');
+      await this.saveReceipt(c,actor.id,requestKey,receipt?.fingerprint,id,row.version);
       if(afterAudit)await afterAudit();
       // Source/directory remain locked in the synthetic transaction. Real
       // external Google reads cannot be made atomic by these database locks.
       const directory=await reader.readCanonicalDirectory();
       const checked=await validateTrustedMapping(reader,current,{propertyId:id,expectedVersion:version,projectId},this.clock);
       if(checked.directoryDigest!==proposal.directoryDigest||directory.revisionAfter!==proposal.revision)throw Error('Directory drift');
-      await this.saveReceipt(c,actor.id,requestKey,receipt?.fingerprint,id,row.version);
       return row.version as string;
     });
   }
@@ -237,9 +237,9 @@ export class InventoryPostgresFixture implements InventoryAuditRepository {
       const protectedFields=(p:any)=>{const {priceOrRent,priceSale,rent,askingPriceUnit,...rest}=p;return rest;};
       if(!confirmsPersistedPrice(proposal,identity(row),kind)||digest(protectedFields(p))!==digest(protectedFields(row.payload)))throw Error('Price readback failed');
       await this.auditMutation(c,actor.id,id,version,row.version,mode==='reverify'?'price-reverify':'price-edit');
-      if(afterAudit)await afterAudit();
       const result={version:row.version as string,amounts:proposal.price.amounts};
       await this.saveReceipt(c,actor.id,requestKey,receipt?.fingerprint,id,result);
+      if(afterAudit)await afterAudit();
       return result;
     });
   }
