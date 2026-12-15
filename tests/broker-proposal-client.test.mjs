@@ -83,3 +83,27 @@ test('timeout aborts request, preserves same operation for explicit retry',async
  const f=fixture([()=>new Promise(()=>{}),ok]);await f.workflow.create(candidate);assert.equal(f.calls[0].signal.aborted,true);
  assert.equal(f.workflow.getState().phase,'uncertain');await f.workflow.retry();assert.equal(f.calls[0].body,f.calls[1].body);
 });
+
+test('verified selection GET supplies exact matching authoritative candidate; mismatched pair rejected',async()=>{
+ const f=fixture([reply({ok:true,candidate:{...candidate,propertyId:'other'}}),reply({ok:true,candidate})]);
+ await f.workflow.select('req-a','prop-a');assert.equal(f.workflow.getState().selection,null);
+ await f.workflow.select('req-a','prop-a');assert.deepEqual(f.workflow.getState().selection,candidate);
+ assert.equal(f.calls[0].path,'/proposal-candidates/req-a/prop-a');assert.equal(f.calls[0].method,'GET');
+});
+test('lost response recovery reads original operation without repeating write',async()=>{
+ const f=fixture([Error('network lost'),ok]);await f.workflow.create(candidate);
+ assert.equal(f.workflow.getState().operationId,op);await f.workflow.recover(id);assert.equal(f.calls.length,1);
+ await f.workflow.recover(op);assert.equal(f.calls[1].method,'GET');assert.equal(f.calls[1].path,'/proposal-operations/'+op);
+ assert.equal(f.workflow.getState().phase,'receipt');assert.equal(f.workflow.getState().retryAvailable,false);
+});
+test('missing receipt is inconclusive; original retry remains available',async()=>{
+ const f=fixture([Error('network'),reply({ok:false,code:'NOT_FOUND'},404),ok]);
+ await f.workflow.create(candidate);await f.workflow.recover(op);assert.equal(f.workflow.getState().phase,'uncertain');
+ f.workflow.reset();await f.workflow.create(candidate);assert.equal(f.calls.length,2);
+ await f.workflow.retry();assert.equal(f.calls[0].body,f.calls[2].body);
+});
+test('new session can recover known operation ID but cannot blindly recreate unknown operation',async()=>{
+ const f=fixture([reply({ok:false,code:'NOT_FOUND'},404),ok]);await f.workflow.recover(op);
+ assert.equal(f.workflow.getState().retryAvailable,false);await f.workflow.retry();await f.workflow.create(candidate);assert.equal(f.calls.length,1);
+ await f.workflow.recover(op);assert.equal(f.workflow.getState().phase,'receipt');
+});
