@@ -7,6 +7,7 @@ CREATE TABLE tlc_developer_sales.visit_evidence_history (
  verified boolean NOT NULL,
  attended_at timestamptz,
  actor_id text NOT NULL,
+ source_binding jsonb NOT NULL,
  evidence_ref text NOT NULL UNIQUE CHECK(tlc_developer_sales.valid_evidence_key(evidence_ref)),
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(visit_id,evidence_kind,revision),
@@ -47,7 +48,7 @@ CREATE FUNCTION tlc_developer_sales.review_visit_evidence(
 DECLARE v tlc_developer_sales.visits%ROWTYPE;
  prior tlc_developer_sales.visit_evidence_history%ROWTYPE;
  a tlc_developer_sales.project_authorizations%ROWTYPE;
- p jsonb; e jsonb; u jsonb; consent_time timestamptz; old_revision bigint; inserted integer;
+ p jsonb; e jsonb; u jsonb; consent_time timestamptz; old_revision bigint; inserted integer; binding jsonb;
 BEGIN
  IF NOT tlc_developer_sales.valid_evidence_key(p_actor)
  OR NOT tlc_developer_sales.valid_evidence_key(p_visit)
@@ -87,14 +88,15 @@ BEGIN
      OR u->>'portfolio' IS DISTINCT FROM 'Commercial' THEN RETURN 'denied'; END IF;
    END IF;
  END IF;
+ binding:=jsonb_build_array(v.enquiry_id,v.project_id,v.developer_id,extract(epoch from v.registered_at),v.source_namespace,v.source_ref);
  SELECT * INTO prior FROM tlc_developer_sales.visit_evidence_history
  WHERE visit_id=p_visit AND evidence_kind=p_kind ORDER BY revision DESC LIMIT 1;
  old_revision:=CASE WHEN FOUND THEN prior.revision ELSE 0 END;
  IF old_revision<>p_expected_revision THEN RETURN 'stale'; END IF;
  IF old_revision>0 AND prior.verified=p_verified AND prior.attended_at IS NOT DISTINCT FROM p_attended_at
- AND prior.evidence_ref=p_evidence_ref THEN RETURN 'unchanged'; END IF;
- INSERT INTO tlc_developer_sales.visit_evidence_history(visit_id,evidence_kind,revision,verified,attended_at,actor_id,evidence_ref)
- VALUES(p_visit,p_kind,old_revision+1,p_verified,p_attended_at,p_actor,p_evidence_ref)
+ AND prior.evidence_ref=p_evidence_ref AND prior.source_binding=binding THEN RETURN 'unchanged'; END IF;
+ INSERT INTO tlc_developer_sales.visit_evidence_history(visit_id,evidence_kind,revision,verified,attended_at,actor_id,source_binding,evidence_ref)
+ VALUES(p_visit,p_kind,old_revision+1,p_verified,p_attended_at,p_actor,binding,p_evidence_ref)
  ON CONFLICT DO NOTHING;
  GET DIAGNOSTICS inserted=ROW_COUNT;
  IF inserted=0 THEN RETURN 'conflict'; END IF;
@@ -122,6 +124,7 @@ DECLARE
   inserted integer;
   attendance tlc_developer_sales.visit_evidence_history%ROWTYPE;
   attribution tlc_developer_sales.visit_evidence_history%ROWTYPE;
+  binding jsonb;
 BEGIN
   IF p_account_id IS NULL OR p_account_id = '' OR p_account_id <> btrim(p_account_id)
      OR p_visit_id IS NULL OR p_visit_id = '' OR p_visit_id <> btrim(p_visit_id) THEN
@@ -139,6 +142,9 @@ BEGIN
   SELECT * INTO attribution FROM tlc_developer_sales.visit_evidence_history
     WHERE visit_id=v.visit_id AND evidence_kind='attribution' ORDER BY revision DESC LIMIT 1;
   IF NOT FOUND OR NOT attribution.verified OR attendance.attended_at IS DISTINCT FROM v.attended_at THEN RETURN 'denied'; END IF;
+
+  binding:=jsonb_build_array(v.enquiry_id,v.project_id,v.developer_id,extract(epoch from v.registered_at),v.source_namespace,v.source_ref);
+  IF attendance.source_binding IS DISTINCT FROM binding OR attribution.source_binding IS DISTINCT FROM binding THEN RETURN 'denied'; END IF;
 
   -- Exact account ID only; never email, metadata, submitter or developer name.
   PERFORM 1 FROM public.tlc_user_profiles
