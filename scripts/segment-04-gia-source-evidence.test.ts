@@ -64,3 +64,42 @@ test('large full-population indexes preserve unrelated inventory and quarantine 
  const filtered=await createGiaPublicReadRepository(db,async()=>e as any);
  assert.equal((await filtered.listProperties()).length,5000);assert.equal(await filtered.getPropertyByIdOrCode(row.id),null);assert.equal((await filtered.getPropertyByIdOrCode('OTHER-4999'))?.id,'other-4999');
 });
+
+test('invalidation fences late in-flight source acquisition',async()=>{
+ const f=fixture({delay:60});const pending=f.provider();
+ await new Promise(resolve=>setTimeout(resolve,10));f.provider.invalidate();f.options.delay=0;
+ const newer=await f.provider();assert.ok(newer);assert.equal(await pending,null);
+ assert.equal(await f.provider(),newer);
+});
+test('authoritative repository snapshot rejects stale, future and incomplete populations',async()=>{
+ const db:any={listProperties:async()=>[row],listCentralMedia:async()=>[]};
+ for(const readAt of [new Date(now0-11000).toISOString(),new Date(now0+1).toISOString()]){
+  await assert.rejects(createGiaPublicReadRepository(db,undefined,{now:()=>now0,readSnapshot:async()=>({items:[row],readAt,complete:true})}),/snapshot unavailable/);
+ }
+ await assert.rejects(createGiaPublicReadRepository(db,undefined,{now:()=>now0,readSnapshot:async()=>({items:[row],readAt:new Date(now0).toISOString(),complete:false})}),/snapshot unavailable/);
+});
+test('repository snapshot times out and rejects late reads',async()=>{
+ const db:any={listProperties:async()=>[row],listCentralMedia:async()=>[]};
+ await assert.rejects(createGiaPublicReadRepository(db,undefined,{timeoutMs:10,readSnapshot:async()=>{await new Promise(resolve=>setTimeout(resolve,60));return {items:[row],readAt:new Date().toISOString(),complete:true};}}),/snapshot unavailable/);
+});
+test('repository snapshot cannot be mutated through upstream or returned data',async()=>{
+ const original=structuredClone(row),e=await fixture().provider();assert.ok(e);
+ const db:any={listProperties:async()=>[original],listCentralMedia:async()=>[]};
+ const view=await createGiaPublicReadRepository(db,async()=>e,{now:()=>now0});
+ original.ownerPhone='PRIVATE_MUTATION';original.approvalStatus='Pending Review';
+ const result=await view.getPropertyByIdOrCode(row.id);assert.ok(result);assert.equal(result.approvalStatus,'Approved');
+ result.approvalStatus='Rejected' as any;
+ assert.equal((await view.getPropertyByIdOrCode(row.id))?.approvalStatus,'Approved');
+});
+test('repository snapshot expires during request and refuses subsequent access',async()=>{
+ let time=now0;const e=await fixture().provider(),db:any={listProperties:async()=>[row],listCentralMedia:async()=>[]};
+ const view=await createGiaPublicReadRepository(db,async()=>e,{now:()=>time,maxAgeMs:100});
+ assert.equal((await view.listProperties()).length,1);time+=101;
+ await assert.rejects(view.listProperties(),/snapshot unavailable/);
+});
+test('malformed evidence rows do not crash or authorize GIA',async()=>{
+ const e=await fixture().provider();assert.ok(e);const malformed={...e,rows:[...e.rows,null]} as any;
+ const db:any={listProperties:async()=>[row],listCentralMedia:async()=>[]};
+ const view=await createGiaPublicReadRepository(db,async()=>malformed,{now:()=>now0});
+ assert.equal((await view.listProperties()).length,0);assert.equal(await view.getPropertyByIdOrCode(row.id),null);
+});
