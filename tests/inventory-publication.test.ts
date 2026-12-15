@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { parseInventoryTabRows } from '../server/masterSheet.js';
-import { calculateRateForBasis } from '../src/utils/calculations.js';
+import { calculateRateForBasis, primaryAmountForProperty } from '../src/utils/calculations.js';
+import { proposeInventoryReconciliation } from '../server/inventoryReconciliation.js';
 import { isVerifiedPublicAvailable, isReverificationCandidate } from '../server/projections.js';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import { AvailabilityStatus, VerificationStatus, ArchiveStatus, UserRole, InventoryTab, AreaRateBasis, type PropertyItem } from '../src/types/tlc.js';
@@ -150,4 +151,44 @@ test('pre-leased resale requires sale quotation, not monthly rent, rate or all-i
   assert.equal(valid.priceSale,8000000);
   assert.equal(valid.rent,40000);
   assert.equal(calculateRateForBasis(valid,AreaRateBasis.BUILT_UP),10000);
+});
+
+const sourceSheet='1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
+const identity={code:'CL-TEST-A',sourceRef:'Commercial Lease Inventory!R2',projectId:'CP-TEST',projectName:'Synthetic Tower',location:'Test locality',unit:'101',tower:'A',tab:'Off Lease'};
+const stored={...identity,id:'stored-a'};
+const decision=(source:Parameters<typeof proposeInventoryReconciliation>[1],staging:Parameters<typeof proposeInventoryReconciliation>[2])=>proposeInventoryReconciliation(sourceSheet,source,staging).map(r=>r.decision);
+test('reconciliation rejects unauthorized sheet',()=>assert.throws(()=>proposeInventoryReconciliation('wrong',[identity],[stored])));
+test('reconciliation recognizes unique exact code and source ref',()=>assert.deepEqual(decision([identity],[stored]),['exact-match']));
+test('reconciliation does not infer identity from same unit',()=>assert.deepEqual(decision([{...identity,code:'CL-TEST-B',sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['unit-review']));
+test('reused row and moved code are conflicts rather than updates',()=>{
+  assert.deepEqual(decision([{...identity,code:'CL-TEST-B'}],[stored]),['identity-conflict']);
+  assert.deepEqual(decision([{...identity,sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['identity-conflict']);
+});
+test('duplicate source codes and repeated refs are quarantined symmetrically',()=>{
+  assert.deepEqual(decision([identity,{...identity,code:'cl-test-a',sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['source-duplicate','source-duplicate']);
+  assert.deepEqual(decision([identity,{...identity,code:'CL-TEST-B'}],[stored]),['source-duplicate','source-duplicate']);
+});
+test('conflicting project, tower and duplicate staging candidates block match',()=>{
+  assert.deepEqual(decision([identity],[{...stored,projectId:'CP-OTHER'}]),['identity-conflict']);
+  assert.deepEqual(decision([identity],[{...stored,tower:'B'}]),['identity-conflict']);
+  assert.deepEqual(decision([identity],[stored,{...stored,id:'stored-b'}]),['identity-conflict']);
+});
+test('source unit collision blocks exact match and leaves sibling for review',()=>assert.deepEqual(decision([identity,{...identity,code:'CL-TEST-B',sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['identity-conflict','unit-review']));
+test('new source without sufficient identity remains review only',()=>{
+  assert.deepEqual(decision([{...identity,code:'CL-NEW',sourceRef:'Commercial Lease Inventory!R4',unit:''}],[stored]),['unmatched-review']);
+  assert.deepEqual(decision([{...identity,sourceRef:'Residential Rentals!R2'}],[]),['invalid-source']);
+});
+const saleFixture={...fixture,tab:InventoryTab.OFFICE_OUTRIGHT,transactionType:'Sale',approvalStatus:'Approved',verificationStatus:VerificationStatus.VERIFIED,priceSale:1.25,priceOrRent:1.25} as PropertyItem;
+test('unmarked commercial sale amount is never expanded into guessed crore',()=>{
+  assert.equal(primaryAmountForProperty(saleFixture),0);
+  assert.equal(calculateRateForBasis(saleFixture,AreaRateBasis.BUILT_UP),null);
+  assert.equal(isVerifiedPublicAvailable(saleFixture),false);
+});
+test('explicit INR and ordinary commercial sale amounts are not multiplied',()=>{
+  assert.equal(primaryAmountForProperty({...saleFixture,askingPriceUnit:'INR'}),1.25);
+  assert.equal(primaryAmountForProperty({...saleFixture,priceSale:8000000,priceOrRent:8000000}),8000000);
+  assert.equal(leaseRow().items[0].askingPriceUnit,'INR');
+});
+test('price unit safeguard does not alter historical residential calculation',()=>{
+  assert.equal(primaryAmountForProperty({...saleFixture,portfolio:'Residential',tab:InventoryTab.RESIDENTIAL_RESALE}),12500000);
 });
