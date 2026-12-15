@@ -55,7 +55,8 @@ export function createBrokerProposalPostgresRepository(pool: Pool, schema: strin
           requirement_code AS "requirementCode",property_code AS "propertyCode",pair_key AS "pairKey",reference_key AS "referenceKey",
           requirement_version::float8 AS "requirementVersion",property_version::float8 AS "propertyVersion",
           transaction_type AS transaction,carpet_sqft AS "carpetSqFt",amount_inr AS "amountInr",actor_id AS "actorId",
-          created_at AS "createdAt",status FROM ${proposals} WHERE pair_key=$1 OR reference_key=$2 LIMIT 1`,[pair,ref])).rows[0];
+          created_at AS "createdAt",status FROM ${proposals} WHERE (lower(requirement_id),lower(property_id))=($1::jsonb->>0,$1::jsonb->>1)
+          OR (lower(requirement_code),lower(property_code))=($2::jsonb->>0,$2::jsonb->>1) LIMIT 1`,[pair,ref])).rows[0];
         return row?{...row,createdAt:iso(row.createdAt)}:null;
       },
       async insertProposal(p){
