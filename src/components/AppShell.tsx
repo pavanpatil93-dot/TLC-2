@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { openModal } from '../utils/modalLifecycle';
 import {
   Bookmark,
   Building2,
@@ -35,6 +36,8 @@ import {
 import { isReverificationRequiredProperty } from '../utils/masterSheetSync';
 import { getListingsForAccount } from '../screens/RoleDashboardScreen';
 import { TlcLogo } from './TlcLogo';
+import { InstallAppButton } from './InstallAppButton';
+import { OfflineNotice } from './OfflineNotice';
 
 interface NavItem {
   id: AppRoute;
@@ -86,19 +89,54 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   } = useTlcStore();
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const drawerId = useId();
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const drawerController = useRef<ReturnType<typeof openModal> | null>(null);
+  const closeMobileDrawer = useCallback(() => {
+    drawerController.current?.dispose();
+    setMobileOpen(false);
+  }, []);
 
   const rawCategory = getPrimaryRoleCategory(activeAccount.role);
   const effectiveRole: PrimaryRoleCategory =
     rawCategory === 'admin' && portalView === 'public' ? 'guest' : rawCategory;
   const isAdminView = effectiveRole === 'admin';
   const publicNavigation = effectiveRole === 'guest';
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileOpen(false); };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
+  useLayoutEffect(() => {
+    if (!mobileOpen || !drawerRef.current) return;
+    const dialog = drawerRef.current;
+    const previousOverflow = document.body.style.overflow;
+    const controller = openModal(dialog, {
+      initialFocus: dialog.querySelector<HTMLElement>('[data-drawer-close]') ?? undefined,
+      onDismiss: () => setMobileOpen(false),
+    });
+    drawerController.current = controller;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      controller.dispose();
+      drawerController.current = null;
+      document.body.style.overflow = previousOverflow;
+    };
   }, [mobileOpen]);
-  useEffect(() => { setMobileOpen(false); }, [route, activeAccount.id, portalView]);
+  useLayoutEffect(() => {
+    const wasOpen = drawerRef.current?.open;
+    closeMobileDrawer();
+    if (wasOpen) mainRef.current?.focus({ preventScroll: true });
+  }, [route, activeAccount.id, activeAccount.role, activeAccount.status, isAuthenticated, portalView, closeMobileDrawer]);
+  useLayoutEffect(() => {
+    if (!mobileOpen || publicNavigation) return;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeAtDesktop = () => {
+      if (!desktop.matches) return;
+      const wasOpen = drawerRef.current?.open;
+      closeMobileDrawer();
+      if (wasOpen) mainRef.current?.focus({ preventScroll: true });
+    };
+    closeAtDesktop();
+    desktop.addEventListener('change', closeAtDesktop);
+    return () => desktop.removeEventListener('change', closeAtDesktop);
+  }, [mobileOpen, publicNavigation, closeMobileDrawer]);
 
   const savedCount = useMemo(
     () => properties.filter((p) => shortlistIds.includes(p.id) || p.isFavorite).length,
@@ -368,7 +406,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
   const handleNav = (id: AppRoute) => {
     setRoute(id);
-    setMobileOpen(false);
+    closeMobileDrawer();
   };
 
   const openPublicInventory = (preLeased = false) => {
@@ -391,11 +429,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       return;
     }
     if (canAccessRoute(activeAccount.role, 'upload')) {
-      setMobileOpen(false);
+      closeMobileDrawer();
       startUploadProperty(null);
       return;
     }
-    setMobileOpen(false);
+    closeMobileDrawer();
     onAddProperty();
   };
 
@@ -469,7 +507,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Post',
             icon: Upload,
             onClick: () => {
-              setMobileOpen(false);
+              closeMobileDrawer();
               startUploadProperty(null);
             },
             active: route === 'upload',
@@ -504,7 +542,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Post',
             icon: Upload,
             onClick: () => {
-              setMobileOpen(false);
+              closeMobileDrawer();
               startUploadProperty(null);
             },
             active: route === 'upload',
@@ -528,7 +566,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Account',
             icon: UserCheck,
             onClick: () => {
-              setMobileOpen(false);
+              closeMobileDrawer();
               openAuthModal('signin');
             },
             active: false,
@@ -607,7 +645,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 type="button"
                 onClick={() => {
                   setPortalView('public');
-                  setMobileOpen(false);
+                  closeMobileDrawer();
                 }}
                 className={`py-1.5 rounded-md transition-colors ${
                   !isAdminView
@@ -621,7 +659,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 type="button"
                 onClick={() => {
                   setPortalView('admin');
-                  setMobileOpen(false);
+                  closeMobileDrawer();
                 }}
                 className={`py-1.5 rounded-md transition-colors ${
                   isAdminView
@@ -675,6 +713,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       </div>
 
       <div className="p-4 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2.5">
+        <InstallAppButton />
         {isAuthenticated ? (
           <>
             <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
@@ -689,7 +728,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => openAuthModal(isStaffSession ? 'team' : 'signin')}
+                onClick={() => { closeMobileDrawer(); openAuthModal(isStaffSession ? 'team' : 'signin'); }}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <UserCheck className="w-3.5 h-3.5" />
@@ -697,7 +736,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               </button>
               <button
                 type="button"
-                onClick={signOut}
+                onClick={() => { closeMobileDrawer(); void signOut(); }}
                 aria-label="Sign out"
                 title="Sign out"
                 className="p-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEE2E2] hover:text-[#DC2626] dark:hover:bg-[#2F1515]"
@@ -711,7 +750,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => openAuthModal('signin')}
+                onClick={() => { closeMobileDrawer(); openAuthModal('signin'); }}
                 className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <LogIn className="w-3.5 h-3.5" />
@@ -719,7 +758,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               </button>
               <button
                 type="button"
-                onClick={() => openAuthModal('register')}
+                onClick={() => { closeMobileDrawer(); openAuthModal('register'); }}
                 className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold"
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -728,7 +767,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             </div>
             <button
               type="button"
-              onClick={() => openAuthModal('team')}
+              onClick={() => { closeMobileDrawer(); openAuthModal('team'); }}
               className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
             >
               <Lock className="w-3 h-3" />
@@ -749,24 +788,32 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className={`fixed inset-0 z-50 flex no-print ${publicNavigation ? "" : "lg:hidden"}`}>
-          <div
-            className="fixed inset-0 bg-black/40"
-            onClick={() => setMobileOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative w-72 max-w-[85vw] h-full z-10">
+        <dialog
+          ref={drawerRef}
+          id={drawerId}
+          aria-label="Navigation menu"
+          className="fixed inset-y-0 left-0 right-auto m-0 w-72 max-w-[85vw] h-[100dvh] max-h-[100dvh] border-0 p-0 bg-transparent backdrop:bg-black/40 no-print"
+          onClick={(event) => {
+            if (event.target !== event.currentTarget) return;
+            const bounds = event.currentTarget.getBoundingClientRect();
+            if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+              drawerController.current?.requestDismiss('backdrop');
+            }
+          }}
+        >
+          <div className="relative h-full">
             <button
               type="button"
-              onClick={() => setMobileOpen(false)}
+              data-drawer-close
+              onClick={() => drawerController.current?.requestDismiss('button')}
               aria-label="Close navigation menu"
-              className="absolute top-3 right-3 min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]"
+              className="absolute top-3 right-3 z-10 min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]"
             >
               <X className="w-4 h-4" />
             </button>
             {SidebarContent}
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* Main Column */}
@@ -780,6 +827,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               onClick={() => setMobileOpen(true)}
               aria-label="Open menu"
               aria-expanded={mobileOpen}
+              aria-haspopup="dialog"
+              aria-controls={mobileOpen ? drawerId : undefined}
               className={`${publicNavigation ? "min-h-11 min-w-11 grid place-items-center" : "lg:hidden min-h-11 min-w-11 grid place-items-center -ml-1"} rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
               <Menu className="w-5 h-5" />
@@ -891,7 +940,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 min-w-0 p-3 sm:p-5 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 max-w-[1560px] w-full mx-auto">
+        <main ref={mainRef} tabIndex={-1} className="flex-1 min-w-0 p-3 sm:p-5 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 max-w-[1560px] w-full mx-auto">
+          <OfflineNotice />
           {children}
         </main>
       </div>
@@ -910,6 +960,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               onClick={slot.onClick}
               aria-current={slot.active && slot.id !== "auth" ? "page" : undefined}
               aria-expanded={slot.id === "auth" && slot.label === "More" ? mobileOpen : undefined}
+              aria-haspopup={slot.id === "auth" && slot.label === "More" ? "dialog" : undefined}
+              aria-controls={slot.id === "auth" && slot.label === "More" && mobileOpen ? drawerId : undefined}
               className={`flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
                 slot.active
                   ? 'text-[#E96932] font-semibold'

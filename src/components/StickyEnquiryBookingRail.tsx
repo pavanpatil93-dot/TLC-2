@@ -1,9 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { getSessionGeneration } from '../lib/apiClient';
+import { accessibleField } from '../utils/formAccessibility';
 import { Calendar, CheckCircle2, ExternalLink, MessageSquare } from 'lucide-react';
 import { CrmLead, DirectoryProject, InventoryTab, PropertyItem, TLC_ENQUIRY_CONTACT_CONSENT_TEXT } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../utils/calculations';
-import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
+import { buildPartnerOpportunityMessage, matchPropertyPartners } from '../utils/brokerPartnerMatch';
+import { canAccessRoute, canManageBrokerNetwork } from '../utils/permissions';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 const TLC_DESK_WHATSAPP = '919766880099';
@@ -16,9 +20,18 @@ interface StickyEnquiryBookingRailProps {
   onShareWhatsApp?: () => void;
   mapsUrl: string;
   canonicalUrl: string;
+  onBeforePostProperty?: () => void;
 }
 
-export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> = ({
+export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> = (props) => {
+  const { activeAccount, isAuthenticated, portalView, route } = useTlcStore();
+  const generation = getSessionGeneration();
+  const scope = JSON.stringify([generation, isAuthenticated, activeAccount.id, activeAccount.role,
+    activeAccount.status, portalView, route, props.mode, props.property?.id, props.project?.id]);
+  return <ScopedEnquiryRail key={scope} {...props} sessionGeneration={generation} />;
+};
+
+const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGeneration: number }> = ({
   mode,
   property,
   project,
@@ -26,10 +39,17 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   onShareWhatsApp,
   mapsUrl,
   canonicalUrl,
+  onBeforePostProperty,
+  sessionGeneration,
 }) => {
   const {
     activeAccount,
     isAuthenticated,
+    isStaffSession,
+    portalView,
+    brokerProfiles,
+    startUploadProperty,
+    setRoute,
     activeReferral,
     upsertLead,
     addEnquiry,
@@ -37,10 +57,17 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     notify,
   } = useTlcStore();
 
+  const fieldScope = useId();
+  const nameField = accessibleField(fieldScope, 'name', { required: true });
+  const phoneField = accessibleField(fieldScope, 'phone', { required: true });
+  const emailField = accessibleField(fieldScope, 'email');
+  const dateField = accessibleField(fieldScope, 'date');
+  const timeField = accessibleField(fieldScope, 'time');
+  const messageField = accessibleField(fieldScope, 'message');
   const [enquiryMode, setEnquiryMode] = useState<'Site Visit' | 'Property Enquiry'>('Site Visit');
-  const [requesterName, setRequesterName] = useState('');
-  const [requesterPhone, setRequesterPhone] = useState('');
-  const [requesterEmail, setRequesterEmail] = useState('');
+  const [requesterName, setRequesterName] = useState(() => isAuthenticated ? activeAccount.name || '' : '');
+  const [requesterPhone, setRequesterPhone] = useState(() => isAuthenticated ? activeAccount.phone || '' : '');
+  const [requesterEmail, setRequesterEmail] = useState(() => isAuthenticated ? activeAccount.email || '' : '');
   const [preferredDate, setPreferredDate] = useState('');
   const [preferredTime, setPreferredTime] = useState('11:30 AM');
   const [message, setMessage] = useState('');
@@ -48,11 +75,20 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   const [contactConsent, setContactConsent] = useState(false);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState('');
+  const [showPartners, setShowPartners] = useState(false);
 
+  const pendingRequest = useRef<symbol | null>(null);
+  const receivedRequest = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; pendingRequest.current = null; };
+  }, []);
   const entityKey = mode === 'property' ? property?.id : project?.id;
 
   useEffect(() => {
     setConfirmedId(null);
+    setShowPartners(false);
     setContactConsent(false);
     setSubmitError('');
     setPreferredDate('');
@@ -99,10 +135,16 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           .join('\n');
 
   const directDeskWhatsAppUrl = buildWhatsAppUrl(directDeskWaText, TLC_DESK_WHATSAPP);
+  const canMatchPartners = isAuthenticated && activeAccount.status === 'Active' &&
+    isStaffSession && portalView === 'admin' && canManageBrokerNetwork(activeAccount.role);
+  const matchedPartners = canMatchPartners && showPartners && property
+    ? matchPropertyPartners(property, brokerProfiles) : [];
+
+
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (!mounted.current || sessionGeneration !== getSessionGeneration() || pendingRequest.current || receivedRequest.current || submitting) return;
     setSubmitError('');
     if (!contactConsent) { setSubmitError('Please confirm that TLC may contact you about this request.'); return; }
     const rawDigits = requesterPhone.replace(/\D/g, '');
@@ -117,6 +159,9 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
       setSubmitError('Please select today or a future date.');
       return;
     }
+    const request = Symbol('enquiry');
+    pendingRequest.current = request;
+    const current = () => mounted.current && pendingRequest.current === request && sessionGeneration === getSessionGeneration();
     setSubmitting(true);
     try {
 
@@ -194,8 +239,10 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           message.trim() ||
           `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
       });
+      if (!current()) return;
       if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
       savedEnquiryId = res.enquiryId;
+      receivedRequest.current = true;
       setConfirmedId(res.enquiryId || 'RECEIVED');
     } else {
       const res = await submitPublicEnquiry({
@@ -215,17 +262,19 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           message.trim() ||
           `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
       });
+      if (!current()) return;
       if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
       savedEnquiryId = res.enquiryId;
+      receivedRequest.current = true;
       setConfirmedId(res.enquiryId || 'RECEIVED');
     }
-    if (savedEnquiryId) {
+    if (current() && savedEnquiryId) {
       upsertLead({ ...lead, id: `CRM-WEB-${savedEnquiryId}`, notes: `${lead.notes} Enquiry reference: ${savedEnquiryId}.` });
     }
     } catch {
-      setSubmitError('Unable to submit your request. Please retry or contact TLC on WhatsApp.');
+      if (current()) setSubmitError('Unable to submit your request. Please retry or contact TLC on WhatsApp.');
     } finally {
-      setSubmitting(false);
+      if (current()) { pendingRequest.current = null; setSubmitting(false); }
     }
   };
 
@@ -255,8 +304,9 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
               key={item.value}
               type="button"
               disabled={submitting || Boolean(confirmedId)}
+              aria-pressed={enquiryMode === item.value}
               onClick={() => { setEnquiryMode(item.value); setSubmitError(''); }}
-              className={`py-1.5 px-2 rounded-md font-semibold transition-colors ${
+              className={`min-h-11 py-1.5 px-2 rounded-md font-semibold transition-colors ${
                 enquiryMode === item.value
                   ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -269,7 +319,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
 
         {confirmedId ? (
           <div className="rounded-xl border border-[#16A34A]/40 bg-[#F0FDF4] dark:bg-[#13261A] p-4 space-y-2.5 text-xs">
-            <div className="flex items-center gap-2 font-bold text-[#15803D] dark:text-[#4ADE80]">
+            <div role="status" className="flex items-center gap-2 font-bold text-[#15803D] dark:text-[#4ADE80]">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{enquiryMode} request received ({confirmedId})</span>
             </div>
@@ -284,19 +334,20 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             </p>
             <button
               type="button"
-              onClick={() => { setConfirmedId(null); setContactConsent(false); }}
+              onClick={() => { receivedRequest.current = false; setConfirmedId(null); setContactConsent(false); }}
               className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80] hover:underline"
             >
               Submit another request
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-2.5 text-xs">
+          <form onSubmit={handleSubmit} aria-busy={submitting} className="space-y-2.5 text-xs">
             <div>
-              <label className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
+              <label {...nameField.labelProps} className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                 Full Name *
               </label>
               <input
+                {...nameField.controlProps}
                 type="text"
                 required
                 placeholder="Your full name"
@@ -307,10 +358,11 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             </div>
 
             <div>
-              <label className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
+              <label {...phoneField.labelProps} className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                 10-Digit Mobile / WhatsApp *
               </label>
               <input
+                {...phoneField.controlProps}
                 type="tel"
                 required
                 placeholder="e.g. 9822012345"
@@ -321,10 +373,11 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             </div>
 
             <div>
-              <label className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
+              <label {...emailField.labelProps} className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                 Work Email (optional)
               </label>
               <input
+                {...emailField.controlProps}
                 type="email"
                 placeholder="name@company.com"
                 value={requesterEmail}
@@ -336,10 +389,11 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             {enquiryMode === 'Site Visit' && (
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
+                  <label {...dateField.labelProps} className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                     Preferred Date
                   </label>
                   <input
+                    {...dateField.controlProps}
                     type="date"
                     min={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}
                     value={preferredDate}
@@ -348,10 +402,11 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
                   />
                 </div>
                 <div>
-                  <label className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
+                  <label {...timeField.labelProps} className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                     Time Slot
                   </label>
                   <select
+                    {...timeField.controlProps}
                     value={preferredTime}
                     onChange={(e) => setPreferredTime(e.target.value)}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-2 text-[#202629] dark:text-[#F5F5F2]"
@@ -367,10 +422,11 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             )}
 
             <div>
-              <label className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
+              <label {...messageField.labelProps} className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                 Requirement / Area Needed
               </label>
               <textarea
+                {...messageField.controlProps}
                 rows={2}
                 placeholder={
                   mode === 'property'
@@ -391,7 +447,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             <button
               type="submit"
               disabled={submitting || !contactConsent}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold transition-colors disabled:opacity-60"
+              className="min-h-11 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold transition-colors disabled:opacity-60"
             >
               {enquiryMode === 'Site Visit' ? (
                 <Calendar className="w-4 h-4" />
@@ -414,7 +470,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
             href={directDeskWhatsAppUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold transition-colors"
+            className="min-h-11 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold transition-colors"
           >
             <WhatsAppIcon className="w-4 h-4" />
             <span>WhatsApp TLC Desk (+91 9766880099)</span>
@@ -445,6 +501,43 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           </div>
         </div>
       </section>
+      {mode === 'property' && property?.portfolio === 'Commercial' && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2">
+          <h2 className="text-sm font-bold">Have a commercial property to offer?</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Join the TLC network and submit your property for free. Listings are reviewed before publication.</p>
+          <button type="button" onClick={() => {
+              if (isAuthenticated && activeAccount.status !== 'Active') {
+                notify('Your account must be active to submit properties. Contact TLC Desk.', 'warning');
+                return;
+              }
+              onBeforePostProperty?.();
+              startUploadProperty();
+              if (canAccessRoute(activeAccount.role, 'upload')) setRoute('upload');
+            }}
+            className="w-full min-h-11 rounded-lg bg-[#E96932] text-[#121619] font-semibold text-xs">Post Your Property for Free</button>
+        </section>
+      )}
+      {mode === 'property' && property?.portfolio === 'Commercial' && canMatchPartners && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2">
+          <h2 className="text-sm font-bold">Broker Partner Opportunities</h2>
+          <button type="button" aria-expanded={showPartners} onClick={() => setShowPartners(v => !v)}
+            className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-xs">{showPartners ? 'Hide Matching Brokers' : 'Find Matching Brokers'}</button>
+          {showPartners && <div className="space-y-2 text-xs">
+            <p>{matchedPartners.length} exact matches by saved location and specialisation. Verified profiles first.</p>
+            {!matchedPartners.length && <p>No eligible matches in the loaded directory. Confirm listing approval and broker tags.</p>}
+            {matchedPartners.slice(0, 30).map(broker => {
+              const message = buildPartnerOpportunityMessage(property, broker, getCanonicalPropertyUrl(property));
+              return <div key={broker.id} className="border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
+              <div className="font-semibold">{broker.name}{broker.company ? ' · ' + broker.company : ''}</div>
+              <p>{broker.verificationStatus} · {broker.claimStatus === 'Approved' ? 'Claim approved' : 'Claim not approved'}</p>
+              {message && <a href={buildWhatsAppUrl(message)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 underline">Prepare WhatsApp invitation</a>}
+            </div>;
+            })}
+            {matchedPartners.length > 30 && <p>Showing the first 30 matches.</p>}
+            <p>Choose the recipient manually and share only with permission. No contact or unit details are included in the message.</p>
+          </div>}
+        </section>
+      )}
     </aside>
   );
 };

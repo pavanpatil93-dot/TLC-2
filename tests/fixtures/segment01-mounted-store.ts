@@ -1,0 +1,35 @@
+import { useSyncExternalStore } from 'react';
+import { UserRole } from '../../src/types/tlc';
+let generation = 0;
+const listeners = new Set<() => void>();
+const calls: { payload: unknown; kind: string; resolve: (value: {ok:boolean; enquiryId?:string})=>void }[] = [];
+const leads: unknown[] = [];
+const authEvents: { mode: string; openDialogs: number }[] = [];
+const account = (id: string, role: UserRole) => ({id, role, status:'Active', name:id === 'guest' ? '' : 'Synthetic '+id, phone:id === 'guest' ? '' : '9999999999', email:id === 'guest' ? '' : id+'@example.invalid', company:''});
+let state = {
+  route:'dashboard', filter:{tab:'All'}, theme:'light',
+  activeAccount:account('guest',UserRole.GUEST), isAuthenticated:false, isStaffSession:false,
+  portalView:'public', properties:[], enquiries:[], shortlistIds:[], brokerProfiles:[], toasts:[],
+  activeReferral:{name:'Fixture Partner', company:'Fixture Company', refToken:'synthetic-only'},
+  authMode:''
+};
+function update(patch: Partial<typeof state>) { state={...state,...patch}; listeners.forEach(fn=>fn()); }
+export function snapshot(){return state;}
+export function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn);};}
+export function getSessionGeneration(){return generation;}
+function submit(kind:string,payload:unknown){return new Promise<{ok:boolean;enquiryId?:string}>(resolve=>calls.push({kind,payload,resolve}));}
+const actions = {
+  setRoute:(route:string)=>update({route}), setFilter:()=>{}, resetFilter:()=>{}, toggleTheme:()=>{},
+  setPortalView:(portalView:string)=>update({portalView}), startUploadProperty:()=>{},
+  openAuthModal:(mode:string)=>{authEvents.push({mode,openDialogs:document.querySelectorAll('dialog[open]').length});update({authMode:mode});},
+  signOut:()=>fixture.account('guest',UserRole.GUEST), dismissToast:()=>{}, notify:()=>{},
+  upsertLead:(lead:unknown)=>leads.push(lead), addEnquiry:(payload:unknown)=>submit('auth',payload),
+  submitPublicEnquiry:(payload:unknown)=>submit('public',payload)
+};
+export function useTlcStore(){return {...useSyncExternalStore(subscribe,snapshot),...actions};}
+export const fixture = {
+  account:(id:string,role:UserRole)=>{generation++;update({activeAccount:account(id,role),isAuthenticated:role!==UserRole.GUEST,isStaffSession:role===UserRole.SUPER_ADMIN,portalView:role===UserRole.SUPER_ADMIN?'admin':'public',authMode:''});},
+  route:(route:string)=>update({route}), closeAuth:()=>update({authMode:''}),
+  complete:(index:number,ok=true)=>calls[index].resolve({ok,enquiryId:ok?'SYNTH-'+index:undefined}),
+  calls:()=>calls.map(({kind,payload})=>({kind,payload})), leads:()=>leads, authEvents:()=>authEvents
+};

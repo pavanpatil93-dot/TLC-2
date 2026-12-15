@@ -1,0 +1,105 @@
+"""Mount actual AppShell and StickyEnquiryBookingRail with an isolated synthetic store.
+No TLC endpoint, real account, or real enquiry is accessed.
+"""
+import pathlib
+import sys
+import unittest
+from playwright.sync_api import sync_playwright
+BUNDLE = pathlib.Path(sys.argv.pop(1)).read_text()
+CSS = pathlib.Path(sys.argv.pop(1)).read_text()
+
+class MountedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(args=['--no-sandbox'])
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close(); cls.pw.stop()
+    def setUp(self):
+        self.page = self.browser.new_page(viewport={'width':390,'height':844})
+        self.errors = []
+        self.page.on('pageerror', lambda e: self.errors.append(str(e)))
+        self.page.route('**/*',lambda route: route.abort())
+        self.page.set_content('<div id="root"></div>')
+        self.page.add_style_tag(content=CSS)
+        self.page.add_script_tag(content=BUNDLE)
+        self.page.get_by_role('button',name='Open menu',exact=True).wait_for()
+    def tearDown(self):
+        self.page.close(); self.assertEqual(self.errors,[])
+    def drawer(self):
+        return self.page.get_by_role('dialog',name='Navigation menu')
+    def menu(self):
+        return self.page.get_by_role('button',name='Open menu',exact=True)
+    def account(self,id,role):
+        self.page.evaluate("([id,role]) => fixture.account(id,roles[role])",[id,role])
+    def name(self):
+        return self.page.get_by_label('Full Name *',exact=True)
+    def phone(self):
+        return self.page.get_by_label('10-Digit Mobile / WhatsApp *',exact=True)
+    def consent(self):
+        return self.page.get_by_role('checkbox',name='I agree that TLC may use my contact details',exact=False)
+    def submit(self):
+        return self.page.get_by_role('button',name='Request Guided Site Visit',exact=True)
+    def fill(self,name):
+        self.name().fill(name); self.phone().fill('9999999999'); self.consent().check()
+    def test_drawer_focus_escape_and_pwa(self):
+        self.menu().click(); self.drawer().wait_for()
+        self.assertEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"),'Close navigation menu')
+        self.drawer().get_by_role('button',name='Install TLC App').wait_for()
+        self.assertEqual(self.page.evaluate('document.body.style.overflow'),'hidden')
+        self.page.keyboard.press('Escape'); self.drawer().wait_for(state='detached')
+        self.assertEqual(self.page.evaluate('document.body.style.overflow'),'')
+        self.assertEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"),'Open menu')
+    def test_auth_handoff_closes_native_top_layer(self):
+        self.menu().click(); self.drawer().get_by_role('button',name='Sign In',exact=True).click()
+        self.drawer().wait_for(state='detached')
+        self.page.get_by_role('dialog',name='Mock authentication').wait_for()
+        self.assertEqual(self.page.evaluate('fixture.authEvents()'),[{'mode':'signin','openDialogs':0}])
+        self.assertEqual(self.page.evaluate('document.activeElement.textContent'),'Close mock authentication')
+    def test_public_desktop_menu_and_staff_breakpoint(self):
+        self.menu().click(); self.page.set_viewport_size({'width':1280,'height':800})
+        self.assertTrue(self.drawer().is_visible()); self.page.keyboard.press('Escape')
+        self.drawer().wait_for(state='detached')
+        self.page.set_viewport_size({'width':390,'height':844}); self.account('staff','SUPER_ADMIN')
+        self.menu().click(); self.page.set_viewport_size({'width':1280,'height':800})
+        self.drawer().wait_for(state='detached')
+        self.assertEqual(self.page.evaluate('document.body.style.overflow'),'')
+        self.assertEqual(self.page.evaluate('document.activeElement.tagName'),'MAIN')
+    def test_account_and_route_reset(self):
+        self.fill('Guest Draft'); self.account('A','CLIENT')
+        self.name().wait_for(); self.assertEqual(self.name().input_value(),'Synthetic A'); self.assertFalse(self.consent().is_checked())
+        self.name().fill('Private A draft'); self.account('B','CLIENT')
+        self.assertEqual(self.name().input_value(),'Synthetic B')
+        self.page.evaluate("fixture.route('projects')")
+        self.assertEqual(self.name().input_value(),'Synthetic B'); self.assertFalse(self.consent().is_checked())
+        self.account('guest','GUEST'); self.assertEqual(self.name().input_value(),''); self.assertEqual(self.phone().input_value(),'')
+    def test_stale_completion_and_duplicate_guard(self):
+        self.account('A','CLIENT'); self.fill('Synthetic A')
+        self.page.evaluate("() => {const f=document.querySelector('form');f.requestSubmit();f.requestSubmit();}")
+        self.page.wait_for_function('fixture.calls().length===1')
+        self.account('B','CLIENT'); self.fill('Synthetic B'); self.submit().click()
+        self.page.wait_for_function('fixture.calls().length===2')
+        self.page.evaluate('fixture.complete(0)')
+        self.assertEqual(self.page.evaluate('fixture.leads().length'),0)
+        self.assertTrue(self.page.get_by_role('button',name='Submitting...').is_disabled())
+        self.page.evaluate('fixture.complete(1)')
+        self.page.get_by_text('Site Visit request received (SYNTH-1)',exact=True).wait_for()
+        self.assertEqual(self.page.evaluate('fixture.leads().length'),1)
+        self.assertEqual(self.page.evaluate('fixture.calls()[1].payload.requesterId'),'B')
+    def test_consent_label_mode_and_guest_payload(self):
+        self.name().fill('Synthetic Guest'); self.phone().fill('9999999999')
+        self.assertTrue(self.submit().is_disabled())
+        self.consent().check()
+        self.page.get_by_role('button',name='Commercial Enquiry',exact=True).click()
+        self.assertEqual(self.page.get_by_role('button',name='Commercial Enquiry',exact=True).get_attribute('aria-pressed'),'true')
+        self.page.get_by_role('button',name='Submit Commercial Enquiry').click()
+        self.page.wait_for_function('fixture.calls().length===1')
+        payload=self.page.evaluate('fixture.calls()[0]')
+        self.assertEqual(payload['kind'],'public'); self.assertTrue(payload['payload']['contactConsent'])
+        self.assertNotIn('refToken',payload['payload'])
+        self.page.evaluate('fixture.complete(0)')
+        self.page.get_by_text('Property Enquiry request received (SYNTH-0)',exact=True).wait_for()
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
