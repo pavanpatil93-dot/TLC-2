@@ -1,0 +1,25 @@
+name: TLC Shorts identity regression
+on:
+  pull_request:
+    paths:
+      - 'server/tlcShortsIdentity.mjs'
+      - 'tests/tlc-shorts-identity.test.mjs'
+      - '.github/workflows/tlc-shorts-identity.yml'
+  push:
+    branches:
+      - 'segment11/tlc-shorts-p0-20261215'
+    paths:
+      - 'server/tlcShortsIdentity.mjs'
+      - 'tests/tlc-shorts-identity.test.mjs'
+      - '.github/workflows/tlc-shorts-identity.yml'
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/tlc-shorts-identity.test.mjs

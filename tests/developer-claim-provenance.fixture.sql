@@ -1,0 +1,51 @@
+\set ON_ERROR_STOP on
+\ir ../docs/development/sql/segment10-claim-provenance.proposal.sql
+INSERT INTO public.tlc_user_profiles VALUES ('prov-reviewer','Admin','Active');
+INSERT INTO tlc_developer_sales.reviewers VALUES ('prov-reviewer','p1',true);
+SELECT public.assert_equal(tlc_developer_sales.review_project_claim('admin1','c6','evidence_reviewed',5),'missing_evidence','legacy verified flag cannot authorize new review');
+SELECT public.assert_equal((SELECT x->>'organizationEvidence' FROM jsonb_array_elements(tlc_developer_sales.read_claim_queue('admin1','p1',50,NULL)->'items') x WHERE x->>'claimId'='c6'),'missing_provenance','legacy provenance explicitly missing');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('acct6','acct6','p1','organization','prov-o','vault','obj-o',repeat('a',64),'int-o'),'denied','applicant cannot intake own evidence');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin2','acct6','p1','organization','prov-o','vault','obj-o',repeat('a',64),'int-o'),'denied','cross-project intake denied');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct3','p1','organization','prov-o','vault','obj-o',repeat('a',64),'int-o'),'denied','suspended applicant intake denied');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct6','p1','organization','prov-o','vault','obj-o','invalid','int-o'),'denied','invalid digest denied');
+BEGIN;
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct6','p1','organization','prov-o','vault','obj-o',repeat('a',64),'int-o'),'received','intake inside transaction');
+ROLLBACK;
+SELECT public.assert_equal((SELECT count(*)::text FROM tlc_developer_sales.claim_evidence WHERE evidence_ref='prov-o'),'0','intake rollback');
+SELECT public.assert_equal((SELECT count(*)::text FROM tlc_developer_sales.claim_provenance_events WHERE evidence_ref='prov-o'),'0','provenance audit rollback');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct6','p1','organization','prov-o','vault','obj-o',repeat('a',64),'int-o'),'received','organization metadata received');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct6','p1','organization','prov-o','vault','obj-o',repeat('a',64),'int-o'),'already_received','exact intake retry');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct6','p1','organization','prov-duplicate','vault','obj-o',repeat('a',64),'int-dup'),'conflict','duplicate source denied');
+SELECT public.assert_equal((SELECT count(*)::text FROM tlc_developer_sales.claim_evidence WHERE evidence_ref='prov-duplicate'),'0','conflicting intake leaves no orphan');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct6','p1','authority','prov-h','vault','obj-h',repeat('b',64),'int-h'),'received','authority metadata received');
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('admin1','prov-o','verified',1,'verify-o'),'denied','intake reviewer cannot verify own evidence');
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('admin2','prov-o','verified',1,'verify-o'),'denied','cross-project verification denied');
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('prov-reviewer','prov-o','verified',2,'verify-o'),'stale','stale decision denied');
+SELECT public.assert_equal(tlc_developer_sales.change_project_claim('acct6','c6','resubmitted',5,'prov-o','prov-h'),'resubmitted','claim resubmitted with metadata');
+SELECT public.assert_equal(tlc_developer_sales.review_project_claim('admin1','c6','evidence_reviewed',6),'missing_evidence','metadata alone not verification');
+BEGIN;
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('prov-reviewer','prov-o','verified',1,'verify-o'),'verified','verification before rollback');
+ROLLBACK;
+SELECT public.assert_equal((SELECT state FROM tlc_developer_sales.claim_evidence WHERE evidence_ref='prov-o'),'received','verification rollback');
+SELECT public.assert_equal((SELECT count(*)::text FROM tlc_developer_sales.claim_provenance_events WHERE evidence_ref='prov-o'),'1','verification audit rollback');
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('prov-reviewer','prov-o','verified',1,'verify-o'),'verified','independent verification');
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('prov-reviewer','prov-h','verified',1,'verify-h'),'verified','independent authority verification');
+SELECT public.assert_equal(tlc_developer_sales.review_project_claim('admin1','c6','evidence_reviewed',6),'evidence_reviewed','both verified provenance permits claim review only');
+SELECT public.assert_equal((SELECT count(*)::text FROM tlc_developer_sales.memberships WHERE account_id='acct6' AND active),'0','no automatic membership after provenance review');
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('admin1','prov-o','revoked',2,'revoke-o'),'revoked','scoped revocation');
+SELECT public.assert_equal(tlc_developer_sales.current_claim_provenance('prov-o',1)::text,'false','revocation invalidates current evidence');
+SELECT public.assert_equal(tlc_developer_sales.decide_claim_evidence('prov-reviewer','prov-o','verified',3,'reverify-o'),'conflict','revoked content cannot be reinstated');
+SELECT public.assert_equal((SELECT organization_ref FROM tlc_developer_sales.claim_versions WHERE claim_id='c6' AND revision=7),'prov-o','historical reviewed claim preserved');
+SELECT public.assert_equal((SELECT x->>'organizationEvidence' FROM jsonb_array_elements(tlc_developer_sales.read_claim_queue('admin1','p1',50,NULL)->'items') x WHERE x->>'claimId'='c6'),'revoked','queue reports revoked evidence');
+DO $$
+BEGIN
+ BEGIN UPDATE tlc_developer_sales.claim_provenance SET content_sha256=repeat('c',64); RAISE EXCEPTION 'rewrite not rejected';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'evidence history is append-only' THEN RAISE; END IF; END;
+ RAISE NOTICE 'PASS: provenance metadata immutable';
+ BEGIN DELETE FROM tlc_developer_sales.claim_provenance_events; RAISE EXCEPTION 'delete not rejected';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'evidence history is append-only' THEN RAISE; END IF; END;
+ RAISE NOTICE 'PASS: provenance decision history immutable';
+END $$;
+SELECT public.assert_equal(has_function_privilege('segment10_browser_fixture','tlc_developer_sales.intake_claim_evidence(text,text,text,text,text,text,text,text,text)','EXECUTE')::text,'false','public intake denied');
+SELECT public.assert_equal(has_function_privilege('segment10_browser_fixture','tlc_developer_sales.decide_claim_evidence(text,text,text,bigint,text)','EXECUTE')::text,'false','public decision denied');
+SELECT public.assert_equal(tlc_developer_sales.intake_claim_evidence('admin1','acct6','p1','organization','prov-race','vault','obj-race',repeat('c',64),'int-race'),'received','concurrent verification fixture');
