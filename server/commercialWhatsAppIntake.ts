@@ -16,6 +16,12 @@ const furn:[string,RegExp][]=[['Fully Furnished',/^(?:fully furnished|furnished|
 const int=(s:string)=>/^\d{1,5}$/.test(s)&&Number(s)<=10000?Number(s):null;
 const duration=(s:string)=>{const m=s.match(/^(\d{1,3})\s*(months?|mths?|years?|yrs?|महिने|महीने|माह|वर्ष|साल)$/iu);if(!m)return null;const v=Number(m[1])*(/^(?:years?|yrs?|वर्ष|साल)$/iu.test(m[2])?12:1);return v>0&&v<=600?v:null;};
 const amount=(s:string)=>{const r=extractCommercialMessage('Office\nLease\nMonthly rent: '+s);return typeof r.fields.monthlyRentInr==='number'?r.fields.monthlyRentInr:null;};
+// Decimal INR maintenance values are kept in the explicit source basis.
+function maintenanceAmount(s:string):number|null{
+  const m=s.match(/^(?:₹|inr|rs\.?)?\s*(\d{1,9})(?:\.(\d{1,2}))?$/iu);
+  if(m){const paise=Number(m[1])*100+Number((m[2]||'').padEnd(2,'0'));return paise>0&&Number.isSafeInteger(paise)?paise/100:null;}
+  return amount(s);
+}
 function assess(fields:IntakeDraft['fields'],classification:IntakeDraft['classification']){
   const keys=[['type',fields.type],['transaction',fields.transaction],['project',fields.project],['locality',fields.locality],['area',fields.carpetSqFt??fields.builtUpSqFt??fields.saleableSqFt],['primaryAmount',fields.transaction==='Lease'?fields.monthlyRentInr:fields.transaction==='Sale'||fields.transaction==='Pre-Leased Sale'?fields.salePriceInr:undefined]];
   if(fields.transaction==='Pre-Leased Sale')keys.push(['monthlyRentalIncome',fields.monthlyRentInr]);
@@ -55,7 +61,7 @@ function draft(block:Fragment[]):IntakeDraft{
     }
     if(/^(?:maintenance|cam|देखभाल|मेंटेनन्स|मेंटेनेंस)$/iu.test(label)){
       const a=v.match(/^(.+?)\s*(?:\/|per)\s*(month|built[- ]?up\s+sqft|carpet\s+sqft)$/iu);
-      if(a){const n=amount(a[1]),field=a[2].toLowerCase()==='month'?'maintenanceMonthlyInr':/^built/i.test(a[2])?'maintenanceBuiltUpPsf':'maintenanceCarpetPsf';if(n!==null)add(f,field,n,'explicit_maintenance_basis');else warnings.push('invalid_maintenance');}else warnings.push('ambiguous_maintenance_basis');continue;
+      if(a){const n=maintenanceAmount(a[1]),field=a[2].toLowerCase()==='month'?'maintenanceMonthlyInr':/^built/i.test(a[2])?'maintenanceBuiltUpPsf':'maintenanceCarpetPsf';if(n!==null)add(f,field,n,'explicit_maintenance_basis');else warnings.push('invalid_maintenance');}else warnings.push('ambiguous_maintenance_basis');continue;
     }
     // Common exact shorthand with explicit time or area basis only.
     if(m&&/^(?:rent|भाडे|किराया)$/iu.test(label)&&/\s*(?:\/|per)\s*(?:month|महिना|महीना)$/iu.test(v)){push(f,'Monthly rent: '+v.replace(/\s*(?:\/|per)\s*(?:month|महिना|महीना)$/iu,''));continue;}
