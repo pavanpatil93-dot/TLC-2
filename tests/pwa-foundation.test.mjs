@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { createHash } from 'node:crypto';
 const read = path => readFileSync(new URL('../' + path, import.meta.url));
 test('manifest identity and icon dimensions', () => {
   const m = JSON.parse(read('public/manifest.webmanifest'));
@@ -442,4 +443,135 @@ test('resume reconciles missed browser network events; notice does not claim ref
   assert.match(read('src/components/OfflineNotice.tsx').toString(), /Refresh the relevant screen/);
   assert.match(read('src/components/OfflineNotice.tsx').toString(), /No changes were automatically resubmitted/);
   unsubscribe();
+});
+
+
+// Server-only reference implementation: synthetic fixtures, no API or repository.
+function syncHarness() {
+  const exports = {};
+  const code = ts.transpileModule(read('server/segment12/syncContract.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, { exports, Buffer, require: name => {
+    assert.equal(name, 'node:crypto');
+    return { createHash };
+  } });
+  return exports;
+}
+const sync = syncHarness();
+const scopeA = { accountId: 'fixture-a', active: true, writable: true };
+const scopeB = { accountId: 'fixture-b', active: true, writable: true };
+const operation = (overrides = {}) => ({
+  protocolVersion: 1, operationId: '12345678-1234-4234-8234-123456789abc',
+  entityKind: 'property', action: 'update', entityId: 'fixture-property-1',
+  expectedVersion: 3, payload: { note: 'synthetic', details: { count: 1, flags: [true, false] } }, ...overrides
+});
+const permit = () => true;
+const raw = (overrides = {}) => JSON.stringify(operation(overrides));
+const receipt = (scope = scopeA, overrides = {}) => {
+  const prepared = sync.prepareOperation(raw());
+  return { protocolVersion: 1, accountId: scope.accountId, operationId: prepared.operation.operationId,
+    entityKind: prepared.operation.entityKind, entityId: prepared.operation.entityId, fingerprint: prepared.fingerprint,
+    resultingVersion: 4, status: 'committed', ...overrides };
+};
+
+test('sync envelope rejects unknown protocol, invalid IDs, unsupported actions and caller identity fields', () => {
+  for (const change of [{protocolVersion:2},{operationId:'not-uuid'},{entityId:''},{entityKind:'unknown'},
+    {action:'create'},{accountId:'forged'},{role:'admin'},{expectedVersion:0},{expectedVersion:1.5},
+    {expectedVersion:Number.MAX_SAFE_INTEGER},{payload:[]},{payload:{}}]) {
+    assert.equal(sync.prepareOperation(raw(change)), null);
+  }
+});
+
+test('sync payload rejects unsafe keys, excessive depth and size and nonportable numbers', () => {
+  assert.equal(sync.prepareOperation(raw({payload:JSON.parse('{"__proto__":{"polluted":true}}')})), null);
+  assert.equal(sync.prepareOperation(raw({payload:{constructor:{test:true}}})), null);
+  assert.equal(sync.prepareOperation(raw({payload:{value:0.1}})), null);
+  assert.equal(sync.prepareOperation(raw({payload:{value:'x'.repeat(17000)}})), null);
+  let nested = {note:'fixture'};
+  for (let i = 0; i < 14; i++) nested = {nested};
+  assert.equal(sync.prepareOperation(raw({payload:nested})), null);
+  assert.equal(sync.prepareOperation('{broken'), null);
+});
+
+test('canonical fingerprint is stable across key order and immutable across retry', () => {
+  const original = operation();
+  const a = sync.prepareOperation(JSON.stringify(original));
+  const b = sync.prepareOperation(raw({payload:{details:{flags:[true,false],count:1},note:'synthetic'}}));
+  assert.equal(a.fingerprint, b.fingerprint);
+  original.payload.details.count = 99;
+  assert.equal(a.operation.payload.details.count, 1);
+  assert.equal(Object.isFrozen(a.operation.payload.details.flags), true);
+  assert.throws(() => { a.operation.payload.details.count = 2; }, TypeError);
+  assert.notEqual(sync.prepareOperation(JSON.stringify(original)).fingerprint, a.fingerprint);
+});
+
+test('operation identifiers are scoped to verified writable account', () => {
+  const id = operation().operationId;
+  assert.notEqual(sync.operationKey(scopeA,id), sync.operationKey(scopeB,id));
+  assert.equal(sync.operationKey({...scopeA,active:false},id), null);
+  assert.equal(sync.operationKey({...scopeA,writable:false},id), null);
+  assert.equal(sync.operationKey(scopeA,'invalid'), null);
+});
+
+test('new operation requires authorization and exact current version', () => {
+  assert.equal(sync.evaluateOperation(scopeA,raw(),permit,3,null).kind,'proceed');
+  for (const version of [null,2,4,1.5]) {
+    assert.equal(sync.evaluateOperation(scopeA,raw(),permit,version,null).kind,'version-conflict');
+  }
+  assert.equal(sync.evaluateOperation(scopeA,raw(),()=>false,3,null).kind,'denied');
+  assert.equal(sync.evaluateOperation(scopeA,raw(),()=>{throw Error('policy unavailable')},3,null).kind,'denied');
+});
+
+test('identical retry replays committed receipt even after record version advances', () => {
+  const result = sync.evaluateOperation(scopeA,raw(),permit,9,receipt());
+  assert.equal(result.kind,'replay');
+  assert.equal(result.receipt.resultingVersion,4);
+  assert.equal(Object.isFrozen(result.receipt),true);
+});
+
+test('same scoped operation ID rejects changed payload, entity or expected version', () => {
+  for (const change of [{payload:{note:'changed'}},{entityId:'other-record'},{entityKind:'requirement'},{expectedVersion:4}]) {
+    assert.equal(sync.evaluateOperation(scopeA,raw(change),permit,4,receipt()).kind,'operation-conflict');
+  }
+});
+
+test('cross-account receipt never replays and fresh same UUID has distinct scope', () => {
+  assert.equal(sync.evaluateOperation(scopeB,raw(),permit,3,receipt()).kind,'receipt-invalid');
+  const a = sync.evaluateOperation(scopeA,raw(),permit,3,null);
+  const b = sync.evaluateOperation(scopeB,raw(),permit,3,null);
+  assert.equal(a.kind,'proceed');
+  assert.equal(b.kind,'proceed');
+  assert.notEqual(a.key,b.key);
+});
+
+test('replay rechecks current authorization including revoked or read-only accounts', () => {
+  for (const scope of [{...scopeA,active:false},{...scopeA,writable:false}]) {
+    assert.equal(sync.evaluateOperation(scope,raw(),permit,4,receipt()).kind,'denied');
+  }
+  assert.equal(sync.evaluateOperation(scopeA,raw(),()=>false,4,receipt()).kind,'denied');
+});
+
+test('acknowledgement validates exact account, operation, entity, fingerprint and committed version', () => {
+  const prepared = sync.prepareOperation(raw());
+  assert.equal(sync.validateAcknowledgement(scopeA,prepared,receipt()),true);
+  for (const change of [{accountId:scopeB.accountId},{operationId:'another'},{entityId:'another'},
+    {entityKind:'requirement'},{fingerprint:'0'.repeat(64)},{resultingVersion:3},{resultingVersion:5},
+    {status:'pending'},{protocolVersion:2},{extra:'unexpected'}]) {
+    assert.equal(sync.validateAcknowledgement(scopeA,prepared,receipt(scopeA,change)),false);
+  }
+  for (const bad of [null,'success',{ok:true},{status:'success'}]) {
+    assert.equal(sync.validateAcknowledgement(scopeA,prepared,bad),false);
+  }
+});
+
+test('malformed stored acknowledgement fails closed rather than approving retry', () => {
+  assert.equal(sync.evaluateOperation(scopeA,raw(),permit,3,receipt(scopeA,{status:'pending'})).kind,'receipt-invalid');
+  assert.equal(sync.evaluateOperation(scopeA,raw(),permit,3,receipt(scopeA,{resultingVersion:5})).kind,'receipt-invalid');
+  assert.equal(sync.evaluateOperation(scopeA,raw(),permit,3,{ok:true}).kind,'receipt-invalid');
+});
+
+test('preflight alone never claims a committed write or provides a receipt', () => {
+  const result = sync.evaluateOperation(scopeA,raw(),permit,3,null);
+  assert.equal(result.kind,'proceed');
+  assert.equal(result.receipt,undefined);
+  assert.equal(result.fingerprint.length,64);
 });
