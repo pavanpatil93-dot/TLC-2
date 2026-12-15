@@ -48,8 +48,9 @@ eq(matchesPublicSearch('owner_sentinel', [pub.projectName, pub.location, pub.pro
 eq(calculateRateForBasis(pub, AreaRateBasis.BUILT_UP), 100, 'lease built-up PSF');
 eq(calculateRateForBasis(pub, AreaRateBasis.CARPET), 150, 'carpet remains distinct');
 eq(calculateRateForBasis({ ...pub, builtUpAreaSqFt: null }, AreaRateBasis.BUILT_UP), null, 'no carpet substitution');
-eq(calculateRateForBasis({ ...pub, tab: InventoryTab.OFFICE_OUTRIGHT, transactionType: 'Sale', priceSale: 9000000 }, AreaRateBasis.BUILT_UP), 15000, 'sale built-up PSF');
-eq(calculateRateForBasis({ ...pub, tab: InventoryTab.PRE_LEASED, transactionType: 'Pre-Leased', priceSale: 9000000 }, AreaRateBasis.BUILT_UP), 15000, 'pre-leased price not rent');
+eq(calculateRateForBasis({ ...pub, tab: InventoryTab.OFFICE_OUTRIGHT, transactionType: 'Sale', priceSale: 9000000, priceOrRent: 9000000 }, AreaRateBasis.BUILT_UP), 15000, 'sale built-up PSF');
+eq(calculateRateForBasis({ ...pub, tab: InventoryTab.PRE_LEASED, transactionType: 'Pre-Leased', priceSale: 9000000, priceOrRent: 9000000 }, AreaRateBasis.BUILT_UP), 15000, 'pre-leased price not rent');
+eq(calculateRateForBasis({ ...pub, tab: InventoryTab.OFFICE_OUTRIGHT, transactionType: 'Sale', priceSale: 9000000 }, AreaRateBasis.BUILT_UP), null, 'contradictory sale mirror rejected');
 const screen = readFileSync(new URL('../src/screens/ExploreScreen.tsx', import.meta.url), 'utf8');
 const card = readFileSync(new URL('../src/components/PropertyCard.tsx', import.meta.url), 'utf8');
 const store = readFileSync(new URL('../src/store/useTlcStore.ts', import.meta.url), 'utf8');
