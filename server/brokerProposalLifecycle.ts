@@ -29,6 +29,7 @@ export interface ProposalLifecycleEvent {
 export interface ProposalLifecycleTransaction {
   lockActor(id:string):Promise<BrokerProposalActor|null>;
   lockState(id:string):Promise<ProposalLifecycleState|null>;
+  listEvents(id:string):Promise<ProposalLifecycleEvent[]>;
   /** Must resolve linkage, live CRM/source/account/consent and current property versions inside this transaction. */
   lockEvidence(base:ProposalLifecycleBase):Promise<ProposalCrmEvidence|null>;
   /** Atomically append exactly one immutable event iff revision/status match; rollback on failure. */
@@ -64,7 +65,21 @@ export class ProposalLifecycleError extends Error {
 }
 /** Internal review only, no dispatch or CRM mutation. Negative transitions remain available on revoked consent. */
 export function createProposalLifecycleService(repo:ProposalLifecycleRepository){
-  return {async transition(actorId:string|null,input:{proposalId:string;expectedRevision:number;status:LifecycleStatus}):Promise<ProposalLifecycleEvent>{
+  return {
+  async read(actorId:string|null,proposalId:string):Promise<{state:ProposalLifecycleState;events:ProposalLifecycleEvent[]}>{
+    if(!id(actorId))throw new ProposalLifecycleError('FORBIDDEN');
+    if(!id(proposalId))throw new ProposalLifecycleError('INVALID_INPUT');
+    return repo.transaction(async tx=>{
+      const actor=await tx.lockActor(actorId);
+      if(!actor||actor.id!==actorId||actor.status!=='Active'||!roles.has(actor.role)||!['Commercial','All Businesses'].includes(actor.division))
+        throw new ProposalLifecycleError('FORBIDDEN');
+      const state=await tx.lockState(proposalId);
+      if(!state||state.proposal.id!==proposalId)throw new ProposalLifecycleError('NOT_FOUND');
+      // Historical internal audit is readable under current staff authorization, not renewed client consent.
+      return {state,events:await tx.listEvents(proposalId)};
+    });
+  },
+  async transition(actorId:string|null,input:{proposalId:string;expectedRevision:number;status:LifecycleStatus}):Promise<ProposalLifecycleEvent>{
     if(!id(actorId))throw new ProposalLifecycleError('FORBIDDEN');
     if(!id(input.proposalId)||!rev(input.expectedRevision)||!['Reviewed','Rejected','Withdrawn'].includes(input.status))
       throw new ProposalLifecycleError('INVALID_INPUT');
