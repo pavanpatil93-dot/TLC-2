@@ -89,8 +89,14 @@ test('proof write failure rolls back proposal, audit and receipt; HTTP errors sa
  const f=await setup(t,(_f,repo)=>createConsentBoundBrokerProposalService({transaction:work=>repo.transaction(tx=>work({...tx,appendConsentProof:async proof=>{await tx.appendConsentProof(proof);throw Error('private SQL failure');}}))}));
  await failure(await f.post(),500,'INTERNAL_ERROR');assert.deepEqual(await f.counts(),[0,0,0]);assert.equal(await f.proofCount(),0);
 });
-test('consent proof immutable; legacy receipt cannot be replayed as consent-bound receipt',async t=>{
+test('legacy receipt cannot be replayed as consent-bound receipt',async t=>{
  const f=await setup(t);const {createBrokerProposalService}=await import('../server/brokerProposalRepository.ts');
  await createBrokerProposalService(f.repo).submit('staff-a',input);
  await failure(await f.post(),409,'OPERATION_CONFLICT');assert.equal(await f.proofCount(),0);
+});
+test('committed consent proof is immutable',async t=>{
+ const f=await setup(t);assert.equal((await f.post()).status,200);
+ await assert.rejects(f.pool.query(`DELETE FROM ${f.t('proposal_consent_proofs')}`),/immutable proposal history/);
+ await assert.rejects(f.pool.query(`UPDATE ${f.t('proposal_consent_proofs')} SET consent_version='other'`),/immutable proposal history/);
+ assert.equal(await f.proofCount(),1);
 });
