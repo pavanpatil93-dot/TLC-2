@@ -475,3 +475,46 @@ test('runtime recovery interlock refuses unsafe incomplete imports without acces
     assert.equal(r.status,503);assert.equal((await r.json()).code,'INCOMPLETE_IMPORT_WRITE_DISABLED');assert.equal(calls,0);
   }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
+
+async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'='Active',existing:PropertyItem=fixture,publish=false){
+  let writes=0;let candidate:PropertyItem|undefined;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',email:'actor@example.invalid',name:'Fixture Actor',role,status})},
+    db:{getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem)=>{writes++;candidate=p;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
+    const r=await fetch('http://127.0.0.1:'+a.port+route,{method,headers:{Authorization:'Bearer synthetic','Content-Type':'application/json',...(publish?{'X-TLC-Publish':'1'}:{})},body:JSON.stringify(body)});
+    return {status:r.status,body:await r.json(),writes,candidate};
+  }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+}
+test('runtime create is insert-only with server identity and no forged source or unit markers',async()=>{
+  const r=await inventoryMutationHttp('POST','/api/properties',{...fixture,askingPriceUnit:'INR',sourceRef:'forged',sourceMissingFromMasterSheet:true,projectId:'forged',rent:40000,priceSale:null},UserRole.OWNER);
+  assert.equal(r.status,201);assert.equal(r.writes,1);assert.notEqual(r.candidate?.id,fixture.id);
+  assert.equal(r.candidate?.sourceRef,undefined);assert.equal(r.candidate?.projectId,undefined);
+  assert.equal(r.candidate?.sourceMissingFromMasterSheet,undefined);assert.equal(r.candidate?.askingPriceUnit,'INR');
+  assert.equal(r.candidate?.approvalStatus,'Pending Review');
+});
+test('runtime create rejects pending staff and nonadmin publish before persistence',async()=>{
+  const a=await inventoryMutationHttp('POST','/api/properties',{...fixture,rent:40000,priceSale:null},UserRole.ADMIN,'Pending Approval');
+  assert.equal(a.status,403);assert.equal(a.writes,0);
+  const b=await inventoryMutationHttp('POST','/api/properties',{...fixture,rent:40000,priceSale:null},UserRole.OWNER,'Active',fixture,true);
+  assert.equal(b.status,422);assert.equal(b.writes,0);
+});
+test('runtime edit protects canonical identity and rejects conflicting primary INR mirrors',async()=>{
+  const route='/api/properties/'+fixture.id;
+  const a=await inventoryMutationHttp('PATCH',route,{propertyCode:'REPLACEMENT'},UserRole.ADMIN);
+  assert.equal(a.status,409);assert.equal(a.writes,0);
+  const b=await inventoryMutationHttp('PATCH',route,{priceOrRent:45000,rent:40000},UserRole.ADMIN);
+  assert.equal(b.status,422);assert.equal(b.writes,0);
+  const c=await inventoryMutationHttp('PATCH',route,{priceOrRent:45000},UserRole.ADMIN);
+  assert.equal(c.status,200);assert.equal(c.candidate?.rent,45000);assert.equal(c.candidate?.propertyCode,fixture.propertyCode);
+});
+test('runtime external availability update cannot reactivate closed approved listing',async()=>{
+  const existing={...fixture,submittedById:'actor-fixture',availabilityStatus:AvailabilityStatus.LEASED,approvalStatus:'Approved' as const,verificationStatus:VerificationStatus.VERIFIED};
+  const r=await inventoryMutationHttp('PATCH','/api/properties/'+fixture.id,{availabilityStatus:AvailabilityStatus.AVAILABLE},UserRole.OWNER,'Active',existing);
+  assert.equal(r.status,200);assert.equal(r.candidate?.verificationStatus,VerificationStatus.PENDING);assert.equal(r.candidate?.approvalStatus,'Pending Review');
+});
+test('runtime source-missing publish cannot erase provenance through reconfirmation',async()=>{
+  const existing={...fixture,sourceMissingFromMasterSheet:true};
+  const r=await inventoryMutationHttp('POST','/api/admin/properties/'+fixture.id+'/reconfirm',{action:'publish'},UserRole.ADMIN,'Active',existing);
+  assert.equal(r.status,409);assert.equal(r.body.code,'SOURCE_EVIDENCE_REQUIRED');assert.equal(r.writes,0);
+});
