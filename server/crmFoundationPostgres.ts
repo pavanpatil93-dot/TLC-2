@@ -92,7 +92,7 @@ export function createCrmFoundationPostgresRepository(pool: Pool, schema: string
   }
   return {
     async transaction<T>(work: (tx: CrmFoundationTransaction)=>Promise<T>): Promise<T> {
-      for(let attempt=0;attempt<5;attempt++) {
+      for(let attempt=0;attempt<8;attempt++) {
         const connection=await pool.connect();
         let discard=false;
         try {
@@ -109,8 +109,11 @@ export function createCrmFoundationPostgresRepository(pool: Pool, schema: string
           // races. Never turn arbitrary unique violations into success.
           const retryable=e.code==='40001'||e.code==='40P01'||(e.code==='23505' &&
             ['crm_verified_account_unique','crm_source_unique','crm_operation_pk'].includes(e.constraint??''));
-          if(!retryable || attempt===4 || discard) throw error;
+          if(!retryable || attempt===7 || discard) throw error;
         } finally { connection.release(discard); }
+        // Desynchronize contenders after releasing the connection; bounded exponential jitter.
+        const ceiling=Math.min(250,10*2**attempt);
+        await new Promise<void>(resolve=>setTimeout(resolve,ceiling+Math.floor(Math.random()*ceiling)));
       }
       throw new Error('CRM transaction retry exhausted');
     },
