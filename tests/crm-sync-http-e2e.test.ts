@@ -12,6 +12,7 @@ import {CRM_PG_ENABLED} from './fixtures/crmFoundationPostgresFixture';
 import {EncryptedSyncStore} from './fixtures/crmEncryptedSyncStore';
 import {sessionHttpTransport} from './fixtures/crmSessionHttpTransport';
 import {CrmSyncCoordinator} from '../src/utils/crmSyncCoordinator';
+import {CrmSyncLifecycle} from '../src/utils/crmSyncLifecycle';
 import type {SyncCommand,SyncSession} from '../src/utils/crmSyncOutbox';
 import {createCrmFoundationHttpRouter} from '../server/crmFoundationHttp';
 import type {AuthenticatedPrincipal} from '../server/roles';
@@ -48,6 +49,15 @@ async function harness(){
     return new CrmSyncCoordinator(session,store,sessionHttpTransport(root,session,token,store.isCurrent),store.isCurrent);
   }
   return {f,root,observed,activate,store:()=>store,dropNext(){drop=true;},
+    lifecycle(){
+      let epoch=0;
+      return new CrmSyncLifecycle(store,async token=>token==='token-one'||token==='token-two'
+        ?{accountId:principal.id,tokenVerified:true,status:'Active',role:'Admin',division:'Commercial',expiresAtMs:Date.now()+60000}:null,
+        ()=> 'lifecycle-'+ ++epoch,(session,credential,isCurrent)=>{
+          sessions.set(credential,{...session});
+          return sessionHttpTransport(root,session,credential,isCurrent);
+        });
+    },
     async reopen(){await store.close();store=await EncryptedSyncStore.reopen(dir,key);},
     async close(){try{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}finally{try{await store.close();await rm(dir,{recursive:true,force:true});key.fill(0);}finally{await f.close();}}}};
 }
@@ -118,4 +128,21 @@ test('loopback transport bounds stalled response and rejects wrong session or re
     assert.deepEqual(await t.send(dispatch,new AbortController().signal),{kind:'network-error'});
     await assert.rejects(t.send({...dispatch,epoch:'other'},new AbortController().signal),/SESSION_MISMATCH/);
   }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
+
+test('authenticated lifecycle fences old HTTP token and safely replays committed receipt after logout',opts,async()=>{
+  const h=await harness();try{
+    const lifecycle=h.lifecycle();
+    const first=await lifecycle.login('token-one');await first.coordinator.enqueue(create);h.dropNext();
+    assert.equal(await first.coordinator.flush('op-1'),'retry');
+    await lifecycle.logout();
+    const unauthorized=await fetch(h.root+'/requirements',{method:'POST',headers:{Authorization:'Bearer token-one','Content-Type':'application/json'},
+      body:JSON.stringify({operationId:'op-1',sourceId:'enq-1',transaction:'Lease',description:'Synthetic office',assignedToId:'staff-1'})});
+    assert.equal(unauthorized.status,401);await unauthorized.json();
+    await assert.rejects(first.coordinator.flush('op-1'),/SESSION_CHANGED/);
+    const second=await lifecycle.login('token-two');assert.equal(await second.coordinator.flush('op-1'),'acknowledged');
+    assert.equal((await h.store().load(second.session))!.entries[0].attempt,2);
+    assert.deepEqual(await h.f.counts(),{clients:1,requirements:1,activities:1,operations:1});
+    await lifecycle.logout();
+  }finally{await h.close();}
 });
