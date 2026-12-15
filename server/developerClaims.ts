@@ -53,7 +53,7 @@ export async function readClaimReadiness(repo:ClaimRepository,session:Session|nu
   const v=raw as Record<string,unknown>;
   if(v.projectId!==args.projectId||typeof v.missingOrganizationEvidence!=='boolean'||typeof v.missingAuthorityEvidence!=='boolean'||
    typeof v.membershipAlreadyActive!=='boolean'||typeof v.canSubmit!=='boolean'||v.ownershipApproved!==false||
-   !['none','pending','evidence_reviewed','rejected'].includes(v.claimStatus as string)||
+   !['none','pending','evidence_reviewed','rejected','withdrawn'].includes(v.claimStatus as string)||
    (v.claimStatus==='none'?v.claimRevision!==null:!revision(v.claimRevision)))return error(503,'Claim unavailable');
   const canSubmit=!v.missingOrganizationEvidence&&!v.missingAuthorityEvidence&&!v.membershipAlreadyActive&&v.claimStatus==='none';
   if(v.canSubmit!==canSubmit)return error(503,'Claim unavailable');
@@ -85,5 +85,67 @@ export async function reviewDeveloperClaim(repo:ClaimRepository,session:Session|
   if(result==='stale'||result==='conflict')return error(409,'Claim changed; refresh before review');
   if(result==='denied')return error(404,'Claim unavailable');
   return error(503,'Claim unavailable');
+ }catch{return error(503,'Claim unavailable')}
+}
+
+type ClaimChange='resubmitted'|'withdrawn';
+export interface ClaimLifecycleRepository {
+ change(actor:string,id:string,action:ClaimChange,revision:string,org:string|null,authority:string|null):Promise<unknown>;
+ queue(actor:string,project:string,limit:number,after:string|null):Promise<unknown>;
+}
+export function createClaimLifecycleRepository(db:ClaimQueryExecutor):ClaimLifecycleRepository {
+ const call=async(sql:string,params:readonly (string|null)[])=>{
+  const result=await db.query(sql,params);if(result.rows.length!==1)throw Error('Unexpected claim response');return result.rows[0].result;
+ };
+ return {
+  change:(actor,id,action,rev,org,authority)=>call('SELECT tlc_developer_sales.change_project_claim($1::text,$2::text,$3::text,$4::bigint,$5::text,$6::text) AS result',[actor,id,action,rev,org,authority]),
+  queue:(actor,project,limit,after)=>call('SELECT tlc_developer_sales.read_claim_queue($1::text,$2::text,$3::integer,$4::text) AS result',[actor,project,String(limit),after]),
+ };
+}
+/** Unmounted verified-session mutation; callers enforce CSRF and trusted intake.
+ * A correction resubmits evidence, never authorizes membership. */
+export async function changeDeveloperClaim(repo:ClaimLifecycleRepository,session:Session|null,input:{claimId?:unknown;action?:unknown;expectedRevision?:unknown;organizationRef?:unknown;authorityRef?:unknown}){
+ const denied=gate(session);if(denied)return denied;
+ const {claimId,action,expectedRevision,organizationRef,authorityRef}=input;
+ if(!key(claimId)||!revision(expectedRevision)||(action!=='resubmitted'&&action!=='withdrawn'))return error(400,'Invalid claim change');
+ if(action==='resubmitted'&&(!key(organizationRef)||!key(authorityRef)||organizationRef===authorityRef))return error(422,'Required evidence missing');
+ if(action==='withdrawn'&&(organizationRef!=null||authorityRef!=null))return error(400,'Invalid withdrawal');
+ try{
+  const result=await repo.change(session!.id,claimId,action,expectedRevision,action==='resubmitted'?organizationRef as string:null,action==='resubmitted'?authorityRef as string:null);
+  if(result===action||result==='unchanged')return ok({claimId,change:result,ownershipApproved:false});
+  if(result==='stale'||result==='conflict')return error(409,'Claim changed; refresh before submitting');
+  if(result==='missing_evidence')return error(422,'Required evidence missing');
+  if(result==='denied')return error(404,'Claim unavailable');
+  return error(503,'Claim unavailable');
+ }catch{return error(503,'Claim unavailable')}
+}
+const diagnostics=['missing','missing_verification','stale','revoked','verified'];
+/** Project-scoped, bounded keyset page. Each request reauthorizes; no stable
+ * multi-page snapshot or global counts. No applicant or evidence identifiers. */
+export async function readDeveloperClaimQueue(repo:ClaimLifecycleRepository,session:Session|null,input:{projectId?:unknown;limit?:unknown;after?:unknown}){
+ const denied=gate(session,true);if(denied)return denied;
+ const project=input.projectId,limit=input.limit===undefined?25:input.limit,after=input.after??null;
+ if(!key(project)||typeof limit!=='number'||!Number.isInteger(limit)||limit<1||limit>50||(after!==null&&!key(after)))return error(400,'Invalid queue request');
+ try{
+  const raw=await repo.queue(session!.id,project,limit,after);
+  if(raw===null)return error(404,'Claim unavailable');
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return error(503,'Claim unavailable');
+  const v=raw as Record<string,unknown>;
+  if(v.error==='stale_cursor')return error(409,'Queue changed; restart listing');
+  if(v.projectId!==project||!Array.isArray(v.items)||v.items.length>limit||(v.coverage!=='complete'&&v.coverage!=='partial')||
+    (after!==null&&v.coverage==='complete'))return error(503,'Claim unavailable');
+  let last=after;const items=[];
+  for(const row of v.items){
+   if(!row||typeof row!=='object'||!key(row.claimId)||(last!==null&&row.claimId<=last)||!revision(row.revision)||
+   !['pending','evidence_reviewed','rejected','withdrawn'].includes(row.status)||
+   !diagnostics.includes(row.organizationEvidence)||!diagnostics.includes(row.authorityEvidence)||
+   typeof row.projectCurrent!=='boolean'||typeof row.applicantActive!=='boolean'||row.ownershipApproved!==false)return error(503,'Claim unavailable');
+   last=row.claimId;
+   items.push({claimId:row.claimId,revision:row.revision,status:row.status,organizationEvidence:row.organizationEvidence,
+   authorityEvidence:row.authorityEvidence,projectCurrent:row.projectCurrent,applicantActive:row.applicantActive,ownershipApproved:false});
+  }
+  if(v.nextAfter!==null&&(!key(v.nextAfter)||v.nextAfter!==last||items.length!==limit||v.coverage!=='partial'))return error(503,'Claim unavailable');
+  if(after===null&&v.nextAfter===null&&v.coverage!=='complete')return error(503,'Claim unavailable');
+  return ok({projectId:project,items,nextAfter:v.nextAfter,coverage:v.coverage});
  }catch{return error(503,'Claim unavailable')}
 }
