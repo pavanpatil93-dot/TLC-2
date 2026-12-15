@@ -255,3 +255,11 @@ test('HTTP mapping uses server preflight only and replays authorized receipt',as
   assert.equal((await request(path,'GET',admin)).body.item.projectId,'CP-FIXTURE');
   assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
 }),[source],[property],opts));
+
+test('mapping failure after audit and receipt insertion rolls back all three writes',async()=>fixture(async f=>{
+  const before=await f.snapshot(),records=await f.readProperties();
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,before,property.id,'1','CP-FIXTURE',async()=>{throw Error('fixture rollback');},'map-rollback'),/fixture rollback/);
+  assert.deepEqual(await f.readProperties(),records);assert.equal(await f.receiptCount(),0);assert.equal((await f.mutationAudits()).length,0);
+  assert.equal(await f.applyTrustedFixtureMapping(admin,before,property.id,'1','CP-FIXTURE',undefined,'map-rollback'),'2');
+  assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
+},[source],[property],opts));
