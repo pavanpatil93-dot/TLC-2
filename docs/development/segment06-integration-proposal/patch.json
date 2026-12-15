@@ -1,6 +1,6 @@
 {
-  "base": "87909f373e5cad29aebede6a262ea42b8d42b085",
-  "segmentBase": "4a6025123946cd0ee550f14cb7c49cc7d4178958",
+  "base": "1b8bbd9b08d185a4f08d8f24e4005cbfeb33314e",
+  "segmentBase": "3ddf4d503148bd15067de4e1edd33749c5d1f18a",
   "files": [
     {
       "path": "server/app.ts",
@@ -104,7 +104,7 @@
     },
     {
       "path": "src/lib/apiClient.ts",
-      "baseBlob": "b047f15eb39051579f330be58656de05a50aaaa6",
+      "baseBlob": "72a7a7e25a922fbabbb7fab1e305a6235fde6fa3",
       "edits": [
         {
           "before": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;",
