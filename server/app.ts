@@ -1,3 +1,4 @@
+import { createGiaPublicReadRepository, type GiaEvidenceProvider } from './giaStrictEligibility.js';
 import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
@@ -73,6 +74,7 @@ export interface TlcServerDeps {
   authService: AuthService;
   db: TlcDataRepository;
   masterSheet: MasterSheetService;
+  giaSourceEvidence?: GiaEvidenceProvider;
 }
 
 function handleRouteError(res: Response, err: unknown) {
@@ -666,7 +668,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // Tier 1: Public Verified Available Inventory (Strictly Sanitized)
   app.get('/api/public/photos/:id/:mediaId', async (req, res) => {
     try {
-      const item = await db.getPropertyByIdOrCode(req.params.id);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const item = await publicDb.getPropertyByIdOrCode(req.params.id);
       const media = item?.mediaItems?.find(m => m.id === req.params.mediaId);
       if (!item || item.id !== req.params.id || !isVerifiedPublicAvailable(item) ||
           !media?.approvedForPublic || media.approvalStatus !== 'Approved') {
@@ -695,7 +698,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/properties/public', async (_req, res) => {
     try {
-      const all = await db.listProperties();
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const all = await publicDb.listProperties();
       const verifiedPublic = all.filter(isVerifiedPublicAvailable).map(projectPublicProperty);
       res.json({
         ok: true,
@@ -1598,8 +1602,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   app.get('/api/public/properties/:codeOrId', async (req, res) => {
     try {
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
       const codeOrId = decodeURIComponent(String(req.params.codeOrId || '')).trim();
-      const prop = await db.getPropertyByIdOrCode(codeOrId);
+      const prop = await publicDb.getPropertyByIdOrCode(codeOrId);
       if (!prop) {
         res.status(404).json({ ok: false, message: 'Property listing not found.' });
         return;
@@ -1617,8 +1622,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
 
       const [projectsDb, mediaAll] = await Promise.all([
-        db.listProjects().catch(() => [] as DirectoryProject[]),
-        db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+        publicDb.listProjects().catch(() => [] as DirectoryProject[]),
+        publicDb.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
       ]);
       const matchedProject = matchProjectForProperty(prop, projectsDb.filter(p => p.division === 'Commercial'));
       const approvedCentral = mediaAll.filter(
@@ -1638,6 +1643,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/public/projects/:idOrSlug', async (req, res) => {
     try {
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
       const idOrSlug = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
       let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
       if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
@@ -1654,8 +1660,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       const [allProps, mediaAll] = db.isConfigured()
         ? await Promise.all([
-            db.listProperties().catch(() => [] as PropertyItem[]),
-            db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+            publicDb.listProperties().catch(() => [] as PropertyItem[]),
+            publicDb.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
           ])
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
@@ -1670,6 +1676,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       const approvedCentral = mediaAll.filter((m) => {
         if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
+        if (project.id === GIA_PROJECT_ID) return m.scope === 'PROJECT' && m.projectId === GIA_PROJECT_ID;
         if ((m.scope || 'PROJECT') === 'UNIT') return false;
         if (m.projectId && m.projectId === project.id) return true;
         return matchProjectForProperty({ projectId: m.projectId, projectName: m.projectName || '' }, [matchingProject]) !== null;
@@ -1688,8 +1695,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/og/image/property/:codeOrId', async (req, res) => {
     try {
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
       const codeOrId = String(req.params.codeOrId || '').trim();
-      const img = await resolveBinaryCoverImage('property', codeOrId, db, masterSheet);
+      const img = await resolveBinaryCoverImage('property', codeOrId, publicDb, masterSheet);
       res.setHeader('Content-Type', img.contentType);
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.send(img.buffer);
@@ -1700,8 +1708,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/og/image/project/:idOrSlug', async (req, res) => {
     try {
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
       const idOrSlug = String(req.params.idOrSlug || '').trim();
-      const img = await resolveBinaryCoverImage('project', idOrSlug, db, masterSheet);
+      const img = await resolveBinaryCoverImage('project', idOrSlug, publicDb, masterSheet);
       res.setHeader('Content-Type', img.contentType);
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.send(img.buffer);
@@ -1712,7 +1721,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/sitemap.xml', async (_req, res) => {
     try {
-      const xml = await sitemap(db);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const xml = await sitemap(publicDb);
       res.type('application/xml').set('Cache-Control', 'public, max-age=300').send(xml);
     } catch (err) {
       handleRouteError(res, err);
@@ -1721,10 +1731,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get(['/api/og/page', '/api/og/page/:kind', '/api/og/page/:kind/:slug'], async (req, res) => {
     try {
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
       const rawPath = typeof req.params.kind === 'string' && typeof req.params.slug === 'string' ? `/${req.params.kind}/${encodeURIComponent(req.params.slug)}` : String(req.query.path || req.originalUrl || '/');
       const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
       const kind = req.params.kind;
-      let ogMeta = await buildOgMetadataForRoutePath(cleanPath, req, config, db, masterSheet);
+      let ogMeta = await buildOgMetadataForRoutePath(cleanPath, req, config, publicDb, masterSheet);
       let links = '';
       if (!req.params.slug && (kind === 'properties' || kind === 'projects')) {
         const properties = kind === 'properties';
@@ -1735,7 +1746,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           imageUrl: site + '/assets/aistudio/6959.png_f92cc478.png',
           type: 'website'
         };
-        const rows = await directoryLinks(db, kind).catch(() => []);
+        const rows = await directoryLinks(publicDb, kind).catch(() => []);
         links = rows.map(row => '<li><a href="' + escapeHtmlAttr(row.path) + '">' + escapeHtmlAttr(row.label) + '</a></li>').join('');
       }
 
@@ -2376,6 +2387,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.post('/api/enquiries', requireAuth, async (req, res) => {
     try {
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
       const principal = req.principal!;
       const body = (req.body ?? {}) as Partial<PropertyEnquiry>;
       if (body.contactConsent !== true) {
@@ -2387,7 +2399,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         return;
       }
       const resolvedProperty = body.propertyId?.trim()
-        ? await db.getPropertyByIdOrCode(body.propertyId.trim())
+        ? await publicDb.getPropertyByIdOrCode(body.propertyId.trim())
         : null;
       if (body.propertyId?.trim() && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
         res.status(404).json({ ok: false, message: 'Property unavailable for enquiries.' });
@@ -2404,7 +2416,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       let shortlistNote = '';
       if (shortlist !== undefined) {
         const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
-          ? validateGiaShortlist(shortlist, await db.listProperties()) : null;
+          ? validateGiaShortlist(shortlist, await publicDb.listProperties()) : null;
         if (!selected) {
           res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
           return;
@@ -2483,6 +2495,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const publicEnquiryRateBuckets = new Map<string, number[]>();
   app.post('/api/enquiries/public', async (req, res) => {
     try {
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
       const clientIp =
         String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
         req.ip ||
@@ -2538,7 +2551,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       let resolvedProperty: PropertyItem | null = null;
       const lookupCodeOrId = (body.propertyId || body.propertyCode || '').trim();
       if (lookupCodeOrId) {
-        resolvedProperty = await db.getPropertyByIdOrCode(lookupCodeOrId);
+        resolvedProperty = await publicDb.getPropertyByIdOrCode(lookupCodeOrId);
         if (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty)) {
           res.status(404).json({
             ok: false,
@@ -2562,7 +2575,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       let shortlistNote = '';
       if (shortlist !== undefined) {
         const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
-          ? validateGiaShortlist(shortlist, await db.listProperties()) : null;
+          ? validateGiaShortlist(shortlist, await publicDb.listProperties()) : null;
         if (!selected) {
           res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
           return;
