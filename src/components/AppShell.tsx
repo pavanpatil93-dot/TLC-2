@@ -98,6 +98,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
   }, [mobileOpen]);
+  useEffect(() => { setMobileOpen(false); }, [route, activeAccount.id, portalView]);
 
   const savedCount = useMemo(
     () => properties.filter((p) => shortlistIds.includes(p.id) || p.isFavorite).length,
@@ -759,7 +760,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close navigation menu"
-              className="absolute top-3 right-3 p-1.5 rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]"
+              className="absolute top-3 right-3 min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -771,7 +772,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar Contract: 3 clean zones */}
-        <header className={`sticky top-0 z-30 h-14 flex items-center justify-between bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-b border-[#E6E3DD] dark:border-[#272E34] no-print ${publicNavigation ? "gap-2 px-2.5 sm:px-5 lg:px-8" : "gap-6 px-4 sm:px-6"}`}>
+        <header className={`sticky top-0 z-30 h-14 flex items-center justify-between bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-b border-[#E6E3DD] dark:border-[#272E34] no-print ${publicNavigation ? "gap-2 px-2.5 sm:px-5 lg:px-8" : "gap-2 px-3 sm:gap-6 sm:px-6"}`}>
           {/* Zone 1: Context Breadcrumb */}
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -779,7 +780,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               onClick={() => setMobileOpen(true)}
               aria-label="Open menu"
               aria-expanded={mobileOpen}
-              className={`${publicNavigation ? "min-h-11 min-w-11 grid place-items-center" : "lg:hidden p-2 -ml-1"} rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]`}
+              className={`${publicNavigation ? "min-h-11 min-w-11 grid place-items-center" : "lg:hidden min-h-11 min-w-11 grid place-items-center -ml-1"} rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -890,7 +891,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-3 sm:p-5 pb-20 lg:pb-8 max-w-[1560px] w-full mx-auto">
+        <main className="flex-1 min-w-0 p-3 sm:p-5 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 max-w-[1560px] w-full mx-auto">
           {children}
         </main>
       </div>
@@ -898,7 +899,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       {/* Role-Based Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid grid-cols-5 no-print"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] pb-[env(safe-area-inset-bottom,0px)] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid grid-cols-5 no-print"
       >
         {mobileSlots.map((slot) => {
           const Icon = slot.icon;
@@ -908,7 +909,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               type="button"
               onClick={slot.onClick}
               aria-current={slot.active && slot.id !== "auth" ? "page" : undefined}
-              aria-expanded={slot.id === "auth" ? mobileOpen : undefined}
+              aria-expanded={slot.id === "auth" && slot.label === "More" ? mobileOpen : undefined}
               className={`flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
                 slot.active
                   ? 'text-[#E96932] font-semibold'
@@ -916,7 +917,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span>{slot.label}</span>
+              <span className="max-w-full truncate px-0.5">{slot.label}</span>
             </button>
           );
         })}
@@ -924,7 +925,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
       {/* Non-blocking Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-16 lg:bottom-5 right-4 z-50 space-y-2 max-w-sm no-print">
+        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 max-w-sm no-print" role="status" aria-live="polite">
           {toasts.map((t) => (
             <div
               key={t.id}

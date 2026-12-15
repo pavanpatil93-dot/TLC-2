@@ -20,6 +20,9 @@ import {
 } from 'lucide-react';
 import {
   ArchiveStatus,
+  AvailabilityStatus,
+  VerificationStatus,
+  StandardTransactionType,
   BrokerAccessStatus,
   BrokerDirectorySheet,
   BrokerProfile,
@@ -57,6 +60,7 @@ import {
   isClosedOrArchived,
   isRentalTab,
   primaryAmountForProperty,
+  resolveStandardTransactionType,
 } from '../utils/calculations';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import {
@@ -73,6 +77,32 @@ interface TlcConnectScreenProps {
 
 type ConnectTab = 'directory' | 'properties' | 'requirements' | 'admin';
 
+const normalizeMatchText = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+
+function isMatchInventory(property: PropertyItem): boolean {
+  return property.portfolio === 'Commercial' && property.archiveStatus === ArchiveStatus.ACTIVE &&
+    property.verificationStatus === VerificationStatus.VERIFIED && property.approvalStatus === 'Approved' &&
+    property.availabilityStatus === AvailabilityStatus.AVAILABLE && !property.sourceMissingFromMasterSheet;
+}
+
+function fitsRecordedRange(value: number, min: number | null, max: number | null): boolean {
+  if (!Number.isFinite(value) || value <= 0) return false;
+  if ((min !== null && (!Number.isFinite(min) || min < 0)) || (max !== null && (!Number.isFinite(max) || max <= 0))) return false;
+  return (min === null || value >= min) && (max === null || value <= max);
+}
+
+function matchesRequirement(property: PropertyItem, req: BrokerRequirement): boolean {
+  if (!isMatchInventory(property) || req.status !== 'Active' || req.segment === 'Residential') return false;
+  const tx = resolveStandardTransactionType(property.transactionType, property.tab);
+  const expectedTx = req.transactionType === 'Pre-Leased' ? StandardTransactionType.PRE_LEASED_SALE : req.transactionType === 'Lease' ? StandardTransactionType.LEASE : StandardTransactionType.SALE;
+  if (tx !== expectedTx) return false;
+  const type = normalizeMatchText(req.propertyType);
+  if (!type || ![property.propertyType, property.subType].some(value => normalizeMatchText(value || '') === type)) return false;
+  if (!req.locations.length || !req.locations.some(location => normalizeMatchText(location) === normalizeMatchText(property.location))) return false;
+  return fitsRecordedRange(property.carpetAreaSqFt, req.minAreaSqFt, req.maxAreaSqFt) &&
+    fitsRecordedRange(primaryAmountForProperty(property), req.budgetMin, req.budgetMax);
+}
+
 export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   onOpenProperty,
   onShareProperties,
@@ -81,6 +111,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     activeAccount,
     brokerProfiles,
     brokerRequirements,
+    enquiries,
     properties,
     reviewBrokerClaim,
     updateBrokerGovernance,
@@ -111,7 +142,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
 
   // Available Properties filters
   const [propQuery, setPropQuery] = useState('');
-  const [propPortfolio, setPropPortfolio] = useState<'All' | 'Commercial' | 'Residential'>('All');
+  const [propReview, setPropReview] = useState<'Available' | 'Other'>('Available');
   const [propTx, setPropTx] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
   const [propLocation, setPropLocation] = useState('All');
 
@@ -121,6 +152,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const [reqTx, setReqTx] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
   const [reqLocation, setReqLocation] = useState('All');
   const [showClosedReqs, setShowClosedReqs] = useState(false);
+  const [myRequirementsOnly, setMyRequirementsOnly] = useState(false);
+  const [expandedRequirementId, setExpandedRequirementId] = useState<string | null>(null);
 
   // Modals
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -272,11 +305,12 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const availableConnectProperties = useMemo(
     () =>
       properties.filter((p) => {
-        if (p.archiveStatus === ArchiveStatus.ARCHIVED || isClosedOrArchived(p)) return false;
+        if (p.portfolio !== 'Commercial' || p.sourceMissingFromMasterSheet || p.archiveStatus === ArchiveStatus.ARCHIVED || isClosedOrArchived(p)) return false;
         if (isConfirmedAvailableProperty(p)) return true;
         // Also surface active broker-submitted listings (clearly marked Pending Review until Admin approves)
         if (
           p.submittedByRole === UserRole.BROKER &&
+          (isAdmin || p.submittedById === activeAccount.id) &&
           p.approvalStatus !== 'Rejected' &&
           p.approvalStatus !== 'Returned for Correction'
         ) {
@@ -284,8 +318,12 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         }
         return false;
       }),
-    [properties]
+    [properties, isAdmin, activeAccount.id]
   );
+  const matchInventory = useMemo(() => availableConnectProperties.filter(isMatchInventory), [availableConnectProperties]);
+  const otherInventory = availableConnectProperties.length - matchInventory.length;
+  const commercialRequirements = useMemo(() => brokerRequirements.filter(r => r.segment !== 'Residential'), [brokerRequirements]);
+  const ownReferralCount = myBrokerProfile ? new Set(enquiries.filter(e => e.referringBrokerId === myBrokerProfile.id).map(e => e.id)).size : null;
 
   const propLocationOptions = useMemo(() => {
     const set = new Set<string>();
@@ -298,7 +336,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const filteredConnectProperties = useMemo(() => {
     const q = propQuery.trim().toLowerCase();
     return availableConnectProperties.filter((p) => {
-      if (propPortfolio !== 'All' && p.portfolio !== propPortfolio) return false;
+      if (propReview === 'Available' ? !isMatchInventory(p) : isMatchInventory(p)) return false;
       if (propLocation !== 'All' && p.location !== propLocation) return false;
       if (propTx === 'Lease' && !isRentalTab(p.tab)) return false;
       if (propTx === 'Sale' && (isRentalTab(p.tab) || p.tab === InventoryTab.PRE_LEASED)) {
@@ -311,25 +349,26 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       }
       return true;
     });
-  }, [availableConnectProperties, propQuery, propPortfolio, propTx, propLocation]);
+  }, [availableConnectProperties, propQuery, propReview, propTx, propLocation]);
 
   // Active Requirements section
   const activeReqCount = useMemo(
-    () => brokerRequirements.filter((r) => r.status === 'Active').length,
-    [brokerRequirements]
+    () => commercialRequirements.filter((r) => r.status === 'Active').length,
+    [commercialRequirements]
   );
 
   const reqLocationOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const r of brokerRequirements) {
+    for (const r of commercialRequirements) {
       for (const loc of r.locations) set.add(loc);
     }
     return Array.from(set).sort();
-  }, [brokerRequirements]);
+  }, [commercialRequirements]);
 
   const filteredRequirements = useMemo(() => {
     const q = reqQuery.trim().toLowerCase();
-    return brokerRequirements.filter((r) => {
+    return commercialRequirements.filter((r) => {
+      if (myRequirementsOnly && r.postedByAccountId !== activeAccount.id) return false;
       if (!showClosedReqs && r.status !== 'Active') return false;
       if (reqSegment !== 'All' && r.segment !== reqSegment) return false;
       if (reqTx !== 'All' && r.transactionType !== reqTx) return false;
@@ -357,7 +396,11 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       }
       return true;
     });
-  }, [brokerRequirements, showClosedReqs, reqSegment, reqTx, reqLocation, reqQuery]);
+  }, [commercialRequirements, showClosedReqs, reqSegment, reqTx, reqLocation, reqQuery, myRequirementsOnly, activeAccount.id]);
+  const matchingOptions = useMemo(() => {
+    const requirement = commercialRequirements.find(r => r.id === expandedRequirementId);
+    return requirement ? matchInventory.filter(p => matchesRequirement(p, requirement)) : [];
+  }, [expandedRequirementId, commercialRequirements, matchInventory]);
 
   // Admin Governance queues
   const pendingReviewBrokers = useMemo(
@@ -440,11 +483,12 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     e.target.value = '';
   };
 
-  const buildRequirementPitchDeskUrl = (req: BrokerRequirement) => {
+  const buildRequirementPitchDeskUrl = (req: BrokerRequirement, property?: PropertyItem) => {
     const text = [
       `TLC CONNECT — Matching Option for ${req.requirementCode}`,
       `Requirement: ${req.title}`,
       `Locations: ${req.locations.join(', ')}`,
+      ...(property ? [`Proposed option: ${property.propertyCode} · ${property.projectName} · ${property.location}`] : []),
       `Shared By: ${activeAccount.name}${activeAccount.company ? ` (${activeAccount.company})` : ''}`,
       '',
       'I have a matching property option to discuss confidentially via TLC Desk.',
@@ -469,8 +513,9 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
         <div>
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            TLC CONNECT · Real Estate Broker Network · Master Sheet Directory ({AUTHORIZED_MASTER_SHEET_ID.slice(0, 8)}…)
-            {importedLiveCount > 0 ? ` + ${importedLiveCount} Imported CSV Record(s)` : ''}
+            TLC CONNECT · Commercial Broker Network
+            {isAdmin ? ` · Master Sheet Directory (${AUTHORIZED_MASTER_SHEET_ID.slice(0, 8)}…)` : ''}
+            {isAdmin && importedLiveCount > 0 ? ` + ${importedLiveCount} Imported CSV Record(s)` : ''}
           </div>
           <h2 className="mt-1 text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
             TLC CONNECT — Broker Network
@@ -569,10 +614,10 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         >
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Available Properties</div>
           <div className="mt-1 text-2xl font-bold font-mono-num tabular-nums text-[#15803D] dark:text-[#4ADE80]">
-            {availableConnectProperties.length}
+            {matchInventory.length}
           </div>
           <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-            Co-brokerage ready · Owner details hidden
+            Approved & verified · {otherInventory} other status record(s)
           </div>
         </button>
 
@@ -627,6 +672,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         )}
       </div>
 
+      {!isAdmin && <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 text-xs"><strong>My recorded referred enquiries: {ownReferralCount === null ? 'Profile not linked' : ownReferralCount}</strong><p className="mt-1 text-[#646D72] dark:text-[#9AA3A8]">Only currently loaded enquiries with your linked broker ID are counted. No commission or permanent attribution guarantee is inferred.</p></div>}
       {/* Section Navigation Tabs */}
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34] overflow-x-auto">
         {isAdmin && (<button
@@ -654,7 +700,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           }`}
         >
           <Building2 className="w-3.5 h-3.5" />
-          <span>Available Properties ({availableConnectProperties.length})</span>
+          <span>Commercial Properties ({matchInventory.length})</span>
         </button>
 
         <button
@@ -1084,7 +1130,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               <div>
                 <h3 className="text-sm font-semibold">Available Properties for Co-Brokerage</h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  Confirmed available inventory and active broker postings · Confidential owner contacts and unit numbers strictly protected
+                  Approved, verified available inventory is separate from other recorded statuses. Contact permissions remain unchanged.
                 </p>
               </div>
               <button
@@ -1110,16 +1156,13 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
               </div>
 
               <select
-                aria-label="Filter available properties by segment"
-                value={propPortfolio}
-                onChange={(e) =>
-                  setPropPortfolio(e.target.value as 'All' | 'Commercial' | 'Residential')
-                }
+                aria-label="Filter commercial properties by review status"
+                value={propReview}
+                onChange={(e) => setPropReview(e.target.value as typeof propReview)}
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
-                <option value="All">All Segments</option>
-                <option value="Commercial">Commercial</option>
-                <option value="Residential">Residential</option>
+                <option value="Available">Approved &amp; available ({matchInventory.length})</option>
+                <option value="Other">Other statuses ({otherInventory})</option>
               </select>
 
               <select
@@ -1185,9 +1228,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                           </span>
                           <span aria-hidden="true" className="text-[#C8C2B8]">·</span>
                           <span className="font-semibold text-[#15803D] dark:text-[#4ADE80]">
-                            {item.verificationStatus === 'Verified'
-                              ? 'TLC Verified'
-                              : 'Broker Posted (Under Review)'}
+                            {isMatchInventory(item) ? 'Approved & available' : `${item.approvalStatus || 'Approval not recorded'} · ${item.availabilityStatus}`}
                           </span>
                         </div>
                         <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
@@ -1229,6 +1270,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                           </button>
                           <button
                             type="button"
+                            disabled={!isMatchInventory(item)}
                             onClick={() => onShareProperties([item])}
                             aria-label={`Share ${item.propertyCode} on WhatsApp`}
                             className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap shrink-0"
@@ -1290,7 +1332,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
               >
                 <option value="All">All Segments</option>
-                {SUPPORTED_BROKER_SEGMENTS.map((s) => (
+                {SUPPORTED_BROKER_SEGMENTS.filter(s => s !== 'Residential').map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -1331,9 +1373,10 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   checked={showClosedReqs}
                   onChange={(e) => setShowClosedReqs(e.target.checked)}
                 />
-                <span>Include Fulfilled</span>
+                <span>Include fulfilled / closed</span>
               </label>
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><label className="inline-flex min-h-11 items-center gap-2 text-xs"><input type="checkbox" checked={myRequirementsOnly} onChange={e => setMyRequirementsOnly(e.target.checked)} /> My requirements only</label><span role="status" className="text-xs">{filteredRequirements.length} recorded requirements</span><button type="button" onClick={() => { setReqQuery(''); setReqSegment('All'); setReqTx('All'); setReqLocation('All'); setMyRequirementsOnly(false); setShowClosedReqs(false); }} className="min-h-11 px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]">Reset filters</button></div>
           </div>
 
           <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
@@ -1405,7 +1448,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                               <span>
                                 Area:{' '}
                                 {req.minAreaSqFt ? formatNumber(req.minAreaSqFt) : '0'}–
-                                {req.maxAreaSqFt ? formatNumber(req.maxAreaSqFt) : 'Any'} sq.ft
+                                {req.maxAreaSqFt ? formatNumber(req.maxAreaSqFt) : 'Any'} sq.ft carpet
                               </span>
                             </>
                           )}
@@ -1431,6 +1474,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                           </p>
                         )}
 
+                        {req.status === 'Active' && <div className="pt-2 space-y-2"><button type="button" aria-expanded={expandedRequirementId === req.id} onClick={() => setExpandedRequirementId(expandedRequirementId === req.id ? null : req.id)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs font-semibold">{expandedRequirementId === req.id ? 'Hide candidate properties' : 'Find candidate properties'}</button>{expandedRequirementId === req.id && <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2"><p role="status" className="text-xs font-medium">{matchingOptions.length} candidate(s) from loaded approved, verified, available inventory</p><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Exact recorded type, location, transaction, carpet and budget checks. Preferred projects, furnishing, possession and current availability need manual confirmation. No automatic lead assignment.</p>{matchingOptions.slice(0, 10).map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E3DD] dark:border-[#272E34] pt-2"><button type="button" onClick={() => onOpenProperty(p)} className="min-h-11 text-left text-xs font-semibold">{p.propertyCode} · {p.projectName} · {formatNumber(p.carpetAreaSqFt)} sq.ft carpet · {formatIndianCurrency(primaryAmountForProperty(p), req.transactionType === 'Lease')}</button><a href={buildRequirementPitchDeskUrl(req, p)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-lg border px-3 text-xs font-semibold">Propose via TLC Desk</a></div>)}{matchingOptions.length > 10 && <p className="text-xs">Showing first 10 of {matchingOptions.length}; refine with TLC Desk.</p>}{matchingOptions.length === 0 && <p className="text-xs">No candidates meeting all recorded checks. No estimated matches added.</p>}</div>}</div>}
                         <div className="text-[11px] text-[#737C82] dark:text-[#8E989E]">
                           Posted by {req.postedByName}
                           {req.postedByCompany ? ` (${req.postedByCompany})` : ''} · {req.createdAt} · {req.dataSource}

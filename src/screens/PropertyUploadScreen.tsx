@@ -173,6 +173,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [photoUrlInput, setPhotoUrlInput] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [mediaUploading, setMediaUploading] = useState(false);
+  const photoBatchLock = useRef(false);
+  const [photoBatchProgress, setPhotoBatchProgress] = useState<{ processed: number; total: number; staged: number; skipped: number; failed: number } | null>(null);
   const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
   const filePhotoRef = useRef<HTMLInputElement | null>(null);
   const cameraPhotoRef = useRef<HTMLInputElement | null>(null);
@@ -620,12 +622,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       if (!m.approvedForPublic || (m.approvalStatus && m.approvalStatus !== 'Approved')) return false;
       const sc = m.scope || suggestScopeForCategory(m.category);
       if (sc === 'UNIT') return false;
+      if (sc === 'TOWER' && (!towerName.trim() || !m.towerName?.trim() || m.towerName.trim().toLowerCase().replace(/\s+/g, ' ') !== towerName.trim().toLowerCase().replace(/\s+/g, ' '))) return false;
       const mKey = normalizeProjectKey(m.projectName);
       return (
         m.projectId && selectedProjectId ? m.projectId === selectedProjectId : Boolean(mKey && mKey === key)
       );
     });
-  }, [centralMediaLibrary, projectName, selectedProjectId]);
+  }, [centralMediaLibrary, projectName, selectedProjectId, towerName]);
 
   const handleDefaultCategoryChange = (nextCategory: MediaCategory) => {
     setDefaultMediaCategory(nextCategory);
@@ -637,7 +640,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [dragOverPhotoIdx, setDragOverPhotoIdx] = useState<number | null>(null);
 
   const reorderMediaByIndex = (fromIdx: number, toIdx: number) => {
-    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
+    if (photoBatchLock.current || fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
     setMediaItems((prev) => {
       const next = [...prev];
       const [moved] = next.splice(fromIdx, 1);
@@ -653,35 +656,25 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const handleProcessPhotoFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
-    if (arr.length === 0 || mediaUploading) return;
+    if (arr.length === 0 || mediaUploading || photoBatchLock.current) return;
     if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
+    photoBatchLock.current = true;
     setMediaUploading(true);
     setMediaUploadError(null);
+    setPhotoBatchProgress({ processed: 0, total: arr.length, staged: 0, skipped: 0, failed: 0 });
     const today = new Date().toISOString().slice(0, 10);
     const added: PropertyMediaItem[] = [];
     let totalSavedKb = 0;
+    let processed = 0;
+    let skipped = 0;
+    let failed = 0;
 
     for (const file of arr) {
-      const dupInUnit = mediaItems.some(
-        (m) => m.fileName && m.fileName.toLowerCase() === file.name.toLowerCase()
-      );
-      const dupInCentral = centralMediaLibrary.some(
-        (m) => m.fileName && m.fileName.toLowerCase() === file.name.toLowerCase()
-      );
-      if (dupInUnit || dupInCentral) {
-        notify(
-          `Duplicate photo warning: "${file.name}" already exists in ${dupInCentral ? 'Centralized Project Library' : 'this listing'} — skipped.`,
-          'warning'
-        );
-        continue;
-      }
       try {
         const compressed = await compressImageFileToDataUrl(file, 1280, 0.78);
-        const dupByChecksum =
-          mediaItems.some((m) => m.checksum && m.checksum === compressed.checksum) ||
-          added.some((m) => m.checksum && m.checksum === compressed.checksum) ||
-          centralMediaLibrary.some((m) => m.checksum && m.checksum === compressed.checksum);
+        const dupByChecksum = [...mediaItems, ...added, ...centralMediaLibrary].some((m) => (Boolean(m.checksum) && m.checksum === compressed.checksum) || m.url === compressed.url);
         if (dupByChecksum) {
+          skipped += 1;
           notify(`Duplicate image content detected for "${file.name}" — skipped automatically.`, 'warning');
           continue;
         }
@@ -722,25 +715,30 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           addedAt: today,
         });
       } catch (err) {
+        failed += 1;
         const msg = err instanceof Error ? err.message : `Could not process ${file.name}`;
         setMediaUploadError(msg);
         notify(msg, 'warning');
+      } finally {
+        processed += 1;
+        setPhotoBatchProgress({ processed, total: arr.length, staged: added.length, skipped, failed });
       }
     }
 
     if (added.length > 0) {
       setMediaItems((prev) => [...prev, ...added]);
       notify(
-        `Uploaded ${added.length} optimized photo(s) as ${defaultMediaScope} scope${totalSavedKb > 0 ? ` (saved ${totalSavedKb} KB)` : ''} — Queued for Approval Review`,
-        'success'
+        `Staged ${added.length} optimized photo(s) as ${defaultMediaScope} scope${totalSavedKb > 0 ? ` (saved ${totalSavedKb} KB)` : ''} — Save the property to submit for review`,
+        failed > 0 ? 'warning' : 'success'
       );
     }
+    photoBatchLock.current = false;
     setMediaUploading(false);
   };
 
   const handleAddPhotoUrl = () => {
     const clean = photoUrlInput.trim();
-    if (!clean || mediaUploading) return;
+    if (!clean || mediaUploading || photoBatchLock.current) return;
     if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
     try { const parsed = new URL(clean); if (!['https:', 'http:'].includes(parsed.protocol)) throw new Error(); } catch { notify('Enter a valid HTTP or HTTPS image URL.', 'warning'); return; }
     if (
@@ -762,6 +760,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         towerName: defaultMediaScope === 'TOWER' ? towerName.trim() : undefined,
         propertyCode: propertyCode.trim().toUpperCase(),
         isCover: prev.length === 0,
+        displayOrder: prev.length,
         approvedForPublic: false,
         approvalStatus: 'Pending Review',
         watermarked: watermarkEnabled,
@@ -774,22 +773,23 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   };
 
   const moveMedia = (idx: number, dir: -1 | 1) => {
+    if (photoBatchLock.current) return;
     const target = idx + dir;
     if (target < 0 || target >= mediaItems.length) return;
     setMediaItems((prev) => {
       const copy = [...prev];
       const [picked] = copy.splice(idx, 1);
       copy.splice(target, 0, picked);
-      return copy.map((item, i) => ({ ...item, isCover: i === 0 }));
+      return copy.map((item, i) => ({ ...item, isCover: i === 0, displayOrder: i }));
     });
   };
 
   const setAsCover = (idx: number) => {
-    if (idx === 0) return;
+    if (photoBatchLock.current || idx === 0) return;
     setMediaItems((prev) => {
       const copy = [...prev];
       const [picked] = copy.splice(idx, 1);
-      return [picked, ...copy].map((item, i) => ({ ...item, isCover: i === 0 }));
+      return [picked, ...copy].map((item, i) => ({ ...item, isCover: i === 0, displayOrder: i }));
     });
   };
 
@@ -1784,7 +1784,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <button type="button" disabled={mediaUploading} onClick={() => filePhotoRef.current?.click()} className="min-h-11 px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#E96932]">Choose photos</button>
                   <p role="status" className="mt-2 font-medium">{mediaUploading ? 'Optimizing & compressing images…' : 'Or drop photos here'}</p>
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
-                    Multi-photo selection · Duplicate filenames &amp; URLs blocked · Staged in Private Review
+                    Multi-photo selection · Matching image content or URL skipped · Staged locally until saved
                   </div>
                   <input
                     ref={filePhotoRef}
@@ -1826,17 +1826,18 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
               </div>
 
+              {photoBatchProgress && <div role="status" className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2"><progress className="w-full" value={photoBatchProgress.processed} max={photoBatchProgress.total} /><p>{photoBatchProgress.processed}/{photoBatchProgress.total} processed · {photoBatchProgress.staged} staged · {photoBatchProgress.skipped} skipped · {photoBatchProgress.failed} failed</p></div>}
               {/* Photo Gallery Grid (Drag-and-Drop Reordering + Cover Selection + Caption Editing) */}
               {mediaItems.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                    Drag any photo card to reorder · First card is the primary listing cover photo
+                    Reorder photos or choose the intended cover. Cover selection does not approve a photo for public display.
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {mediaItems.map((m, idx) => (
                     <div
                       key={m.id}
-                      draggable
+                      draggable={!mediaUploading}
                       onDragStart={() => setDraggedPhotoIdx(idx)}
                       onDragOver={(e) => {
                         if (draggedPhotoIdx == null || draggedPhotoIdx === idx) return;
@@ -1879,7 +1880,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           </span>
                           {idx === 0 && (
                             <span className="px-2 py-0.5 rounded bg-[#E96932] text-[#121619] text-[10px] font-bold">
-                              COVER
+                              SELECTED COVER
                             </span>
                           )}
                         </div>
@@ -1901,7 +1902,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                               : 'bg-black/75 text-[#FCD34D]'
                           }`}
                         >
-                          {m.approvedForPublic ? 'Approved' : 'Pending Review'}
+                          {m.approvalStatus || (m.approvedForPublic ? 'Approved' : 'Pending Review')}
                         </span>
                         {m.sizeBytes && (
                           <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-mono-num">
@@ -1972,7 +1973,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         <div className="flex items-center justify-between gap-1 text-[11px]">
                           <span className="text-[#646D72] dark:text-[#9AA3A8] truncate">
                             {m.scope === 'TOWER'
-                              ? `Tower: ${m.towerName || towerName || 'Tower 1'}`
+                              ? `Tower: ${m.towerName || towerName || 'Not recorded'}`
                               : m.scope === 'PROJECT'
                                 ? `Project: ${projectName || 'Shared'}`
                                 : `Unit: ${unitNumber || 'Exclusive'}`}
@@ -2013,24 +2014,25 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                             <button
                               type="button"
                               onClick={() => moveMedia(idx, -1)}
-                              disabled={idx === 0}
+                              disabled={mediaUploading || idx === 0}
                               aria-label="Move photo left"
-                              className="p-1 rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
+                              className="min-h-11 min-w-11 flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
                             >
                               <ArrowLeft className="w-3 h-3" />
                             </button>
                             <button
                               type="button"
                               onClick={() => moveMedia(idx, 1)}
-                              disabled={idx === mediaItems.length - 1}
+                              disabled={mediaUploading || idx === mediaItems.length - 1}
                               aria-label="Move photo right"
-                              className="p-1 rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
+                              className="min-h-11 min-w-11 flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
                             >
                               <ArrowRight className="w-3 h-3" />
                             </button>
                             {idx > 0 && (
                               <button
                                 type="button"
+                                disabled={mediaUploading}
                                 onClick={() => setAsCover(idx)}
                                 className="px-1.5 py-0.5 rounded text-[10px] font-medium text-[#E96932] hover:underline"
                               >
@@ -2041,8 +2043,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              setMediaItems((prev) => prev.filter((x) => x.id !== m.id))
+                              setMediaItems((prev) => prev.filter((x) => x.id !== m.id).map((item, i) => ({ ...item, isCover: i === 0, displayOrder: i })))
                             }
+                            disabled={mediaUploading}
                             aria-label="Remove photo"
                             className="p-1 rounded text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#2F1515]"
                           >

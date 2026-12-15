@@ -19,6 +19,7 @@ export const CallIntelligenceScreen: React.FC = () => {
 
   const [tab, setTab] = useState<'Unlogged' | 'Logged' | 'Ignored'>('Unlogged');
   const [search, setSearch] = useState('');
+  const [directionFilter, setDirectionFilter] = useState<'All' | CrmCallRecord['direction']>('All');
   const [triagingCall, setTriagingCall] = useState<CrmCallRecord | null>(null);
   const [addOpen, setAddOpen] = useState(false);
 
@@ -35,18 +36,19 @@ export const CallIntelligenceScreen: React.FC = () => {
   const [callerPhone, setCallerPhone] = useState('');
   const [direction, setDirection] = useState<CrmCallRecord['direction']>('Incoming');
   const [callNotes, setCallNotes] = useState('');
+  const [durationSeconds, setDurationSeconds] = useState('');
 
   const filteredCalls = useMemo(() => {
     const q = search.trim().toLowerCase();
     return calls.filter((c) => {
-      if (c.status !== tab) return false;
+      if (c.status !== tab || (directionFilter !== 'All' && c.direction !== directionFilter)) return false;
       if (q) {
-        const hay = `${c.callerName} ${c.phone} ${c.notes} ${c.linkedLabel || ''}`.toLowerCase();
+        const hay = `${c.callerName} ${canRevealPhones ? c.phone : ''} ${c.notes} ${c.linkedLabel || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [calls, tab, search]);
+  }, [calls, tab, search, directionFilter, canRevealPhones]);
 
   const openTriage = (call: CrmCallRecord) => {
     setTriagingCall(call);
@@ -61,7 +63,7 @@ export const CallIntelligenceScreen: React.FC = () => {
     e.preventDefault();
     if (!triagingCall) return;
 
-    let linkedLabel = triagingCall.linkedLabel;
+    let linkedLabel = linkedId && linkedType === triagingCall.linkedType && linkedId === triagingCall.linkedId ? triagingCall.linkedLabel : undefined;
     if (linkedType === 'Client Lead' && linkedId) {
       const lead = leads.find((l) => l.id === linkedId);
       if (lead) linkedLabel = `${lead.id} · ${lead.name}`;
@@ -129,19 +131,22 @@ export const CallIntelligenceScreen: React.FC = () => {
   const handleAddManualCall = (e: React.FormEvent) => {
     e.preventDefault();
     if (!callerName.trim() || !callerPhone.trim()) return;
+    const duration = direction === 'Missed' ? 0 : Number(durationSeconds);
+    if (direction !== 'Missed' && (!/^\d+$/.test(durationSeconds.trim()) || !Number.isSafeInteger(duration) || duration < 0)) return;
     const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
     addCallRecord({
       callerName: callerName.trim(),
       phone: callerPhone.trim(),
       direction,
       timestamp: stamp,
-      durationSec: direction === 'Missed' ? 0 : 140,
+      durationSec: duration,
       status: 'Unlogged',
       notes: callNotes.trim(),
     });
     setCallerName('');
     setCallerPhone('');
     setCallNotes('');
+    setDurationSeconds('');
     setAddOpen(false);
     setTab('Unlogged');
   };
@@ -157,7 +162,8 @@ export const CallIntelligenceScreen: React.FC = () => {
                 key={t}
                 type="button"
                 onClick={() => setTab(t)}
-                className={`px-3 py-1 rounded-md text-xs font-medium ${
+                aria-pressed={tab === t}
+                className={`min-h-11 px-3 rounded-md text-xs font-medium ${
                   tab === t
                     ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                     : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -174,7 +180,8 @@ export const CallIntelligenceScreen: React.FC = () => {
             <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
-              placeholder="Search caller, phone, notes..."
+              aria-label="Search call records"
+              placeholder={canRevealPhones ? "Search caller, phone, notes..." : "Search caller, notes..."}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-1.5 text-xs"
@@ -183,7 +190,7 @@ export const CallIntelligenceScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => setAddOpen(true)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Log Call</span>
@@ -191,6 +198,7 @@ export const CallIntelligenceScreen: React.FC = () => {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2"><div role="group" aria-label="Call direction" className="flex flex-wrap gap-2">{(['All', 'Incoming', 'Outgoing', 'Missed'] as const).map((filter) => <button key={filter} type="button" aria-pressed={directionFilter === filter} onClick={() => setDirectionFilter(filter)} className={`min-h-11 px-3 rounded-lg border text-xs font-medium ${directionFilter === filter ? 'border-[#E96932] text-[#B84514] dark:text-[#F48A5D]' : 'border-[#DCD8D0] dark:border-[#2F373D]'}`}>{filter}</button>)}</div><span role="status" className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{filteredCalls.length} records</span></div>
       {/* Call List */}
       {filteredCalls.length === 0 ? (
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-12 text-center text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -227,26 +235,27 @@ export const CallIntelligenceScreen: React.FC = () => {
                     </div>
                     <div className="mt-0.5 text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
                       {c.timestamp} · {c.direction} ·{' '}
-                      {c.durationSec > 0 ? `${Math.floor(c.durationSec / 60)}m ${c.durationSec % 60}s` : 'Missed'}
+                      {c.direction === 'Missed' ? 'Missed' : c.durationSec > 0 ? `${Math.floor(c.durationSec / 60)}m ${c.durationSec % 60}s` : '0s / not recorded'}
                     </div>
                     {c.linkedLabel && (
                       <div className="mt-1 font-medium text-[#16A34A]">
                         Linked: {c.linkedType} — {c.linkedLabel}
                       </div>
                     )}
+                    {c.followUpDate && <p className="mt-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">Follow-up: {c.followUpDate}</p>}
                     {c.notes && (
                       <p className="mt-1 text-[#444D52] dark:text-[#B4BDC2]">{c.notes}</p>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                   {c.status === 'Unlogged' && (
                     <>
                       <button
                         type="button"
                         onClick={() => openTriage(c)}
-                        className="px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+                        className="min-h-11 px-3 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
                       >
                         Smart Triage
                       </button>
@@ -254,7 +263,7 @@ export const CallIntelligenceScreen: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleConvertUnknownToLead(c)}
-                          className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+                          className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
                         >
                           Create Lead
                         </button>
@@ -272,7 +281,7 @@ export const CallIntelligenceScreen: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openTriage(c)}
-                      className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+                      className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
                     >
                       Edit Link
                     </button>
@@ -290,7 +299,7 @@ export const CallIntelligenceScreen: React.FC = () => {
           <div className="fixed inset-0 bg-black/45" onClick={() => setTriagingCall(null)} />
           <form
             onSubmit={handleSaveTriage}
-            className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold flex items-center gap-1.5">
@@ -316,6 +325,7 @@ export const CallIntelligenceScreen: React.FC = () => {
                 onChange={(e) => {
                   setLinkedType(e.target.value as NonNullable<CrmCallRecord['linkedType']>);
                   setLinkedId('');
+                  setUpdatePropStatus('');
                 }}
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
               >
@@ -352,11 +362,11 @@ export const CallIntelligenceScreen: React.FC = () => {
                   <label className="block font-medium mb-1">Select Property Unit</label>
                   <select
                     value={linkedId}
-                    onChange={(e) => setLinkedId(e.target.value)}
+                    onChange={(e) => { setLinkedId(e.target.value); setUpdatePropStatus(''); }}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                   >
                     <option value="">-- Choose Unit --</option>
-                    {properties.slice(0, 40).map((p) => (
+                    {properties.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.propertyCode} · {p.projectName} ({p.unitNumber || '-'})
                       </option>
@@ -433,7 +443,7 @@ export const CallIntelligenceScreen: React.FC = () => {
           <div className="fixed inset-0 bg-black/45" onClick={() => setAddOpen(false)} />
           <form
             onSubmit={handleAddManualCall}
-            className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold">Record Call</h3>
@@ -475,6 +485,7 @@ export const CallIntelligenceScreen: React.FC = () => {
                 </select>
               </div>
             </div>
+            {direction !== 'Missed' && <div><label htmlFor="call-duration" className="block font-medium mb-1">Actual duration (seconds) *</label><input id="call-duration" type="number" min="0" step="1" required value={durationSeconds} onChange={(e) => setDurationSeconds(e.target.value)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3" /></div>}
             <div>
               <label className="block font-medium mb-1">Notes</label>
               <textarea
