@@ -3,7 +3,7 @@ import { apiRequest } from '../lib/apiClient';
 import type { BrokerProfile } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { canManageBrokerNetwork } from '../utils/permissions';
-import { BROKER_ONBOARDING_QUEUES, summarizeBrokerOnboarding, getBrokerOnboardingReadiness, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, type BrokerOnboardingQueue } from '../utils/brokerPartnerMatch';
+import { BROKER_ONBOARDING_QUEUES, summarizeBrokerOnboarding, getBrokerOnboardingReadiness, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, auditBrokerDirectory, type BrokerOnboardingQueue } from '../utils/brokerPartnerMatch';
 
 const QUEUE_LABELS: Record<BrokerOnboardingQueue, string> = {
   details: 'Complete profile details', ready: 'Ready for assisted invitation',
@@ -79,6 +79,7 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
 
   const current = result?.source === workspaceProfiles && result.revision === revision ? result : null;
   const summary = useMemo(() => current?.status === 'ready' ? summarizeBrokerOnboarding(current.items) : null, [current]);
+  const audit = useMemo(() => current?.status === 'ready' ? auditBrokerDirectory(current.items) : null, [current]);
   const workspaceCounts = useMemo(() => {
     const ids = new Map<string, number>();
     for (const profile of workspaceProfiles) ids.set(profile.id, (ids.get(profile.id) || 0) + 1);
@@ -157,7 +158,67 @@ function ScopedBrokerOnboardingDashboard({ onEdit, workspaceProfiles }: {
           <button type="button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className="min-h-11 px-3 disabled:opacity-40">Next</button>
         </div>}
       </div>
+      {audit && <BrokerDirectoryAuditPanel key={current.receivedAt} audit={audit} />}
       <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Readiness is not permission to contact, proof of identity, or an approval. Review or restricted records require the existing TLC governance process. No actions here approve claims or send messages.</p>
+    </section>
+  );
+}
+
+type AuditTab = 'duplicates' | 'quality' | 'classification';
+function BrokerDirectoryAuditPanel({ audit }: { audit: ReturnType<typeof auditBrokerDirectory> }) {
+  const [tab, setTab] = useState<AuditTab>('duplicates');
+  const [page, setPage] = useState(1);
+  const total = audit[tab].length;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = Math.min(page, pages);
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const end = start + PAGE_SIZE;
+  const labels = { duplicates: 'Duplicate evidence groups', quality: 'Profile quality issues', classification: 'Classification review items' };
+  return (
+    <section aria-label="Read-only broker directory audit" className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-3 text-xs">
+      <header>
+        <h4 className="font-semibold text-sm">Broker directory data quality</h4>
+        <p>Audited {audit.scopedRows} commercial and land/multi-segment rows; {audit.excludedRows} other rows excluded. Groups and issues may overlap and are not counts of duplicate people.</p>
+      </header>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {(['duplicates','quality','classification'] as const).map(key => (
+          <button key={key} type="button" aria-pressed={tab === key} onClick={() => { setTab(key); setPage(1); }}
+            className={`min-h-16 text-left rounded-lg border p-3 ${tab === key ? 'border-[#E96932]' : 'border-[#DCD8D0] dark:border-[#2F373D]'}`}>
+            <strong className="block text-xl">{audit[key].length}</strong>{labels[key]}
+          </button>
+        ))}
+      </div>
+      <h5 className="font-semibold">{labels[tab]}</h5>
+      {!total && <p>No review items found in this audit scope.</p>}
+      {tab === 'duplicates' && audit.duplicates.slice(start,end).map((group,i) => (
+        <div key={start+i} className="border-t border-[#E6E3DD] dark:border-[#272E34] pt-2 space-y-1">
+          <p className="font-semibold">{group.evidence} · {group.profiles.length} records</p>
+          {group.distinctLinkedAccounts && <p role="note">Different linked accounts — keep separate pending identity review.</p>}
+          <p>{group.profiles.slice(0,10).map(p => p.name || 'Unnamed profile').join(' · ')}{group.profiles.length > 10 ? ' · +' + (group.profiles.length - 10) + ' more' : ''}</p>
+          <p>Review evidence in the existing authorized directory; do not merge on this signal alone.</p>
+        </div>
+      ))}
+      {tab === 'quality' && audit.quality.slice(start,end).map((row,i) => (
+        <div key={start+i} className="border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
+          <p className="font-semibold">{row.profile.name || 'Unnamed profile'}{row.profile.company ? ' · ' + row.profile.company : ''}</p>
+          <p>{row.issues.join(' · ')}</p>
+          <p>Verify the recorded details and claim status through existing TLC governance.</p>
+        </div>
+      ))}
+      {tab === 'classification' && audit.classification.slice(start,end).map((row,i) => (
+        <div key={start+i} className="border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
+          <p className="font-semibold">{row.profile.name || 'Unnamed profile'} · {row.field}</p>
+          <p>{row.missing ? 'No recognised classification. ' : ''}{row.unrecognised} unrecognised · {row.repeated} repeated tags</p>
+          {row.canonicalSuggestions.length > 0 && <p>Suggested existing canonical tags: {row.canonicalSuggestions.join(', ')}</p>}
+          <p>Confirm with the broker; preserve unknown tags until reviewed.</p>
+        </div>
+      ))}
+      {pages > 1 && <div className="flex justify-between items-center gap-2">
+        <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className="min-h-11 px-3 disabled:opacity-40">Previous</button>
+        <span>Page {currentPage} of {pages}</span>
+        <button type="button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className="min-h-11 px-3 disabled:opacity-40">Next</button>
+      </div>}
+      <p className="text-[#646D72] dark:text-[#9AA3A8]">Read-only recommendations. No contact evidence values, automatic merges, edits or verification changes.</p>
     </section>
   );
 }
