@@ -1,10 +1,10 @@
 {
-  "base": "fdacec8ffcf457fd411781e346b99ceea94f2b5d",
-  "segmentBase": "de3792b0597a5780a5107235a9e6a5de5d2ea59c",
+  "base": "87909f373e5cad29aebede6a262ea42b8d42b085",
+  "segmentBase": "4a6025123946cd0ee550f14cb7c49cc7d4178958",
   "files": [
     {
       "path": "server/app.ts",
-      "baseBlob": "afbf46b69861c7e4abe0fb8954bd5365870cf50c",
+      "baseBlob": "4a06fa63b74e6dfb67e3ab7cca192ff35d1a0cb6",
       "edits": [
         {
           "before": "import { parseTraffic } from './traffic.js';",
@@ -104,7 +104,7 @@
     },
     {
       "path": "src/lib/apiClient.ts",
-      "baseBlob": "5a110209804e7a5b22f44034f3d0854fd8743b18",
+      "baseBlob": "b047f15eb39051579f330be58656de05a50aaaa6",
       "edits": [
         {
           "before": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;",
@@ -170,6 +170,8 @@
     "server/superAdminPublicationPostgres.ts",
     "tests/super-admin-transactional-publication.test.ts",
     "server/superAdminRuntime.ts",
-    "tests/super-admin-runtime.test.ts"
+    "tests/super-admin-runtime.test.ts",
+    "tests/segment06-canonical-postgres.test.ts",
+    "tests/segment06-publication-postgres.test.ts"
   ]
 }
