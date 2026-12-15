@@ -1,0 +1,27 @@
+-- DISPOSABLE SECURITY FIXTURE ONLY. NOT A MIGRATION.
+CREATE ROLE segment05_selection_api LOGIN PASSWORD 'segment05_selection_api' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO segment05_selection_api,anon,authenticated;
+REVOKE ALL ON public.tlc_account_selections,public.tlc_selection_session_authority FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON FUNCTION public.tlc_selection_lock_keys_v1(text[],boolean),public.tlc_selection_identity_writer_v1() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.tlc_selection_lock_keys_v1(text[],boolean) TO segment05_selection_api;
+ALTER TABLE public.tlc_user_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tlc_properties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tlc_selection_session_authority ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tlc_account_selections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tlc_selection_session_authority FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.tlc_account_selections FORCE ROW LEVEL SECURITY;
+GRANT SELECT(user_id,role,status),UPDATE(user_id) ON public.tlc_user_profiles TO segment05_selection_api;
+GRANT SELECT ON public.tlc_properties TO segment05_selection_api;
+GRANT SELECT(account_id,session_digest,expires_at,revoked_at),UPDATE(account_id) ON public.tlc_selection_session_authority TO segment05_selection_api;
+GRANT SELECT(account_id,version,codes),INSERT(account_id,version,codes),UPDATE(version,codes) ON public.tlc_account_selections TO segment05_selection_api;
+CREATE POLICY selection_profile_read ON public.tlc_user_profiles FOR SELECT TO segment05_selection_api USING(user_id=current_setting('tlc.selection_account',true));
+CREATE POLICY selection_profile_lock ON public.tlc_user_profiles FOR UPDATE TO segment05_selection_api USING(user_id=current_setting('tlc.selection_account',true)) WITH CHECK(user_id=current_setting('tlc.selection_account',true));
+CREATE POLICY selection_inventory_read ON public.tlc_properties FOR SELECT TO segment05_selection_api USING(true);
+CREATE POLICY selection_session_read ON public.tlc_selection_session_authority FOR SELECT TO segment05_selection_api USING(account_id=current_setting('tlc.selection_account',true));
+CREATE POLICY selection_session_lock ON public.tlc_selection_session_authority FOR UPDATE TO segment05_selection_api USING(account_id=current_setting('tlc.selection_account',true)) WITH CHECK(account_id=current_setting('tlc.selection_account',true));
+CREATE POLICY selection_read ON public.tlc_account_selections FOR SELECT TO segment05_selection_api USING(account_id=current_setting('tlc.selection_account',true));
+CREATE POLICY selection_insert ON public.tlc_account_selections FOR INSERT TO segment05_selection_api WITH CHECK(account_id=current_setting('tlc.selection_account',true));
+CREATE POLICY selection_update ON public.tlc_account_selections FOR UPDATE TO segment05_selection_api USING(account_id=current_setting('tlc.selection_account',true)) WITH CHECK(account_id=current_setting('tlc.selection_account',true));

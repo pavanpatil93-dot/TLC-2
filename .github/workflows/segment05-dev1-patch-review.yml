@@ -1,0 +1,52 @@
+name: Segment 05 Exact DEV1 Patch Review
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/development/segment05-integration-patch/**'
+      - 'src/utils/accountSelectionTransport.ts'
+      - 'tests/segment05-integration-patch-browser.test.py'
+      - '.github/workflows/segment05-dev1-patch-review.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply exact source patch in disposable worktree
+        run: |
+          git fetch --no-tags origin 0b22b8cb9f5e5e6779790cced8eafd7bd187f024
+          git worktree add --detach "$RUNNER_TEMP/segment05-candidate" 0b22b8cb9f5e5e6779790cced8eafd7bd187f024
+          node docs/development/segment05-integration-patch/apply.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/segment05-candidate"
+          cp docs/development/segment05-integration-patch/fixture.html "$RUNNER_TEMP/segment05-candidate/segment05-integration-fixture.html"
+          cp docs/development/segment05-integration-patch/fixture.tsx "$RUNNER_TEMP/segment05-candidate/segment05-integration-fixture.tsx"
+      - name: Compile exact patched app and verify transport
+        working-directory: ${{ runner.temp }}/segment05-candidate
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npx --no-install tsx scripts/test-account-selection-transport.mts
+        env:
+          VITE_TLC_ENABLE_PERSONALIZED_REFERRALS: 'true'
+      - run: python -m pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Mounted candidate components with synthetic HTTP
+        working-directory: ${{ runner.temp }}/segment05-candidate
+        env:
+          VITE_TLC_ENABLE_PERSONALIZED_REFERRALS: 'true'
+        run: |
+          npx --no-install vite --host 127.0.0.1 --port 4173 --strictPort >/tmp/segment05-candidate.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4173/properties >/dev/null && break; sleep 1; done
+          python tests/segment05-integration-patch-browser.test.py

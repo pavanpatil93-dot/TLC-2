@@ -1,0 +1,81 @@
+name: Segment 05 Discovery Regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/utils/publicPropertySearch.ts'
+      - 'src/screens/ExploreScreen.tsx'
+      - 'src/components/PropertyCard.tsx'
+      - 'src/store/useTlcStore.ts'
+      - 'src/utils/calculations.ts'
+      - 'src/types/tlc.ts'
+      - 'server/projections.ts'
+      - 'scripts/test-public-property-search.mts'
+      - 'scripts/test-public-discovery-privacy.mts'
+      - 'scripts/test-public-search-relevance.mts'
+      - 'src/utils/publicSearchUrl.ts'
+      - 'src/utils/usePublicSearchUrl.ts'
+      - 'scripts/test-public-search-url.mts'
+      - 'src/screens/CompareScreen.tsx'
+      - 'src/utils/propertyComparison.ts'
+      - 'scripts/test-property-comparison.mts'
+      - 'src/screens/SavedScreen.tsx'
+      - 'src/utils/publicShortlist.ts'
+      - 'server/combinedShortlistSelection.ts'
+      - 'scripts/test-public-shortlist.mts'
+      - 'src/utils/publicGeography.ts'
+      - 'src/components/GeographicDiscovery.tsx'
+      - 'scripts/test-public-geography.mts'
+      - 'src/utils/publicRecommendations.ts'
+      - 'src/components/PublicRequirementRecommendations.tsx'
+      - 'scripts/test-public-recommendations.mts'
+      - 'src/utils/publicPagination.ts'
+      - 'src/utils/useBoundedPage.ts'
+      - 'src/components/PublicPagination.tsx'
+      - 'scripts/test-public-pagination.mts'
+      - 'src/utils/publicDetailDiscovery.ts'
+      - 'scripts/test-public-detail-discovery.mts'
+      - 'src/utils/accountSelections.ts'
+      - 'scripts/test-account-selections.mts'
+      - 'server/accountSelectionHttp.ts'
+      - 'scripts/test-account-selection-http.mts'
+      - 'src/utils/accountSelectionTransport.ts'
+      - 'scripts/test-account-selection-transport.mts'
+      - 'src/utils/matching.ts'
+      - 'src/utils/projectMedia.ts'
+      - '.github/workflows/segment-05-discovery-regression.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npx --no-install tsx scripts/test-public-property-search.mts
+      - run: npx --no-install tsx scripts/test-public-discovery-privacy.mts
+
+      - run: npx --no-install tsx scripts/test-public-search-relevance.mts
+
+      - run: npx --no-install tsx scripts/test-public-search-url.mts
+
+      - run: npx --no-install tsx scripts/test-property-comparison.mts
+
+      - run: npx --no-install tsx scripts/test-public-shortlist.mts
+
+      - run: npx --no-install tsx scripts/test-public-geography.mts
+
+      - run: npx --no-install tsx scripts/test-public-recommendations.mts
+
+      - run: npx --no-install tsx scripts/test-public-pagination.mts
+
+      - run: npx --no-install tsx scripts/test-public-detail-discovery.mts
+
+      - run: npx --no-install tsx scripts/test-account-selections.mts
+
+      - run: npx --no-install tsx scripts/test-account-selection-http.mts
+
+      - run: npx --no-install tsx scripts/test-account-selection-transport.mts

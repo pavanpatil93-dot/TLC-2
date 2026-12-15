@@ -35,7 +35,18 @@ import {
   LEASE_BUDGET_PRESETS,
   SALE_BUDGET_PRESETS,
   classifyLocationMatch,
+  canonicalizeLocation,
 } from '../utils/matching';
+import { buildPublicSearchIndex, discoveryRows, scorePublicSearchIndex, publicSearchSuggestions } from '../utils/publicPropertySearch';
+import { normalizeProjectKey } from '../utils/projectMedia';
+import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
+import { selectPublicShortlist } from '../utils/publicShortlist';
+import { GeographicDiscovery } from '../components/GeographicDiscovery';
+import { PublicRequirementRecommendations } from '../components/PublicRequirementRecommendations';
+import { PublicPagination } from '../components/PublicPagination';
+import { PUBLIC_PAGE_SIZE, searchPageScope, sortPublicResults } from '../utils/publicPagination';
+import { useBoundedPage } from '../utils/useBoundedPage';
+import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -51,6 +62,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 }) => {
   const {
     properties,
+    projects,
     filter,
     setFilter,
     resetFilter,
@@ -62,6 +74,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     toggleFavorite,
     canRevealPhones,
     setRoute,
+    openPropertyPage,
     activeAccount,
     isStaffSession,
     portalView,
@@ -77,30 +90,45 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const isStaff = isStaffSession && portalView === 'admin';
   const selectedType = isStaff ? staffType : publicType;
-  type ExploreView = 'grid' | 'table';
+  const shareSearchUrl = usePublicSearchUrl({isStaff,filter,propertyType:publicType,transaction:txMode,setFilter,setPropertyType:setPublicType,setTransaction:setTxMode});
+  const [showSearchLink,setShowSearchLink]=useState(false);
+  const [searchLinkStatus,setSearchLinkStatus]=useState('');
+  const copySearchLink=async()=>{
+    setShowSearchLink(true);
+    try{await navigator.clipboard.writeText(shareSearchUrl);setSearchLinkStatus('Filter link copied.');}
+    catch{setSearchLinkStatus('Select and copy the filter link below.');}
+  };
+  const scopedProperties = useMemo(() => {const rows=discoveryRows(properties, isStaff);if(isStaff)return rows;const publicRows=new Set(rows);return uniqueShortlistInventory(properties).filter(p=>publicRows.has(p));}, [properties, isStaff]);
+  const publicSearchIndex = useMemo(() => isStaff ? [] : buildPublicSearchIndex(scopedProperties, canonicalizeLocation, normalizeProjectKey), [scopedProperties, isStaff]);
+  const publicScores = useMemo(() => scorePublicSearchIndex(filter.query, publicSearchIndex), [publicSearchIndex, filter.query]);
+  const [dismissedSuggestionQuery, setDismissedSuggestionQuery] = useState<string | null>(null);
+  const suggestions = useMemo(() => isStaff || dismissedSuggestionQuery === filter.query ? [] : publicSearchSuggestions(filter.query, publicSearchIndex, canonicalizeLocation), [isStaff, dismissedSuggestionQuery, filter.query, publicSearchIndex]);
+  type ExploreView = 'grid' | 'table' | 'geography' | 'requirements';
   const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
   const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {
     const preferences: Record<string, ExploreView> = {};
     try {
       for (const key of ['tlc.explore.admin.view', 'tlc.explore.public.view']) {
         const saved = window.localStorage.getItem(key);
-        if (saved === 'grid' || saved === 'table') preferences[key] = saved;
+        if (saved === 'grid' || saved === 'table' || (saved === 'geography' && key === 'tlc.explore.public.view')) preferences[key] = saved;
       }
     } catch { /* Storage can be unavailable in private browsing. */ }
     return preferences;
   });
-  const viewMode = viewPreferences[viewPreferenceKey] ?? (isStaff ? 'table' : 'grid');
+  const storedView = viewPreferences[viewPreferenceKey];
+  const viewMode = isStaff && (storedView === 'geography' || storedView === 'requirements') ? 'table' : storedView ?? (isStaff ? 'table' : 'grid');
   const setViewMode = (mode: ExploreView) => {
+    if (isStaff && (mode === 'geography' || mode === 'requirements')) return;
     setViewPreferences(previous => ({ ...previous, [viewPreferenceKey]: mode }));
-    try { window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
+    try { if (mode !== 'requirements') window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
   };
   useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
 
   const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
   const searchQuery = filter.query.trim();
-  const [privateSearch, setPrivateSearch] = useState<{ query: string; ids: Set<string>; failed: boolean }>();
-  const privateResult = canSearchPrivate && privateSearch?.query === searchQuery ? privateSearch : undefined;
+  const [privateSearch, setPrivateSearch] = useState<{ accountId: string; query: string; ids: Set<string>; failed: boolean }>();
+  const privateResult = canSearchPrivate && privateSearch?.accountId === activeAccount.id && privateSearch.query === searchQuery ? privateSearch : undefined;
   useEffect(() => {
     setPrivateSearch(undefined);
     if (!canSearchPrivate || !searchQuery) return;
@@ -112,7 +140,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        setPrivateSearch({ query: searchQuery, ids: new Set(response.ok ? response.data?.ids : []), failed: !response.ok });
+        setPrivateSearch({ accountId: activeAccount.id, query: searchQuery, ids: new Set(response.ok ? response.data?.ids : []), failed: !response.ok });
       }
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -122,8 +150,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     const q = filter.query.trim().toLowerCase();
     const toleranceFactor = 1 + filter.tolerancePercent / 100;
 
-    const list = properties.filter((p) => {
-      if (!isStaff && (p.portfolio !== 'Commercial' || p.approvalStatus !== 'Approved' || p.sourceMissingFromMasterSheet)) return false;
+    const list = scopedProperties.filter((p) => {
       if (isStaff && filter.verificationFilter === 'Archive') {
         if (!isClosedOrArchived(p)) return false;
       } else {
@@ -185,12 +212,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       }
 
       const amt = primaryAmountForProperty(p);
+      // Missing asking amounts must not be represented as within a public budget.
+      if (!isStaff && (filter.minBudget != null || filter.maxBudget != null) && amt <= 0) return false;
       if (filter.minBudget != null && amt > 0 && amt < filter.minBudget) return false;
       if (filter.maxBudget != null && amt > 0 && amt > filter.maxBudget * toleranceFactor) {
         return false;
       }
 
-      if (q) {
+      if (q && !isStaff) {
+        if (publicScores.get(p.id) == null) return false;
+      } else if (q) {
         const haystack = [
           p.propertyCode,
           p.projectName,
@@ -209,6 +240,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       return true;
     });
 
+    if(!isStaff)return sortPublicResults(list,filter.sortBy,q,publicScores);
     const sorted = [...list];
     sorted.sort((a, b) => {
       if (filter.sortBy === 'PriceLowHigh') {
@@ -220,17 +252,25 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       if (filter.sortBy === 'AreaHighLow') {
         return (b.builtUpAreaSqFt ?? 0) - (a.builtUpAreaSqFt ?? 0);
       }
+      if (!isStaff && q) {
+        const relevance = (publicScores.get(b.id) ?? 0) - (publicScores.get(a.id) ?? 0);
+        if (relevance) return relevance;
+      }
       const aVer = a.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       const bVer = b.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       if (aVer !== bVer) return bVer - aVer;
-      return b.lastUpdated.localeCompare(a.lastUpdated);
+      return b.lastUpdated.localeCompare(a.lastUpdated) || (!isStaff && q ? a.id.localeCompare(b.id, 'en') : 0);
     });
 
     return sorted;
-  }, [properties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType]);
+  }, [scopedProperties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType, publicScores]);
+
+  const pageScope=searchPageScope(filter,selectedType,txMode,viewMode,activeAccount.id+':'+(isStaff?'staff':'public'));
+  const publicPage=useBoundedPage(isStaff?[]:filteredProperties,pageScope,PUBLIC_PAGE_SIZE);
+  const displayedProperties=isStaff?filteredProperties:publicPage.items;
 
   const shortlistedItems = useMemo(
-    () => properties.filter((p) => shortlistIds.includes(p.id)),
+    () => selectPublicShortlist(properties, shortlistIds).items,
     [properties, shortlistIds]
   );
 
@@ -262,10 +302,17 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     <div className="space-y-3.5">
       {!isStaff ? (
         <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-4 shadow-sm">
+          {viewMode !== 'requirements' && <>
           <div className="flex items-center gap-2 rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-2">
             <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
-            <input type="search" value={filter.query} onChange={e=>setFilter(f=>({...f,query:e.target.value}))} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
+            <input type="search" maxLength={160} value={filter.query} onChange={e=>{setDismissedSuggestionQuery(null);setFilter(f=>({...f,query:e.target.value}));}} onKeyDown={e=>{if(e.key==='Escape')setDismissedSuggestionQuery(filter.query);}} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
           </div>
+          {suggestions.length > 0 && <div role="group" aria-label="Project and location suggestions" className="space-y-1">
+            <p className="text-xs font-semibold text-[#525A5F] dark:text-[#A5AEB4]">Search suggestions</p>
+            <div className="flex flex-wrap gap-1.5">{suggestions.map(suggestion => <button key={suggestion.kind+':'+suggestion.label} type="button" className={chip(false)+' text-left'} onClick={()=>{setFilter(f=>({...f,query:suggestion.label}));setDismissedSuggestionQuery(suggestion.label);}}>
+              <span className="text-xs opacity-75 mr-1">{suggestion.kind}:</span>{suggestion.label}
+            </button>)}</div>
+          </div>}
           <div className="grid gap-3 xl:grid-cols-[1.45fr_1fr_1.4fr]">
             <div><h2 className="text-sm font-semibold mb-2">Property type</h2><div className="grid grid-cols-4 gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-1 items-center justify-center min-h-14 px-1'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:'All'}));}}><Icon className="w-5 h-5"/>{label}</button>)}</div><div className="flex flex-wrap gap-1.5 mt-2">{['Commercial Building','Land / Plot','Warehouse'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:'All'}));}}>{label}</button>)}</div></div>
             <div><h2 className="text-sm font-semibold mb-2">Transaction</h2><div className="flex flex-wrap gap-1.5">{(['All','Lease','Sale','Pre-Leased'] as const).map(tx=><button key={tx} type="button" aria-pressed={(filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx} className={chip((filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx)} onClick={()=>{setTxMode(tx);setFilter(f=>({...f,tab:'All',minBudget:null,maxBudget:null}));}}>{tx}</button>)}</div></div>
@@ -289,10 +336,22 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{txMode==='All'&&filter.tab==='All'?<p className="text-xs">Choose Lease, Sale or Pre-Leased first.</p>:<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={filter.maxBudget===bp.value} className={chip(filter.maxBudget===bp.value)} onClick={()=>setFilter(f=>({...f,minBudget:null,maxBudget:bp.value}))}>{bp.label}</button>)}</div>}</div>
             <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=><button key={ap.label} type="button" aria-pressed={filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max} className={chip(filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max)} onClick={()=>setFilter(f=>({...f,minAreaSqFt:ap.min,maxAreaSqFt:ap.max}))}>{ap.label}</button>)}</div></div>
           </div>}
-          <div className="flex items-center justify-end gap-2">
-            <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={chip(false)} onClick={()=>void copySearchLink()}>Copy filter link</button>
+            <a className={chip(false)+' inline-flex items-center'} href={'https://wa.me/?text='+encodeURIComponent('Explore commercial properties on TLC: '+shareSearchUrl)} target="_blank" rel="noopener noreferrer">Share filters on WhatsApp</a>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Links include structured filters only, not search text or private details.</p>
+          </div>
+          {showSearchLink && <div className="space-y-1">
+            <p role="status" className="text-xs">{searchLinkStatus}</p>
+            <input readOnly aria-label="Shareable commercial filter link" value={shareSearchUrl} onFocus={e=>e.currentTarget.select()} className="w-full rounded-md border p-2 text-xs bg-transparent"/>
+          </div>}
+          </>}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {viewMode !== 'requirements' && <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>}
             <button type="button" aria-label="Grid view" aria-pressed={viewMode==='grid'} className={chip(viewMode==='grid')} onClick={()=>setViewMode('grid')}><LayoutGrid className="w-4 h-4"/></button>
             <button type="button" aria-label="Table view" aria-pressed={viewMode==='table'} className={chip(viewMode==='table')} onClick={()=>setViewMode('table')}><List className="w-4 h-4"/></button>
+            <button type="button" aria-label="Locations — geographic discovery" aria-pressed={viewMode==='geography'} className={chip(viewMode==='geography')} onClick={()=>setViewMode('geography')}>Locations</button>
+            <button type="button" aria-pressed={viewMode==='requirements'} className={chip(viewMode==='requirements')} onClick={()=>setViewMode('requirements')}>Find matches</button>
           </div>
         </section>
       ) : (<>
@@ -640,11 +699,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       {/* Results Header & Batch Shortlist Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
         <div className="text-[#646D72] dark:text-[#9AA3A8]" role="status" aria-live="polite">
-          Showing{' '}
+          {!isStaff && viewMode === 'requirements' ? 'Requirement recommendations' : <>{!isStaff && viewMode !== 'geography' && filteredProperties.length>0 ? 'Showing '+publicPage.first+'–'+publicPage.last+' of ' : 'Showing '}
           <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
             {filteredProperties.length}
           </span>{' '}
-          properties
+          properties</>}
           {compareIds.length > 0 && (
             <>
               {' · '}
@@ -666,11 +725,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => onShareProperties(shortlistedItems)}
+              onClick={() => setRoute('saved')}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white font-semibold"
             >
               <WhatsAppIcon className="w-3.5 h-3.5" />
-              <span>Share ({shortlistedItems.length})</span>
+              <span>Review shortlist ({shortlistedItems.length})</span>
             </button>
             <button
               type="button"
@@ -683,15 +742,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         )}
       </div>
 
-      {inventoryLoadError && properties.length > 0 && (
+      {inventoryLoadError && scopedProperties.length > 0 && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
           <span>Live inventory refresh failed. Displayed records may not reflect current availability.</span>
           <button type="button" onClick={() => void refreshLiveWorkspace(false)} className="rounded-md border border-current px-3 py-2 font-semibold">Retry refresh</button>
         </div>
       )}
+      {!isStaff && (viewMode==='grid'||viewMode==='table') && publicPage.total>0 && <PublicPagination label="Property search results" {...publicPage} onPage={publicPage.setPage}/>}
       {/* Empty State / High-Density 4-Column Grid / Table View */}
-      {filteredProperties.length === 0 ? (
-        inventoryLoadError && properties.length === 0 ? (
+      {!isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? <GeographicDiscovery scope={pageScope} filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/> : filteredProperties.length === 0 ? (
+        inventoryLoadError && scopedProperties.length === 0 ? (
           <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-8 text-center space-y-2.5">
             <div className="text-sm font-semibold text-[#92400E] dark:text-[#FCD34D]">
               Live inventory database temporarily unavailable
@@ -739,7 +799,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         )
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
-          {filteredProperties.map((p) => (
+          {displayedProperties.map((p) => (
             <PropertyCard
               key={p.id}
               property={p}
@@ -774,7 +834,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
-              {filteredProperties.map((p) => {
+              {displayedProperties.map((p) => {
                 const isRental = isRentalTab(p.tab);
                 const amount = primaryAmountForProperty(p);
                 return (
@@ -785,7 +845,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <td className="py-2 px-3 font-mono-num font-semibold whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => onOpenProperty(p)}
+                        onClick={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
                         className="hover:text-[#E96932]"
                       >
                         {p.propertyCode}
@@ -794,7 +854,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <td className="py-2 px-3 font-medium">
                       <button
                         type="button"
-                        onClick={() => onOpenProperty(p)}
+                        onClick={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
                         className="text-left hover:underline"
                       >
                         {p.projectName}
