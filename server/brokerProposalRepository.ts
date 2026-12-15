@@ -73,6 +73,7 @@ export interface BrokerProposalTransaction {
   resolveActor(actorId: string): Promise<BrokerProposalActor | null>;
   resolveEvidence(requirementId: string, propertyId: string): Promise<BrokerProposalEvidence | null>;
   getOperation(actorId: string, operationId: string): Promise<BrokerProposalOperation | null>;
+  getConsentOperation?(actorId:string,operationId:string):Promise<BrokerProposalOperation|null>;
   findByPairOrReference(pairKey: string, referenceKey: string): Promise<BrokerProposalRecord | null>;
   insertProposal(record: BrokerProposalRecord): Promise<void>;
   appendAudit(event: BrokerProposalAudit): Promise<void>;
@@ -181,5 +182,16 @@ export function createBrokerProposalService(repo: BrokerProposalRepository, opti
 /** Only this explicitly consent-bound service may be supplied to the submission router. */
 export function createConsentBoundBrokerProposalService(repo:BrokerProposalRepository){
   const service=createBrokerProposalService(repo,{requireConsent:true});
-  return {submitConsentBound:service.submit};
+  return {submitConsentBound:service.submit,
+    async recoverConsentBound(actorId:string|null,operationId:string):Promise<BrokerProposalReceipt|null>{
+      if(!actorId||!SAFE_ID.test(actorId)||RESERVED_ACTOR.test(actorId))throw new BrokerProposalError('FORBIDDEN');
+      safeId(operationId);
+      return repo.transaction(async tx=>{
+        if(!authorized(await tx.resolveActor(actorId),actorId))throw new BrokerProposalError('FORBIDDEN');
+        if(!tx.getConsentOperation)throw new BrokerProposalError('EVIDENCE_UNAVAILABLE');
+        const operation=await tx.getConsentOperation(actorId,operationId);
+        return operation?{...operation.receipt}:null;
+      });
+    }
+  };
 }
