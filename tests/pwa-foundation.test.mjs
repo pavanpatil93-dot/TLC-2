@@ -117,7 +117,8 @@ test('install lifecycle detects iPhone, iPadOS and standalone display', () => {
 });
 test('manual install guidance remains available without native prompt event', () => {
   const code = read('src/components/InstallAppButton.tsx').toString();
-  assert.match(code, /if \(state\.installed\) return null;/);
+  assert.match(code, /if \(state\.installed && worker !== 'waiting'\) return null;/);
+  assert.match(code, /disabled=\{state\.busy\}/);
   assert.match(code, /Add to Home Screen/);
   assert.match(code, /Add to Dock/);
 });
@@ -210,4 +211,105 @@ test('worker activation cleans only old TLC entry-cache versions', async () => {
   events.activate({ waitUntil: value => { pending = value; } });
   await pending;
   assert.deepEqual(removed, ['tlc-public-entry-v1']);
+});
+
+
+test('install prompt is single-flight even when duplicate events arrive during user choice', async () => {
+  const { api, events } = installHarness();
+  let choose, prompts = 0;
+  const event = { preventDefault() {}, prompt: async () => { prompts++; }, userChoice: new Promise(resolve => { choose = resolve; }) };
+  events.beforeinstallprompt(event);
+  events.beforeinstallprompt(event);
+  const first = api.requestInstall();
+  assert.equal(api.installState().busy, true);
+  events.beforeinstallprompt({ ...event });
+  assert.equal(api.installState().prompt, false);
+  assert.equal(await api.requestInstall(), undefined);
+  choose({ outcome: 'dismissed' });
+  assert.equal(await first, 'dismissed');
+  assert.equal(api.installState().busy, false);
+  events.beforeinstallprompt(event);
+  assert.equal(api.installState().prompt, false);
+  assert.equal(prompts, 1);
+});
+
+test('failed native prompt clears busy and permits a fresh browser event', async () => {
+  const { api, events } = installHarness();
+  events.beforeinstallprompt({ preventDefault() {}, prompt: async () => { throw Error('fixture'); }, userChoice: Promise.resolve({outcome:'dismissed'}) });
+  await assert.rejects(api.requestInstall(), /fixture/);
+  assert.equal(api.installState().busy, false);
+  events.beforeinstallprompt({ preventDefault() {}, prompt: async () => {}, userChoice: Promise.resolve({outcome:'accepted'}) });
+  assert.equal(await api.requestInstall(), 'accepted');
+  assert.equal(api.installState().installed, false); // accepted is not proof of installation
+  events.appinstalled();
+  assert.equal(api.installState().installed, true);
+});
+
+test('display-mode reconciliation discards stale prompt after standalone transition', async () => {
+  const { api, events, display, displayEvents } = installHarness();
+  events.beforeinstallprompt({ preventDefault() {}, prompt: async () => {}, userChoice: Promise.resolve({outcome:'accepted'}) });
+  display.matches = true;
+  displayEvents.change();
+  assert.equal(api.installState().installed, true);
+  assert.equal(api.installState().prompt, false);
+  display.matches = false;
+  events.pageshow();
+  assert.equal(api.installState().installed, false);
+  assert.equal(await api.requestInstall(), undefined);
+});
+
+function lifecycleHarness() {
+  const exports = {};
+  const code = ts.transpileModule(read('src/pwa/workerLifecycle.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, { exports });
+  const registration = new EventTarget();
+  registration.installing = null; registration.waiting = null;
+  const container = new EventTarget();
+  container.controller = null;
+  let calls = 0;
+  container.register = async (url, opts) => { calls++; assert.equal(url, '/sw.js'); assert.equal(opts.scope, '/'); assert.equal(opts.updateViaCache, 'none'); return registration; };
+  return { api: exports, registration, container, calls: () => calls };
+}
+
+test('service worker registration is single-flight and first install is not an update', async () => {
+  const { api, registration, container, calls } = lifecycleHarness();
+  registration.waiting = new EventTarget();
+  const a = api.registerPwaWorker(container), b = api.registerPwaWorker(container);
+  assert.equal(a, b);
+  await a;
+  assert.equal(calls(), 1);
+  assert.equal(api.workerState(), 'ready');
+});
+
+test('waiting worker is advisory and controller changes clear notice without reload', async () => {
+  const { api, registration, container } = lifecycleHarness();
+  container.controller = new EventTarget();
+  const states = [];
+  const unsubscribe = api.subscribeWorker(state => states.push(state));
+  await api.registerPwaWorker(container);
+  const installing = new EventTarget();
+  registration.installing = installing;
+  registration.dispatchEvent(new Event('updatefound'));
+  registration.waiting = installing;
+  registration.installing = null;
+  installing.dispatchEvent(new Event('statechange'));
+  assert.equal(api.workerState(), 'waiting');
+  registration.waiting = null;
+  container.dispatchEvent(new Event('controllerchange'));
+  assert.equal(api.workerState(), 'ready');
+  assert.deepEqual(states, ['idle', 'registering', 'ready', 'waiting', 'ready']);
+  unsubscribe();
+  registration.waiting = installing;
+  registration.dispatchEvent(new Event('updatefound'));
+  assert.equal(states.at(-1), 'ready');
+});
+
+test('registration failure is nonfatal and can be retried explicitly', async () => {
+  const { api, registration, container } = lifecycleHarness();
+  container.register = async () => { throw Error('fixture'); };
+  assert.equal(await api.registerPwaWorker(container), undefined);
+  assert.equal(api.workerState(), 'unavailable');
+  container.register = async () => registration;
+  assert.equal(await api.registerPwaWorker(container), registration);
+  assert.equal(api.workerState(), 'ready');
 });
