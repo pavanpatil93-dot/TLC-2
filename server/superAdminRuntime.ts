@@ -4,7 +4,7 @@ import {createOperationalInventoryReader} from './superAdminCanonicalInventoryRe
 import {createTransactionalPublicationRepository} from './superAdminPublicationPostgres.js';
 import {executePublication,publicationEvidenceDigest,type PublicationActor,type PublicationAudit,type PublicationContinuity,type PublicationEvidence} from './superAdminTransactionalPublication.js';
 import {UserRole} from '../src/types/tlc.js';
-import type {AuthenticatedPrincipal} from './roles.js';
+import {resolveAuthoritativeRole,type AuthenticatedPrincipal} from './roles.js';
 
 const SHEET='1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
 type Mode='read'|'lock';
@@ -34,7 +34,7 @@ const readRoles=new Set([UserRole.ADMIN,UserRole.SUPER_ADMIN,UserRole.COMMERCIAL
  * of the root observation. Production requires separately approved root ingestion,
  * immutable history, audit linkage, privileges and source revision high-water locks. */
 export async function resolvePublicationLineage(repo:AuthorizedEvidenceRepository,client:PoolClient,
-  target:{id:string;code:string;version:string},mode:Mode,clock:()=>Date):Promise<PublicationEvidence|null>{
+  target:{id:string;code:string;version:string;projectId?:string;sourceRef?:string},mode:Mode,clock:()=>Date):Promise<PublicationEvidence|null>{
   if(!identifier(target.id)||typeof target.code!=='string'||!target.code||!version(target.version))return null;
   const start=clock().getTime();
   const revision=await repo.readCurrentRevision(client,SHEET,mode);
@@ -52,7 +52,7 @@ export async function resolvePublicationLineage(repo:AuthorizedEvidenceRepositor
     const s=e.source,p=e.price;
     if(s.sheetId!==SHEET||s.propertyId!==target.id||s.propertyCode!==target.code||s.propertyVersion!==cursor||
       s.revision!==revision||s.currentRevision!==revision||s.disposition!=='eligible'||!hash(s.rowDigest)||
-      !identifier(s.projectId)||!/^Commercial (Lease|Resale) Inventory!R(?:[2-9]|[1-9][0-9]+)$/.test(s.sourceRef)||
+      !identifier(s.projectId)||s.projectId!==target.projectId||s.sourceRef!==target.sourceRef||!/^Commercial (Lease|Resale) Inventory!R(?:[2-9]|[1-9][0-9]+)$/.test(s.sourceRef)||
       !Number.isFinite(s.capturedAt)||s.capturedAt>start||start-s.capturedAt>900000||
       p.propertyId!==target.id||p.propertyCode!==target.code||p.version!==cursor||p.currency!=='INR')return null;
     if(expectedParent){
@@ -62,9 +62,9 @@ export async function resolvePublicationLineage(repo:AuthorizedEvidenceRepositor
     head??=structuredClone(e);
     if(record.kind==='root'){
       if(!identifier(record.observationId))return null;
+      if(await repo.readCurrentRevision(client,SHEET,mode)!==revision)return null;
       const end=clock().getTime();
-      if(!Number.isFinite(end)||end<start||end-s.capturedAt>900000||
-        await repo.readCurrentRevision(client,SHEET,mode)!==revision)return null;
+      if(!Number.isFinite(end)||end<start||end-s.capturedAt>900000)return null;
       return head;
     }
     const child=record.event,audit=record.audit;
@@ -96,7 +96,7 @@ export function createSuperAdminRuntime(deps:Dependencies){
     authorizeScope:async(client,scope)=>{
       const actor=await repo.readActor(client,scope.actorId,'read');
       return !!actor&&actor.id===scope.actorId&&actor.status==='Active'&&readRoles.has(actor.role)&&
-        ['Commercial','All Businesses'].includes(actor.division);
+        ['Commercial','All Businesses'].includes(actor.division)&&typeof actor.email==='string'&&resolveAuthoritativeRole(actor.role,actor.email)===actor.role;
     },
     readPriceEvidence:async(client,ids)=>{
       const result=[];
@@ -113,7 +113,7 @@ export function createSuperAdminRuntime(deps:Dependencies){
     lockActor:(client,id)=>repo.readActor(client,id,'lock'),
     lockEvidence:async(client,row)=>{
       const p=row.property;
-      return resolvePublicationLineage(repo,client,{id:p.id,code:p.propertyCode,version:row.version},'lock',clock);
+      return resolvePublicationLineage(repo,client,{id:p.id,code:p.propertyCode,version:row.version,projectId:p.projectId,sourceRef:p.sourceRef},'lock',clock);
     },
     appendContinuity:(client,event)=>repo.appendChild(client,event),
     readContinuity:(client,id,v)=>repo.readChild(client,id,v)
