@@ -9,7 +9,7 @@ import type { AuthenticatedPrincipal } from '../server/roles';
 import { UserRole } from '../src/types/tlc';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { apiRequest, getInMemoryAccessToken, restoreSession, setInMemoryAccessToken, tlcApi } from '../src/lib/apiClient';
+import { apiRequest, CROSS_TAB_SESSION_KEY, handleCrossTabSessionSignal, getInMemoryAccessToken, restoreSession, setInMemoryAccessToken, tlcApi } from '../src/lib/apiClient';
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; setInMemoryAccessToken(null); });
@@ -379,4 +379,92 @@ test('logout distinguishes absent credentials from unavailable provider', async 
   assert.equal((await revokeCurrentSession(null)).code, 'NO_LOCAL_SESSION');
   assert.equal((await revokeCurrentSession(null, 'synthetic-bearer')).code, 'LOGOUT_UNCONFIRMED');
   assert.equal((await revokeCurrentSession(null, undefined, 'synthetic-cookie')).code, 'LOGOUT_UNCONFIRMED');
+});
+
+test('targeted superseded cleanup preserves explicit bearer and omits shared cookie', async () => {
+  setInMemoryAccessToken('synthetic-new-session');
+  mock((url, options) => {
+    assert.equal(url, '/api/auth/logout/superseded');
+    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer synthetic-old-session');
+    assert.equal(options?.credentials, 'omit');
+    return json(200, {ok: true, code: 'SESSION_REVOKED'});
+  });
+  const result = await apiRequest('/api/auth/logout/superseded', {
+    method: 'POST', headers: {'X-Requested-With': 'TLC-Session', Authorization: 'Bearer synthetic-old-session'},
+  }, false);
+  assert.equal(result.ok, true);
+  assert.equal(getInMemoryAccessToken(), 'synthetic-new-session');
+});
+test('targeted cleanup never falls back to ambient bearer when target is missing', async () => {
+  setInMemoryAccessToken('synthetic-new-session');
+  mock((_url, options) => {
+    assert.equal(new Headers(options?.headers).get('Authorization'), null);
+    assert.equal(options?.credentials, 'omit');
+    return json(401, {ok: false, code: 'SESSION_TARGET_REQUIRED'});
+  });
+  const result = await apiRequest('/api/auth/logout/superseded', {method: 'POST'}, false);
+  assert.equal(result.code, 'SESSION_TARGET_REQUIRED');
+  assert.equal(getInMemoryAccessToken(), 'synthetic-new-session');
+});
+test('unrelated and malformed storage events never invalidate local auth', () => {
+  setInMemoryAccessToken('synthetic-session');
+  for (const [key, value] of [['other', 'v1:123:abc'], [CROSS_TAB_SESSION_KEY, null], [CROSS_TAB_SESSION_KEY, 'invalid']]) {
+    assert.equal(handleCrossTabSessionSignal(key, value), false);
+    assert.equal(getInMemoryAccessToken(), 'synthetic-session');
+  }
+});
+test('remote account transition discards pending private data and blocks silent restore', async () => {
+  const pending = deferred<Response>();
+  let refreshes = 0;
+  mock(url => {
+    if (url === '/api/auth/login') return session('a', 'old');
+    if (url === '/api/auth/refresh') { refreshes++; return session('b', 'foreign'); }
+    return pending.promise;
+  });
+  await tlcApi.login('test@example.invalid', 'mock');
+  const request = apiRequest('/api/private');
+  assert.equal(handleCrossTabSessionSignal(CROSS_TAB_SESSION_KEY, 'v1:123:abc'), true);
+  pending.resolve(json(200, {ok: true, confidential: 'synthetic'}));
+  assert.equal((await request).data, undefined);
+  assert.equal(getInMemoryAccessToken(), null);
+  assert.equal((await restoreSession()).code, 'SESSION_IDENTITY_CHANGED');
+  assert.equal(refreshes, 0);
+  assert.equal((await tlcApi.login('test@example.invalid', 'mock')).ok, true);
+});
+test('remote transition during login cleans up only its late bearer without adopting it', async () => {
+  const pending = deferred<Response>();
+  const cleanup: string[] = [];
+  mock((url, options) => {
+    if (url === '/api/auth/login') return pending.promise;
+    assert.equal(url, '/api/auth/logout/superseded');
+    assert.equal(options?.credentials, 'omit');
+    cleanup.push(new Headers(options?.headers).get('Authorization') || '');
+    return json(200, {ok: true});
+  });
+  const login = tlcApi.login('test@example.invalid', 'mock');
+  handleCrossTabSessionSignal(CROSS_TAB_SESSION_KEY, 'v1:124:def');
+  pending.resolve(session('a', 'late-bearer'));
+  assert.equal((await login).code, 'AUTH_TRANSITION');
+  assert.equal(getInMemoryAccessToken(), null);
+  assert.deepEqual(cleanup, ['Bearer late-bearer']);
+  mock(() => session('b', 'fresh'));
+  assert.equal((await tlcApi.login('test@example.invalid', 'mock')).ok, true);
+});
+test('queued account transition invalidated remotely cannot issue a new login', async () => {
+  const pending = deferred<Response>();
+  let logins = 0;
+  mock((url) => {
+    if (url === '/api/auth/login') { logins++; return pending.promise; }
+    assert.equal(url, '/api/auth/logout/superseded');
+    return json(200, {ok: true});
+  });
+  const first = tlcApi.login('first@example.invalid', 'mock');
+  const second = tlcApi.login('second@example.invalid', 'mock');
+  handleCrossTabSessionSignal(CROSS_TAB_SESSION_KEY, 'v1:125:ghi');
+  pending.resolve(session('a', 'late-first'));
+  assert.equal((await first).ok, false);
+  assert.equal((await second).ok, false);
+  assert.equal(logins, 1);
+  mock(() => session('b', 'fresh'));
+  assert.equal((await tlcApi.login('test@example.invalid', 'mock')).ok, true);
 });
