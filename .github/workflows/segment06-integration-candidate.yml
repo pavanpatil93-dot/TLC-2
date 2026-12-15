@@ -57,7 +57,7 @@ jobs:
           python-version: '3.12'
       - name: Apply exact-source patch to disposable worktree
         run: |
-          BASE=87909f373e5cad29aebede6a262ea42b8d42b085
+          BASE=1b8bbd9b08d185a4f08d8f24e4005cbfeb33314e
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags origin "$BASE"
           git worktree add --detach "$RUNNER_TEMP/tlc-segment06-candidate" "$BASE"
           node docs/development/segment06-integration-proposal/apply-candidate.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/tlc-segment06-candidate"
@@ -81,6 +81,8 @@ jobs:
           python tests/segment06-operational-browser.test.py
           node tests/fixtures/segment01-mounted-bundle.mjs "$RUNNER_TEMP/segment06-dev2-mounted.js"
           python tests/segment01-mounted-browser.test.py "$RUNNER_TEMP/segment06-dev2-mounted.js" "$(find dist/assets -maxdepth 1 -name 'index-*.css' | head -n 1)"
+          npx --no-install esbuild tests/fixtures/segment01-real-store.tsx --bundle --platform=browser --format=iife --jsx=automatic --define:process.env.NODE_ENV=\'"development"\' --outfile="$RUNNER_TEMP/segment06-real-store.js"
+          python tests/segment01-real-store-browser.test.py "$RUNNER_TEMP/segment06-real-store.js"
       - name: Remove disposable worktree
         if: always()
         run: git worktree remove --force "$RUNNER_TEMP/tlc-segment06-candidate" || true
