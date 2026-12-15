@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AccountStatus, UserRole } from '../types/tlc';
-import { AdminManagedUserRecord, tlcApi } from '../lib/apiClient';
+import { AdminManagedUserRecord, apiRequest } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
 import { canApprovePublish, canRevealConfidentialPhones, canSubmitUpload, isInternalStaffRole } from '../utils/permissions';
 
@@ -52,7 +52,7 @@ export const SettingsScreen: React.FC = () => {
     setDirectory(null);
     setDirectoryError(null);
     if (canReadDirectory) {
-      void tlcApi.getAdminUsers().then(res => {
+      void apiRequest<{ ok: boolean; count: number; users: AdminManagedUserRecord[] }>('/api/admin/users', { cache: 'no-store' }).then(res => {
         if (!active) return;
         if (res.ok && Array.isArray(res.data?.users)) {
           setDirectory({ accountId: activeAccount.id, rows: res.data.users });
