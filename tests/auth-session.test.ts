@@ -162,3 +162,65 @@ test('superseded successful sign-in is discarded before a queued failed sign-in'
   assert.equal(revoked, true);
   assert.equal(getInMemoryAccessToken(), null);
 });
+
+test('tokenless public response is discarded after sign-in', async () => {
+  const pending = deferred<Response>();
+  mock((url, options) => {
+    if (url === '/api/auth/login') return session('a', 'new');
+    assert.equal(new Headers(options?.headers).has('Authorization'), false);
+    return pending.promise;
+  });
+  const request = apiRequest('/api/enquiries/public', { method: 'POST', body: '{}' });
+  await tlcApi.login('a@example.invalid', 'mock');
+  pending.resolve(json(201, { ok: true, enquiryId: 'OLD' }));
+  const result = await request;
+  assert.equal(result.code, 'AUTH_TRANSITION');
+  assert.equal(result.data, undefined);
+});
+
+test('tokenless response is discarded after startup session restoration without epoch change', async () => {
+  const pending = deferred<Response>();
+  mock(url => url === '/api/auth/refresh' ? session('a', 'restored') : pending.promise);
+  const request = apiRequest('/api/enquiries/public');
+  await restoreSession();
+  pending.resolve(json(200, { ok: true, enquiryId: 'OLD' }));
+  assert.equal((await request).code, 'AUTH_TRANSITION');
+});
+
+test('account A-B-A response is rejected even when principal returns to A', async () => {
+  const pending = deferred<Response>();
+  mock((url, options) => {
+    if (url === '/api/auth/login') {
+      const id = JSON.parse(String(options?.body)).email.split('@')[0];
+      return session(id, id + '-token');
+    }
+    return pending.promise;
+  });
+  await tlcApi.login('a@example.invalid', 'mock');
+  const request = apiRequest('/api/enquiries', { method: 'POST', body: '{}' });
+  await tlcApi.login('b@example.invalid', 'mock');
+  await tlcApi.login('a@example.invalid', 'mock');
+  pending.resolve(json(201, { ok: true, enquiry: { id: 'OLD' } }));
+  const result = await request;
+  assert.equal(result.code, 'AUTH_TRANSITION');
+  assert.equal(result.data, undefined);
+});
+
+test('tokenless network failure during logout is classified as stale, not current error', async () => {
+  let reject!: (error: Error) => void;
+  const pending = new Promise<Response>((_, r) => { reject = r; });
+  mock(url => url === '/api/auth/logout' ? json(200, { ok: true }) : pending);
+  const request = apiRequest('/api/enquiries/public');
+  await tlcApi.logout();
+  reject(new Error('old request failure'));
+  const result = await request;
+  assert.equal(result.code, 'AUTH_TRANSITION');
+  assert.equal(result.message, undefined);
+});
+
+test('unchanged tokenless public response is preserved', async () => {
+  mock(() => json(201, { ok: true, enquiryId: 'CURRENT' }));
+  const result = await apiRequest<{ enquiryId: string }>('/api/enquiries/public');
+  assert.equal(result.ok, true);
+  assert.equal(result.data?.enquiryId, 'CURRENT');
+});
