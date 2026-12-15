@@ -80,3 +80,95 @@ test('canonical postgres locks protect enquiry, property, project, intake and ac
     await assert.rejects(f.service.create(admin,command),code('UNVERIFIED_SOURCE'));
   }finally{await readerConn.query('ROLLBACK').catch(()=>{});readerConn.release();writer.release();await f.close();}
 });
+
+test('persisted actor role and division changes deny create, read, update and replay',opts,async()=>{
+  const f=await canonicalFixture();try{
+    const a=await f.service.create(admin,command);
+    const update={operationId:'op-2',requirementId:a.requirementId,expectedVersion:1,description:'Changed',assignedToId:null};
+    for(const [role,status,division] of [[UserRole.ADMIN,'Suspended','Commercial'],[UserRole.SALES_EXECUTIVE,'Active','Commercial'],[UserRole.ADMIN,'Active','Residential'],[UserRole.SUPER_ADMIN,'Active','Commercial']]){
+      await f.pool.query('UPDATE '+f.t('canonical_accounts')+' SET role=$1,status=$2,division=$3 WHERE id=$4',[role,status,division,'admin-1']);
+      await assert.rejects(f.service.create(admin,command),code('FORBIDDEN'));
+      await assert.rejects(f.service.create(admin,{...command,sourceId:'enq-2',operationId:'new'}),code('FORBIDDEN'));
+      await assert.rejects(f.service.read(admin,a.requirementId),code('FORBIDDEN'));
+      await assert.rejects(f.service.update(admin,update),code('FORBIDDEN'));
+    }
+    assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:1,operations:1});
+    await f.pool.query('UPDATE '+f.t('canonical_accounts')+' SET role=$1,status=$2,division=$3 WHERE id=$4',[UserRole.ADMIN,'Active','Commercial','admin-1']);
+    assert.deepEqual(await f.service.create(admin,command),a);
+  }finally{await f.close();}
+});
+test('revoked consent blocks historical read, update and original receipt replay without deletion',opts,async()=>{
+  const f=await canonicalFixture();try{
+    const a=await f.service.create(admin,command);
+    const update={operationId:'op-2',requirementId:a.requirementId,expectedVersion:1,description:'Changed',assignedToId:null};
+    const b=await f.service.update(admin,update);
+    await f.pool.query('UPDATE '+f.t('canonical_intake')+' SET revoked=true WHERE source_id=$1',['enq-1']);
+    await assert.rejects(f.service.create(admin,command),code('UNVERIFIED_SOURCE'));
+    await assert.rejects(f.service.update(admin,update),code('UNVERIFIED_SOURCE'));
+    await assert.rejects(f.service.update(admin,{...update,operationId:'op-3',expectedVersion:2}),code('UNVERIFIED_SOURCE'));
+    await assert.rejects(f.service.read(admin,a.requirementId),code('UNVERIFIED_SOURCE'));
+    assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:2,operations:2});
+    // Test-only restoration of the fixture; not a production re-consent workflow.
+    await f.pool.query('UPDATE '+f.t('canonical_intake')+' SET revoked=false WHERE source_id=$1',['enq-1']);
+    assert.deepEqual(await f.service.create(admin,command),a);
+    assert.deepEqual(await f.service.update(admin,update),b);
+    assert.equal((await f.service.read(admin,a.requirementId)).activities.length,2);
+  }finally{await f.close();}
+});
+test('changed or revoked client identity cannot disclose existing linked records',opts,async()=>{
+  const f=await canonicalFixture();try{
+    const a=await f.service.create(admin,command);
+    await f.pool.query('UPDATE '+f.t('canonical_accounts')+' SET status=$1 WHERE id=$2',['Suspended','client-1']);
+    await assert.rejects(f.service.read(admin,a.requirementId),code('UNVERIFIED_SOURCE'));
+    await assert.rejects(f.service.create(admin,command),code('UNVERIFIED_SOURCE'));
+    await f.pool.query('UPDATE '+f.t('canonical_accounts')+' SET status=$1 WHERE id=$2',['Active','client-1']);
+    await f.pool.query('UPDATE '+f.t('canonical_intake')+' SET authenticated_client_id=NULL WHERE source_id=$1',['enq-1']);
+    await assert.rejects(f.service.read(admin,a.requirementId),code('UNVERIFIED_SOURCE'));
+    await assert.rejects(f.service.create(admin,command),code('UNVERIFIED_SOURCE'));
+    assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:1,operations:1});
+  }finally{await f.close();}
+});
+test('concurrent actor revocation committed before locked read denies stale principal after retry',opts,async()=>{
+  const f=await canonicalFixture();const writer=await f.pool.connect();
+  try{
+    await writer.query('BEGIN');
+    await writer.query('UPDATE '+f.t('canonical_accounts')+' SET status=$1 WHERE id=$2',['Suspended','admin-1']);
+    const pending=f.service.create(admin,command);
+    const assertion=assert.rejects(pending,code('FORBIDDEN'));void assertion.catch(()=>{});
+    let blocked=false;
+    for(let i=0;i<100;i++){
+      const rows=await f.pool.query("SELECT 1 FROM pg_stat_activity WHERE application_name='tlc_crm_foundation_test' AND wait_event_type='Lock' AND query LIKE $1",['%'+f.schema+'%canonical_accounts%FOR SHARE%']);
+      if(rows.rowCount){blocked=true;break;}await new Promise(r=>setTimeout(r,25));
+    }
+    await writer.query('COMMIT');await assertion;assert.equal(blocked,true);
+    assert.deepEqual(await f.counts(),{clients:0,requirements:0,activities:0,operations:0});
+  }finally{await writer.query('ROLLBACK').catch(()=>{});writer.release();await f.close();}
+});
+test('concurrent consent revocation committed before evidence lock denies replay after retry',opts,async()=>{
+  const f=await canonicalFixture();const writer=await f.pool.connect();
+  try{
+    await f.service.create(admin,command);
+    await writer.query('BEGIN');
+    await writer.query('UPDATE '+f.t('canonical_intake')+' SET revoked=true WHERE source_id=$1',['enq-1']);
+    const pending=f.service.create(admin,command);
+    const assertion=assert.rejects(pending,code('UNVERIFIED_SOURCE'));void assertion.catch(()=>{});
+    let blocked=false;
+    for(let i=0;i<100;i++){
+      const rows=await f.pool.query("SELECT 1 FROM pg_stat_activity WHERE application_name='tlc_crm_foundation_test' AND wait_event_type='Lock' AND query LIKE $1",['%'+f.schema+'%canonical_intake%FOR SHARE%']);
+      if(rows.rowCount){blocked=true;break;}await new Promise(r=>setTimeout(r,25));
+    }
+    await writer.query('COMMIT');await assertion;assert.equal(blocked,true);
+    assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:1,operations:1});
+  }finally{await writer.query('ROLLBACK').catch(()=>{});writer.release();await f.close();}
+});
+test('revoked assignee cannot be used for new writes; authorized original receipt stays immutable',opts,async()=>{
+  const f=await canonicalFixture();try{
+    const a=await f.service.create(admin,command);
+    await f.pool.query('UPDATE '+f.t('canonical_accounts')+' SET status=$1 WHERE id=$2',['Suspended','staff-1']);
+    await assert.rejects(f.service.update(admin,{operationId:'op-2',requirementId:a.requirementId,expectedVersion:1,description:'Changed',assignedToId:'staff-1'}),code('INVALID_ASSIGNEE'));
+    assert.deepEqual(await f.service.create(admin,command),a);
+    const b=await f.service.update(admin,{operationId:'op-3',requirementId:a.requirementId,expectedVersion:1,description:'Unassigned',assignedToId:null});
+    assert.equal(b.version,2);
+    assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:2,operations:2});
+  }finally{await f.close();}
+});
