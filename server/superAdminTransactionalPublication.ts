@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {ArchiveStatus,AvailabilityStatus,InventoryTab,UserRole,VerificationStatus,type PropertyItem} from '../src/types/tlc.js';
 import {resolveAuthoritativeRole,type AuthenticatedPrincipal} from './roles.js';
@@ -15,9 +15,13 @@ export type PublicationSourceEvidence=Readonly<{
   capturedAt:number;
 }>;
 export type PublicationEvidence=Readonly<{source:PublicationSourceEvidence;price:PersistedCommercialPriceEvidence}>;
+export type PublicationContinuity=Readonly<{
+  propertyId:string;beforeVersion:string;afterVersion:string;sourceRevision:string;
+  parentDigest:string;evidence:PublicationEvidence;publicationAuditId:string;
+}>;
 export type PublicationAudit=Readonly<{id:string;actorId:string;propertyId:string;action:'publish'|'unpublish';
   beforeVersion:string;afterVersion:string;beforeEligible:boolean;afterEligible:boolean;sourceRevision:string|null;
-  occurredAt:string}>;
+  occurredAt:string;continuityDigest:string|null}>;
 /** All methods must use ONE database transaction, with locks held through commit.
  * Lock order actor, property, current source revision/evidence. The source port
  * returns independently persisted evidence, not browser fields or derived payload.
@@ -29,6 +33,9 @@ export interface PublicationTransaction {
   lockEvidence(row:VersionedPublicationRow):Promise<PublicationEvidence|null>;
   compareAndSet(id:string,expectedVersion:string,next:PropertyItem):Promise<boolean>;
   readLockedProperty(id:string):Promise<VersionedPublicationRow|null>;
+  // Re-read independently persisted revision and parent under the original locks.
+  // Must not create a new observation, change a source digest or extend freshness.
+  appendContinuity(event:PublicationContinuity):Promise<PublicationContinuity|null>;
   appendAudit(event:PublicationAudit):Promise<PublicationAudit|null>;
 }
 export interface PublicationRepository {
@@ -36,7 +43,7 @@ export interface PublicationRepository {
    * of ambiguous commit outcomes. Real transaction implementation is a release gate. */
   transaction<T>(work:(tx:PublicationTransaction)=>Promise<T>):Promise<T>;
 }
-type Failure='INVALID_COMMAND'|'FORBIDDEN'|'NOT_FOUND'|'VERSION_CONFLICT'|'EVIDENCE_REQUIRED'|'INELIGIBLE'|'PERSISTENCE_MISMATCH'|'AUDIT_FAILED'|'UNAVAILABLE';
+type Failure='INVALID_COMMAND'|'FORBIDDEN'|'NOT_FOUND'|'VERSION_CONFLICT'|'EVIDENCE_REQUIRED'|'INELIGIBLE'|'PERSISTENCE_MISMATCH'|'AUDIT_FAILED'|'CONTINUITY_FAILED'|'UNAVAILABLE';
 export type PublicationResult={ok:true;propertyId:string;version:string;publicEligible:boolean;auditId:string}|{ok:false;code:Failure};
 class AbortPublication extends Error{constructor(readonly code:Failure){super(code);}}
 const fail=(code:Failure):never=>{throw new AbortPublication(code);};
@@ -70,6 +77,14 @@ function evidenceValid(row:VersionedPublicationRow,e:PublicationEvidence|null,no
     (kind==='lease'?a.rent===a.priceOrRent&&a.priceSale===null:
       a.priceSale===a.priceOrRent&&(kind==='sale'?a.rent===null:a.rent===null||amount(a.rent)));
 }
+function stable(v:unknown):unknown{
+  if(Array.isArray(v))return v.map(stable);
+  if(v!==null&&typeof v==='object')return Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,x])=>[k,stable(x)]));
+  return v;
+}
+export function publicationEvidenceDigest(value:PublicationEvidence|PublicationContinuity):string{
+  return createHash('sha256').update(JSON.stringify(stable(value))).digest('hex');
+}
 function jsonEqual(a:unknown,b:unknown):boolean{
   return isDeepStrictEqual(JSON.parse(JSON.stringify(a)),JSON.parse(JSON.stringify(b)));
 }
@@ -98,6 +113,7 @@ export async function executePublication(repo:PublicationRepository,principal:Au
       const now=clock();if(!Number.isFinite(now.getTime())||Date.parse(row.version)>now.getTime())fail('UNAVAILABLE');
       const beforeEligible=isVerifiedPublicAvailable(p);
       let sourceRevision:string|null=null;
+      let parent:PublicationEvidence|null=null;
       const next:PropertyItem={...structuredClone(p),approvalStatus:cmd.action==='publish'?'Approved':'Pending Review',
         lastUpdated:now.toISOString().slice(0,10)};
       if(cmd.action==='publish'){
@@ -107,6 +123,7 @@ export async function executePublication(repo:PublicationRepository,principal:Au
         const checkedAt=clock().getTime();
         if(!Number.isFinite(checkedAt)||checkedAt<now.getTime()||!evidenceValid(row,e,checkedAt))throw new AbortPublication('EVIDENCE_REQUIRED');
         sourceRevision=e.source.revision;
+        parent=structuredClone(e);
       }
       const expectedEligible=cmd.action==='publish';
       if(isVerifiedPublicAvailable(next)!==expectedEligible)fail('INELIGIBLE');
@@ -115,9 +132,37 @@ export async function executePublication(repo:PublicationRepository,principal:Au
       if(!saved||!version(saved.version)||saved.version<=row.version||
         !jsonEqual(next,saved.property)||!confirmPropertyPublication(next,saved.property).ok||
         isVerifiedPublicAvailable(saved.property)!==expectedEligible)throw new AbortPublication('PERSISTENCE_MISMATCH');
-      const event:PublicationAudit={id:'pub-'+randomUUID(),actorId:principal.id,propertyId:p.id,action:cmd.action,
+      const auditId='pub-'+randomUUID();
+      let continuityDigest:string|null=null;
+      if(parent){
+        // Exact readback above proves only approvalStatus and lastUpdated changed.
+        // Re-read old evidence, not the newly written property version.
+        const current=await tx.lockEvidence(row);
+        const checkedAt=clock().getTime();
+        if(!Number.isFinite(checkedAt)||checkedAt<now.getTime()||
+          !evidenceValid(row,current,checkedAt)||!jsonEqual(parent,current))
+          fail('EVIDENCE_REQUIRED');
+        const continuity:PublicationContinuity={
+          propertyId:p.id,beforeVersion:row.version,afterVersion:saved.version,
+          sourceRevision:parent.source.revision,parentDigest:publicationEvidenceDigest(parent),
+          publicationAuditId:auditId,evidence:{
+            source:{...parent.source,propertyVersion:saved.version},
+            price:{...parent.price,version:saved.version}
+          }
+        };
+        const confirmed=await tx.appendContinuity(structuredClone(continuity));
+        if(!confirmed||!jsonEqual(continuity,confirmed))fail('CONTINUITY_FAILED');
+        // Recheck locked parent and current revision after persistence too.
+        const finalParent=await tx.lockEvidence(row);
+        const finalTime=clock().getTime();
+        if(!Number.isFinite(finalTime)||finalTime<checkedAt||
+          !evidenceValid(row,finalParent,finalTime)||!jsonEqual(parent,finalParent))
+          fail('EVIDENCE_REQUIRED');
+        continuityDigest=publicationEvidenceDigest(continuity);
+      }
+      const event:PublicationAudit={id:auditId,actorId:principal.id,propertyId:p.id,action:cmd.action,
         beforeVersion:row.version,afterVersion:saved.version,beforeEligible,afterEligible:expectedEligible,sourceRevision,
-        occurredAt:now.toISOString()};
+        occurredAt:now.toISOString(),continuityDigest};
       const audit=await tx.appendAudit(event);
       if(!audit||!jsonEqual(audit,event))fail('AUDIT_FAILED');
       return {ok:true,propertyId:p.id,version:saved.version,publicEligible:expectedEligible,auditId:event.id} as const;
