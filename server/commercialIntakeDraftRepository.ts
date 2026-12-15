@@ -46,6 +46,7 @@ export async function saveIntakeDraft(repo:DraftRepository,actor:IntakeActor,cmd
     if(receipt){if(receipt.fingerprint!==fingerprint||receipt.draft.accountId!==actor.accountId)throw Error('operation_conflict');return receipt.draft;}
     const previous=await tx.lockDraft(actor.accountId,cmd.sourceId,cmd.draftIndex);
     if(previous&&(previous.accountId!==actor.accountId||previous.sourceId!==cmd.sourceId||previous.draftIndex!==cmd.draftIndex))throw Error('denied');
+    if(previous&&(previous.sourceVersion!==cmd.version||previous.fingerprint!==cmd.fingerprint))throw Error('stale_source');
     if((previous?.version??0)!==cmd.expectedVersion)throw Error('stale_version');
     const match=matchCanonicalProject(draft,await tx.readCanonicalSnapshot());
     const next:StoredIntake={id:previous?.id??randomUUID(),accountId:actor.accountId,sourceId:cmd.sourceId,sourceVersion:cmd.version,draftIndex:cmd.draftIndex,version:cmd.expectedVersion+1,fingerprint:cmd.fingerprint,draft,match,status:'Review Required'};
