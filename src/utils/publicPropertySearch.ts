@@ -27,12 +27,8 @@ export function isPublicDiscoveryRow(p: PropertyItem): boolean {
   if (p.ownerName !== 'TLC Protected Owner' || p.ownerPhone !== '' || p.unitNumber !== '' || p.remarks !== '' ||
       p.brokerName || p.brokerPhone || p.tenantName || p.sourceRef || p.approvalNote ||
       p.submittedById || p.submittedByName || p.submittedByRole || p.adminFollowUpAt || p.sourceMissingDetectedAt) return false;
-  if (p.verificationStatus === VerificationStatus.VERIFIED) return p.source === 'TLC Verified Inventory';
-  // Retain the existing server-approved WhatsApp exception only in its
-  // public-projected, explicitly unconfirmed form; never infer it from raw rows.
-  return p.verificationStatus === VerificationStatus.PENDING &&
-    /^WA-/i.test(p.propertyCode) && p.availabilityStatus === AvailabilityStatus.AVAILABLE &&
-    p.source === 'Availability subject to confirmation';
+  // Match DEV1 inventory publication: approval never substitutes for verification.
+  return p.verificationStatus === VerificationStatus.VERIFIED && p.source === 'TLC Verified Inventory';
 }
 
 export function discoveryRows(rows: readonly PropertyItem[], isStaff: boolean): readonly PropertyItem[] {
