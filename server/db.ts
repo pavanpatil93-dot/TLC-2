@@ -473,7 +473,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       }
     },
 
-    async getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null> {
+    async getUserProfile(userId: string, _email: string): Promise<UserProfileRecord | null> {
       // Fail closed on missing or broken DB connection so role lookup can never silently downgrade a user
       requirePool();
       const rows = await safeQuery<{
@@ -488,9 +488,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       }>(
         `SELECT user_id, email, name, phone, role, status, company, rera_number
          FROM tlc_user_profiles
-         WHERE user_id = $1 OR LOWER(email) = LOWER($2)
+         WHERE user_id = $1
          LIMIT 1`,
-        [userId, email]
+        [userId]
       );
       const r = rows[0];
       if (!r) return null;
