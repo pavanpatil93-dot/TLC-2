@@ -23,10 +23,12 @@ function sameRange(actual:unknown,title:string,end:string){
 export function createGiaGoogleReadTransport(credentials:Credentials,options:Options={}):GiaAuthenticatedTransport {
  const fetcher=options.fetcher??fetch,now=options.now??Date.now;
  const timeout=Number.isFinite(options.timeoutMs)&&options.timeoutMs!>0?Math.min(15000,Math.max(1,Math.floor(options.timeoutMs!))):4000;
- const email=credentials.clientEmail.trim();
+ const email=typeof credentials?.clientEmail==='string'?credentials.clientEmail.trim():'';
  let key:ReturnType<typeof createPrivateKey>;
  try{if(!/^[^\s@]+@[^\s@]+\.gserviceaccount\.com$/.test(email))throw fail();key=createPrivateKey(credentials.privateKey);if(key.asymmetricKeyType!=='rsa')throw fail();}catch{throw fail();}
  let cached:{token:string;expires:number}|null=null;
+ let refresh:Promise<string>|null=null;
+ let tokenEpoch=0;
  async function request(url:string,init:RequestInit,parent:AbortSignal):Promise<Record<string,any>>{
   if(parent.aborted)throw fail();
   const controller=new AbortController();
@@ -37,42 +39,60 @@ export function createGiaGoogleReadTransport(credentials:Credentials,options:Opt
   try{
    const work=(async()=>{
     const res=await fetcher(url,{...init,signal:controller.signal,redirect:'error',cache:'no-store'});
-    if(!res.ok||res.redirected||controller.signal.aborted)throw fail();
-    const length=res.headers.get('content-length');if(length&&(!Number.isFinite(Number(length))||Number(length)>maxBytes))throw fail();
+    if(!res.ok||res.redirected||controller.signal.aborted||!/^application\/(?:json|[a-z0-9.+-]+\+json)(?:\s*;|$)/i.test(res.headers.get('content-type')??''))throw fail();
+    const length=res.headers.get('content-length');if(length&&(!/^\d+$/.test(length)||!Number.isSafeInteger(Number(length))||Number(length)>maxBytes))throw fail();
     if(!res.body)throw fail();
     const reader=res.body.getReader();let size=0;const chunks:Uint8Array[]=[];
     try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>maxBytes||controller.signal.aborted)throw fail();chunks.push(part.value);}}finally{if(controller.signal.aborted||size>maxBytes)void reader.cancel().catch(()=>{});reader.releaseLock();}
-    const data:unknown=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!obj(data)||controller.signal.aborted)throw fail();return data;
+    if(length!==null&&Number(length)!==size&&!(res.headers.get('content-encoding')??'').trim())throw fail();
+    const data:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));if(!obj(data)||Object.prototype.hasOwnProperty.call(data,'error')||controller.signal.aborted)throw fail();return data;
    })();
    return await Promise.race([work,limit,cancelled]);
   }catch{throw fail();}finally{clearTimeout(timer!);parent.removeEventListener('abort',abort);}
  }
- async function accessToken(signal:AbortSignal){
-  if(signal.aborted)throw fail();
-  if(cached&&cached.expires-now()>30000)return cached.token;
+ async function exchangeToken(signal:AbortSignal,epoch:number){
   const iat=Math.floor(now()/1000),unsigned=b64({alg:'RS256',typ:'JWT'})+'.'+b64({iss:email,scope:scopes.join(' '),aud:tokenUrl,iat,exp:iat+300});
   const assertion=unsigned+'.'+sign('RSA-SHA256',Buffer.from(unsigned),key).toString('base64url');
   const issuedAt=now();
   const result=await request(tokenUrl,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}).toString()},signal);
-  if(signal.aborted||typeof result.access_token!=='string'||!result.access_token||/\s/.test(result.access_token)||result.access_token.length>8192||String(result.token_type).toLowerCase()!=='bearer'||typeof result.expires_in!=='number'||!Number.isFinite(result.expires_in)||result.expires_in<=30||result.expires_in>3600)throw fail();
+  if(signal.aborted||epoch!==tokenEpoch||typeof result.access_token!=='string'||! /^[\x21-\x7e]+$/.test(result.access_token)||result.access_token.length>8192||typeof result.token_type!=='string'||result.token_type.toLowerCase()!=='bearer'||typeof result.expires_in!=='number'||!Number.isInteger(result.expires_in)||result.expires_in<=30||result.expires_in>3600)throw fail();
   if(issuedAt+result.expires_in*1000-now()<=30000)throw fail();
   cached={token:result.access_token,expires:issuedAt+result.expires_in*1000};return cached.token;
  }
+ async function accessToken(signal:AbortSignal){
+  if(signal.aborted)throw fail();
+  if(cached&&cached.expires-now()>30000)return cached.token;
+  if(!refresh){
+   const epoch=tokenEpoch;
+   // Independent bounded exchange: cancellation of one waiter must not cancel others.
+   const exchange=exchangeToken(new AbortController().signal,epoch);
+   const pending=exchange.finally(()=>{if(refresh===pending)refresh=null;});
+   refresh=pending;
+  }
+  const pending=refresh;
+  let abort:()=>void=()=>{};
+  try{
+   const cancelled=new Promise<never>((_,reject)=>{abort=()=>reject(fail());signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();});
+   return await Promise.race([pending,cancelled]);
+  }catch{throw fail();}finally{signal.removeEventListener('abort',abort);}
+ }
+ function revokeToken(token:string){if(cached?.token===token){cached=null;tokenEpoch++;}}
  return {
   async authenticate(input):Promise<GiaReadSession>{
    if(input.sheetId!==GIA_SOURCE_SHEET||input.scopes.length!==2||new Set(input.scopes).size!==2||!scopes.every(s=>input.scopes.includes(s))||input.signal.aborted)throw fail();
-   try{await accessToken(input.signal);}catch{cached=null;throw fail();}
+   try{await accessToken(input.signal);}catch{throw fail();}
    const get=async(url:string,signal:AbortSignal)=>{
-    try{const token=await accessToken(signal);return await request(url,{method:'GET',headers:{authorization:'Bearer '+token,accept:'application/json'}},signal);}catch{cached=null;throw fail();}
+    let token:string|undefined;
+    try{token=await accessToken(signal);return await request(url,{method:'GET',headers:{authorization:'Bearer '+token,accept:'application/json'}},signal);}catch{if(token&&!signal.aborted)revokeToken(token);throw fail();}
    };
    return {
     async metadata(signal){
      const file=await get(drive+'?'+new URLSearchParams({fields:'id,mimeType,trashed,modifiedTime,version',supportsAllDrives:'true'}),signal);
-     if(file.id!==GIA_SOURCE_SHEET||file.mimeType!=='application/vnd.google-apps.spreadsheet'||file.trashed!==false||typeof file.modifiedTime!=='string'||!Number.isFinite(Date.parse(file.modifiedTime))||typeof file.version!=='string'||!/^[1-9]\d*$/.test(file.version))throw fail();
+     if(file.id!==GIA_SOURCE_SHEET||file.mimeType!=='application/vnd.google-apps.spreadsheet'||file.trashed!==false||typeof file.modifiedTime!=='string'||!Number.isFinite(Date.parse(file.modifiedTime))||typeof file.version!=='string'||!/^[1-9]\d{0,39}$/.test(file.version))throw fail();
      const meta=await get(sheets+'?'+new URLSearchParams({fields:'spreadsheetId,sheets(properties(title,sheetType,gridProperties(rowCount,columnCount)))',includeGridData:'false'}),signal);
      if(meta.spreadsheetId!==GIA_SOURCE_SHEET||!Array.isArray(meta.sheets))throw fail();
      const grids=meta.sheets.flatMap((entry:unknown)=>{
-      if(!obj(entry)||!obj(entry.properties))throw fail();
+      if(!obj(entry)||!obj(entry.properties)||typeof entry.properties.title!=='string')throw fail();
       const p=entry.properties;if(!titles.has(p.title))return [];
       if(p.sheetType!=='GRID'||!obj(p.gridProperties)||!Number.isInteger(p.gridProperties.rowCount)||!Number.isInteger(p.gridProperties.columnCount))throw fail();
       return [{title:p.title,rowCount:p.gridProperties.rowCount,columnCount:p.gridProperties.columnCount}];
