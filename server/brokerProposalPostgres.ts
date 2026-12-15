@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { createHash } from 'node:crypto';
 import { lockProposalCrmEvidence } from './brokerProposalLifecyclePostgres.ts';
 import { readRequirementAuditSnapshot, readRequirementInventorySnapshot } from '../src/utils/brokerPartnerMatch.ts';
 import type { BrokerProposalActor, BrokerProposalRecord, BrokerProposalRepository, BrokerProposalTransaction } from './brokerProposalRepository.ts';
@@ -23,6 +24,19 @@ export function createBrokerProposalPostgresRepository(pool: Pool, schema: strin
     return {
       ...(options.canonicalConsent===true?{
         resolveConsentEvidence: (base:import('./brokerProposalLifecycle.ts').ProposalLifecycleBase)=>lockProposalCrmEvidence(c,schema,base),
+        async getConsentOperation(actor:string,op:string){
+          const row=(await c.query<{fingerprint:string;proposalId:string;status:'Prepared for review';createdAt:Date|string;rid:string;pid:string;rv:string;pv:string}>(
+            `SELECT o.fingerprint,p.id AS "proposalId",p.status,p.created_at AS "createdAt",
+              p.requirement_id AS rid,p.property_id AS pid,p.requirement_version::text AS rv,p.property_version::text AS pv
+              FROM ${operations} o JOIN ${proposals} p ON p.id=o.proposal_id AND p.actor_id=o.actor_id
+              JOIN ${audits} a ON a.proposal_id=p.id AND a.kind=p.status
+              JOIN ${t('proposal_consent_proofs')} proof ON proof.proposal_id=p.id
+              WHERE o.actor_id=$1 AND o.operation_id=$2`,[actor,op])).rows[0];
+          if(!row)return null;
+          const rv=parseVersion(row.rv),pv=parseVersion(row.pv);
+          if(rv===null||pv===null||row.fingerprint!==createHash('sha256').update(JSON.stringify(['broker-proposal-consent-v1',row.rid,row.pid,rv,pv])).digest('hex'))return null;
+          return {fingerprint:row.fingerprint,receipt:{proposalId:row.proposalId,status:row.status,createdAt:iso(row.createdAt)}};
+        },
         async appendConsentProof(proof:import('./brokerProposalRepository.ts').BrokerProposalConsentProof){
           await c.query(`INSERT INTO ${t('proposal_consent_proofs')} (proposal_id,crm_requirement_id,crm_requirement_version,consent_source_id,consent_version,consented_at) VALUES ($1,$2,$3,$4,$5,$6)`,
           [proof.proposalId,proof.crmRequirementId,proof.crmRequirementVersion,proof.consentSourceId,proof.consentVersion,proof.consentAt]);
