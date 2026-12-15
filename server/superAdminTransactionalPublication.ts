@@ -36,6 +36,7 @@ export interface PublicationTransaction {
   // Re-read independently persisted revision and parent under the original locks.
   // Must not create a new observation, change a source digest or extend freshness.
   appendContinuity(event:PublicationContinuity):Promise<PublicationContinuity|null>;
+  readContinuity(propertyId:string,version:string):Promise<PublicationContinuity|null>;
   appendAudit(event:PublicationAudit):Promise<PublicationAudit|null>;
 }
 export interface PublicationRepository {
@@ -134,6 +135,7 @@ export async function executePublication(repo:PublicationRepository,principal:Au
         isVerifiedPublicAvailable(saved.property)!==expectedEligible)throw new AbortPublication('PERSISTENCE_MISMATCH');
       const auditId='pub-'+randomUUID();
       let continuityDigest:string|null=null;
+      let expectedChild:PublicationContinuity|null=null;
       if(parent){
         // Exact readback above proves only approvalStatus and lastUpdated changed.
         // Re-read old evidence, not the newly written property version.
@@ -158,6 +160,7 @@ export async function executePublication(repo:PublicationRepository,principal:Au
         if(!Number.isFinite(finalTime)||finalTime<checkedAt||
           !evidenceValid(row,finalParent,finalTime)||!jsonEqual(parent,finalParent))
           fail('EVIDENCE_REQUIRED');
+        expectedChild=continuity;
         continuityDigest=publicationEvidenceDigest(continuity);
       }
       const event:PublicationAudit={id:auditId,actorId:principal.id,propertyId:p.id,action:cmd.action,
@@ -165,6 +168,13 @@ export async function executePublication(repo:PublicationRepository,principal:Au
         occurredAt:now.toISOString(),continuityDigest};
       const audit=await tx.appendAudit(event);
       if(!audit||!jsonEqual(audit,event))fail('AUDIT_FAILED');
+      if(parent&&expectedChild){
+        const persisted=await tx.readContinuity(p.id,saved.version);
+        if(!persisted||!jsonEqual(expectedChild,persisted)||publicationEvidenceDigest(persisted)!==continuityDigest)fail('CONTINUITY_FAILED');
+        const finalParent=await tx.lockEvidence(row);
+        const finalTime=clock().getTime();
+        if(!Number.isFinite(finalTime)||finalTime<now.getTime()||!evidenceValid(row,finalParent,finalTime)||!jsonEqual(parent,finalParent))fail('EVIDENCE_REQUIRED');
+      }
       return {ok:true,propertyId:p.id,version:saved.version,publicEligible:expectedEligible,auditId:event.id} as const;
     });
   }catch(e){return {ok:false,code:e instanceof AbortPublication?e.code:'UNAVAILABLE'};}
