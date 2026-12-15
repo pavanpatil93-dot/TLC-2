@@ -68,11 +68,11 @@
       "edits": [
         {
           "before": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;",
-          "after": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status' | 'division' | 'tokenVerified'> | null = null;\nlet operationalGeneration=0;\nconst operationalListeners=new Set<()=>void>();\nfunction notifyOperationalSession(){\n  operationalGeneration++;\n  for(const listener of operationalListeners) listener();\n}\n// Never expose a token or derive authority from the local UI account.\nexport const operationalSessionProvider = {\n  getSession(){\n    if(!sessionPrincipal || !inMemoryAccessToken || signingOut || authTransition || sessionPrincipal.tokenVerified!==true) return null;\n    return {accountId:sessionPrincipal.id,generation:operationalGeneration,role:sessionPrincipal.role,\n      status:sessionPrincipal.status,division:sessionPrincipal.division,tokenVerified:true as const};\n  },\n  subscribe(listener:()=>void){\n    operationalListeners.add(listener);\n    return ()=>{operationalListeners.delete(listener);};\n  }\n};"
+          "after": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status' | 'division' | 'tokenVerified'> | null = null;\nlet operationalGeneration=0;\nlet operationalAcceptedAuthGeneration=-1;\nconst operationalListeners=new Set<()=>void>();\nfunction notifyOperationalSession(){\n  operationalGeneration++;\n  for(const listener of operationalListeners) listener();\n}\n// Never expose a token or derive authority from the local UI account.\nexport const operationalSessionProvider = {\n  getSession(){\n    if(operationalAcceptedAuthGeneration!==sessionGeneration || !sessionPrincipal || !inMemoryAccessToken || signingOut || authTransition || sessionPrincipal.tokenVerified!==true) return null;\n    return {accountId:sessionPrincipal.id,generation:operationalGeneration,role:sessionPrincipal.role,\n      status:sessionPrincipal.status,division:sessionPrincipal.division,tokenVerified:true as const};\n  },\n  subscribe(listener:()=>void){\n    operationalListeners.add(listener);\n    return ()=>{operationalListeners.delete(listener);};\n  }\n};"
         },
         {
           "before": "  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status };",
-          "after": "  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status,\n    division:principal.division,tokenVerified:principal.tokenVerified };\n  notifyOperationalSession();"
+          "after": "  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status,\n    division:principal.division,tokenVerified:principal.tokenVerified };\n  operationalAcceptedAuthGeneration=sessionGeneration;\n  notifyOperationalSession();"
         },
         {
           "before": "  authTransition = next;\n  void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});",
@@ -84,7 +84,7 @@
         },
         {
           "before": "  inMemoryAccessToken = token && token.trim() ? token.trim() : null;\n  if (!inMemoryAccessToken) sessionPrincipal = null;",
-          "after": "  const nextToken = token && token.trim() ? token.trim() : null;\n  if(nextToken!==inMemoryAccessToken || !nextToken){\n    inMemoryAccessToken=nextToken;\n    sessionPrincipal=null;\n    notifyOperationalSession();\n  }"
+          "after": "  const nextToken = token && token.trim() ? token.trim() : null;\n  if(nextToken!==inMemoryAccessToken || !nextToken){\n    inMemoryAccessToken=nextToken;\n    sessionPrincipal=null;\n    operationalAcceptedAuthGeneration=-1;\n    notifyOperationalSession();\n  }"
         }
       ]
     },
