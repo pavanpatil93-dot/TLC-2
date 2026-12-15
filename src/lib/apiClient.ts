@@ -254,6 +254,20 @@ function acceptSession(accessToken: string, principal: ServerPrincipal) {
 let authTransition: Promise<unknown> | null = null;
 export function getSessionGeneration(): number { return sessionGeneration; }
 
+/** Account selection transport capture; endpoint remains unmounted pending server approval. */
+export function captureAccountSelectionSession(): import('../utils/accountSelectionTransport').CapturedSelectionSession|null {
+  const principal=sessionPrincipal,token=inMemoryAccessToken,epoch=sessionGeneration;
+  if(!principal||principal.status!=='Active'||!token||authTransition||signingOut)return null;
+  const owner=principal.id;
+  const isCurrent=()=>!authTransition&&!signingOut&&sessionGeneration===epoch&&sessionPrincipal?.id===owner&&sessionPrincipal.role===principal.role&&sessionPrincipal.status==='Active'&&inMemoryAccessToken===token;
+  return {accountId:owner,isCurrent,async request(method,body){
+    if(!isCurrent())throw Error('Selection session changed');
+    const response=await fetch('/api/account/selections',{method,credentials:'omit',cache:'no-store',redirect:'error',headers:{Accept:'application/json',Authorization:'Bearer '+token,'X-Requested-With':'TLC-Session',...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body})});
+    if(!isCurrent())throw Error('Selection session changed');
+    return response;
+  }};
+}
+
 // A client-side completion fence only. Authentication and permissions remain server-owned.
 export function isSessionContextCurrent(
   generation: number,
