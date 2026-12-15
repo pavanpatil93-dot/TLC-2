@@ -110,6 +110,7 @@ export interface TlcDataRepository {
   searchPrivatePropertyIds(query: string): Promise<string[]>;
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
   upsertProperty(item: PropertyItem): Promise<PropertyItem>;
+  compareAndSetProperty(expected: PropertyItem, item: PropertyItem): Promise<PropertyItem | null>;
   bulkUpsertProperties(items: PropertyItem[]): Promise<number>;
   reconcileMasterSheetProperties(
     syncedItems: PropertyItem[],
@@ -690,6 +691,19 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       );
       if (rows[0]?.payload.id !== item.id) throw new Error('Property save was not confirmed.');
       return rows[0].payload;
+    },
+
+    // Existing-record-only optimistic CAS: exact stored JSONB, ID and code.
+    // No schema change, INSERT fallback, or implicit identity replacement.
+    async compareAndSetProperty(expected: PropertyItem, item: PropertyItem): Promise<PropertyItem | null> {
+      if (!expected.id || !expected.propertyCode || item.id !== expected.id || item.propertyCode !== expected.propertyCode)
+        throw new Error('Immutable property identity required.');
+      const rows = await safeQuery<{payload: PropertyItem}>(
+        `UPDATE tlc_properties SET verification_status=$3, availability_status=$4, payload=$5::jsonb, updated_at=NOW()
+         WHERE id=$1 AND property_code=$2 AND payload=$6::jsonb RETURNING payload`,
+        [expected.id, expected.propertyCode, item.verificationStatus, item.availabilityStatus, JSON.stringify(item), JSON.stringify(expected)]
+      );
+      return rows[0]?.payload ?? null;
     },
 
     async bulkUpsertProperties(items: PropertyItem[]): Promise<number> {

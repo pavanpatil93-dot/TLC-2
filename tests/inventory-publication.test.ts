@@ -1,0 +1,450 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { parseInventoryTabRows } from '../server/masterSheet.js';
+import { calculateRateForBasis, primaryAmountForProperty } from '../src/utils/calculations.js';
+import { proposeInventoryReconciliation } from '../server/inventoryReconciliation.js';
+import { isVerifiedPublicAvailable, isReverificationCandidate } from '../server/projections.js';
+import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
+import { AvailabilityStatus, VerificationStatus, ArchiveStatus, UserRole, InventoryTab, AreaRateBasis, type PropertyItem } from '../src/types/tlc.js';
+
+const fixture = { id: 'synthetic-inventory', propertyCode: 'CP-SYNTHETIC', portfolio: 'Commercial', tab: InventoryTab.OFFICE_LEASE, transactionType:'Lease', projectName: 'Synthetic Tower', location: 'Kharadi', builtUpAreaSqFt: 800, priceOrRent: 40000, verificationStatus: VerificationStatus.PENDING, approvalStatus: 'Pending Review', availabilityStatus: AvailabilityStatus.AVAILABLE, archiveStatus: ArchiveStatus.ACTIVE, ownerName: 'PRIVATE_OWNER', ownerPhone: 'PRIVATE_PHONE', unitNumber: 'PRIVATE_UNIT' } as PropertyItem;
+
+async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'unpublished' | 'unauthenticated' | 'stale' = 'normal') {
+  let saves = 0, resolutions = 0, audits = 0, sheetCalls = 0;
+  const deps = {
+    config: { isProduction: false, resolvedAllowedOrigins: [] },
+    authService: { verifyAccessToken: async () => mode === 'unauthenticated' ? null : ({id:'admin-fixture', email:'admin@example.invalid', name:'Fixture Admin', role:UserRole.SUPER_ADMIN, status:'Active'}) },
+    db: {
+      getPropertyByIdOrCode: async () => existing,
+      compareAndSetProperty: async (_old: PropertyItem,p: PropertyItem) => { saves++; return mode === 'stale' ? null : mode === 'unpublished' ? {...p, approvalStatus:'Pending Review'} : p; },
+      resolveReverificationRequestsForProperty: async () => { resolutions++; },
+      recordAuditLog: async () => { audits++; },
+    },
+    masterSheet: { writeVerificationUpdate: async () => { sheetCalls++; return {ok:false, message:'Synthetic mock, no sheet write'}; } },
+  } as unknown as TlcServerDeps;
+  const server = createTlcApiApp(deps).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const response = await fetch('http://127.0.0.1:' + address.port + '/api/admin/reverification/' + fixture.id + '/approve', {
+      method:'PATCH', headers:{'Content-Type':'application/json', Authorization:'Bearer synthetic'}, body:JSON.stringify(body)
+    });
+    return {status:response.status, body:await response.json(), saves, resolutions, audits, sheetCalls};
+  } finally { await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve())); }
+}
+
+test('approved persisted commercial listing succeeds with redacted response', async () => {
+  const r = await attempt(fixture, {availabilityStatus:AvailabilityStatus.AVAILABLE});
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+  assert.equal(r.saves, 1);
+  assert.equal(r.resolutions, 1);
+  assert.doesNotMatch(JSON.stringify(r.body), /PRIVATE_/);
+});
+for (const [name, patch] of Object.entries({
+  archived: {archiveStatus:ArchiveStatus.ARCHIVED},
+  missingSource: {sourceMissingFromMasterSheet:true},
+  residential: {portfolio:'Residential'},
+  missingArea: {builtUpAreaSqFt:0, carpetAreaSqFt:0, saleableAreaSqFt:0},
+  closed: {availabilityStatus:AvailabilityStatus.LEASED},
+  pendingAvailability: {availabilityStatus:AvailabilityStatus.VERIFICATION_PENDING},
+})) {
+  test('reject ' + name + ' before mutation', async () => {
+    const r = await attempt({...fixture, ...patch} as PropertyItem, {});
+    assert.equal(r.status, 422);
+    assert.equal(r.saves + r.resolutions + r.audits + r.sheetCalls, 0);
+  });
+}
+test('reject invalid asking price', async () => {
+  const r = await attempt(fixture, {priceOrRent:-1});
+  assert.equal(r.status,400); assert.equal(r.saves,0);
+});
+test('persisted unpublished record cannot report success', async () => {
+  const r = await attempt(fixture, {}, 'unpublished');
+  assert.equal(r.status,409); assert.equal(r.body.ok,false);
+  assert.equal(r.resolutions + r.audits + r.sheetCalls,0);
+});
+test('unauthenticated request cannot save', async () => {
+  const r = await attempt(fixture, {}, 'unauthenticated');
+  assert.equal(r.status,401); assert.equal(r.saves,0);
+});
+
+const wa = {...fixture, id:'wa-fixture', propertyCode:'WA-SYNTHETIC', sourceRef:'Commercial Lease Inventory!R2', approvalStatus:'Approved'} as PropertyItem;
+test('approved pending WhatsApp listing remains in reverification, never public', () => {
+  assert.equal(isVerifiedPublicAvailable(wa),false);
+  assert.equal(isReverificationCandidate(wa),true);
+  assert.equal(isVerifiedPublicAvailable({...wa, verificationStatus:VerificationStatus.VERIFIED}),true);
+  assert.equal(isVerifiedPublicAvailable({...wa, verificationStatus:VerificationStatus.VERIFIED, approvalStatus:'Pending Review'}),false);
+});
+test('public API excludes approved pending WA and preserves redaction', async () => {
+  const verified = {...fixture, id:'verified-fixture', verificationStatus:VerificationStatus.VERIFIED, approvalStatus:'Approved'} as PropertyItem;
+  const deps = {
+    config:{isProduction:false,resolvedAllowedOrigins:[]},
+    authService:{verifyAccessToken:async()=>null},
+    db:{listProperties:async()=>[wa,verified]},
+    masterSheet:{},
+  } as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try {
+    await once(server,'listening');
+    const address=server.address();
+    assert.ok(address && typeof address !== 'string');
+    const response=await fetch('http://127.0.0.1:'+address.port+'/api/properties/public');
+    assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.count,1);
+    assert.equal(body.items[0].id,verified.id);
+    assert.doesNotMatch(JSON.stringify(body),/WA-SYNTHETIC|PRIVATE_/);
+  } finally { await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve())); }
+});
+
+const leaseHeaders = ['Unit ID','Project / Building Name','Location','Asset Type','Total Carpet Area (Sq Ft)','Total Built-Up Area (Sq Ft)','Asking Rent / Month (₹)','Rent / Sq Ft Carpet (₹)','Rent / Sq Ft Built-Up (₹)','Maintenance / Month (₹)','Inventory Status','Verification Status'];
+const leaseValues = ['CL-SYNTHETIC','Synthetic Tower','Kharadi','Office','500','800','40000','80','50','6000','Available','Verified'];
+const leaseMeta = {tab:InventoryTab.OFFICE_LEASE,portfolio:'Commercial' as const,transactionType:'Lease',propertyType:'Office'};
+function leaseRow(patch:Record<number,string> = {}) {
+  const row=leaseValues.map((v,i)=>patch[i]??v);
+  return parseInventoryTabRows('Commercial Lease Inventory',[leaseHeaders,row],leaseMeta);
+}
+test('canonical lease asking amount cannot fall back to PSF or maintenance',()=>{
+  const r=leaseRow({6:''});
+  assert.equal(r.items.length,0);
+  assert.ok(r.incompleteRecords[0].missingFields.includes('Monthly Rent'));
+});
+test('negative and ambiguous asking amounts are not fabricated',()=>{
+  for(const amount of ['-40000','40,000-50,000','40 lakh']) {
+    const r=leaseRow({6:amount});
+    assert.equal(r.items.length,0,amount);
+    assert.ok(r.incompleteRecords[0].missingFields.includes('Monthly Rent'));
+  }
+});
+test('commercial availability does not promote ambiguous text or falsely close negated status',()=>{
+  for(const label of ['Availability to Confirm','Not yet leased','Available / Sold','Not sold']) {
+    const r=leaseRow({10:label});
+    assert.equal(r.closedRecords.length,0,label);
+    assert.equal(r.items[0].availabilityStatus,AvailabilityStatus.NOT_CONFIRMED,label);
+    assert.equal(isVerifiedPublicAvailable(r.items[0]),false,label);
+  }
+});
+test('canonical pending and closed status remain distinct',()=>{
+  assert.equal(leaseRow({10:'Verification Pending'}).items[0].availabilityStatus,AvailabilityStatus.VERIFICATION_PENDING);
+  assert.equal(leaseRow({10:'Sold'}).closedRecords[0].availabilityStatus,AvailabilityStatus.SOLD);
+});
+test('built-up PSF uses asking rent only, with no carpet or PSF fallback',()=>{
+  const valid=leaseRow().items[0];
+  assert.equal(valid.rent,40000);
+  assert.equal(calculateRateForBasis(valid,AreaRateBasis.BUILT_UP),50);
+  const missing=leaseRow({5:''}).items[0];
+  assert.equal(missing.builtUpAreaSqFt,null);
+  assert.equal(calculateRateForBasis(missing,AreaRateBasis.BUILT_UP),null);
+});
+const resaleHeaders=['Unit ID','Project / Building Name','Location','Asset Type','Total Carpet Area (Sq Ft)','Total Built-Up Area (Sq Ft)','Current Monthly Rent (₹)','Base / Agreement Value (₹)','Rate / Sq Ft Built-Up (₹)','Total All-In Landing Cost (₹)','Inventory Status','Verification Status','Pre-Leased Status'];
+const resaleMeta={tab:InventoryTab.OFFICE_OUTRIGHT,portfolio:'Commercial' as const,transactionType:'Sale',propertyType:'Office'};
+test('pre-leased resale requires sale quotation, not monthly rent, rate or all-in cost',()=>{
+  const row=['CS-SYNTHETIC','Synthetic Tower','Kharadi','Office','500','800','40000','','10000','8500000','Available','Verified','Yes'];
+  const r=parseInventoryTabRows('Commercial Resale Inventory',[resaleHeaders,row],resaleMeta);
+  assert.equal(r.items.length,0);
+  assert.ok(r.incompleteRecords[0].missingFields.includes('Asking Price'));
+  row[7]='8000000';
+  const valid=parseInventoryTabRows('Commercial Resale Inventory',[resaleHeaders,row],resaleMeta).items[0];
+  assert.equal(valid.priceSale,8000000);
+  assert.equal(valid.rent,40000);
+  assert.equal(calculateRateForBasis(valid,AreaRateBasis.BUILT_UP),10000);
+});
+
+const sourceSheet='1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
+const identity={code:'CL-TEST-A',sourceRef:'Commercial Lease Inventory!R2',projectId:'CP-TEST',projectName:'Synthetic Tower',location:'Test locality',unit:'101',tower:'A',tab:'Off Lease'};
+const stored={...identity,id:'stored-a'};
+const decision=(source:Parameters<typeof proposeInventoryReconciliation>[1],staging:Parameters<typeof proposeInventoryReconciliation>[2])=>proposeInventoryReconciliation(sourceSheet,source,staging).map(r=>r.decision);
+test('reconciliation rejects unauthorized sheet',()=>assert.throws(()=>proposeInventoryReconciliation('wrong',[identity],[stored])));
+test('reconciliation recognizes unique exact code and source ref',()=>assert.deepEqual(decision([identity],[stored]),['exact-match']));
+test('reconciliation does not infer identity from same unit',()=>assert.deepEqual(decision([{...identity,code:'CL-TEST-B',sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['unit-review']));
+test('reused row and moved code are conflicts rather than updates',()=>{
+  assert.deepEqual(decision([{...identity,code:'CL-TEST-B'}],[stored]),['identity-conflict']);
+  assert.deepEqual(decision([{...identity,sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['identity-conflict']);
+});
+test('duplicate source codes and repeated refs are quarantined symmetrically',()=>{
+  assert.deepEqual(decision([identity,{...identity,code:'cl-test-a',sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['source-duplicate','source-duplicate']);
+  assert.deepEqual(decision([identity,{...identity,code:'CL-TEST-B'}],[stored]),['source-duplicate','source-duplicate']);
+});
+test('conflicting project, tower and duplicate staging candidates block match',()=>{
+  assert.deepEqual(decision([identity],[{...stored,projectId:'CP-OTHER'}]),['identity-conflict']);
+  assert.deepEqual(decision([identity],[{...stored,tower:'B'}]),['identity-conflict']);
+  assert.deepEqual(decision([identity],[stored,{...stored,id:'stored-b'}]),['identity-conflict']);
+});
+test('source unit collision blocks exact match and leaves sibling for review',()=>assert.deepEqual(decision([identity,{...identity,code:'CL-TEST-B',sourceRef:'Commercial Lease Inventory!R3'}],[stored]),['identity-conflict','unit-review']));
+test('new source without sufficient identity remains review only',()=>{
+  assert.deepEqual(decision([{...identity,code:'CL-NEW',sourceRef:'Commercial Lease Inventory!R4',unit:''}],[stored]),['unmatched-review']);
+  assert.deepEqual(decision([{...identity,sourceRef:'Residential Rentals!R2'}],[]),['invalid-source']);
+});
+const saleFixture={...fixture,tab:InventoryTab.OFFICE_OUTRIGHT,transactionType:'Sale',approvalStatus:'Approved',verificationStatus:VerificationStatus.VERIFIED,priceSale:1.25,priceOrRent:1.25} as PropertyItem;
+test('unmarked commercial sale amount is never expanded into guessed crore',()=>{
+  assert.equal(primaryAmountForProperty(saleFixture),0);
+  assert.equal(calculateRateForBasis(saleFixture,AreaRateBasis.BUILT_UP),null);
+  assert.equal(isVerifiedPublicAvailable(saleFixture),false);
+});
+test('explicit INR and ordinary commercial sale amounts are not multiplied',()=>{
+  assert.equal(primaryAmountForProperty({...saleFixture,askingPriceUnit:'INR'}),1.25);
+  assert.equal(primaryAmountForProperty({...saleFixture,priceSale:8000000,priceOrRent:8000000}),8000000);
+  assert.equal(leaseRow().items[0].askingPriceUnit,'INR');
+});
+test('price unit safeguard does not alter historical residential calculation',()=>{
+  assert.equal(primaryAmountForProperty({...saleFixture,portfolio:'Residential',tab:InventoryTab.RESIDENTIAL_RESALE}),12500000);
+});
+
+import { buildInventoryRetentionPlan, recordInventoryRetentionAudit, INVENTORY_EVIDENCE_MAX_AGE_MS, type InventoryEvidence, type InventoryAuditRepository, type InventoryAuditTransaction, type InventoryAuditRecord, type SourceEvidence, type StagingEvidence } from '../server/inventoryReconciliationContract.js';
+const now=1700000000000;
+const sourceRow:SourceEvidence={...identity,disposition:'eligible',rowDigest:'a'.repeat(64)};
+const stagedRow:StagingEvidence={...stored,portfolio:'Commercial',version:'v1',payloadDigest:'b'.repeat(64)};
+function evidence(source:SourceEvidence[]=[sourceRow],staging:StagingEvidence[]=[stagedRow]):InventoryEvidence {
+  return {sheetId:sourceSheet,revisionBefore:'rev1',revisionAfter:'rev1',sourceCapturedAt:now-100,stagingCapturedAt:now-100,
+    fullSourcePopulation:true,fullStagingPopulation:true,expectedLeaseCount:source.filter(s=>s.sourceRef.startsWith('Commercial Lease')).length,
+    expectedResaleCount:source.filter(s=>s.sourceRef.startsWith('Commercial Resale')).length,
+    expectedStagingCount:staging.length,source,staging};
+}
+test('retention requires authorized full-population counts and nonduplicated staging IDs',()=>{
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),expectedLeaseCount:2},now),/Population count/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),expectedStagingCount:0},now),/Population count/);
+  assert.throws(()=>buildInventoryRetentionPlan(evidence([sourceRow],[stagedRow,stagedRow]),now),/repeated staging/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),sheetId:'wrong'},now),/authorized/);
+});
+test('stale, future and torn source snapshots fail closed',()=>{
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),sourceCapturedAt:now-INVENTORY_EVIDENCE_MAX_AGE_MS-1},now),/Stale/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),stagingCapturedAt:now+1},now),/future/);
+  assert.throws(()=>buildInventoryRetentionPlan({...evidence(),revisionAfter:'rev2'},now),/revision changed/);
+});
+test('excluded source rows are retained instead of incorrectly marked missing',()=>{
+  for(const disposition of ['incomplete','duplicate','closed','unverified','invalid'] as const) {
+    const plan=buildInventoryRetentionPlan(evidence([{...sourceRow,disposition}]),now);
+    assert.equal(plan.staging[0].decision,'retain-excluded');
+  }
+});
+test('absent and noncommercial rows remain intact and review-only',()=>{
+  const other={...stagedRow,id:'residential',portfolio:'Residential' as const,sourceRef:'Residential Inventory!R2'};
+  const plan=buildInventoryRetentionPlan(evidence([],[stagedRow,other]),now);
+  assert.deepEqual(plan.staging.map(s=>s.decision),['retain-absent','retain-out-of-scope']);
+});
+test('unit-only collision cannot replace existing identity or cause source-missing',()=>{
+  const other={...sourceRow,code:'CL-TEST-B',sourceRef:'Commercial Lease Inventory!R3'};
+  const plan=buildInventoryRetentionPlan(evidence([other]),now);
+  assert.equal(plan.source[0].decision,'unit-review');
+  assert.equal(plan.staging[0].decision,'retain-conflict');
+});
+test('canonical project-unit aliases and slug collisions detected across full population',()=>{
+  const alias={...stagedRow,id:'alias',code:'CL-OTHER',sourceRef:'Commercial Lease Inventory!R9',projectName:'Different spelling'};
+  const plan=buildInventoryRetentionPlan(evidence([sourceRow],[stagedRow,alias]),now);
+  assert.equal(plan.source[0].decision,'identity-conflict');
+  assert.deepEqual(plan.staging.map(s=>s.decision),['retain-conflict','retain-conflict']);
+  const slugCollision={...stagedRow,id:'slug-conflict',code:'CL_TEST_A',sourceRef:'Commercial Lease Inventory!R10',unit:'999',projectId:'CP-OTHER'};
+  assert.equal(buildInventoryRetentionPlan(evidence([sourceRow],[stagedRow,slugCollision]),now).source[0].decision,'identity-conflict');
+});
+test('cross-portfolio exact identity cannot be considered safe',()=>{
+  const plan=buildInventoryRetentionPlan(evidence([sourceRow],[{...stagedRow,portfolio:'Residential'}]),now);
+  assert.equal(plan.source[0].decision,'identity-conflict');
+  assert.equal(plan.staging[0].decision,'retain-out-of-scope');
+});
+function fakeAuditRepository(options:{before?:InventoryEvidence;after?:InventoryEvidence;revisions?:string[];failAppend?:boolean}={}) {
+  let journal:InventoryAuditRecord[]=[];
+  const repo:InventoryAuditRepository={async transaction<T>(fn:(tx:InventoryAuditTransaction)=>Promise<T>) {
+    const pending=[...journal];let reads=0,revisions=0;
+    const result=await fn({
+      async readLockedEvidence(){return structuredClone(++reads===1?(options.before??evidence()):(options.after??options.before??evidence()));},
+      async readCurrentSourceRevision(){return options.revisions?.[revisions++]??'rev1';},
+      async appendAuditOnce(record){
+        if(options.failAppend)throw Error('Synthetic journal failure');
+        if(pending.some(r=>r.evidenceDigest===record.evidenceDigest))return 'already-present';
+        pending.push(structuredClone(record));return 'inserted';
+      }
+    });
+    journal=pending;return result;
+  }};
+  return {repo,journal:()=>journal};
+}
+test('transaction records aggregate retention audit once with no property mutation',async()=>{
+  const f=fakeAuditRepository();
+  const first=await recordInventoryRetentionAudit(f.repo,evidence(),()=>now);
+  const retry=await recordInventoryRetentionAudit(f.repo,evidence(),()=>now);
+  assert.equal(first.journal,'inserted');assert.equal(retry.journal,'already-present');
+  assert.equal(f.journal().length,1);assert.equal(first.record.retainedCount,1);
+  assert.doesNotMatch(JSON.stringify(first.record),/stored-a|CL-TEST-A|Synthetic Tower/);
+});
+test('concurrent property payload or version drift blocks journal before commit',async()=>{
+  for(const patch of [{version:'v2'},{payloadDigest:'c'.repeat(64)}]){
+    const f=fakeAuditRepository({before:evidence([sourceRow],[{...stagedRow,...patch}])});
+    await assert.rejects(()=>recordInventoryRetentionAudit(f.repo,evidence(),()=>now),/changed before/);
+    assert.equal(f.journal().length,0);
+  }
+});
+test('phantom row or missing record during transaction forces rollback',async()=>{
+  for(const staging of [[],[stagedRow,{...stagedRow,id:'new-row',code:'NEW'}]]){
+    const f=fakeAuditRepository({after:evidence([sourceRow],staging)});
+    await assert.rejects(()=>recordInventoryRetentionAudit(f.repo,evidence(),()=>now),/rollback required/);
+    assert.equal(f.journal().length,0);
+  }
+});
+test('source row digest changes or external revision drift force rollback',async()=>{
+  const a=fakeAuditRepository({after:evidence([{...sourceRow,rowDigest:'d'.repeat(64)}])});
+  await assert.rejects(()=>recordInventoryRetentionAudit(a.repo,evidence(),()=>now),/rollback required/);
+  const b=fakeAuditRepository({revisions:['rev1','rev2']});
+  await assert.rejects(()=>recordInventoryRetentionAudit(b.repo,evidence(),()=>now),/rollback required/);
+  assert.equal(a.journal().length+b.journal().length,0);
+});
+test('failed journal persistence does not commit retention audit',async()=>{
+  const f=fakeAuditRepository({failAppend:true});
+  await assert.rejects(()=>recordInventoryRetentionAudit(f.repo,evidence(),()=>now),/journal failure/);
+  assert.equal(f.journal().length,0);
+});
+
+import { validateCommercialAskingPrice, evaluateCommercialBudget, type PriceDecision } from '../server/inventoryPricingPolicy.js';
+test('trusted lease INR synchronizes monthly rent and excludes sale price',()=>{
+  assert.deepEqual(validateCommercialAskingPrice('lease',{priceOrRent:45000},'INR'),{ok:true,amounts:{priceOrRent:45000,rent:45000,priceSale:null,askingPriceUnit:'INR'}});
+});
+test('trusted sale INR synchronizes price and excludes rent',()=>{
+  assert.deepEqual(validateCommercialAskingPrice('sale',{priceOrRent:9000000,priceSale:9000000,rent:null},'INR'),{ok:true,amounts:{priceOrRent:9000000,priceSale:9000000,rent:null,askingPriceUnit:'INR'}});
+});
+test('pre-leased purchase consideration remains distinct from tenant rent',()=>{
+  const r=validateCommercialAskingPrice('pre-leased',{priceOrRent:9000000,rent:50000},'INR');
+  assert.equal(r.ok,true);
+  assert.equal(evaluateCommercialBudget('pre-leased','pre-leased',r,null,100000),'outside-budget');
+  assert.equal(evaluateCommercialBudget('pre-leased','pre-leased',r,8000000,9500000),'within-budget');
+});
+test('server rejects forged INR provenance and unresolved units',()=>{
+  assert.deepEqual(validateCommercialAskingPrice('sale',{priceOrRent:90,askingPriceUnit:'INR'},'INR'),{ok:false,reason:'client-unit-marker'});
+  assert.equal(validateCommercialAskingPrice('sale',{priceOrRent:90},'unresolved').ok,false);
+  const known=validateCommercialAskingPrice('sale',{priceOrRent:90},'INR');
+  assert.equal(known.ok&&known.amounts.priceSale,90);
+});
+test('transaction-specific conflicting fields fail closed',()=>{
+  for(const [kind,raw] of [
+    ['lease',{priceOrRent:40000,rent:45000}],
+    ['lease',{priceOrRent:40000,priceSale:8000000}],
+    ['sale',{priceOrRent:9000000,priceSale:8500000}],
+    ['sale',{priceOrRent:9000000,rent:45000}],
+    ['pre-leased',{priceOrRent:9000000,rent:-1}],
+  ] as const)assert.equal(validateCommercialAskingPrice(kind,raw,'INR').ok,false);
+});
+test('nonfinite, negative, unsafe and string amounts fail closed',()=>{
+  for(const priceOrRent of [0,-1,NaN,Infinity,'9000000',Number.MAX_SAFE_INTEGER+1,null])
+    assert.equal(validateCommercialAskingPrice('sale',{priceOrRent},'INR').ok,false);
+});
+test('unknown prices and inconsistent persisted fields cannot qualify for a budget',()=>{
+  const bad=validateCommercialAskingPrice('sale',{priceOrRent:90},'unresolved');
+  assert.equal(evaluateCommercialBudget('sale','sale',bad,1,10000000),'unknown-price');
+  const inconsistent:PriceDecision={ok:true,amounts:{priceOrRent:9000000,priceSale:8000000,rent:null,askingPriceUnit:'INR'}};
+  assert.equal(evaluateCommercialBudget('sale','sale',inconsistent,null,10000000),'unknown-price');
+});
+test('budget bounds and transaction mismatch are explicit, including inclusive endpoints',()=>{
+  const lease=validateCommercialAskingPrice('lease',{priceOrRent:45000},'INR');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,45000,45000),'within-budget');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,46000,null),'outside-budget');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,50000,40000),'invalid-budget');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,null,null),'invalid-budget');
+  assert.equal(evaluateCommercialBudget('sale','lease',lease,null,10000000),'transaction-mismatch');
+});
+
+import { validateTrustedMapping, type CanonicalDirectorySnapshot, type TrustedInventoryReader } from '../server/inventoryTrustedEvidence.js';
+import { preparePriceSubmission, preparePricePatch, confirmsPersistedPrice, type StoredPriceIdentity, type TrustedPriceContext } from '../server/inventoryPriceMutation.js';
+const dir:CanonicalDirectorySnapshot={sheetId:sourceSheet,revisionBefore:'rev1',revisionAfter:'rev1',capturedAt:now-100,complete:true,expectedCount:1,projects:[{id:'CP-TEST',portfolio:'Commercial',status:'Active',version:'p1'}]};
+const mapEvidence=evidence([sourceRow],[{...stagedRow,projectId:undefined}]);
+const target={propertyId:stagedRow.id,expectedVersion:'v1',projectId:'CP-TEST'};
+function directoryReader(snapshots:CanonicalDirectorySnapshot[]=[dir],revisions=['rev1','rev1']):TrustedInventoryReader{
+  let d=0,r=0;
+  return {async readSourceRevision(){return revisions[Math.min(r++,revisions.length-1)];},
+    async readCanonicalDirectory(){return structuredClone(snapshots[Math.min(d++,snapshots.length-1)]);}};
+}
+test('trusted mapping validates exact identity and canonical active commercial directory',async()=>{
+  const p=await validateTrustedMapping(directoryReader(),mapEvidence,target,()=>now);
+  assert.equal(p.propertyId,stagedRow.id);assert.equal(p.projectId,'CP-TEST');assert.equal(p.directoryDigest.length,64);
+});
+test('trusted mapping rejects mismatched external revision before or after read',async()=>{
+  for(const revisions of [['rev2'],['rev1','rev2']])
+    await assert.rejects(()=>validateTrustedMapping(directoryReader([dir],revisions),mapEvidence,target,()=>now),/revision changed|changed during/);
+});
+test('trusted mapping rejects stale partial and unauthorized directory snapshots',async()=>{
+  for(const patch of [{capturedAt:now-INVENTORY_EVIDENCE_MAX_AGE_MS-1},{expectedCount:2},{sheetId:'wrong'},{revisionAfter:'rev2'}])
+    await assert.rejects(()=>validateTrustedMapping(directoryReader([{...dir,...patch}]),mapEvidence,target,()=>now),/directory evidence/);
+});
+test('trusted mapping rejects duplicated canonical IDs including case variants',async()=>{
+  const duplicate={...dir,expectedCount:2,projects:[dir.projects[0],{...dir.projects[0],id:'cp-test'}]};
+  await assert.rejects(()=>validateTrustedMapping(directoryReader([duplicate]),mapEvidence,target,()=>now),/Duplicate/);
+});
+test('trusted mapping rejects archived residential or missing canonical project',async()=>{
+  for(const projects of [[{...dir.projects[0],status:'Archived' as const}],[{...dir.projects[0],portfolio:'Residential' as const}],[]])
+    await assert.rejects(()=>validateTrustedMapping(directoryReader([{...dir,projects,expectedCount:projects.length}]),mapEvidence,target,()=>now),/active commercial/);
+});
+test('trusted mapping rejects directory drift with unchanged revision',async()=>{
+  const changed={...dir,projects:[{...dir.projects[0],version:'p2'}]};
+  await assert.rejects(()=>validateTrustedMapping(directoryReader([dir,changed]),mapEvidence,target,()=>now),/changed during/);
+});
+test('trusted mapping rejects stale version, conflicting target and nonexact identity',async()=>{
+  await assert.rejects(()=>validateTrustedMapping(directoryReader(),mapEvidence,{...target,expectedVersion:'v2'},()=>now),/identity or version/);
+  await assert.rejects(()=>validateTrustedMapping(directoryReader(),evidence([{...sourceRow,projectId:'CP-WRONG'}],[{...stagedRow,projectId:undefined}]),target,()=>now),/differs from source/);
+  const conflict=evidence([{...sourceRow,code:'OTHER',sourceRef:'Commercial Lease Inventory!R3'}],[{...stagedRow,projectId:undefined}]);
+  await assert.rejects(()=>validateTrustedMapping(directoryReader(),conflict,target,()=>now),/identity or version/);
+});
+const priceCtx:TrustedPriceContext={active:true,canEdit:true,canReverify:true,kind:'sale',explicitINR:true};
+const storedPrice:StoredPriceIdentity={id:'price-fixture',propertyCode:'PRICE-FIXTURE',version:'v1',kind:'sale',priceOrRent:8000000,priceSale:8000000,rent:null,askingPriceUnit:'INR'};
+test('submission fixture requires trusted INR and disallows forged marker and identity',()=>{
+  assert.equal(preparePriceSubmission(priceCtx,{priceOrRent:9000000}).ok,true);
+  for(const patch of [{askingPriceUnit:'INR'},{id:'forged'},{propertyCode:'forged'},{kind:'lease'},{approvalStatus:'Approved'}])
+    assert.equal(preparePriceSubmission(priceCtx,{priceOrRent:9000000,...patch}).ok,false);
+  assert.equal(preparePriceSubmission({...priceCtx,explicitINR:false},{priceOrRent:90}).ok,false);
+});
+test('reverification fixture synchronizes old sale price to new primary amount',()=>{
+  const result=preparePricePatch(priceCtx,storedPrice,'v1',{priceOrRent:9000000},'reverify');
+  assert.ok(result.ok);assert.equal(result.price.amounts.priceSale,9000000);
+  assert.equal(confirmsPersistedPrice(result,{...storedPrice,...result.price.amounts,version:'v2'},'sale'),true);
+  assert.equal(confirmsPersistedPrice(result,{...storedPrice,priceOrRent:9000000,version:'v2'},'sale'),false);
+  assert.equal(confirmsPersistedPrice(result,{...storedPrice,...result.price.amounts,version:'v1'},'sale'),false);
+});
+test('patch blocks unauthorized actor, stale version, identity and unit marker',()=>{
+  for(const ctx of [{...priceCtx,active:false},{...priceCtx,canEdit:false},{...priceCtx,canReverify:false}])
+    assert.equal(preparePricePatch(ctx,storedPrice,'v1',{priceOrRent:9000000},'reverify').ok,false);
+  assert.equal(preparePricePatch(priceCtx,storedPrice,'v0',{priceOrRent:9000000},'edit').ok,false);
+  for(const raw of [{id:'other'},{propertyCode:'other'},{askingPriceUnit:'INR'},{priceSale:9000000}])
+    assert.equal(preparePricePatch(priceCtx,storedPrice,'v1',raw,'edit').ok,false);
+});
+test('patch requires explicit primary correction for unresolved legacy or contradictory amounts',()=>{
+  assert.equal(preparePricePatch(priceCtx,{...storedPrice,askingPriceUnit:undefined},'v1',{},'reverify').ok,false);
+  assert.equal(preparePricePatch(priceCtx,{...storedPrice,priceSale:7000000},'v1',{},'reverify').ok,false);
+  assert.equal(preparePricePatch(priceCtx,storedPrice,'v1',{priceOrRent:9000000,priceSale:8000000},'edit').ok,false);
+  assert.equal(preparePricePatch({...priceCtx,explicitINR:false},storedPrice,'v1',{priceOrRent:90},'edit').ok,false);
+});
+test('lease patch updates both monthly amounts and preleased patch preserves tenant rent',()=>{
+  const lease=preparePricePatch({...priceCtx,kind:'lease'},{...storedPrice,kind:'lease',priceOrRent:40000,priceSale:null,rent:40000},'v1',{priceOrRent:45000},'edit');
+  assert.ok(lease.ok);assert.equal(lease.price.amounts.rent,45000);
+  const investment=preparePricePatch({...priceCtx,kind:'pre-leased'},{...storedPrice,kind:'pre-leased',rent:50000},'v1',{priceOrRent:9000000},'reverify');
+  assert.ok(investment.ok);assert.equal(investment.price.amounts.rent,50000);
+  assert.equal(evaluateCommercialBudget('pre-leased','pre-leased',investment.price,null,100000),'outside-budget');
+});
+test('persisted price fixture rejects wrong record and stale primary mirror for CRM qualification',()=>{
+  const p=preparePricePatch(priceCtx,storedPrice,'v1',{priceOrRent:9000000},'edit');assert.ok(p.ok);
+  assert.equal(confirmsPersistedPrice(p,{...storedPrice,...p.price.amounts,id:'other',version:'v2'},'sale'),false);
+  assert.equal(confirmsPersistedPrice(p,{...storedPrice,...p.price.amounts,propertyCode:'other',version:'v2'},'sale'),false);
+  const invalid:PriceDecision={ok:true,amounts:{...p.price.amounts,priceSale:8000000}};
+  assert.equal(evaluateCommercialBudget('sale','sale',invalid,null,10000000),'unknown-price');
+});
+
+test('actual runtime reverification uses CAS and refuses stale record before audit',async()=>{
+  const r=await attempt(fixture,{},'stale');
+  assert.equal(r.status,409);assert.equal(r.resolutions+r.audits+r.sheetCalls,0);
+});
+test('actual runtime INR price revision synchronizes sale and preleased tenant rent',async()=>{
+  const r=await attempt({...fixture,tab:InventoryTab.PRE_LEASED,transactionType:'Pre-Leased Sale',priceOrRent:8000000,priceSale:8000000,rent:50000,askingPriceUnit:'INR'}, {priceOrRent:9000000});
+  assert.equal(r.status,200);assert.equal(r.body.item.priceOrRent,9000000);assert.equal(r.body.item.priceSale,9000000);assert.equal(r.body.item.rent,50000);
+});
+test('public runtime refuses contradictory primary asking amount and sale mirror',()=>{
+  assert.equal(isVerifiedPublicAvailable({...fixture,tab:InventoryTab.OFFICE_OUTRIGHT,transactionType:'Sale',priceOrRent:9000000,priceSale:8000000,askingPriceUnit:'INR',approvalStatus:'Approved',verificationStatus:VerificationStatus.VERIFIED}),false);
+});
+test('actual runtime sync write interlock prevents all importer calls',async()=>{
+  let calls=0;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',role:UserRole.SUPER_ADMIN,status:'Active'})},
+    db:{listProperties:async()=>{calls++;throw Error('unexpected read');},bulkUpsertProperties:async()=>{calls++;throw Error('unexpected write');}},
+    masterSheet:{isAuthorizedSheet:()=>true,syncAll:async()=>{calls++;throw Error('unexpected sync');}}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
+    const r=await fetch('http://127.0.0.1:'+a.port+'/api/admin/sync/master-sheet',{method:'POST',headers:{Authorization:'Bearer synthetic','Content-Type':'application/json'},body:'{}'});
+    assert.equal(r.status,503);assert.equal((await r.json()).code,'INVENTORY_SYNC_WRITE_DISABLED');assert.equal(calls,0);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+});

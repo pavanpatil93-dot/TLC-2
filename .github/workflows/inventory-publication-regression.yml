@@ -1,0 +1,34 @@
+name: Inventory Publication Regression
+on:
+  pull_request:
+  push:
+    branches:
+      - inventory/segment03-reverification-20261215
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    services:
+      inventory-fixture-postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: tlc_inventory_fixture
+          POSTGRES_USER: tlc_fixture
+          POSTGRES_PASSWORD: fixture-only-password
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -U tlc_fixture -d tlc_inventory_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx --no-install tsx --test tests/inventory-publication.test.ts
+      - run: npx --no-install tsx --test tests/inventory-postgres.test.ts
+        env:
+          TLC_SYNTHETIC_INVENTORY_DB: '1'
+      - run: npm run lint

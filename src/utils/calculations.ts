@@ -95,6 +95,13 @@ export function primaryAmountForProperty(property: PropertyItem): number {
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   }
   const raw = property.priceSale && property.priceSale > 0 ? property.priceSale : property.priceOrRent;
+  if (property.portfolio === 'Commercial') {
+    // Canonical amount fields are rupees. Never infer crore from magnitude.
+    // Legacy small values lack unit evidence and are withheld pending review.
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    if (property.askingPriceUnit !== 'INR' && raw <= 500) return 0;
+    return raw;
+  }
   return normalizeSalePriceInr(raw);
 }
 

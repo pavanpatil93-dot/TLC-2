@@ -34,6 +34,8 @@ import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares }
 import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
+import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
+import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
 import {
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
@@ -1108,7 +1110,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/reverification/:propertyId/approve',
     requirePermission(
-      (p) => isApprovalRole(p.role),
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
       'Only TLC Admins and Approval Managers can verify and publish properties.'
     ),
     async (req, res) => {
@@ -1121,19 +1123,60 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           remarks?: string;
         };
 
+        const existing = await db.getPropertyByIdOrCode(propertyId);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Property not found.' });
+          return;
+        }
+
         const today = new Date().toISOString().slice(0, 10);
-        const resolvedAvailability = availabilityStatus || AvailabilityStatus.AVAILABLE;
-        const updated = await db.updatePropertyVerification(propertyId, {
+        const resolvedAvailability = availabilityStatus ?? existing.availabilityStatus;
+        if (priceOrRent !== undefined && (typeof priceOrRent !== 'number' || !Number.isFinite(priceOrRent) || priceOrRent <= 0)) {
+          res.status(400).json({ ok: false, message: 'Enter a valid positive asking price or rent.' });
+          return;
+        }
+        // Explicit primary amount in this admin INR form; never trust body
+        // unit metadata or guess a crore unit.
+        let pricing: Partial<PropertyItem> = {};
+        if (priceOrRent !== undefined) {
+          const kind: CommercialPriceKind | undefined =
+            existing.tab === 'Off Lease' || existing.tab === 'Shop Lease' ? 'lease' :
+            existing.tab === 'Off Out' || existing.tab === 'Shop Out' ? 'sale' :
+            existing.tab === 'Pre - Leased' ? 'pre-leased' : undefined;
+          if (!kind || (kind !== 'lease' && priceOrRent <= 500 && existing.askingPriceUnit !== 'INR')) {
+            res.status(422).json({ok:false,message:'Confirm the commercial transaction and INR asking amount before publishing.'});
+            return;
+          }
+          const validated = validateCommercialAskingPrice(kind, {
+            priceOrRent, ...(kind === 'pre-leased' ? {rent: existing.rent ?? null} : {}),
+          }, 'INR');
+          if (!validated.ok) {
+            res.status(422).json({ok:false,message:'Resolve inconsistent commercial pricing before publication.'});
+            return;
+          }
+          pricing = validated.amounts;
+        }
+        const candidate: PropertyItem = {
+          ...existing,
           verificationStatus: VerificationStatus.VERIFIED,
+          approvalStatus: 'Approved',
           availabilityStatus: resolvedAvailability,
           verifiedBy: principal.name,
           lastVerifiedDate: today,
-          priceOrRent: typeof priceOrRent === 'number' && priceOrRent > 0 ? priceOrRent : undefined,
-          remarks: typeof remarks === 'string' ? remarks : undefined,
-        });
-
-        if (!updated) {
-          res.status(404).json({ ok: false, message: 'Property not found.' });
+          lastUpdated: today,
+          ...pricing,
+          remarks: typeof remarks === 'string' ? remarks : existing.remarks,
+        };
+        // Do not promote incomplete, archived, residential, or source-missing inventory.
+        // Source-missing records must use the dedicated reconfirmation workflow.
+        if (!Number.isFinite(Number(candidate.priceOrRent)) || !isVerifiedPublicAvailable(candidate)) {
+          res.status(422).json({ ok: false, message: 'Cannot publish: review confirmed availability, source, archive status, area and asking price.' });
+          return;
+        }
+        const updated = await db.compareAndSetProperty(existing, candidate);
+        const confirmed = confirmPropertyPublication(candidate, updated);
+        if (!updated || !confirmed.ok || !confirmed.publicEligible || updated.priceOrRent !== candidate.priceOrRent || updated.priceSale !== candidate.priceSale || updated.rent !== candidate.rent || updated.askingPriceUnit !== candidate.askingPriceUnit) {
+          res.status(409).json({ ok: false, message: 'Listing changed or publication could not be confirmed. Reload and review before retrying.' });
           return;
         }
 
@@ -3150,117 +3193,21 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  // Release interlock: legacy bulk writer may overwrite identity and mark
+  // excluded rows missing. No importer until full-population transactional approval.
   app.post(
     '/api/admin/sync/master-sheet',
     requirePermission(
-      (p) => isApprovalRole(p.role),
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can synchronize the Master Sheet.'
     ),
-    async (req, res) => {
-      try {
-        const principal = req.principal!;
-        if (!masterSheet.isAuthorizedSheet()) {
-          res.status(403).json({
-            ok: false,
-            code: 'UNAUTHORIZED_SHEET_ID',
-            message: `Only authorized TLC Master Sheet (${AUTHORIZED_MASTER_SHEET_ID}) may be synced.`,
-          });
-          return;
-        }
-        if (!masterSheet.isConfigured()) {
-          res.status(503).json({
-            ok: false,
-            code: 'MASTER_SHEET_NOT_CONFIGURED',
-            message:
-              'Configure TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL and TLC_GOOGLE_PRIVATE_KEY on the server to sync the Master Sheet.',
-          });
-          return;
-        }
-
-        const [existingProperties, existingBrokers] = await Promise.all([
-          db.listProperties(),
-          db.listBrokerProfiles(),
-        ]);
-        const synced = await masterSheet.syncAll(existingProperties, existingBrokers);
-
-        const propertiesUpserted = await db.bulkUpsertProperties(synced.properties);
-        const reconciliation = await db.reconcileMasterSheetProperties(
-          synced.properties,
-          synced.closedRecords
-        );
-        const projectsUpserted = await db.reconcileMasterSheetProjects(synced.projects);
-        const brokersUpserted = await db.reconcileMasterSheetBrokers(synced.brokers);
-        const importedCodes = new Set(synced.properties.map(p => p.propertyCode));
-        const publishedAfterSync = (await db.listProperties()).filter(p => importedCodes.has(p.propertyCode) && isVerifiedPublicAvailable(p));
-        const approvedWhatsAppPublished = publishedAfterSync.filter(p => /^WA-/i.test(p.propertyCode) && p.verificationStatus === VerificationStatus.PENDING).length;
-        const publicationCounts = { publishedAfterSync: publishedAfterSync.length, approvedWhatsAppPublished, pendingPublication: Math.max(0, synced.properties.length - publishedAfterSync.length) };
-
-        await db.recordAuditLog({
-          actorId: principal.id,
-          actorEmail: principal.email,
-          actorRole: principal.role,
-          action: 'MASTER_SHEET_INCOMPLETE_QUEUE',
-          resourceType: 'master_sheet',
-          resourceId: synced.sheetId,
-          metadata: {
-            syncedAt: synced.syncedAt,
-            sheetIdSuffix: synced.sheetId.slice(-5),
-            incompleteRecords: synced.incompleteRecords,
-            duplicateRecords: synced.duplicateRecords,
-          },
-        });
-
-        await db.recordAuditLog({
-          actorId: principal.id,
-          actorEmail: principal.email,
-          actorRole: principal.role,
-          action: 'SYNC_AUTHORIZED_MASTER_SHEET',
-          resourceType: 'master_sheet',
-          resourceId: synced.sheetId,
-          metadata: {
-            tabsScanned: synced.tabsScanned,
-            totalScannedRows: synced.stats.totalScannedRows,
-            eligibleCount: synced.stats.eligibleCount,
-            createdCount: synced.stats.createdCount,
-            updatedCount: synced.stats.updatedCount,
-            duplicateCount: synced.stats.duplicateCount,
-            incompleteCount: synced.stats.incompleteCount,
-            propertiesUpserted,
-            ...publicationCounts,
-            verifiedProperties: synced.stats.verifiedProperties,
-            reverificationProperties: synced.stats.reverificationProperties,
-            excludedClosedProperties: synced.stats.excludedClosedProperties,
-            closedUpdatedCount: reconciliation.closedUpdatedCount,
-            sourceMissingMovedCount: reconciliation.sourceMissingMovedCount,
-            reconfirmedCount: reconciliation.reconfirmedCount,
-            projectsUpserted,
-            commercialProjectsCount: synced.stats.commercialProjectsCount,
-            residentialProjectsCount: synced.stats.residentialProjectsCount,
-            brokersUpserted,
-            brokersRawCount: synced.stats.brokersRawCount,
-            brokersDeduplicatedCount: synced.stats.brokersDeduplicatedCount,
-          },
-        });
-
-        res.json({
-          ok: true,
-          syncedAt: synced.syncedAt,
-          tabsScanned: synced.tabsScanned,
-          reconciliation,
-          stats: {
-            ...synced.stats,
-            ...publicationCounts,
-            propertiesUpserted,
-            projectsUpserted,
-            brokersUpserted,
-            closedUpdatedCount: reconciliation.closedUpdatedCount,
-            sourceMissingMovedCount: reconciliation.sourceMissingMovedCount,
-            reconfirmedCount: reconciliation.reconfirmedCount,
-          },
-        });
-      } catch (err) {
-        handleRouteError(res, err);
+    (_req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      if (!masterSheet.isAuthorizedSheet()) {
+        res.status(403).json({ok:false,code:'UNAUTHORIZED_SHEET_ID',message:'The configured Master Sheet is not authorized.'});
+        return;
       }
+      res.status(503).json({ok:false,code:'INVENTORY_SYNC_WRITE_DISABLED',message:'Inventory synchronization writes are disabled pending transactional reconciliation approval. Use the dry-run preview for review.'});
     }
   );
 
