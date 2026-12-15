@@ -61,10 +61,76 @@ function validVersion(value: unknown): value is number {
 }
 function validId(value: unknown): value is string { return typeof value === 'string' && ID.test(value); }
 
+
+// Strict wire profile: bounded UTF-8 JSON, unique decoded member names,
+// Unicode scalar strings, integer literals only (no -0, decimals or exponents).
+// Scan BEFORE JSON.parse so duplicate keys and rounded numbers cannot disappear.
+export function parseStrictSyncJson(raw: string): unknown {
+  if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') > MAX_BYTES) throw Error('invalid size');
+  let i = 0;
+  const ws = () => { while (i < raw.length && /[ \t\r\n]/.test(raw[i])) i++; };
+  const fail = (): never => { throw Error('invalid sync JSON'); };
+  function string(): string {
+    if (raw[i++] !== '"') fail();
+    const start = i - 1;
+    while (i < raw.length) {
+      const ch = raw[i++];
+      if (ch === '\\') { if (i >= raw.length) fail(); i++; continue; }
+      if (ch === '"') {
+        const decoded: string = JSON.parse(raw.slice(start, i));
+        for (const scalar of decoded) {
+          const cp = scalar.codePointAt(0)!;
+          if (cp >= 0xd800 && cp <= 0xdfff) fail();
+        }
+        return decoded;
+      }
+    }
+    return fail();
+  }
+  function value(depth: number): void {
+    if (depth > 12) fail();
+    ws();
+    if (raw[i] === '"') { string(); return; }
+    if (raw[i] === '{') {
+      i++; ws();
+      const seen = new Set<string>();
+      if (raw[i] === '}') { i++; return; }
+      while (true) {
+        ws(); const key = string();
+        if (seen.has(key) || ['__proto__', 'constructor', 'prototype'].includes(key)) fail();
+        seen.add(key);
+        ws(); if (raw[i++] !== ':') fail();
+        value(depth + 1); ws();
+        const sep = raw[i++];
+        if (sep === '}') return;
+        if (sep !== ',') fail();
+      }
+    }
+    if (raw[i] === '[') {
+      i++; ws(); if (raw[i] === ']') { i++; return; }
+      while (true) {
+        value(depth + 1); ws();
+        const sep = raw[i++];
+        if (sep === ']') return;
+        if (sep !== ',') fail();
+      }
+    }
+    for (const literal of ['true', 'false', 'null']) {
+      if (raw.startsWith(literal, i)) { i += literal.length; return; }
+    }
+    const number = /^-?(?:0|[1-9][0-9]*)/.exec(raw.slice(i))?.[0];
+    if (!number || number === '-0' || !Number.isSafeInteger(Number(number))) return fail();
+    i += number.length;
+  }
+  value(0); ws();
+  if (i !== raw.length) fail();
+  return JSON.parse(raw);
+}
+
 export function prepareOperation(rawJson: string): Prepared | null {
   try {
     if (typeof rawJson !== 'string' || Buffer.byteLength(rawJson, 'utf8') > MAX_BYTES) return null;
-    const value: unknown = JSON.parse(rawJson);
+    const value: unknown = parseStrictSyncJson(rawJson);
     if (!object(value) || !exact(value, ['protocolVersion','operationId','entityKind','action','entityId','expectedVersion','payload'])) return null;
     if (value.protocolVersion !== 1 || typeof value.operationId !== 'string' || !UUID.test(value.operationId) ||
         (value.entityKind !== 'property' && value.entityKind !== 'requirement') || value.action !== 'update' ||
@@ -125,4 +191,25 @@ export function evaluateOperation(
   }
   if (!validVersion(currentVersion) || currentVersion !== op.expectedVersion) return { kind: 'version-conflict' };
   return { kind: 'proceed', key, fingerprint: prepared.fingerprint };
+}
+
+
+export type WireOutcome = 'acknowledged' | 'retry-same-operation' | 'reauthenticate' | 'denied' | 'invalid' | 'review';
+// A caller must have verified HTTPS origin and current account/session before
+// using this helper. No automatic requests or queue mutations are performed.
+export function classifySyncResponse(
+  scope: Scope, prepared: Prepared, response: { status: number; contentType: string; body: string; redirected?: boolean } | null
+): WireOutcome {
+  if (!validScope(scope)) return 'denied';
+  if (response === null) return 'retry-same-operation'; // ambiguous transport loss
+  if (response.redirected || !Number.isInteger(response.status)) return 'review';
+  const status = response.status;
+  if (status === 401) return 'reauthenticate';
+  if (status === 403) return 'denied';
+  if (status === 400 || status === 422) return 'invalid';
+  if (status === 408 || status === 429 || (status >= 500 && status <= 599)) return 'retry-same-operation';
+  if (status !== 200 || !/^application\/json(?:\s*;|$)/i.test(response.contentType)) return 'review';
+  try {
+    return validateAcknowledgement(scope, prepared, parseStrictSyncJson(response.body)) ? 'acknowledged' : 'review';
+  } catch { return 'review'; }
 }
