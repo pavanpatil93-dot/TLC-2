@@ -14,16 +14,20 @@ const item={id:'synthetic-prop',propertyCode:'CP-SYNTHETIC',portfolio:'Commercia
   sourceMissingFromMasterSheet:false,images:[],mediaItems:[]} as PropertyItem;
 const principal=(role:UserRole,id:string)=>({id,role,status:'Active' as const,division:'Commercial' as const,
   tokenVerified:true as const,email:'fixture@example.invalid',phone:'',name:'Fixture',authProvider:'staff' as const});
-async function withApp(run:(request:(token:string,path:string,method?:string,body?:object)=>Promise<{status:number;body:any;cache:string|null}>,read:()=>PropertyItem,counts:{writes:number;audits:number})=>Promise<void>,
-  operationalReader?:OperationalSourceReader){
-  let stored=structuredClone(item);const counts={writes:0,audits:0};
+async function withApp(run:(request:(token:string,path:string,method?:string,body?:object)=>Promise<{status:number;body:any;cache:string|null}>,read:()=>PropertyItem,counts:{writes:number;audits:number;resolved:number;sheetWrites:number})=>Promise<void>,
+  operationalReader?:OperationalSourceReader,options:{existing?:PropertyItem;retainOld?:boolean}={}){
+  let stored=structuredClone(options.existing??item);const counts={writes:0,audits:0,resolved:0,sheetWrites:0};
   const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},
     authService:{verifyAccessToken:async(token:string)=>token==='admin'?principal(UserRole.SUPER_ADMIN,'admin-1'):
-      token==='owner'?principal(UserRole.OWNER,'owner-1'):null},
+      token==='owner'?principal(UserRole.OWNER,'owner-1'):
+      token==='pending'?{...principal(UserRole.ADMIN,'pending-1'),status:'Pending Approval'}:
+      token==='residential'?{...principal(UserRole.ADMIN,'residential-1'),division:'Residential'}:null},
     db:{getPropertyByIdOrCode:async(id:string)=>id===stored.id?structuredClone(stored):null,
       listProperties:async()=>[structuredClone(stored)],
-      upsertProperty:async(p:PropertyItem)=>{counts.writes++;stored=structuredClone(p);return structuredClone(stored);},
-      recordAuditLog:async()=>{counts.audits++;}},masterSheet:{},operationalReader} as unknown as TlcServerDeps;
+      upsertProperty:async(p:PropertyItem)=>{counts.writes++;if(!options.retainOld)stored=structuredClone(p);return structuredClone(stored);},
+      getIncompleteInventoryState:async()=>({incompleteRecords:[{tempId:'temp-1',candidateProperty:structuredClone(stored),sourceRef:'trusted-source'}]}),
+      resolveReverificationRequestsForProperty:async()=>{counts.resolved++;},
+      recordAuditLog:async()=>{counts.audits++;}},masterSheet:{writeVerificationUpdate:async()=>{counts.sheetWrites++;return {ok:true,written:false};}},operationalReader} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{
     await once(server,'listening');const addr=server.address();assert.ok(addr&&typeof addr!=='string');
@@ -99,4 +103,69 @@ test('candidate actual auth client publishes verified session only and invalidat
     const out=apiClient.tlcApi.logout();assert.equal(provider.getSession(),null);await out;
     assert.equal(provider.getSession(),null);assert.ok(snapshots.some(s=>s?.accountId==='admin-1'));
   }finally{unsubscribe();apiClient.setInMemoryAccessToken(null);globalThis.fetch=oldFetch;}
+});
+
+const reverify='/api/admin/reverification/'+item.id+'/approve';
+const reconfirm='/api/admin/properties/'+item.id+'/reconfirm';
+const complete='/api/admin/incomplete-inventory/temp-1/complete';
+const available={...item,availabilityStatus:AvailabilityStatus.AVAILABLE,verificationStatus:VerificationStatus.PENDING,approvalStatus:'Pending Review'} as PropertyItem;
+test('candidate publication routes require active commercial approval before mutation',async()=>{
+  await withApp(async(request,_read,c)=>{
+    for(const token of ['pending','residential','owner']){
+      for(const [path,method] of [[reverify,'PATCH'],[reconfirm,'POST'],[complete,'POST']]){
+        assert.equal((await request(token,path,method,{})).status,403);
+      }
+    }
+    assert.deepEqual(c,{writes:0,audits:0,resolved:0,sheetWrites:0});
+  });
+});
+test('reverification preflight rejects missing source and does not invent Available',async()=>{
+  await withApp(async(request,_read,c)=>{
+    assert.equal((await request('admin',reverify,'PATCH',{})).status,422);
+    assert.deepEqual(c,{writes:0,audits:0,resolved:0,sheetWrites:0});
+  });
+  await withApp(async(request,_read,c)=>{
+    assert.equal((await request('admin',reverify,'PATCH',{availabilityStatus:AvailabilityStatus.AVAILABLE})).status,422);
+    assert.deepEqual(c,{writes:0,audits:0,resolved:0,sheetWrites:0});
+  },undefined,{existing:{...available,sourceMissingFromMasterSheet:true}});
+});
+test('reverification false saved success blocks resolution, audit and sheet adapter',async()=>{
+  await withApp(async(request,_read,c)=>{
+    assert.equal((await request('admin',reverify,'PATCH',{})).status,409);
+    assert.deepEqual(c,{writes:1,audits:0,resolved:0,sheetWrites:0});
+  },undefined,{existing:available,retainOld:true});
+});
+test('reverification successful persisted readback uses only synthetic downstream adapter',async()=>{
+  await withApp(async(request,read,c)=>{
+    assert.equal((await request('admin',reverify,'PATCH',{})).status,200);
+    assert.equal(read().approvalStatus,'Approved');assert.equal(read().verificationStatus,VerificationStatus.VERIFIED);
+    assert.deepEqual(c,{writes:1,audits:1,resolved:1,sheetWrites:1});
+  },undefined,{existing:available});
+});
+test('source-missing reconfirmation cannot self-certify source restoration; review retains provenance',async()=>{
+  await withApp(async(request,read,c)=>{
+    assert.equal((await request('admin',reconfirm,'POST',{action:'publish',availabilityStatus:AvailabilityStatus.AVAILABLE})).status,422);
+    assert.equal(c.writes,0);
+    assert.equal((await request('admin',reconfirm,'POST',{action:'reverification',sourceMissingFromMasterSheet:false})).status,200);
+    assert.equal(read().sourceMissingFromMasterSheet,true);assert.equal(read().sourceMissingDetectedAt,'2026-12-01');
+    assert.equal(read().sourceRef,'trusted-source');assert.equal(c.writes,1);assert.equal(c.audits,1);
+  },undefined,{existing:{...available,sourceMissingFromMasterSheet:true,sourceMissingDetectedAt:'2026-12-01'}});
+});
+test('reconfirm archive returning unchanged record is rejected without success audit',async()=>{
+  await withApp(async(request,_read,c)=>{
+    assert.equal((await request('admin',reconfirm,'POST',{action:'archive'})).status,409);
+    assert.deepEqual(c,{writes:1,audits:0,resolved:0,sheetWrites:0});
+  },undefined,{existing:available,retainOld:true});
+});
+test('incomplete correction cannot override canonical source missing status to publish',async()=>{
+  await withApp(async(request,_read,c)=>{
+    const result=await request('admin',complete,'POST',{mode:'verify_and_publish',property:{sourceMissingFromMasterSheet:false,sourceRef:'forged'}});
+    assert.equal(result.status,422);assert.equal(c.writes,0);assert.equal(c.audits,0);
+  },undefined,{existing:{...available,sourceMissingFromMasterSheet:true}});
+});
+test('incomplete correction cannot report success when returned publication remains pending',async()=>{
+  await withApp(async(request,_read,c)=>{
+    assert.equal((await request('admin',complete,'POST',{mode:'verify_and_publish',property:{}})).status,409);
+    assert.deepEqual(c,{writes:1,audits:0,resolved:0,sheetWrites:0});
+  },undefined,{existing:available,retainOld:true});
 });
