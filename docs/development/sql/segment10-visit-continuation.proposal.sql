@@ -44,7 +44,7 @@ BEGIN
    THEN RETURN jsonb_build_object('error','stale_cursor'); END IF;
  END IF;
  FOR candidate IN SELECT visit_id FROM tlc_developer_sales.visits
- WHERE project_id=p_project AND (p_after IS NULL OR visit_id COLLATE "C">p_after COLLATE "C")
+ WHERE project_id=p_project AND visit_id COLLATE "C">coalesce(p_after,'') COLLATE "C"
  ORDER BY visit_id COLLATE "C" LIMIT 201 LOOP
    IF scanned>=200 OR jsonb_array_length(page_items)>=p_limit THEN more:=true; EXIT; END IF;
    item:=tlc_developer_sales.read_visit_status(p_actor,candidate.visit_id);
