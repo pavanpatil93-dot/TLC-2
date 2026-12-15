@@ -40,7 +40,7 @@ function Probe() {
   return <div id="ready">{s.activeAccount.id}</div>;
 }
 const publicPayload = { kind:'Site Visit' as const, contactConsent:true, projectId:'synthetic-project', projectName:'Synthetic Project', requesterName:'Synthetic Person', requesterPhone:'9999999999' };
-const run = (id:string, operation:Promise<unknown>) => {operation.then(result=>outcomes.set(id,result),()=>outcomes.set(id,{rejected:true}));};
+const run = (id:string, operation:Promise<unknown>) => {operation.then(result=>outcomes.set(id,result??{completed:true}),()=>outcomes.set(id,{rejected:true}));};
 Object.assign(window,{fixture:{
   read:()=>({account:store.activeAccount.id, enquiries:store.enquiries.map(e=>e.id), toasts:store.toasts.map(t=>t.title), summary:store.adminSummary?.projectsSource??null}),
   count:(key:string)=>requests.filter(r=>r===key).length,
@@ -54,6 +54,6 @@ Object.assign(window,{fixture:{
   auth:(id:string)=>run(id,store.addEnquiry({...publicPayload,location:'Pune',requesterId:store.activeAccount.id,requesterRole:store.activeAccount.role,message:'Synthetic request'})),
   retain:()=>{retained=store.submitPublicEnquiry;},
   retained:(id:string)=>run(id,retained(publicPayload)),
-  status:(id:string)=>run(id,store.updateEnquiryStatus('OLD','Contacted'))
+  status:(id:string)=>run(id,store.updateEnquiryStatus('OLD','In Progress'))
 }});
 createRoot(document.getElementById('root')!).render(<TlcProvider><Probe/></TlcProvider>);

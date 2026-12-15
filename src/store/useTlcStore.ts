@@ -2748,12 +2748,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const submitPublicEnquiry: TlcContextValue['submitPublicEnquiry'] = async (payload) => {
     const current = enquiryCurrent;
-    if (!current()) return { ok: false };
+    if (!current()) return { ok: false, message: 'Session changed. Review your request before retrying.' };
     const res = await tlcApi.submitPublicEnquiry({
       ...payload,
       refToken: activeReferral?.refToken,
     });
-    if (!current()) return { ok: false };
+    if (!current()) return { ok: false, message: 'Session changed. Review your request before retrying.' };
     if (!res.ok || !res.data?.ok) {
       const msg = res.message || 'Unable to submit enquiry. Please try again.';
       notify(msg, 'warning', current);

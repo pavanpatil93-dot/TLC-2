@@ -93,5 +93,15 @@ class StoreSessionTests(unittest.TestCase):
         self.assertTrue(self.result('current')['ok'])
         self.wait("fixture.read().toasts.some(t=>t.includes('Advisory Desk'))")
 
+    def test_stale_status_update_after_switch_does_not_notify(self):
+        self.login('staff-a')
+        i=self.hold('PATCH /api/enquiries/OLD')
+        self.js("fixture.status('old')")
+        self.pending(i)
+        self.login('staff-b')
+        self.complete(i,{'ok':True,'enquiry':{'id':'OLD','status':'In Progress'}})
+        self.result('old')
+        self.assertFalse(any('Enquiry status updated' in t or 'Unable to update enquiry status' in t for t in self.read()['toasts']))
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
