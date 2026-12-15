@@ -79,7 +79,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: cd8cb3ee66e1fc22978da7f8725488200e05f924
+          ref: fbf54bc9ee0a963d9ac515bdc31e8c010cec7b4c
           path: strict-fixture
           persist-credentials: false
       - uses: actions/setup-node@v4
