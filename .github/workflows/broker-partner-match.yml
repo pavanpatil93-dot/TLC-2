@@ -17,6 +17,9 @@ on:
       - 'tests/broker-proposal-lifecycle-http.test.mjs'
       - 'server/brokerProposalSubmissionHttp.ts'
       - 'tests/broker-proposal-submission-http.test.mjs'
+      - 'server/brokerProposalCandidate.ts'
+      - 'server/brokerProposalRouter.ts'
+      - 'tests/broker-proposal-candidate-http.test.mjs'
       - 'src/utils/brokerProposalClient.ts'
       - 'src/components/BrokerProposalManagement.tsx'
       - 'tests/broker-proposal-client.test.mjs'
@@ -40,6 +43,9 @@ on:
       - 'tests/broker-proposal-lifecycle-http.test.mjs'
       - 'server/brokerProposalSubmissionHttp.ts'
       - 'tests/broker-proposal-submission-http.test.mjs'
+      - 'server/brokerProposalCandidate.ts'
+      - 'server/brokerProposalRouter.ts'
+      - 'tests/broker-proposal-candidate-http.test.mjs'
       - 'src/utils/brokerProposalClient.ts'
       - 'src/components/BrokerProposalManagement.tsx'
       - 'tests/broker-proposal-client.test.mjs'
@@ -84,4 +90,4 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs tests/broker-proposal-lifecycle.test.mjs tests/broker-proposal-lifecycle-http.test.mjs tests/broker-proposal-submission-http.test.mjs
+      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs tests/broker-proposal-lifecycle.test.mjs tests/broker-proposal-lifecycle-http.test.mjs tests/broker-proposal-submission-http.test.mjs tests/broker-proposal-candidate-http.test.mjs
