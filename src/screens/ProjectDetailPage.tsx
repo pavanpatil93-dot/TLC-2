@@ -462,6 +462,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <StickyEnquiryBookingRail
             mode="project"
             project={project}
+            giaEligibleUnits={project.id === "prj-cp-0197" ? fetchedUnits : undefined}
             sticky={false}
             onShareWhatsApp={() => onShareProject(project, verifiedCount)}
             mapsUrl={mapsUrl}

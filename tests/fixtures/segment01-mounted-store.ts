@@ -12,7 +12,8 @@ let state = {
   activeAccount:account('guest',UserRole.GUEST), isAuthenticated:false, isStaffSession:false,
   portalView:'public', properties:[], enquiries:[], shortlistIds:[], brokerProfiles:[], toasts:[],
   activeReferral:{name:'Fixture Partner', company:'Fixture Company', refToken:'synthetic-only'},
-  authMode:'', authModalOpen:false, authModalTab:'signin', accounts:[], passwordRecoverySession:false
+  authMode:'', authModalOpen:false, authModalTab:'signin', accounts:[], passwordRecoverySession:false,
+  giaIds: [] as string[], giaEnabled:false, mapUrl:'#maps' as string | null, mapLabel:undefined as string | undefined
 };
 function update(patch: Partial<typeof state>) { state={...state,...patch}; listeners.forEach(fn=>fn()); }
 export function snapshot(){return state;}
@@ -38,6 +39,8 @@ export function useTlcStore(){return {...useSyncExternalStore(subscribe,snapshot
 export const fixture = {
   account:(id:string,role:UserRole)=>{generation++;update({activeAccount:account(id,role),isAuthenticated:role!==UserRole.GUEST,isStaffSession:role===UserRole.SUPER_ADMIN,portalView:role===UserRole.SUPER_ADMIN?'admin':'public',authMode:'',authModalOpen:false});},
   route:(route:string)=>update({route}), closeAuth:()=>update({authMode:'',authModalOpen:false}),
+  gia:(ids:string[],enabled=true)=>update({giaIds:ids,giaEnabled:enabled}),
+  map:(mapUrl:string|null,mapLabel?:string)=>update({mapUrl,mapLabel}),
   complete:(index:number,ok=true)=>calls[index].resolve({ok,enquiryId:ok?'SYNTH-'+index:undefined}),
   calls:()=>calls.map(({kind,payload})=>({kind,payload})), leads:()=>leads, authEvents:()=>authEvents,
   loginCount:()=>pendingLogins.length,

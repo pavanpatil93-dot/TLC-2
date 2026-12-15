@@ -295,5 +295,70 @@ class MountedTests(unittest.TestCase):
         self.assertTrue(self.submit().is_disabled())
         self.assertEqual(self.page.evaluate('fixture.calls().length'),1)
 
+    def gia_unit(self, ident):
+        return self.page.get_by_role('checkbox', name='SYN-'+ident+' · Office · Off Lease · 1,000 sq.ft. built-up', exact=True)
+
+    def test_gia_guest_shortlist_limit_pending_and_fresh_request(self):
+        self.page.evaluate("fixture.gia(Array.from({length:21},(_,i)=>String(i+1)))")
+        self.fill('Synthetic Guest')
+        for i in range(1,21):
+            self.gia_unit(str(i)).check()
+        self.assertTrue(self.gia_unit('21').is_disabled())
+        self.gia_unit('1').uncheck()
+        self.gia_unit('21').check()
+        self.submit().click()
+        self.page.wait_for_function('fixture.calls().length===1')
+        payload = self.page.evaluate('fixture.calls()[0]')
+        self.assertEqual(payload['kind'],'public')
+        self.assertEqual(payload['payload']['projectId'],'prj-cp-0197')
+        self.assertEqual(payload['payload']['giaShortlistIds'],[str(i) for i in range(2,22)])
+        self.assertTrue(payload['payload']['contactConsent'])
+        self.assertTrue(self.gia_unit('2').is_disabled())
+        self.page.evaluate('fixture.complete(0)')
+        self.page.get_by_text('Site Visit request received (SYNTH-0)',exact=True).wait_for()
+        self.page.get_by_role('button',name='Submit another request').click()
+        self.assertFalse(self.gia_unit('2').is_checked())
+        self.assertFalse(self.consent().is_checked())
+
+    def test_gia_removed_units_pruned_and_authenticated_payload(self):
+        self.page.evaluate("fixture.gia(['1','2','3'])")
+        self.account('A','CLIENT')
+        self.fill('Synthetic A')
+        self.gia_unit('1').check()
+        self.gia_unit('2').check()
+        self.page.evaluate("fixture.gia(['2','3'])")
+        self.gia_unit('1').wait_for(state='detached')
+        self.page.evaluate("fixture.gia(['1','2','3'])")
+        self.assertFalse(self.gia_unit('1').is_checked())
+        self.assertTrue(self.gia_unit('2').is_checked())
+        self.submit().click()
+        self.page.wait_for_function('fixture.calls().length===1')
+        payload = self.page.evaluate('fixture.calls()[0]')
+        self.assertEqual(payload['kind'],'auth')
+        self.assertEqual(payload['payload']['requesterId'],'A')
+        self.assertEqual(payload['payload']['giaShortlistIds'],['2'])
+
+    def test_gia_account_reset_and_non_gia_no_shortlist(self):
+        self.page.evaluate("fixture.gia(['1','2'])")
+        self.account('A','CLIENT')
+        self.gia_unit('1').check()
+        self.account('B','CLIENT')
+        self.assertFalse(self.gia_unit('1').is_checked())
+        self.page.evaluate("fixture.gia(['1','2'],false)")
+        self.gia_unit('1').wait_for(state='detached')
+        self.fill('Synthetic B')
+        self.submit().click()
+        self.page.wait_for_function('fixture.calls().length===1')
+        self.assertNotIn('giaShortlistIds', self.page.evaluate('fixture.calls()[0].payload'))
+
+    def test_nullable_map_and_evidence_label(self):
+        self.page.get_by_role('link',name='Google Maps',exact=True).wait_for()
+        self.page.evaluate("fixture.map(null)")
+        self.page.get_by_role('link',name='Google Maps',exact=True).wait_for(state='detached')
+        self.page.evaluate("fixture.map('https://www.google.com/maps/search/?api=1&query=Pune','Open recorded location')")
+        link = self.page.get_by_role('link',name='Open recorded location',exact=True)
+        link.wait_for()
+        self.assertEqual(link.get_attribute('href'),'https://www.google.com/maps/search/?api=1&query=Pune')
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

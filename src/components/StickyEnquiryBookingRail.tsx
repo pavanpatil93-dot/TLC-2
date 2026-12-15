@@ -18,7 +18,9 @@ interface StickyEnquiryBookingRailProps {
   project?: DirectoryProject | null;
   sticky?: boolean;
   onShareWhatsApp?: () => void;
-  mapsUrl: string;
+  mapsUrl: string | null;
+  mapsLabel?: string;
+  giaEligibleUnits?: PropertyItem[];
   canonicalUrl: string;
   onBeforePostProperty?: () => void;
 }
@@ -38,6 +40,8 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   sticky = true,
   onShareWhatsApp,
   mapsUrl,
+  mapsLabel,
+  giaEligibleUnits,
   canonicalUrl,
   onBeforePostProperty,
   sessionGeneration,
@@ -65,6 +69,26 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   const dateField = accessibleField(fieldScope, 'date');
   const timeField = accessibleField(fieldScope, 'time');
   const messageField = accessibleField(fieldScope, 'message');
+  // Only the canonical GIA project may consume the server-projected visit list.
+  // The server still revalidates all selected IDs when a request is submitted.
+  const eligibleUnits = React.useMemo(() => {
+    if (mode !== 'project' || project?.id !== 'prj-cp-0197') return [];
+    const units = (giaEligibleUnits ?? []).filter(unit =>
+      unit.projectId === 'prj-cp-0197' && typeof unit.id === 'string' &&
+      unit.id.trim() === unit.id && unit.id.length > 0 && unit.id.length <= 128);
+    const counts = new Map<string, number>();
+    for (const unit of units) counts.set(unit.id, (counts.get(unit.id) ?? 0) + 1);
+    return units.filter(unit => counts.get(unit.id) === 1);
+  }, [mode, project?.id, giaEligibleUnits]);
+  const eligibleUnitIds = React.useMemo(() => new Set(eligibleUnits.map(unit => unit.id)), [eligibleUnits]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const eligibleIds = selectedIds.filter(id => eligibleUnitIds.has(id)).slice(0, 20);
+  useEffect(() => {
+    setSelectedIds(previous => {
+      const next = previous.filter(id => eligibleUnitIds.has(id)).slice(0, 20);
+      return next.length === previous.length ? previous : next;
+    });
+  }, [eligibleUnitIds]);
   const [enquiryMode, setEnquiryMode] = useState<'Site Visit' | 'Property Enquiry'>('Site Visit');
   const [requesterName, setRequesterName] = useState(() => isAuthenticated ? activeAccount.name || '' : '');
   const [requesterPhone, setRequesterPhone] = useState(() => isAuthenticated ? activeAccount.phone || '' : '');
@@ -223,7 +247,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
       source: mode === 'property' ? 'Website Property Enquiry' : 'Website Project Page',
       priority: 'High',
       createdAt: today,
-      shortlistedPropertyIds: property ? [property.id] : [],
+      shortlistedPropertyIds: property ? [property.id] : eligibleIds,
       activities: [
         {
           id: `act-${Date.now()}`,
@@ -237,6 +261,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
     let savedEnquiryId: string | undefined;
     if (isAuthenticated) {
       const res = await addEnquiry({
+        ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
         contactConsent,
         kind: enquiryMode,
         propertyId: property?.id,
@@ -264,6 +289,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
       setConfirmedId(res.enquiryId || 'RECEIVED');
     } else {
       const res = await submitPublicEnquiry({
+        ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
         contactConsent,
         kind: enquiryMode,
         propertyId: property?.id,
@@ -352,6 +378,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
                 receivedRequest.current = false;
                 focusNewRequest.current = true;
                 setContactConsent(false);
+                setSelectedIds([]);
                 setPreferredDate('');
                 setPreferredTime('11:30 AM');
                 setMessage('');
@@ -366,6 +393,28 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
           </div>
         ) : (
           <form onSubmit={handleSubmit} aria-busy={submitting} className="space-y-2.5 text-xs">
+            {eligibleUnits.length > 0 && (
+              <fieldset className="space-y-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3">
+                <legend className="font-semibold">Shortlist properties for one visit</legend>
+                <p role="status">{eligibleIds.length} selected (maximum 20)</p>
+                <div className="max-h-52 overflow-y-auto space-y-2">
+                  {eligibleUnits.map(unit => (
+                    <label key={unit.id} className="flex items-center gap-2 min-h-11">
+                      <input type="checkbox" checked={eligibleIds.includes(unit.id)}
+                        disabled={submitting || (!eligibleIds.includes(unit.id) && eligibleIds.length >= 20)}
+                        onChange={event => {
+                          const checked = event.target.checked;
+                          setSelectedIds(previous => {
+                            const current = previous.filter(id => eligibleUnitIds.has(id));
+                            return checked ? (current.includes(unit.id) || current.length >= 20 ? current : [...current, unit.id]) : current.filter(id => id !== unit.id);
+                          });
+                        }}/>
+                      <span>{unit.propertyCode} · {unit.propertyType} · {unit.tab}{unit.builtUpAreaSqFt > 0 ? ` · ${formatNumber(unit.builtUpAreaSqFt)} sq.ft. built-up` : ''}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
             <div>
               <label {...nameField.labelProps} className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                 Full Name *
@@ -527,7 +576,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
                 <span>Share Pitch</span>
               </button>
             )}
-            <a
+            {mapsUrl && <a
               href={mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
@@ -536,8 +585,8 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
               }`}
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Google Maps</span>
-            </a>
+              <span>{mapsLabel || 'Google Maps'}</span>
+            </a>}
           </div>
         </div>
       </section>
