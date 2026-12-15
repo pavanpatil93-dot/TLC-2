@@ -5,7 +5,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../utils/calculations';
 import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
 import { matchPropertyPartners } from '../utils/brokerPartnerMatch';
-import { canManageBrokerNetwork } from '../utils/permissions';
+import { canAccessRoute, canManageBrokerNetwork } from '../utils/permissions';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 const TLC_DESK_WHATSAPP = '919766880099';
@@ -38,6 +38,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     portalView,
     brokerProfiles,
     startUploadProperty,
+    setRoute,
     activeReferral,
     upsertLead,
     addEnquiry,
@@ -466,7 +467,15 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
         <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2">
           <h2 className="text-sm font-bold">Have a commercial property to offer?</h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Join the TLC network and submit your property for free. Listings are reviewed before publication.</p>
-          <button type="button" onClick={() => { onBeforePostProperty?.(); startUploadProperty(); }}
+          <button type="button" onClick={() => {
+              if (isAuthenticated && activeAccount.status !== 'Active') {
+                notify('Your account must be active to submit properties. Contact TLC Desk.', 'warning');
+                return;
+              }
+              onBeforePostProperty?.();
+              startUploadProperty();
+              if (canAccessRoute(activeAccount.role, 'upload')) setRoute('upload');
+            }}
             className="w-full min-h-11 rounded-lg bg-[#E96932] text-[#121619] font-semibold text-xs">Post Your Property for Free</button>
         </section>
       )}
