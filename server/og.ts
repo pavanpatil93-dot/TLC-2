@@ -281,7 +281,7 @@ export async function resolveBinaryCoverImage(
           if (!a.isProjectCover && b.isProjectCover) return 1;
           return (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
         });
-        chosenUrl = coverFirst[0]?.url || prj.coverImageUrl;
+        chosenUrl = coverFirst[0]?.url || (prj.id.toLowerCase() === 'prj-cp-0197' ? undefined : prj.coverImageUrl);
         void fakeProp;
       }
     }
@@ -399,6 +399,15 @@ export async function buildOgMetadataForRoutePath(
       }
       const prj = findProjectBySlugOrId(projects, slugOrId);
       if (prj) {
+        if (prj.id.toLowerCase() === 'prj-cp-0197') {
+          return {
+            title: 'Gera Imperium Alpha, Kharadi | TLC Leasing Mandate',
+            description: 'Explore office leasing at Gera Imperium Alpha, Kharadi, Pune with The Leasing Company. Request a shortlist and site visit. Availability subject to confirmation.',
+            imageUrl: origin + '/api/og/image/project/' + encodeURIComponent(prj.id),
+            canonicalUrl: origin + '/projects/' + encodeURIComponent(prj.id),
+            type: 'website',
+          };
+        }
         return {
           title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
           description: [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '),

@@ -943,6 +943,7 @@ export const tlcApi = {
   },
 
   async submitPublicEnquiry(payload: {
+    giaShortlistIds?: string[];
     contactConsent: boolean;
     kind: 'Site Visit' | 'Property Enquiry';
     propertyId?: string;

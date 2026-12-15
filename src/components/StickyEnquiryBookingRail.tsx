@@ -16,6 +16,7 @@ interface StickyEnquiryBookingRailProps {
   onShareWhatsApp?: () => void;
   mapsUrl: string;
   canonicalUrl: string;
+  giaEligibleUnits?: PropertyItem[];
 }
 
 export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> = ({
@@ -26,6 +27,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   onShareWhatsApp,
   mapsUrl,
   canonicalUrl,
+  giaEligibleUnits,
 }) => {
   const {
     activeAccount,
@@ -37,6 +39,8 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     notify,
   } = useTlcStore();
 
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const eligibleIds = selectedIds.filter(id => giaEligibleUnits?.some(unit => unit.id === id));
   const [enquiryMode, setEnquiryMode] = useState<'Site Visit' | 'Property Enquiry'>('Site Visit');
   const [requesterName, setRequesterName] = useState('');
   const [requesterPhone, setRequesterPhone] = useState('');
@@ -52,6 +56,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   const entityKey = mode === 'property' ? property?.id : project?.id;
 
   useEffect(() => {
+    setSelectedIds([]);
     setConfirmedId(null);
     setContactConsent(false);
     setSubmitError('');
@@ -160,7 +165,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
       source: mode === 'property' ? 'Website Property Enquiry' : 'Website Project Page',
       priority: 'High',
       createdAt: today,
-      shortlistedPropertyIds: property ? [property.id] : [],
+      shortlistedPropertyIds: property ? [property.id] : eligibleIds,
       activities: [
         {
           id: `act-${Date.now()}`,
@@ -175,6 +180,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     if (isAuthenticated) {
       const res = await addEnquiry({
         contactConsent,
+        ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
         kind: enquiryMode,
         propertyId: property?.id,
         propertyCode: property?.propertyCode,
@@ -200,6 +206,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     } else {
       const res = await submitPublicEnquiry({
         contactConsent,
+        ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
         kind: enquiryMode,
         propertyId: property?.id,
         propertyCode: property?.propertyCode,
@@ -292,6 +299,22 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-2.5 text-xs">
+            {giaEligibleUnits && giaEligibleUnits.length > 0 && (
+              <fieldset className="space-y-2 rounded-lg border p-3">
+                <legend className="font-semibold">Shortlist properties for one visit</legend>
+                <p>{eligibleIds.length} selected (maximum 20)</p>
+                <div className="max-h-52 overflow-y-auto space-y-2">
+                  {giaEligibleUnits.map(unit => (
+                    <label key={unit.id} className="flex items-center gap-2">
+                      <input type="checkbox" checked={eligibleIds.includes(unit.id)}
+                        disabled={submitting || (!eligibleIds.includes(unit.id) && eligibleIds.length >= 20)}
+                        onChange={e => setSelectedIds(e.target.checked ? [...eligibleIds, unit.id] : eligibleIds.filter(id => id !== unit.id))}/>
+                      <span>{unit.propertyCode} · {unit.propertyType} · {unit.tab} · {formatNumber(unit.builtUpAreaSqFt || 0)} sq.ft.</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
             <div>
               <label className="block font-medium mb-1 text-[#444D52] dark:text-[#C5CDD2]">
                 Full Name *

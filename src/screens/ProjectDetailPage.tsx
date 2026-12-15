@@ -71,6 +71,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     let active = true;
     const slug = (selectedProjectSlug || '').trim();
     setNotFound(false);
+    setFetchedProject(null);
+    setFetchedUnits([]);
+    setFetchedCentralMedia([]);
 
     if (!slug) {
       setLoading(false);
@@ -135,6 +138,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
   const allUnits = useMemo(() => {
     if (!project) return [];
+    if (project.id === 'prj-cp-0197' && !isStaff) return fetchedUnits;
     const map = new Map<string, PropertyItem>();
     const eligible = (p: PropertyItem) => !p.sourceMissingFromMasterSheet &&
       !isClosedOrArchived(p) && (isStaff || p.verificationStatus === VerificationStatus.VERIFIED);
@@ -306,6 +310,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 )}
               </div>
 
+              {project.id === 'prj-cp-0197' && <p className="text-xs font-bold uppercase tracking-wide text-[#B84514] dark:text-[#F48A5D]">TLC Leasing Mandate</p>}
               <h1 className="text-xl sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
                 {project.officialName}
               </h1>
@@ -457,6 +462,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <StickyEnquiryBookingRail
             mode="project"
             project={project}
+            giaEligibleUnits={project.id === "prj-cp-0197" ? fetchedUnits : undefined}
             sticky={false}
             onShareWhatsApp={() => onShareProject(project, verifiedCount)}
             mapsUrl={mapsUrl}
