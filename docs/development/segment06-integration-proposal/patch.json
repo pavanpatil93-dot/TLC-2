@@ -1,0 +1,128 @@
+{
+  "base": "fdacec8ffcf457fd411781e346b99ceea94f2b5d",
+  "segmentBase": "de3792b0597a5780a5107235a9e6a5de5d2ea59c",
+  "files": [
+    {
+      "path": "server/app.ts",
+      "baseBlob": "afbf46b69861c7e4abe0fb8954bd5365870cf50c",
+      "edits": [
+        {
+          "before": "import { parseTraffic } from './traffic.js';",
+          "after": "import { parseTraffic } from './traffic.js';\nimport { confirmPropertyPublication, assessNonAdminAvailabilityChange } from './superAdminPublicationPolicy.js';\nimport { sanitizeNonAdminPropertyPayload } from './superAdminSubmissionPolicy.js';\nimport { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';\nimport type { OperationalSourceReader } from './superAdminOperationalAssembler.js';"
+        },
+        {
+          "before": "  masterSheet: MasterSheetService;\n}",
+          "after": "  masterSheet: MasterSheetService;\n  // Explicitly injected, independently authorized canonical readers only.\n  operationalReader?: OperationalSourceReader;\n}"
+        },
+        {
+          "before": "  app.use('/api', attachPrincipal);\n  app.post('/api/traffic'",
+          "after": "  app.use('/api', attachPrincipal);\n  app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(deps.operationalReader ?? {}));\n  app.post('/api/traffic'"
+        },
+        {
+          "before": "        const payload = (req.body ?? {}) as Partial<PropertyItem>;\n        if (payload.portfolio",
+          "after": "        let payload = (req.body ?? {}) as Partial<PropertyItem>;\n        if (payload.portfolio"
+        },
+        {
+          "before": "        if (!payload.projectName?.trim() || !payload.location?.trim()) {",
+          "after": "        if (typeof payload.projectName !== 'string' || typeof payload.location !== 'string' ||\n            !payload.projectName.trim() || !payload.location.trim()) {"
+        },
+        {
+          "before": "        const generatedCode =\n          payload.propertyCode?.trim() || `TLC-${Date.now().toString().slice(-5)}`;\n\n        const sanitizedItem: PropertyItem = {\n          ...(payload as PropertyItem),\n          mediaItems: isAdmin ? payload.mediaItems : payload.mediaItems?.map(m => ({\n            ...m, approvedForPublic: false, approvalStatus: 'Pending Review'\n          })),",
+          "after": "        const generatedCode = isAdmin && typeof payload.propertyCode === 'string' && payload.propertyCode.trim()\n          ? payload.propertyCode.trim() : `TLC-${crypto.randomUUID()}`;\n        let draftRequested = false;\n        if (!isAdmin) {\n          const result = sanitizeNonAdminPropertyPayload(req.body, {mode:'create',propertyId:generatedId,\n            propertyCode:generatedCode,actorName:principal.name,actorRole:principal.role,today});\n          if (!result.ok || !result.patch.tab || result.patch.portfolio !== 'Commercial') {\n            res.status(400).json({ok:false,message:'Invalid commercial listing submission.'}); return;\n          }\n          payload=result.patch;\n          draftRequested=result.draftRequested;\n          // Untrusted code/project proposals are not canonical associations.\n        }\n        const sanitizedItem: PropertyItem = {\n          ...(payload as PropertyItem),\n          mediaItems: payload.mediaItems,"
+        },
+        {
+          "before": "          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Approved' : 'Pending Review',",
+          "after": "          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Approved' : draftRequested ? 'Draft' : 'Pending Review',"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(sanitizedItem);\n        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {",
+          "after": "        const saved = await db.upsertProperty(sanitizedItem);\n        if (!confirmPropertyPublication(sanitizedItem,saved).ok ||\n            (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {"
+        },
+        {
+          "before": "        const patch = (req.body ?? {}) as Partial<PropertyItem>;\n        res.set('Cache-Control', 'private, no-store');",
+          "after": "        let patch = (req.body ?? {}) as Partial<PropertyItem>;\n        res.set('Cache-Control', 'private, no-store');"
+        },
+        {
+          "before": "          // Non-admin submitter can only update availability status or draft fields without self-verifying/publishing\n          const availabilityOnly =\n            patch.availabilityStatus !== undefined &&\n            Object.keys(patch).every((k) => k === 'availabilityStatus');\n\n          updated = {\n            ...existing,\n            ...(availabilityOnly ? { availabilityStatus: patch.availabilityStatus } : patch),\n            id: existing.id,\n            propertyCode: existing.propertyCode,\n            mediaItems: patch.mediaItems?.map(m => ({\n              ...m, approvedForPublic: false, approvalStatus: 'Pending Review'\n            })) ?? existing.mediaItems,\n            submittedById: existing.submittedById,\n            submittedByName: existing.submittedByName,\n            submittedByRole: existing.submittedByRole,\n            verificationStatus: availabilityOnly ? existing.verificationStatus : VerificationStatus.PENDING,\n            approvalStatus: availabilityOnly ? existing.approvalStatus : 'Pending Review',\n            lastUpdated: today,\n          };",
+          "after": "          const result=sanitizeNonAdminPropertyPayload(req.body,{mode:'patch',existing,propertyId:existing.id,\n            propertyCode:existing.propertyCode,actorName:principal.name,actorRole:principal.role,today});\n          if(!result.ok){res.status(400).json({ok:false,message:'Invalid commercial listing update.'});return;}\n          patch=result.patch;\n          if(!Object.keys(patch).length){res.status(400).json({ok:false,message:'No editable fields supplied.'});return;}\n          const availabilityOnly=patch.availabilityStatus!==undefined && Object.keys(patch).every(k=>k==='availabilityStatus');\n          const assessment=availabilityOnly?assessNonAdminAvailabilityChange(existing,patch.availabilityStatus):'review-required';\n          if(assessment==='invalid'){res.status(400).json({ok:false,message:'Invalid availability.'});return;}\n          const keepReview=availabilityOnly&&assessment==='no-public-reactivation'&&!result.draftRequested;\n          updated={\n            ...existing,...patch,id:existing.id,propertyCode:existing.propertyCode,\n            mediaItems:patch.mediaItems??existing.mediaItems,\n            verificationStatus:keepReview?existing.verificationStatus:VerificationStatus.PENDING,\n            approvalStatus:keepReview?existing.approvalStatus:result.draftRequested?'Draft':'Pending Review',\n            lastUpdated:today,\n          };"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(updated);\n        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {",
+          "after": "        const saved = await db.upsertProperty(updated);\n        if (!confirmPropertyPublication(updated,saved).ok ||\n            (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {"
+        }
+      ]
+    },
+    {
+      "path": "server/roles.ts",
+      "baseBlob": "72bbca29a49fb9a9721ad72057779cc1debaf572",
+      "edits": [
+        {
+          "before": "  return (\n    role === UserRole.OWNER ||\n    role === UserRole.BROKER ||\n    role === UserRole.DEVELOPER ||\n    INTERNAL_STAFF_ROLES.has(role)\n  );",
+          "after": "  if (role === UserRole.OWNER || role === UserRole.BROKER || role === UserRole.DEVELOPER) {\n    return status === 'Active' || status === 'Pending Approval';\n  }\n  return status === 'Active' && role !== UserRole.READ_ONLY && INTERNAL_STAFF_ROLES.has(role);"
+        }
+      ]
+    },
+    {
+      "path": "src/lib/apiClient.ts",
+      "baseBlob": "5a110209804e7a5b22f44034f3d0854fd8743b18",
+      "edits": [
+        {
+          "before": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;",
+          "after": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status' | 'division' | 'tokenVerified'> | null = null;\nlet operationalGeneration=0;\nconst operationalListeners=new Set<()=>void>();\nfunction notifyOperationalSession(){\n  operationalGeneration++;\n  for(const listener of operationalListeners) listener();\n}\n// Never expose a token or derive authority from the local UI account.\nexport const operationalSessionProvider = {\n  getSession(){\n    if(!sessionPrincipal || !inMemoryAccessToken || signingOut || authTransition || sessionPrincipal.tokenVerified!==true) return null;\n    return {accountId:sessionPrincipal.id,generation:operationalGeneration,role:sessionPrincipal.role,\n      status:sessionPrincipal.status,division:sessionPrincipal.division,tokenVerified:true as const};\n  },\n  subscribe(listener:()=>void){\n    operationalListeners.add(listener);\n    return ()=>{operationalListeners.delete(listener);};\n  }\n};"
+        },
+        {
+          "before": "  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status };",
+          "after": "  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status,\n    division:principal.division,tokenVerified:principal.tokenVerified };\n  notifyOperationalSession();"
+        },
+        {
+          "before": "  authTransition = next;\n  void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});",
+          "after": "  authTransition = next;\n  notifyOperationalSession();\n  void next.finally(() => {\n    if (authTransition === next) { authTransition = null; notifyOperationalSession(); }\n  }).catch(() => {});"
+        },
+        {
+          "before": "sessionPrincipal.status !== restored.principal.status))",
+          "after": "sessionPrincipal.status !== restored.principal.status || sessionPrincipal.division !== restored.principal.division))"
+        },
+        {
+          "before": "  inMemoryAccessToken = token && token.trim() ? token.trim() : null;\n  if (!inMemoryAccessToken) sessionPrincipal = null;",
+          "after": "  const nextToken = token && token.trim() ? token.trim() : null;\n  if(nextToken!==inMemoryAccessToken || !nextToken){\n    inMemoryAccessToken=nextToken;\n    sessionPrincipal=null;\n    notifyOperationalSession();\n  }"
+        }
+      ]
+    },
+    {
+      "path": "src/screens/RoleDashboardScreen.tsx",
+      "baseBlob": "b6675dfc3668ae4d550e65d5a383df8e262299ae",
+      "edits": [
+        {
+          "before": "import { VisitorAnalytics } from '../components/VisitorAnalytics';",
+          "after": "import { VisitorAnalytics } from '../components/VisitorAnalytics';\nimport { OperationalDashboard } from '../components/OperationalDashboard';\nimport { operationalSessionProvider } from '../lib/apiClient';"
+        },
+        {
+          "before": "      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics",
+          "after": "      <OperationalDashboard sessionProvider={operationalSessionProvider} />\n      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics"
+        }
+      ]
+    }
+  ],
+  "copy": [
+    "server/superAdminPublicationPolicy.ts",
+    "server/superAdminSubmissionPolicy.ts",
+    "server/superAdminInventoryMetrics.ts",
+    "server/superAdminDailyActions.ts",
+    "server/superAdminOperationalAssembler.ts",
+    "server/superAdminOperationalRoute.ts",
+    "src/lib/operationalDashboardClient.ts",
+    "src/components/OperationalDashboard.tsx",
+    "tests/super-admin-permissions.test.ts",
+    "tests/super-admin-http.test.ts",
+    "tests/super-admin-submission.test.ts",
+    "tests/super-admin-inventory-metrics.test.ts",
+    "tests/super-admin-daily-actions.test.ts",
+    "tests/super-admin-operational-assembler.test.ts",
+    "tests/super-admin-operational-route.test.ts",
+    "tests/super-admin-operational-dashboard.test.tsx",
+    "tests/fixtures/segment06-operational-browser.html",
+    "tests/fixtures/segment06-operational-browser.tsx",
+    "tests/segment06-operational-browser.test.py",
+    "tests/super-admin-consolidated.test.ts"
+  ]
+}
