@@ -14,7 +14,7 @@ const evidence:PublicationEvidence={source:{sheetId:'1GPHd1AB89yxf6CqvmGKvR68kVU
  propertyId:property.id,propertyCode:property.propertyCode,propertyVersion:v,projectId:'CP-0197',sourceRef:property.sourceRef!,
  revision:'source-rev',currentRevision:'source-rev',rowDigest:'a'.repeat(64),disposition:'eligible',capturedAt:now.getTime()-1000},
  price:{propertyId:property.id,propertyCode:property.propertyCode,version:v,currency:'INR',kind:'lease',priceOrRent:40000,rent:40000,priceSale:null}};
-function fixture(o:{p?:PropertyItem;actor?:PublicationActor|null;e?:PublicationEvidence|null;cas?:boolean;badRead?:boolean;badAudit?:boolean;badContinuity?:boolean;revisionDriftAt?:number}={}){
+function fixture(o:{p?:PropertyItem;actor?:PublicationActor|null;e?:PublicationEvidence|null;cas?:boolean;badRead?:boolean;badAudit?:boolean;badContinuity?:boolean;badChildRead?:boolean;revisionDriftAt?:number}={}){
  let row:VersionedPublicationRow={version:v,property:structuredClone(o.p??property)};let audits:PublicationAudit[]=[];let continuity:PublicationContinuity[]=[];let evidenceReads=0;
  const calls:string[]=[];
  const repo:PublicationRepository={async transaction(work){
@@ -28,6 +28,7 @@ function fixture(o:{p?:PropertyItem;actor?:PublicationActor|null;e?:PublicationE
          row={version:nextVersion,property:structuredClone(p)};return true;},
        readLockedProperty:async()=>{calls.push('readback');return o.badRead?{...row,property:{...row.property,priceOrRent:1}}:structuredClone(row);},
        appendContinuity:async event=>{calls.push('continuity');continuity.push(event);return o.badContinuity?{...event,evidence:{...event.evidence,source:{...event.evidence.source,capturedAt:now.getTime()}}}:event;},
+       readContinuity:async()=>{calls.push('child-readback');return o.badChildRead?null:structuredClone(continuity.at(-1)??null);},
        appendAudit:async event=>{calls.push('audit');audits.push(event);return o.badAudit?null:event;}
      });calls.push('commit');return result;
    }catch(e){row=old;audits=oldAudits;continuity=oldContinuity;calls.push('rollback');throw e;}
@@ -40,7 +41,7 @@ test('publish requires canonical evidence then CAS readback and atomic audit',as
  const f=fixture();const result=await run(f);assert.equal(result.ok,true);if(!result.ok)throw Error(result.code);
  assert.equal(result.publicEligible,true);assert.equal(result.version,nextVersion);
  assert.equal(f.row().property.approvalStatus,'Approved');assert.equal(f.audits().length,1);
- assert.deepEqual(f.calls,['begin','actor','property','evidence','cas','readback','evidence','continuity','evidence','audit','commit']);
+ assert.deepEqual(f.calls,['begin','actor','property','evidence','cas','readback','evidence','continuity','evidence','audit','child-readback','evidence','commit']);
  assert.doesNotMatch(JSON.stringify(result),/PRIVATE_|40000|source-rev/);
 });
 test('unpublish works without price or source evidence, preserves missing-source flag',async()=>{
@@ -104,7 +105,7 @@ test('child binds exact next version, unchanged original evidence and audit line
  assert.equal(f.audits()[0].continuityDigest,publicationEvidenceDigest(child));
 });
 test('source revision drift at either post-CAS check rolls back property, child and audit',async()=>{
- for(const revisionDriftAt of [2,3]){
+ for(const revisionDriftAt of [2,3,4]){
   const f=fixture({revisionDriftAt});assert.deepEqual(await run(f),{ok:false,code:'EVIDENCE_REQUIRED'});
   assert.equal(f.row().version,v);assert.equal(f.continuity().length,0);assert.equal(f.audits().length,0);
  }
@@ -117,4 +118,9 @@ test('elapsed evidence freshness during transaction cannot be renewed by continu
  const f=fixture();let reads=0;
  const result=await executePublication(f.repo,principal,cmd,()=>new Date(now.getTime()+(++reads>=3?900001:0)));
  assert.deepEqual(result,{ok:false,code:'EVIDENCE_REQUIRED'});assert.equal(f.row().version,v);assert.equal(f.continuity().length,0);
+});
+
+test('independent persisted child readback failure after audit rolls back all three records',async()=>{
+ const f=fixture({badChildRead:true});assert.deepEqual(await run(f),{ok:false,code:'CONTINUITY_FAILED'});
+ assert.equal(f.row().version,v);assert.equal(f.continuity().length,0);assert.equal(f.audits().length,0);
 });
