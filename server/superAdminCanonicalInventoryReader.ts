@@ -27,8 +27,8 @@ export interface PersistedCommercialPriceEvidence {
   currency:'INR'; kind:'lease'|'sale'|'pre-leased';
   priceOrRent:number; rent:number|null; priceSale:number|null;
 }
-export type PriceEvidenceReader=(client:PoolClient,identities:readonly Readonly<{id:string;code:string;version:string}>[])=>Promise<readonly PersistedCommercialPriceEvidence[]>;
-type Options={maxRows?:number;connectTimeoutMs?:number;readPriceEvidence?:PriceEvidenceReader};
+export type PriceEvidenceReader=(client:PoolClient,identities:readonly Readonly<{id:string;code:string;version:string;projectId?:string;sourceRef?:string}>[])=>Promise<readonly PersistedCommercialPriceEvidence[]>;
+type Options={maxRows?:number;connectTimeoutMs?:number;readPriceEvidence?:PriceEvidenceReader;authorizeScope?:(client:PoolClient,scope:Scope)=>Promise<boolean>};
 
 function matchesPrice(p:PropertyItem,e:PersistedCommercialPriceEvidence|undefined,version:string):boolean{
   if(!e||e.propertyId!==p.id||e.propertyCode!==p.propertyCode||e.version!==version||e.currency!=='INR')return false;
@@ -78,6 +78,9 @@ export function createOperationalInventoryReader(pool:PoolPort,options:Options={
         resolveAuthoritativeRole(actor.role,actor.email)!==normalizeRole(actor.role)){
         await client.query('ROLLBACK');begun=false;return unavailable('incomplete-scope');
       }
+      if(options.authorizeScope&&!await options.authorizeScope(client,scope)){
+        await client.query('ROLLBACK');begun=false;return unavailable('incomplete-scope');
+      }
       const result=await client.query<RawRow & {observed_at:unknown}>(
         `SELECT id, property_code, verification_status, availability_status,
           to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version,
@@ -93,7 +96,7 @@ export function createOperationalInventoryReader(pool:PoolPort,options:Options={
       const observedAt=stamp.rows[0]?.observed_at;
       if(stamp.rows.length!==1||!instant(observedAt))throw Error('snapshot timestamp');
       const ids=new Set<string>(),codes=new Set<string>(),records:PropertyItem[]=[];
-      const versions:Array<Readonly<{id:string;code:string;version:string}>>=[];
+      const versions:Array<Readonly<{id:string;code:string;version:string;projectId?:string;sourceRef?:string}>>=[];
       for(const row of result.rows){
         const p=row.payload;
         if(!record(p)||!cleanId(row.id)||typeof row.property_code!=='string'||!row.property_code.trim()||
@@ -106,7 +109,8 @@ export function createOperationalInventoryReader(pool:PoolPort,options:Options={
           !instant(row.version)||row.version>observedAt||row.observed_at!==observedAt||
           ids.has(row.id)||codes.has(row.property_code.toUpperCase()))throw Error('canonical row mismatch');
         ids.add(row.id);codes.add(row.property_code.toUpperCase());
-        versions.push(Object.freeze({id:row.id,code:row.property_code,version:row.version}));
+        versions.push(Object.freeze({id:row.id,code:row.property_code,version:row.version,
+          projectId:typeof p.projectId==='string'?p.projectId:undefined,sourceRef:typeof p.sourceRef==='string'?p.sourceRef:undefined}));
         // Raw rows are never emitted by the dashboard; minimize copied fields even within reader.
         const keys=['id','propertyCode','portfolio','tab','projectName','location','remarks','verificationStatus','availabilityStatus',
           'archiveStatus','approvalStatus','sourceMissingFromMasterSheet','lastVerifiedDate','sourceRef','carpetAreaSqFt','builtUpAreaSqFt',
