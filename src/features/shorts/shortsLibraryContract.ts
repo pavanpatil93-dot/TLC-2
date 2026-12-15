@@ -5,5 +5,10 @@ export type LibraryMutation=Readonly<{status:'updated'|'unchanged'|'conflict'|'l
 export type LibraryError=Readonly<{error:'not-found'|'method-not-allowed'|'request-too-large'|'invalid-request'|'authentication-required'|'request-forbidden'|'library-not-available'|'library-unavailable'}>;
 export const libraryPath='/api/shorts/account-library' as const;
 export function libraryCommandPath(command:LibraryCommand):string{
- return libraryPath+(({ 'disable-personalization':'/preferences/disable','purge-revoked-preferences':'/preferences/purge','clear-library':'/clear'} as Partial<Record<LibraryCommand['action'],string>>)[command.action])??'/commands');
+ switch(command.action){
+  case 'disable-personalization':return libraryPath+'/preferences/disable';
+  case 'purge-revoked-preferences':return libraryPath+'/preferences/purge';
+  case 'clear-library':return libraryPath+'/clear';
+  default:return libraryPath+'/commands';
+ }
 }
