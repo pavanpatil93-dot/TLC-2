@@ -10,6 +10,9 @@ export const MAX_SELECTION_KEYS=404;
 export const MAX_SELECTION_ROW_BYTES=8192;
 const POOL_WAIT_MS=3000;
 const TRANSACTION_BUDGET_MS=20000;
+// Cooperative deployment fence. Approved migration runners must acquire the
+// corresponding exclusive transaction lock before changing schema or grants.
+export const SELECTION_DEPLOYMENT_KEY='tlc:selection:deployment:v1';
 const canonicalCode=/^[a-z]{2,12}-[a-z0-9-]{1,48}$/;
 const empty=():SelectionCodes=>({favorites:[],shortlist:[],compare:[]});
 export interface VerifiedSelectionBinding{
@@ -148,6 +151,9 @@ export function createPostgresSelectionRepository(pool:Pool,binding:VerifiedSele
       await client.query("SET LOCAL statement_timeout = '8s'");
       await client.query("SET LOCAL idle_in_transaction_session_timeout = '10s'");
       if(manifest){
+        // Shared fence protects against cooperating deployment operations, not
+        // arbitrary privileged DDL. The existing bounded lock timeout applies.
+        await client.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))',[SELECTION_DEPLOYMENT_KEY]);
         // Transaction-local owner context derived solely from verified binding.
         await client.query("SELECT set_config('tlc.selection_account',$1,true)",[owner]);
         await assertSelectionSchema(client,manifest);
