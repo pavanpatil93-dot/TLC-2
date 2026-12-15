@@ -8,7 +8,7 @@ export const GIA_REVISION_SCOPE='https://www.googleapis.com/auth/drive.metadata.
 const tabs=['Commercial Lease Inventory','Commercial Resale Inventory','Commercial Projects'] as const;
 type Tab=typeof tabs[number];
 interface Grid { title:string; rowCount:number; columnCount:number; }
-interface Metadata { sheetId:string; revision:string; grids:readonly Grid[]; }
+interface Metadata { sheetId:string; revision:string; version?:string; grids:readonly Grid[]; }
 interface FullRange { sheetId:string; title:Tab; startRow:1; startColumn:1; endRow:number; endColumn:number; values:readonly (readonly unknown[])[]; complete:true; }
 export interface GiaReadSession {
  metadata(signal:AbortSignal):Promise<Metadata>;
@@ -71,7 +71,7 @@ function immutable(e:GiaTrustedEvidence):GiaTrustedEvidence {
 // limits concurrent fetches. Timeout covers authentication, metadata and reads.
 export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedTransport,options:Options={}):GiaEvidenceProvider {
  const now=options.now??Date.now,ttl=bounded(options.ttlMs,60000,15*60*1000),timeout=bounded(options.timeoutMs,4000,15000);
- let cached:{e:GiaTrustedEvidence; grids:readonly Grid[]}|null=null,inflight:Promise<GiaTrustedEvidence|null>|null=null;
+ let cached:{e:GiaTrustedEvidence; grids:readonly Grid[]; version?:string}|null=null,inflight:Promise<GiaTrustedEvidence|null>|null=null;
  return ()=>{
   if(inflight)return inflight;
   const controller=new AbortController(),signal=controller.signal;
@@ -83,16 +83,16 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
    if(signal.aborted)throw Error('aborted');
    const grids=validateMetadata(before,now());
    const hit=cached;
-   if(hit&&hit.e.revision===before.revision&&sameGrid(hit.grids,grids)&&now()-Date.parse(hit.e.fetchedAt)>=0&&now()-Date.parse(hit.e.fetchedAt)<ttl){
-    return {e:hit.e,grids};
+   if(hit&&hit.e.revision===before.revision&&hit.version===before.version&&sameGrid(hit.grids,grids)&&now()-Date.parse(hit.e.fetchedAt)>=0&&now()-Date.parse(hit.e.fetchedAt)<ttl){
+    return {e:hit.e,grids,version:before.version};
    }
    const ranges=await Promise.all(grids.map(g=>session.readFullGrid(g,signal)));
    const values=ranges.map((range,i)=>validateRange(range,grids[i]));
    const after=await session.metadata(signal),endGrids=validateMetadata(after,now());
-   if(signal.aborted||before.revision!==after.revision||!sameGrid(grids,endGrids))throw Error('revision-drift');
+   if(signal.aborted||before.revision!==after.revision||before.version!==after.version||!sameGrid(grids,endGrids))throw Error('revision-drift');
    const count=canonicalCount(values[2]);if(count!==1)throw Error('canonical-project-unconfirmed');
    const e=immutable({sheetId:GIA_SOURCE_SHEET,revision:before.revision,currentRevision:after.revision,fetchedAt:new Date(now()).toISOString(),complete:true,canonicalProjectCount:count,rows:[...parseInventory(values[0],tabs[0]),...parseInventory(values[1],tabs[1])]});
-   return {e,grids:endGrids};
+   return {e,grids:endGrids,version:after.version};
   };
   const limit=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('evidence-timeout'));},timeout);});
   inflight=Promise.race([acquire(),limit]).then(result=>{
