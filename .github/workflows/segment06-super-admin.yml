@@ -7,6 +7,7 @@ on:
       - 'server/db.ts'
       - 'server/roles.ts'
       - 'server/projections.ts'
+      - 'server/superAdminPublicationPolicy.ts'
       - 'tests/super-admin-permissions.test.ts'
       - 'tests/super-admin-http.test.ts'
       - '.github/workflows/segment06-super-admin.yml'
