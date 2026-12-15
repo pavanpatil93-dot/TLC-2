@@ -116,7 +116,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const setViewMode = (mode: ExploreView) => {
     if (isStaff && (mode === 'geography' || mode === 'requirements')) return;
     setViewPreferences(previous => ({ ...previous, [viewPreferenceKey]: mode }));
-    try { window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
+    try { if (mode !== 'requirements') window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
   };
   useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
@@ -293,6 +293,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     <div className="space-y-3.5">
       {!isStaff ? (
         <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-4 shadow-sm">
+          {viewMode !== 'requirements' && <>
           <div className="flex items-center gap-2 rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-2">
             <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
             <input type="search" maxLength={160} value={filter.query} onChange={e=>{setDismissedSuggestionQuery(null);setFilter(f=>({...f,query:e.target.value}));}} onKeyDown={e=>{if(e.key==='Escape')setDismissedSuggestionQuery(filter.query);}} aria-label="Search commercial properties" placeholder="Search project, building or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
@@ -335,8 +336,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <p role="status" className="text-xs">{searchLinkStatus}</p>
             <input readOnly aria-label="Shareable commercial filter link" value={shareSearchUrl} onFocus={e=>e.currentTarget.select()} className="w-full rounded-md border p-2 text-xs bg-transparent"/>
           </div>}
-          <div className="flex items-center justify-end gap-2">
-            <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>
+          </>}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {viewMode !== 'requirements' && <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>}
             <button type="button" aria-label="Grid view" aria-pressed={viewMode==='grid'} className={chip(viewMode==='grid')} onClick={()=>setViewMode('grid')}><LayoutGrid className="w-4 h-4"/></button>
             <button type="button" aria-label="Table view" aria-pressed={viewMode==='table'} className={chip(viewMode==='table')} onClick={()=>setViewMode('table')}><List className="w-4 h-4"/></button>
             <button type="button" aria-label="Geographic discovery" aria-pressed={viewMode==='geography'} className={chip(viewMode==='geography')} onClick={()=>setViewMode('geography')}>Locations</button>
@@ -688,11 +690,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       {/* Results Header & Batch Shortlist Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
         <div className="text-[#646D72] dark:text-[#9AA3A8]" role="status" aria-live="polite">
-          Showing{' '}
+          {!isStaff && viewMode === 'requirements' ? 'Requirement recommendations' : <>Showing{' '}
           <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
             {filteredProperties.length}
           </span>{' '}
-          properties
+          properties</>}
           {compareIds.length > 0 && (
             <>
               {' · '}

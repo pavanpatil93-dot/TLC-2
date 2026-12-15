@@ -58,4 +58,6 @@ eq(screen.includes('key={activeAccount.id} inventory={properties}'),true,'accoun
 eq(ui.includes('recommendPublicProperties(inventory,submitted,inventoryLoadError)'),true,'current inventory recompute');
 eq(ui.includes('setSubmitted(null)'),true,'changed brief clears results');
 eq(ui.includes('onToggleShortlist(m.property.id)'),true,'existing shortlist');
+eq(screen.includes("{viewMode !== 'requirements' && <>"),true,'ordinary filters hidden in independent matcher');
+eq(screen.includes("mode !== 'requirements') window.localStorage.setItem"),true,'temporary matcher mode not persisted');
 console.log(`${count} public recommendation assertions passed`);
