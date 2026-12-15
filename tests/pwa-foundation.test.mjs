@@ -575,3 +575,190 @@ test('preflight alone never claims a committed write or provides a receipt', () 
   assert.equal(result.receipt,undefined);
   assert.equal(result.fingerprint.length,64);
 });
+
+
+// Transaction fixture, intentionally in-memory and serialized. Not a production
+// repository; durable semantics across service instances are simulated by keeping
+// the same backing fixture. All writes are staged until the commit boundary.
+function syncRepositoryHarness() {
+  const exports = {};
+  const code = ts.transpileModule(read('server/segment12/syncRepository.ts').toString(), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText;
+  runInNewContext(code, { exports, require: name => {
+    assert.equal(name, './syncContract');
+    return sync;
+  } });
+  return exports;
+}
+const transactionSync = syncRepositoryHarness();
+function transactionFixture() {
+  const key = JSON.stringify(['property','fixture-property-1']);
+  let state = { records: new Map([[key,{version:3, payload:{note:'before'}}]]), receipts:new Map(), audit:[] };
+  const scopes = new Map([[scopeA.accountId,{...scopeA}], [scopeB.accountId,{...scopeB}]]);
+  const permissions = new Set([scopeA.accountId,scopeB.accountId]);
+  let tail = Promise.resolve(), fault = '', receiptReads = 0;
+  const repo = {
+    transaction(work) {
+      const run = tail.then(async () => {
+        const draft = structuredClone(state);
+        const tx = {
+          async resolveScope(id) { return scopes.get(id) || null; },
+          async authorizedVersion(scope, op) {
+            return permissions.has(scope.accountId) ? draft.records.get(JSON.stringify([op.entityKind,op.entityId]))?.version ?? null : null;
+          },
+          async readReceipt(account, id) {
+            receiptReads++;
+            return draft.receipts.get(JSON.stringify([account,id])) || null;
+          },
+          async compareAndSet(scope,op) {
+            const k = JSON.stringify([op.entityKind,op.entityId]);
+            const prior = draft.records.get(k);
+            if (!permissions.has(scope.accountId) || prior?.version !== op.expectedVersion) return null;
+            draft.records.set(k,{version:prior.version+1,payload:structuredClone(op.payload)});
+            if (fault === 'cas-conflict') return null;
+            if (fault === 'bad-version') return prior.version+2;
+            return prior.version+1;
+          },
+          async insertReceipt(value) {
+            const k = JSON.stringify([value.accountId,value.operationId]);
+            if (draft.receipts.has(k) || fault === 'receipt') throw Error('fixture receipt insertion failure');
+            draft.receipts.set(k,structuredClone(value));
+          },
+          async appendAudit(value) {
+            if (fault === 'audit') throw Error('fixture audit insertion failure');
+            draft.audit.push(structuredClone(value));
+          }
+        };
+        const result = await work(tx);
+        if (fault === 'before-commit') throw Error('fixture rollback');
+        state = draft;
+        if (fault === 'after-commit') throw Error('fixture response interrupted');
+        return result;
+      });
+      tail = run.then(()=>{},()=>{});
+      return run;
+    }
+  };
+  return {repo, scopes, permissions, snapshot:()=>structuredClone(state), reads:()=>receiptReads,
+    setFault: value=>{fault=value;},
+    version:()=>state.records.get(key)?.version,
+    submit: (input=raw(),account=scopeA.accountId)=>transactionSync.submitSyncUpdate(repo,account,input)};
+}
+const nextOperationId = '12345678-1234-4234-8234-123456789abd';
+
+test('transaction commits version, receipt and audit together', async () => {
+  const f=transactionFixture();
+  const r=await f.submit();
+  assert.equal(r.kind,'committed');
+  assert.equal(f.version(),4);
+  const s=f.snapshot();
+  assert.equal(s.receipts.size,1);
+  assert.equal(s.audit.length,1);
+  assert.equal(s.audit[0].previousVersion,3);
+  assert.equal(s.audit[0].resultingVersion,4);
+  assert.equal(s.audit[0].fingerprint,r.receipt.fingerprint);
+});
+
+test('concurrent identical submissions commit once and replay the same receipt', async () => {
+  const f=transactionFixture();
+  const results=await Promise.all(Array.from({length:8},()=>f.submit()));
+  assert.equal(results.filter(r=>r.kind==='committed').length,1);
+  assert.equal(results.filter(r=>r.kind==='replay').length,7);
+  assert.ok(results.every(r=>r.receipt.fingerprint===results[0].receipt.fingerprint));
+  assert.equal(f.version(),4);
+  assert.equal(f.snapshot().audit.length,1);
+  assert.equal(f.snapshot().receipts.size,1);
+});
+
+test('concurrent same-key altered content is rejected without another write', async () => {
+  const f=transactionFixture();
+  const [a,b]=await Promise.all([f.submit(),f.submit(raw({payload:{note:'different'}}))]);
+  assert.equal(a.kind,'committed');
+  assert.equal(b.kind,'operation-conflict');
+  assert.equal(f.version(),4);
+  assert.equal(f.snapshot().audit.length,1);
+});
+
+test('concurrent distinct operation IDs cannot overwrite the same stale record version', async () => {
+  const f=transactionFixture();
+  const [a,b]=await Promise.all([f.submit(),f.submit(raw({operationId:nextOperationId}))]);
+  assert.equal(a.kind,'committed');
+  assert.equal(b.kind,'version-conflict');
+  assert.equal(f.snapshot().receipts.size,1);
+  assert.equal(f.version(),4);
+});
+
+test('CAS failure after a staged mutation forces rollback', async () => {
+  const f=transactionFixture();
+  f.setFault('cas-conflict');
+  const r=await f.submit();
+  assert.equal(r.kind,'version-conflict');
+  assert.equal(r.receipt,undefined);
+  assert.equal(f.version(),3);
+  assert.equal(f.snapshot().receipts.size,0);
+  assert.equal(f.snapshot().audit.length,0);
+});
+
+test('unexpected CAS resulting version cannot produce receipt', async () => {
+  const f=transactionFixture();
+  f.setFault('bad-version');
+  assert.equal((await f.submit()).kind,'unconfirmed');
+  assert.equal(f.version(),3);
+  assert.equal(f.snapshot().receipts.size,0);
+});
+
+for (const fault of ['receipt','audit','before-commit']) {
+  test('atomic rollback on '+fault+' failure permits safe same-key retry', async () => {
+    const f=transactionFixture();
+    f.setFault(fault);
+    const result=await f.submit();
+    assert.equal(result.kind,'unconfirmed');
+    assert.equal(result.receipt,undefined);
+    assert.equal(f.version(),3);
+    assert.equal(f.snapshot().receipts.size,0);
+    assert.equal(f.snapshot().audit.length,0);
+    f.setFault('');
+    assert.equal((await f.submit()).kind,'committed');
+    assert.equal(f.version(),4);
+  });
+}
+
+test('interrupted response after commit is resolved by replay across service invocation', async () => {
+  const f=transactionFixture();
+  f.setFault('after-commit');
+  const unknown=await f.submit();
+  assert.equal(unknown.kind,'unconfirmed');
+  assert.equal(unknown.receipt,undefined);
+  assert.equal(f.version(),4);
+  f.setFault('');
+  const fresh=syncRepositoryHarness();
+  const retry=await fresh.submitSyncUpdate(f.repo,scopeA.accountId,raw());
+  assert.equal(retry.kind,'replay');
+  assert.equal(retry.receipt.resultingVersion,4);
+  assert.equal(f.snapshot().receipts.size,1);
+  assert.equal(f.snapshot().audit.length,1);
+});
+
+test('revoked or out-of-scope account cannot read an existing receipt', async () => {
+  const f=transactionFixture();
+  await f.submit();
+  const reads=f.reads();
+  f.scopes.set(scopeA.accountId,{...scopeA,active:false});
+  assert.equal((await f.submit()).kind,'denied');
+  f.scopes.set(scopeA.accountId,{...scopeA});
+  f.permissions.delete(scopeA.accountId);
+  assert.equal((await f.submit()).kind,'denied');
+  assert.equal(f.reads(),reads);
+});
+
+test('same UUID under another authorized account uses separate receipt and current CAS', async () => {
+  const f=transactionFixture();
+  await f.submit();
+  assert.equal((await f.submit(raw(),scopeB.accountId)).kind,'version-conflict');
+  const b=await f.submit(raw({expectedVersion:4}),scopeB.accountId);
+  assert.equal(b.kind,'committed');
+  assert.equal(b.receipt.accountId,scopeB.accountId);
+  assert.equal(f.snapshot().receipts.size,2);
+  assert.equal(f.version(),5);
+});
