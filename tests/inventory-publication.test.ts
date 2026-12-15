@@ -295,3 +295,50 @@ test('failed journal persistence does not commit retention audit',async()=>{
   await assert.rejects(()=>recordInventoryRetentionAudit(f.repo,evidence(),()=>now),/journal failure/);
   assert.equal(f.journal().length,0);
 });
+
+import { validateCommercialAskingPrice, evaluateCommercialBudget, type PriceDecision } from '../server/inventoryPricingPolicy.js';
+test('trusted lease INR synchronizes monthly rent and excludes sale price',()=>{
+  assert.deepEqual(validateCommercialAskingPrice('lease',{priceOrRent:45000},'INR'),{ok:true,amounts:{priceOrRent:45000,rent:45000,priceSale:null,askingPriceUnit:'INR'}});
+});
+test('trusted sale INR synchronizes price and excludes rent',()=>{
+  assert.deepEqual(validateCommercialAskingPrice('sale',{priceOrRent:9000000,priceSale:9000000,rent:null},'INR'),{ok:true,amounts:{priceOrRent:9000000,priceSale:9000000,rent:null,askingPriceUnit:'INR'}});
+});
+test('pre-leased purchase consideration remains distinct from tenant rent',()=>{
+  const r=validateCommercialAskingPrice('pre-leased',{priceOrRent:9000000,rent:50000},'INR');
+  assert.equal(r.ok,true);
+  assert.equal(evaluateCommercialBudget('pre-leased','pre-leased',r,null,100000),'outside-budget');
+  assert.equal(evaluateCommercialBudget('pre-leased','pre-leased',r,8000000,9500000),'within-budget');
+});
+test('server rejects forged INR provenance and unresolved units',()=>{
+  assert.deepEqual(validateCommercialAskingPrice('sale',{priceOrRent:90,askingPriceUnit:'INR'},'INR'),{ok:false,reason:'client-unit-marker'});
+  assert.equal(validateCommercialAskingPrice('sale',{priceOrRent:90},'unresolved').ok,false);
+  const known=validateCommercialAskingPrice('sale',{priceOrRent:90},'INR');
+  assert.equal(known.ok&&known.amounts.priceSale,90);
+});
+test('transaction-specific conflicting fields fail closed',()=>{
+  for(const [kind,raw] of [
+    ['lease',{priceOrRent:40000,rent:45000}],
+    ['lease',{priceOrRent:40000,priceSale:8000000}],
+    ['sale',{priceOrRent:9000000,priceSale:8500000}],
+    ['sale',{priceOrRent:9000000,rent:45000}],
+    ['pre-leased',{priceOrRent:9000000,rent:-1}],
+  ] as const)assert.equal(validateCommercialAskingPrice(kind,raw,'INR').ok,false);
+});
+test('nonfinite, negative, unsafe and string amounts fail closed',()=>{
+  for(const priceOrRent of [0,-1,NaN,Infinity,'9000000',Number.MAX_SAFE_INTEGER+1,null])
+    assert.equal(validateCommercialAskingPrice('sale',{priceOrRent},'INR').ok,false);
+});
+test('unknown prices and inconsistent persisted fields cannot qualify for a budget',()=>{
+  const bad=validateCommercialAskingPrice('sale',{priceOrRent:90},'unresolved');
+  assert.equal(evaluateCommercialBudget('sale','sale',bad,1,10000000),'unknown-price');
+  const inconsistent:PriceDecision={ok:true,amounts:{priceOrRent:9000000,priceSale:8000000,rent:null,askingPriceUnit:'INR'}};
+  assert.equal(evaluateCommercialBudget('sale','sale',inconsistent,null,10000000),'unknown-price');
+});
+test('budget bounds and transaction mismatch are explicit, including inclusive endpoints',()=>{
+  const lease=validateCommercialAskingPrice('lease',{priceOrRent:45000},'INR');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,45000,45000),'within-budget');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,46000,null),'outside-budget');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,50000,40000),'invalid-budget');
+  assert.equal(evaluateCommercialBudget('lease','lease',lease,null,null),'invalid-budget');
+  assert.equal(evaluateCommercialBudget('sale','lease',lease,null,10000000),'transaction-mismatch');
+});
