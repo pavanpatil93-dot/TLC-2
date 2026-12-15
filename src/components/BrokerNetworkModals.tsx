@@ -12,7 +12,8 @@ import {
   sanitizePublicRequirementBrief,
   SUPPORTED_BROKER_SEGMENTS,
 } from '../utils/brokerNetwork';
-import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
+import { PARTNER_MARKETS, PARTNER_SPECIALISATIONS, matchPartnerProperties, normalizePartnerMarket, normalizePartnerSpecialisation } from '../utils/brokerPartnerMatch';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -32,7 +33,7 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
   isAdmin,
   onClose,
 }) => {
-  const { activeAccount, createBrokerProfile, updateBrokerProfile, notify } = useTlcStore();
+  const { activeAccount, createBrokerProfile, updateBrokerProfile, notify, properties } = useTlcStore();
 
   const [name, setName] = useState('');
   const [company, setCompany] = useState('');
@@ -145,6 +146,15 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
           .filter(Boolean)
       )
     );
+
+  const togglePartnerTag = (raw: string, tag: string, normalize: (value: string) => string) => {
+    const existing = parseList(raw);
+    return (existing.some(value => normalize(value) === normalize(tag))
+      ? existing.filter(value => normalize(value) !== normalize(tag))
+      : [...existing, tag]).join(', ');
+  };
+  const savedMatches = editing && (isAdmin || editing.claimedByAccountId === activeAccount.id)
+    ? matchPartnerProperties(editing, properties) : [];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -395,11 +405,56 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
                 type="text"
                 value={specializationsText}
                 onChange={(e) => setSpecializationsText(e.target.value)}
-                placeholder="e.g. Office Leasing, Pre-Leased Retail, 3-4 BHK Luxury"
+                placeholder="e.g. Office Leasing, Retail Sale, Pre-Leased Investment"
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
               />
             </div>
           </div>
+
+          <section className="space-y-3 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3" aria-label="Commercial partner tags">
+            <div>
+              <div className="font-semibold">Pune micro-markets</div>
+              <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mb-2">Select the areas you actually cover. Existing custom values are retained.</p>
+              <div className="flex flex-wrap gap-1.5">
+                {PARTNER_MARKETS.map(tag => {
+                  const selected = parseList(locationsText).some(value => normalizePartnerMarket(value) === normalizePartnerMarket(tag));
+                  return <button key={tag} type="button" aria-pressed={selected}
+                    onClick={() => setLocationsText(current => togglePartnerTag(current, tag, normalizePartnerMarket))}
+                    className={`min-h-9 rounded-lg border px-2.5 text-xs ${selected ? 'border-[#E96932] text-[#B84514] bg-[#FFF1EB] dark:text-[#F48A5D] dark:bg-[#2B201B]' : 'border-[#DCD8D0] dark:border-[#2F373D]'}`}>{tag}</button>;
+                })}
+              </div>
+            </div>
+            <div>
+              <div className="font-semibold mb-2">Commercial specialisation</div>
+              <div className="flex flex-wrap gap-1.5">
+                {PARTNER_SPECIALISATIONS.map(tag => {
+                  const selected = parseList(specializationsText).some(value => normalizePartnerSpecialisation(value) === normalizePartnerSpecialisation(tag));
+                  return <button key={tag} type="button" aria-pressed={selected}
+                    onClick={() => setSpecializationsText(current => togglePartnerTag(current, tag, normalizePartnerSpecialisation))}
+                    className={`min-h-9 rounded-lg border px-2.5 text-xs ${selected ? 'border-[#E96932] text-[#B84514] bg-[#FFF1EB] dark:text-[#F48A5D] dark:bg-[#2B201B]' : 'border-[#DCD8D0] dark:border-[#2F373D]'}`}>{tag}</button>;
+                })}
+              </div>
+            </div>
+          </section>
+
+          {editing && (isAdmin || editing.claimedByAccountId === activeAccount.id) && (
+            <section className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2" aria-label="Matching property opportunities">
+              <div className="font-semibold">Matching commercial opportunities ({savedMatches.length})</div>
+              <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Based on saved tags only. Save and reopen to refresh changes. Only verified, approved and available commercial listings qualify.</p>
+              {savedMatches.length === 0 && <p>No exact matches. Confirm the profile's locations and specialisations first.</p>}
+              {savedMatches.slice(0, 20).map(property => {
+                const url = getCanonicalPropertyUrl(property);
+                const message = ['TLC CONNECT — Commercial opportunity matching your business focus.', url, 'Explore the listing and connect with TLC. You can also post your own commercial property for free.'].join('\n');
+                return <div key={property.id} className="flex flex-wrap items-center gap-2 border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
+                  <span className="flex-1 min-w-32">{property.projectName} · {property.location} · {property.propertyType}</span>
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="underline min-h-9 flex items-center">View listing</a>
+                  {isAdmin && <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" className="min-h-9 flex items-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-2">Share on WhatsApp</a>}
+                </div>;
+              })}
+              {savedMatches.length > 20 && <p>Showing first 20 matches. Refine the saved tags for a narrower selection.</p>}
+              {isAdmin && <p className="text-[11px]">Choose an appropriate recipient manually; only send with permission. The message includes the public listing link, not private contacts or unit details.</p>}
+            </section>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -588,11 +643,11 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
       <div className="fixed inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4">
+      <div className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-4">
         <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
           <div>
             <div className="text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]">
-              Secure Profile Ownership Verification
+              Step 1: verify mobile · Step 2: request TLC approval
             </div>
             <h3 className="text-base font-bold mt-0.5">Claim Profile · {profile.name}</h3>
           </div>
