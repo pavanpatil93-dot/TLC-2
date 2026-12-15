@@ -32,7 +32,7 @@ export function createCrmFoundationPostgresRepository(pool: Pool, schema: string
         return Boolean((await connection.query(`SELECT account_id FROM ${table('test_actors')} WHERE account_id=$1 AND role=$2 AND division=$3 AND active=true FOR SHARE`,[principal.id,principal.role,principal.division])).rowCount);
       },
       async getClient(id) {
-        const row=(await connection.query<CrmClientRecord>(`SELECT ${clientColumns} FROM ${clients} WHERE id=$1`,[id])).rows[0];
+        const row=(await connection.query<CrmClientRecord>(`SELECT ${clientColumns} FROM ${clients} WHERE id=$1 FOR SHARE`,[id])).rows[0];
         return row?client(row):null;
       },
       async resolveSource(id) {
