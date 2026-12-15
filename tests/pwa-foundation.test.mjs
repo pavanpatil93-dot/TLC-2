@@ -313,3 +313,133 @@ test('registration failure is nonfatal and can be retried explicitly', async () 
   assert.equal(await api.registerPwaWorker(container), registration);
   assert.equal(api.workerState(), 'ready');
 });
+
+
+function connectionHarness(initialOnline = true) {
+  const listeners = new Map(), exports = {}, navigator = { onLine: initialOnline };
+  const requests = [], timers = new Map();
+  let timerId = 0;
+  const sandbox = {
+    exports, navigator, AbortController,
+    setTimeout: fn => { timers.set(++timerId, fn); return timerId; },
+    clearTimeout: id => timers.delete(id),
+    window: {
+      addEventListener: (name, fn) => listeners.set(name, fn),
+      removeEventListener: (name, fn) => { if (listeners.get(name) === fn) listeners.delete(name); }
+    },
+    fetch: (url, options) => new Promise((resolve, reject) => requests.push({url, options, resolve, reject}))
+  };
+  const code = ts.transpileModule(read('src/pwa/connectivity.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, sandbox);
+  const emit = (name, online) => { if (online !== undefined) navigator.onLine = online; listeners.get(name)?.(); };
+  const response = (db = true) => new Response(JSON.stringify({ok:true, service:'the-leasing-company-api', integrations:{databaseConnected:db}}), {headers:{'content-type':'application/json'}});
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  return { api: exports, listeners, requests, timers, emit, response, flush };
+}
+
+test('normal online mount makes no probe; observed reconnection uses one anonymous no-store GET', async () => {
+  const h = connectionHarness();
+  const unsubscribe = h.api.subscribeConnection(() => {});
+  assert.equal(h.api.getConnectionState(), 'idle');
+  assert.equal(h.requests.length, 0);
+  h.emit('offline', false);
+  assert.equal(h.api.getConnectionState(), 'offline');
+  h.emit('online', true);
+  h.emit('online', true); h.emit('focus'); h.api.retryConnection();
+  assert.equal(h.api.getConnectionState(), 'checking');
+  assert.equal(h.requests.length, 1);
+  const {url, options} = h.requests[0];
+  assert.equal(url, '/api/health');
+  assert.equal(options.method, 'GET');
+  assert.equal(options.credentials, 'omit');
+  assert.equal(options.cache, 'no-store');
+  assert.equal(options.redirect, 'error');
+  assert.equal(options.body, undefined);
+  assert.equal(options.headers.Authorization, undefined);
+  h.requests[0].resolve(h.response());
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'reconnected');
+  h.api.dismissReconnectNotice();
+  assert.equal(h.api.getConnectionState(), 'idle');
+  unsubscribe();
+});
+
+test('healthy transport alone is insufficient: database unavailable or HTML response remains unconfirmed', async () => {
+  const h = connectionHarness(false);
+  const unsubscribe = h.api.subscribeConnection(() => {});
+  h.emit('online', true);
+  h.requests[0].resolve(h.response(false));
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'unavailable');
+  h.api.retryConnection();
+  h.requests[1].resolve(new Response('<html>login</html>', {headers:{'content-type':'text/html'}}));
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'unavailable');
+  h.api.retryConnection();
+  h.requests[2].resolve(h.response());
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'reconnected');
+  unsubscribe();
+});
+
+test('offline transition invalidates old probe even when its late response claims healthy', async () => {
+  const h = connectionHarness(false);
+  const unsubscribe = h.api.subscribeConnection(() => {});
+  h.emit('online', true);
+  h.emit('offline', false);
+  assert.equal(h.requests[0].options.signal.aborted, true);
+  h.emit('online', true);
+  h.requests[0].resolve(h.response());
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'checking');
+  h.requests[1].resolve(h.response());
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'reconnected');
+  unsubscribe();
+});
+
+test('timed-out probe aborts and late success cannot restore confirmed reachability', async () => {
+  const h = connectionHarness(false);
+  const unsubscribe = h.api.subscribeConnection(() => {});
+  h.emit('online', true);
+  [...h.timers.values()][0]();
+  assert.equal(h.requests[0].options.signal.aborted, true);
+  assert.equal(h.api.getConnectionState(), 'unavailable');
+  h.requests[0].resolve(h.response());
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'unavailable');
+  unsubscribe();
+});
+
+test('last subscriber cancels pending probe and remount reconciles without duplicate listeners', async () => {
+  const h = connectionHarness(false);
+  const a = h.api.subscribeConnection(() => {});
+  const b = h.api.subscribeConnection(() => {});
+  assert.equal(h.listeners.size, 4);
+  h.emit('online', true);
+  a();
+  assert.equal(h.requests[0].options.signal.aborted, false);
+  b();
+  assert.equal(h.requests[0].options.signal.aborted, true);
+  assert.equal(h.listeners.size, 0);
+  const c = h.api.subscribeConnection(() => {});
+  assert.equal(h.requests.length, 2);
+  h.requests[1].reject(new Error('fixture network failure'));
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'unavailable');
+  c();
+});
+
+test('resume reconciles missed browser network events; notice does not claim refreshed inventory', async () => {
+  const h = connectionHarness();
+  const unsubscribe = h.api.subscribeConnection(() => {});
+  h.emit('pageshow', false);
+  assert.equal(h.api.getConnectionState(), 'offline');
+  h.emit('focus', true);
+  h.requests[0].resolve(h.response());
+  await h.flush();
+  assert.equal(h.api.getConnectionState(), 'reconnected');
+  assert.match(read('src/components/OfflineNotice.tsx').toString(), /Refresh the relevant screen/);
+  assert.match(read('src/components/OfflineNotice.tsx').toString(), /No changes were automatically resubmitted/);
+  unsubscribe();
+});
