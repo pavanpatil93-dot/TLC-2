@@ -44,13 +44,14 @@ export interface GeographySummary{market:string;listingCount:number;verifiedAvai
  * name and market, not inferred tower/campus aliases.
  */
 export function buildPublicGeography(filtered:readonly PropertyItem[],allRows:readonly PropertyItem[],projects:readonly DirectoryProject[]){
-  const allowed=new Set(uniqueShortlistInventory(allRows).filter(isPublicDiscoveryRow).map(p=>p.id));
-  const rows=uniqueShortlistInventory(filtered).filter(p=>allowed.has(p.id)&&isPublicDiscoveryRow(p));
+  const authoritativeRows=uniqueShortlistInventory(allRows).filter(isPublicDiscoveryRow);
+  const allowed=new Map(authoritativeRows.map(p=>[p.id,p]));
+  const rows=uniqueShortlistInventory(filtered).flatMap(p=>{const current=allowed.get(p.id);return current&&isPublicDiscoveryRow(p)&&p.propertyCode===current.propertyCode?[current]:[];});
   const projectIds=new Map<string,DirectoryProject[]>();
   for(const p of projects)projectIds.set(p.id,[...(projectIds.get(p.id)||[]),p]);
   const groups=new Map<string,GeographyGroup>();
   const known=new Set<string>(CANONICAL_PUNE_LOCATIONS);
-  for(const p of rows){
+  const identity=(p:PropertyItem)=>{
     const name=publicLabel(p.projectName)??'Project name requires review';
     const canonical=canonicalizeLocation(p.location);
     const market=known.has(canonical)?canonical:'Location requires review';
@@ -58,19 +59,28 @@ export function buildPublicGeography(filtered:readonly PropertyItem[],allRows:re
     const d=candidates.length===1?candidates[0]:undefined;
     const confirmedAssociation=!!d&&d.division==='Commercial'&&d.verificationStatus!=='Needs Review'&&name!=='Project name requires review'&&market!=='Location requires review'&&[d.officialName,d.alternateName].some(n=>typeof n==='string'&&norm(n)===norm(name))&&canonicalizeLocation(d.locality)===market;
     // Keep canonical IDs internal. The public name stays from eligible inventory.
-    const key=(confirmedAssociation?'canonical:'+d!.id:'literal:'+norm(name))+':'+market;
+    const key=(name==='Project name requires review'?'unresolved:'+p.id:confirmedAssociation?'canonical:'+d!.id:'literal:'+norm(name))+':'+market;
+    return {key,name,market};
+  };
+  const evidenceGroups=new Map<string,PropertyItem[]>();
+  for(const p of authoritativeRows){const {key}=identity(p);const list=evidenceGroups.get(key)??[];list.push(p);evidenceGroups.set(key,list);}
+  for(const p of rows){
+    const {key,name,market}=identity(p);
     const g=groups.get(key)??{key,name,market,items:[],locationStatus:'missing' as const};
     g.items.push(p);groups.set(key,g);
   }
   for(const g of groups.values()){
-    const parsed=g.items.map(p=>parseRecordedMap(p.googleMapsUrl));
+    // Evidence is checked across the entire eligible group, not only the
+    // current filters: filtering cannot hide a conflicting sibling location.
+    const evidenceRows=evidenceGroups.get(g.key)??[];
+    const parsed=evidenceRows.map(p=>parseRecordedMap(p.googleMapsUrl));
     const evidence=parsed.filter((p):p is Extract<MapEvidence,{kind:'recorded-coordinate'}>=>p.kind==='recorded-coordinate');
     const distinct=new Set(evidence.map(e=>e.url));
     // A map link in a verified listing is still not independently verified geo
     // evidence. Never use opaque or conflicting evidence as a plotted point.
     if(distinct.size>1){g.locationStatus='conflicting';continue;}
-    if(g.market==='Location requires review'||g.name==='Project name requires review'||g.items.some(p=>p.verificationStatus!==VerificationStatus.VERIFIED)||parsed.some(p=>p.kind==='unsupported'||p.kind==='opaque')){g.locationStatus='unreviewed';continue;}
-    if(evidence.length===g.items.length&&evidence.length>0){g.locationStatus='recorded';g.coordinates=evidence[0].coordinates;g.mapUrl=evidence[0].url;}
+    if(g.market==='Location requires review'||g.name==='Project name requires review'||evidenceRows.some(p=>p.verificationStatus!==VerificationStatus.VERIFIED)||parsed.some(p=>p.kind==='unsupported'||p.kind==='opaque')){g.locationStatus='unreviewed';continue;}
+    if(evidence.length===evidenceRows.length&&evidence.length>0){g.locationStatus='recorded';g.coordinates=evidence[0].coordinates;g.mapUrl=evidence[0].url;}
     else if(evidence.length>0){g.locationStatus='unreviewed';}
   }
   const summaries=new Map<string,GeographySummary>();

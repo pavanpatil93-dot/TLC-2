@@ -56,4 +56,8 @@ eq(screen.includes('filtered={filteredProperties}'),true,'existing filters and r
 eq(ui.includes('inventoryLoadError?<p role="alert"'),true,'stale summary hidden');
 eq(ui.includes('rel="noopener noreferrer"'),true,'safe external link');
 eq(ui.includes('not independently verified'),true,'honest evidence label');
+eq(build([a],[a,{...b,googleMapsUrl:'https://maps.google.com/maps?q=18.56,73.95'}]).groups[0].locationStatus,'conflicting','filter cannot hide conflicting sibling evidence');
+eq(build([a],[a,{...b,googleMapsUrl:undefined}]).groups[0].mapUrl,undefined,'filter cannot hide incomplete sibling evidence');
+eq(build([{...a,googleMapsUrl:'https://maps.google.com/maps?q=18.56,73.95'}],[a]).groups[0].mapUrl,url,'authoritative current row preferred to stale filter object');
+eq(build([{...a,propertyCode:'LO-999'}],[a]).groups.length,0,'mismatched filtered code rejected');
 console.log(`${count} public geography assertions passed`);
