@@ -23,6 +23,8 @@ on:
       - 'src/utils/brokerProposalClient.ts'
       - 'src/components/BrokerProposalManagement.tsx'
       - 'tests/broker-proposal-client.test.mjs'
+      - 'src/utils/brokerProposalConnectivity.ts'
+      - 'tests/broker-proposal-connectivity.test.mjs'
       - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
   push:
@@ -49,6 +51,8 @@ on:
       - 'src/utils/brokerProposalClient.ts'
       - 'src/components/BrokerProposalManagement.tsx'
       - 'tests/broker-proposal-client.test.mjs'
+      - 'src/utils/brokerProposalConnectivity.ts'
+      - 'tests/broker-proposal-connectivity.test.mjs'
       - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
       - '.github/workflows/broker-partner-match.yml'
 permissions:
@@ -63,7 +67,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs tests/broker-proposal-repository.test.mjs tests/broker-proposal-client.test.mjs
+      - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs tests/broker-proposal-repository.test.mjs tests/broker-proposal-client.test.mjs tests/broker-proposal-connectivity.test.mjs
   postgres:
     runs-on: ubuntu-latest
     services:
