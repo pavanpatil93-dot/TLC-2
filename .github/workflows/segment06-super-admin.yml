@@ -9,9 +9,11 @@ on:
       - 'server/projections.ts'
       - 'server/superAdminPublicationPolicy.ts'
       - 'server/superAdminSubmissionPolicy.ts'
+      - 'server/superAdminInventoryMetrics.ts'
       - 'tests/super-admin-permissions.test.ts'
       - 'tests/super-admin-http.test.ts'
       - 'tests/super-admin-submission.test.ts'
+      - 'tests/super-admin-inventory-metrics.test.ts'
       - '.github/workflows/segment06-super-admin.yml'
   push:
     branches:
@@ -27,5 +29,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/super-admin-permissions.test.ts tests/super-admin-http.test.ts tests/super-admin-submission.test.ts
+      - run: npx --no-install tsx --test tests/super-admin-permissions.test.ts tests/super-admin-http.test.ts tests/super-admin-submission.test.ts tests/super-admin-inventory-metrics.test.ts
       - run: npm run lint
