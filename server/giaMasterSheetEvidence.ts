@@ -22,7 +22,7 @@ export interface GiaAuthenticatedTransport {
 interface Options { timeoutMs?:number; ttlMs?:number; now?:()=>number; }
 const normalize=(x:unknown)=>String(x??'').trim().toLowerCase().replace(/\s+/g,' ');
 const cell=(x:unknown)=>typeof x==='string'?x.trim():typeof x==='number'&&Number.isFinite(x)?String(x):'';
-const bounded=(value:number|undefined,fallback:number,max:number)=>Number.isFinite(value)&&value!>0?Math.min(Math.floor(value!),max):fallback;
+const bounded=(value:number|undefined,fallback:number,max:number)=>Number.isFinite(value)&&value!>0?Math.max(1,Math.min(Math.floor(value!),max)):fallback;
 function validateMetadata(m:Metadata,now:number){
  if(!m||m.sheetId!==GIA_SOURCE_SHEET||typeof m.revision!=='string'||!Number.isFinite(Date.parse(m.revision))||Date.parse(m.revision)>now||!Array.isArray(m.grids))throw Error('invalid-metadata');
  return tabs.map(title=>{
@@ -79,12 +79,13 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
   const acquire=async()=>{
    const session=await transport.authenticate({sheetId:GIA_SOURCE_SHEET,scopes:[GIA_READ_SCOPE,GIA_REVISION_SCOPE],signal});
    if(signal.aborted)throw Error('aborted');
-   const before=await session.metadata(signal),grids=validateMetadata(before,now());
+   const before=await session.metadata(signal);
+   if(signal.aborted)throw Error('aborted');
+   const grids=validateMetadata(before,now());
    const hit=cached;
    if(hit&&hit.e.revision===before.revision&&sameGrid(hit.grids,grids)&&now()-Date.parse(hit.e.fetchedAt)>=0&&now()-Date.parse(hit.e.fetchedAt)<ttl){
     return {e:hit.e,grids};
    }
-   cached=null;
    const ranges=await Promise.all(grids.map(g=>session.readFullGrid(g,signal)));
    const values=ranges.map((range,i)=>validateRange(range,grids[i]));
    const after=await session.metadata(signal),endGrids=validateMetadata(after,now());
