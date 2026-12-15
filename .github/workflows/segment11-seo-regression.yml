@@ -1,0 +1,20 @@
+name: Segment 11 SEO Regression
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  seo-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx --test scripts/test-segment11-seo.mts
+      - run: node --check scripts/audit-segment11-seo.mjs
+      - run: node --test scripts/test-segment11-technical-seo-compat.mjs
