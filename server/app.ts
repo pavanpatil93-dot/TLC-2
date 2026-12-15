@@ -1,4 +1,4 @@
-import { createGiaPublicReadRepository, type GiaEvidenceProvider } from './giaStrictEligibility.js';
+import { createGiaPublicReadRepository, type GiaEvidenceProvider, type GiaRepositorySnapshotOptions } from './giaStrictEligibility.js';
 import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
@@ -75,6 +75,7 @@ export interface TlcServerDeps {
   db: TlcDataRepository;
   masterSheet: MasterSheetService;
   giaSourceEvidence?: GiaEvidenceProvider;
+  giaSnapshotOptions?: GiaRepositorySnapshotOptions;
 }
 
 function handleRouteError(res: Response, err: unknown) {
@@ -668,7 +669,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // Tier 1: Public Verified Available Inventory (Strictly Sanitized)
   app.get('/api/public/photos/:id/:mediaId', async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const item = await publicDb.getPropertyByIdOrCode(req.params.id);
       const media = item?.mediaItems?.find(m => m.id === req.params.mediaId);
       if (!item || item.id !== req.params.id || !isVerifiedPublicAvailable(item) ||
@@ -698,7 +699,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/properties/public', async (_req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const all = await publicDb.listProperties();
       const verifiedPublic = all.filter(isVerifiedPublicAvailable).map(projectPublicProperty);
       res.json({
@@ -1602,7 +1603,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   app.get('/api/public/properties/:codeOrId', async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const codeOrId = decodeURIComponent(String(req.params.codeOrId || '')).trim();
       const prop = await publicDb.getPropertyByIdOrCode(codeOrId);
       if (!prop) {
@@ -1643,7 +1644,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/public/projects/:idOrSlug', async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const idOrSlug = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
       let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
       if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
@@ -1695,7 +1696,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/og/image/property/:codeOrId', async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const codeOrId = String(req.params.codeOrId || '').trim();
       const img = await resolveBinaryCoverImage('property', codeOrId, publicDb, masterSheet);
       res.setHeader('Content-Type', img.contentType);
@@ -1708,7 +1709,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/og/image/project/:idOrSlug', async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const idOrSlug = String(req.params.idOrSlug || '').trim();
       const img = await resolveBinaryCoverImage('project', idOrSlug, publicDb, masterSheet);
       res.setHeader('Content-Type', img.contentType);
@@ -1721,7 +1722,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/sitemap.xml', async (_req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const xml = await sitemap(publicDb);
       res.type('application/xml').set('Cache-Control', 'public, max-age=300').send(xml);
     } catch (err) {
@@ -1731,7 +1732,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get(['/api/og/page', '/api/og/page/:kind', '/api/og/page/:kind/:slug'], async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const rawPath = typeof req.params.kind === 'string' && typeof req.params.slug === 'string' ? `/${req.params.kind}/${encodeURIComponent(req.params.slug)}` : String(req.query.path || req.originalUrl || '/');
       const cleanPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
       const kind = req.params.kind;
@@ -2387,7 +2388,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.post('/api/enquiries', requireAuth, async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const principal = req.principal!;
       const body = (req.body ?? {}) as Partial<PropertyEnquiry>;
       if (body.contactConsent !== true) {
@@ -2495,7 +2496,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const publicEnquiryRateBuckets = new Map<string, number[]>();
   app.post('/api/enquiries/public', async (req, res) => {
     try {
-      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence);
+      const publicDb = await createGiaPublicReadRepository(db, deps.giaSourceEvidence, deps.giaSnapshotOptions);
       const clientIp =
         String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
         req.ip ||
