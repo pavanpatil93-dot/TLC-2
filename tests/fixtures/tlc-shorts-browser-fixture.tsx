@@ -1,6 +1,8 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ShortsFeed} from '../../src/features/shorts/ShortsFeed';
+import {ShortsDetailView} from '../../src/features/shorts/ShortsDetailView';
+import type {ShortsItem} from '../../src/features/shorts/shortsFeedController.mjs';
 import type {ShortsLoader} from '../../src/features/shorts/shortsFeedController.mjs';
 const item=(n:number,category='property-tour')=>({shortId:'s'+n,provider:'facebook',sourceUrl:'https://www.facebook.com/reel/'+n+'/',category,associations:[{type:'property',publicRef:'listing-'+n}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/'+n+'/'}});
 let fail=false,explored='',revoked=false;
@@ -43,6 +45,23 @@ async function run(){
  allow(0);await wait(()=>cards()[0].querySelector('[data-synthetic-player]'));
  allow(1);await wait(()=>cards()[1].querySelector('[data-synthetic-player]'));check(document.querySelectorAll('[data-synthetic-player]').length===1,'one active player');
  click('Close playback');await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'no external player requests');
+ const detail:ShortsItem={shortId:'s1',provider:'facebook',sourceUrl:'https://www.facebook.com/reel/1/',category:'property-tour',associations:[{type:'property',publicRef:'listing-1'},{type:'project',publicRef:'project-1'}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/1/'}};
+ let intents=0,last:unknown=null,shares=0,resolveShare:((v:unknown)=>void)|undefined;
+ const prepare=(id:string)=>{shares++;return new Promise<unknown>(r=>{resolveShare=r})};
+ const makeShare=(id:string)=>{const canonicalUrl='https://www.theleasingcompany.in/shorts/'+id;return {shortId:id,canonicalUrl,whatsappUrl:'https://wa.me/?text='+encodeURIComponent('Explore this commercial property video on The Leasing Company (TLC): '+canonicalUrl)}};
+ const renderDetail=(id:string)=>root.render(<ShortsDetailView key={id} item={{...detail,shortId:id}} prepareShare={prepare} createRequestKey={()=>'req-'+(intents+1)} onVisitIntent={q=>{intents++;last=q}}/>);
+ renderDetail('s1');await wait(()=>button('Prepare WhatsApp share'));
+ check(shares===0&&!document.querySelector('a[href^="https://wa.me"]'),'no share before explicit click');
+ click('Prepare WhatsApp share');await wait(()=>resolveShare);resolveShare!(makeShare('s1'));
+ await wait(()=>document.querySelector('a[href^="https://wa.me"]'));check(shares===1,'one share preparation');
+ const select=document.querySelector('select')!,consent=document.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+ check(button('Continue to site visit form')?.disabled,'consent gate');
+ select.selectedIndex=1;select.dispatchEvent(new Event('change',{bubbles:true}));consent.click();
+ await wait(()=>!button('Continue to site visit form')?.disabled);
+ const visit=button('Continue to site visit form')!;visit.click();visit.click();await wait(()=>intents===1);
+ check(JSON.stringify(last).includes('"publicRef":"listing-1"'),'canonical selection');check(document.body.textContent?.includes('No booking submitted'),'no false receipt');
+ click('Prepare WhatsApp share');const pending=resolveShare!;renderDetail('s2');await wait(()=>document.querySelector('select')?.selectedIndex===0);pending(makeShare('s1'));
+ await new Promise(r=>setTimeout(r,30));check(!document.querySelector('a[href^="https://wa.me"]'),'stale share removed on switch');check(button('Continue to site visit form')?.disabled,'consent reset');
  document.getElementById('result')!.textContent='PASS';
 }
 run().catch(e=>{document.getElementById('result')!.textContent='FAIL: '+String(e)});

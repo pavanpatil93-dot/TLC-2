@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {randomUUID} from 'node:crypto';
+import {createAtomicShortsVisitService} from '../server/tlcShortsAtomicVisit.mjs';
 import {createPostgresShortsAdapter} from '../server/tlcShortsPostgresAdapter.mjs';
 import {createPolicyBackedShortsCommitter} from '../server/tlcShortsModerationPolicy.mjs';
 import {createPublicShortsReader} from '../server/tlcShortsPublicRead.mjs';
@@ -115,6 +117,41 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
     const second=await reader.getPage({limit:1,category:'property-tour',associationType:'property',publicRef:'listing-public-1',cursor:first.nextCursor});
     assert.deepEqual(second.items,[]);assert.equal(second.nextCursor,null);
     assert.deepEqual((await reader.getPage({category:'project-tour'})).items.map(x=>x.shortId),['s9']);
+  });
+  const visitCommand={shortId:'sVisit',association:{type:'property',publicRef:'listing-public-1'},requestKey:'req-visit',contactConsent:true};
+  const visitOpts={clock:()=>1000,newReceiptId:randomUUID,resolveRequester:async(_tx,ctx)=>['a','b'].includes(ctx)?{requesterId:ctx,evidenceKey:'visit-'+ctx,version:1,consentRevision:1}:null,resolveReferral:async()=>({status:'verified',brokerId:'broker-v',evidenceKey:'ref-v',version:1})};
+  const visitA=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),visitOpts),visitB=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),visitOpts);
+  const visitRows=async()=>({visits:(await pool.query('SELECT requester_id,request_key,receipt_id,plan FROM tlc_shorts_p3_visit ORDER BY requester_id,request_key')).rows,audit:(await pool.query('SELECT receipt_id,requester_id,action FROM tlc_shorts_p3_visit_audit ORDER BY receipt_id')).rows});
+  await t.test('atomic visit: real concurrent connections yield one durable receipt and audit',async()=>{
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=5,payload=payload||'{\"siteVisitEligible\":true}'::jsonb WHERE kind='entity' AND evidence_key=$1",[entityKey]);
+    const k='facebook:991';
+    await evidence('rights',k,{identityKey:k,evidenceId:'visit-rights',basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,checkedAtMs:500,validUntilMs:2000});
+    for(const requesterId of ['a','b'])await evidence('principal','visit-'+requesterId,{requesterId,status:'Active',tokenVerified:true,contactConsent:true,consentPurpose:'shorts-site-visit',consentRevision:1,consentValidUntilMs:2000});
+    await evidence('principal','ref-v',{brokerId:'broker-v',status:'Active',referralVerified:true});
+    await sub(a,'sVisit','https://facebook.com/reel/991');await act(a,'sVisit','approve',1);await act(a,'sVisit','publish',2);
+    const results=await Promise.all([visitA.submit(visitCommand,'a'),visitB.submit(visitCommand,'a')]);
+    assert.equal(results[0].receiptId,results[1].receiptId);assert.deepEqual(results.map(r=>r.status).sort(),['accepted','replayed']);
+    const rows=await visitRows();assert.equal(rows.visits.length,1);assert.equal(rows.audit.length,1);assert.equal(rows.visits[0].plan.referral.brokerId,'broker-v');
+  });
+  await t.test('atomic visit: receipt replay after new pool and requester isolation',async()=>{
+    const freshPool=new pg.Pool({host:'127.0.0.1',port:5432,database:'tlc_shorts_ci',user:'shorts_ci',password:'shorts_ci_fixture_only',max:2,connectionTimeoutMillis:5000,ssl:false});
+    try{const service=createAtomicShortsVisitService(createPostgresShortsAdapter(freshPool),visitOpts);const r=await service.submit(visitCommand,'a');assert.equal(r.status,'replayed');const other=await service.submit(visitCommand,'b');assert.notEqual(other.receiptId,r.receiptId);assert.equal((await visitRows()).visits.length,2)}finally{await freshPool.end()}
+  });
+  await t.test('atomic visit: changed protected referral conflicts and revoked consent prevents replay',async()=>{
+    const other=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),{...visitOpts,resolveReferral:async()=>({status:'none'})});
+    assert.equal(await other.submit(visitCommand,'a'),null);
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"contactConsent\":false}'::jsonb WHERE kind='principal' AND evidence_key='visit-a'");
+    assert.equal(await visitA.submit(visitCommand,'a'),null);assert.equal((await visitRows()).visits.length,2);
+  });
+  await t.test('atomic visit: audit constraint rolls back staged receipt',async()=>{
+    const before=await visitRows();
+    await pool.query("ALTER TABLE tlc_shorts_p3_visit_audit ADD CONSTRAINT fixture_deny_new CHECK(action<>'site-visit-accepted') NOT VALID");
+    try{await assert.rejects(visitB.submit({...visitCommand,requestKey:'req-fail'},'b'),/shorts-visit-unavailable/);assert.deepEqual(await visitRows(),before)}
+    finally{await pool.query('ALTER TABLE tlc_shorts_p3_visit_audit DROP CONSTRAINT fixture_deny_new')}
+  });
+  await t.test('atomic visit: revoked rights prevent new visit or replay',async()=>{
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"permissionVerified\":false}'::jsonb WHERE kind='rights' AND evidence_key='facebook:991'");
+    assert.equal(await visitB.submit(visitCommand,'b'),null);assert.equal(await visitB.submit({...visitCommand,requestKey:'req-new'},'b'),null);assert.equal((await visitRows()).audit.length,2);
   });
  }finally{await pool.end()}
 });
