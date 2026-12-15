@@ -2,6 +2,7 @@ import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {Pool} from 'pg';
 import {executePublication,type PublicationEvidence, type PublicationContinuity, publicationEvidenceDigest} from '../server/superAdminTransactionalPublication.js';
+import {createSuperAdminRuntime,type AuthorizedEvidenceRepository} from '../server/superAdminRuntime.js';
 import {createTransactionalPublicationRepository} from '../server/superAdminPublicationPostgres.js';
 import {UserRole,InventoryTab,AvailabilityStatus,ArchiveStatus,VerificationStatus} from '../src/types/tlc.js';
 import type {AuthenticatedPrincipal} from '../server/roles.js';
@@ -19,14 +20,16 @@ before(async()=>{
  await pool.query('CREATE TABLE tlc_properties(id text PRIMARY KEY,property_code text NOT NULL,verification_status text NOT NULL,availability_status text NOT NULL,payload jsonb NOT NULL,updated_at timestamptz NOT NULL)');
  await pool.query('CREATE TABLE tlc_audit_logs(actor_id text NOT NULL,actor_email text NOT NULL,actor_role text NOT NULL,action text NOT NULL,resource_type text NOT NULL,resource_id text NOT NULL,metadata jsonb NOT NULL,created_at timestamptz NOT NULL)');
  await pool.query('CREATE UNIQUE INDEX fixture_audit_id ON tlc_audit_logs ((metadata->>\'id\'))');
+ await pool.query('CREATE TABLE tlc_user_profiles(user_id text PRIMARY KEY,email text NOT NULL,role text NOT NULL,status text NOT NULL)');
  await pool.query('CREATE TABLE fixture_actors(id text PRIMARY KEY,email text NOT NULL,role text NOT NULL,status text NOT NULL,division text NOT NULL)');
  await pool.query('CREATE TABLE fixture_evidence(property_id text PRIMARY KEY,evidence jsonb NOT NULL,current_revision text NOT NULL)');
  await pool.query('CREATE TABLE fixture_continuity(property_id text NOT NULL, version timestamptz NOT NULL, event jsonb NOT NULL, PRIMARY KEY(property_id,version))');
 });
 after(async()=>{await pool.end();});
 beforeEach(async()=>{
- await pool.query('TRUNCATE tlc_properties,tlc_audit_logs,fixture_actors,fixture_evidence,fixture_continuity');
+ await pool.query('TRUNCATE tlc_properties,tlc_audit_logs,fixture_actors,fixture_evidence,fixture_continuity,tlc_user_profiles');
  await pool.query('INSERT INTO tlc_properties VALUES($1,$2,$3,$4,$5::jsonb,$6::timestamptz)',[p.id,p.propertyCode,p.verificationStatus,p.availabilityStatus,JSON.stringify(p),v]);
+ await pool.query('INSERT INTO tlc_user_profiles VALUES($1,$2,$3,$4)',[principal.id,principal.email,principal.role,principal.status]);
  await pool.query('INSERT INTO fixture_actors VALUES($1,$2,$3,$4,$5)',[principal.id,principal.email,principal.role,principal.status,principal.division]);
  const e:PublicationEvidence={source:{sheetId:'1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0',
   propertyId:p.id,propertyCode:p.propertyCode,propertyVersion:v,projectId:p.projectId,sourceRef:p.sourceRef,
@@ -125,4 +128,32 @@ test('audit trigger corrupts persisted child; final readback rolls back property
    assert.deepEqual(await executePublication(repo,principal,cmd),{ok:false,code:'CONTINUITY_FAILED'});
    assert.equal((await saved()).version,v);assert.equal((await audits()).length,0);assert.equal((await children()).length,0);
  }finally{await pool.query('DROP TRIGGER fixture_child_corrupt ON tlc_audit_logs');await pool.query('DROP FUNCTION fixture_child_corrupt()');}
+});
+
+test('composed runtime publishes and resolves the same committed lineage through canonical inventory; revoked division denies reads',async()=>{
+ const ports:AuthorizedEvidenceRepository={
+  readActor:async(c,id,mode)=>(await c.query('SELECT id,email,role,status,division FROM fixture_actors WHERE id=$1'+(mode==='lock'?' FOR UPDATE':''),[id])).rows[0]??null,
+  readCurrentRevision:async(c,_sheet,mode)=>(await c.query('SELECT current_revision FROM fixture_evidence WHERE property_id=$1'+(mode==='lock'?' FOR UPDATE':''),[p.id])).rows[0]?.current_revision??null,
+  readRecord:async(c,id,version,mode)=>{
+   const base=(await c.query('SELECT evidence FROM fixture_evidence WHERE property_id=$1'+(mode==='lock'?' FOR UPDATE':''),[id])).rows[0]?.evidence;
+   if(base?.source.propertyVersion===version)return {kind:'root',observationId:'fixture-observation',evidence:base};
+   const event=(await c.query('SELECT event FROM fixture_continuity WHERE property_id=$1 AND version=$2::timestamptz'+(mode==='lock'?' FOR SHARE':''),[id,version])).rows[0]?.event;
+   if(!event)return null;
+   const audit=(await c.query("SELECT metadata FROM tlc_audit_logs WHERE metadata->>'id'=$1",[event.publicationAuditId])).rows[0]?.metadata;
+   return audit?{kind:'child',event,audit}:null;
+  },
+  appendChild:async(c,event)=>(await c.query('INSERT INTO fixture_continuity VALUES($1,$2::timestamptz,$3::jsonb) RETURNING event',[event.propertyId,event.afterVersion,JSON.stringify(event)])).rows[0]?.event??null,
+  readChild:async(c,id,version)=>(await c.query('SELECT event FROM fixture_continuity WHERE property_id=$1 AND version=$2::timestamptz FOR SHARE',[id,version])).rows[0]?.event??null
+ };
+ const runtime=createSuperAdminRuntime({approval:{scope:'isolated-non-production',sheetId:'1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0',repositoryContract:'publication-lineage-v1',reviewId:'fixture-review'},
+  inventoryPool:{connect:pool.connect.bind(pool)},publicationPool:{connect:pool.connect.bind(pool)},evidence:ports});
+ const result=await runtime.publish(principal,cmd);assert.equal(result.ok,true);
+ const scope={actorId:principal.id,segment:'Commercial',coverage:'commercial-management'} as const;
+ const report=await runtime.operationalReader.readInventory(scope);assert.equal(report.state,'complete');
+ if(report.state==='complete')assert.equal(report.records[0].approvalStatus,'Approved');
+ await pool.query("UPDATE fixture_actors SET division='Residential'");
+ assert.equal((await runtime.operationalReader.readInventory(scope)).state,'unavailable');
+ await pool.query("UPDATE fixture_actors SET division='Commercial'");
+ await pool.query("UPDATE fixture_evidence SET current_revision='rev-b'");
+ assert.equal((await runtime.operationalReader.readInventory(scope)).state,'unavailable');
 });
