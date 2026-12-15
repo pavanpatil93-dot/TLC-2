@@ -161,3 +161,53 @@ test('public static cache actually writes eligible responses, reuses hits, and b
   assert.equal(await sandbox.publicAsset(req), response);
   assert.equal(writes, 1); assert.equal(fetches, 1); assert.deepEqual(deleted, ['old-0']);
 });
+
+
+test('explicit cache modes, partial and conditional requests bypass the worker', () => {
+  const { events } = worker();
+  const base = request('/assets/index-Abcd1234.js');
+  const variants = [
+    ...['no-store', 'reload', 'no-cache', 'only-if-cached'].map(cache => ({ ...base, cache })),
+    ...['range', 'if-range', 'if-none-match', 'if-modified-since', 'if-match', 'if-unmodified-since'].map(name => request('/assets/index-Abcd1234.js', 'script', 'GET', { [name]: 'fixture' })),
+    request('/assets/index-Abcd1234.js', 'script', 'GET', { 'cache-control': 'max-age=0' }),
+    request('/assets/index-Abcd1234.js', 'script', 'GET', { pragma: 'no-cache' })
+  ];
+  for (const req of variants) {
+    let intercepted = false;
+    events.fetch({ request: req, respondWith: () => { intercepted = true; } });
+    assert.equal(intercepted, false);
+  }
+});
+
+test('worker rejects partial and mismatched response representations', () => {
+  const { sandbox } = worker();
+  const req = request('/assets/index-Abcd1234.js');
+  const good = { status: 200, redirected: false, type: 'basic', url: req.url, headers: new Headers({ 'content-type': 'application/javascript', 'cache-control': 'public, immutable' }) };
+  assert.equal(sandbox.cacheable(req, good), true);
+  assert.equal(sandbox.cacheable(req, { ...good, status: 206 }), false);
+  assert.equal(sandbox.cacheable(req, { ...good, url: 'https://tlc.example/other.js' }), false);
+  const headers = new Headers(good.headers); headers.set('content-range', 'bytes 0-10/100');
+  assert.equal(sandbox.cacheable(req, { ...good, headers }), false);
+});
+
+test('invalid cached response is discarded and replaced only with eligible anonymous response', async () => {
+  const { sandbox } = worker();
+  const req = request('/assets/index-Abcd1234.js');
+  sandbox.Request = class { constructor(original, opts) { Object.assign(this, original, opts); } };
+  const bad = { status: 200, redirected: false, type: 'basic', headers: new Headers({'content-type':'application/javascript','cache-control':'private'}) };
+  const good = { status: 200, redirected: false, type: 'basic', url: req.url, headers: new Headers({'content-type':'application/javascript','cache-control':'public, immutable'}), clone() { return this; } };
+  let deletes = 0, writes = 0;
+  sandbox.caches = { open: async () => ({ match: async () => bad, delete: async () => { deletes++; }, put: async () => { writes++; }, keys: async () => [] }) };
+  sandbox.fetch = async r => { assert.equal(r.credentials, 'omit'); return good; };
+  assert.equal(await sandbox.publicAsset(req), good);
+  assert.equal(deletes, 1); assert.equal(writes, 1);
+});
+
+test('worker activation cleans only old TLC entry-cache versions', async () => {
+  const { sandbox, events } = worker();
+  let pending; const removed = [];
+  sandbox.caches = { keys: async () => ['tlc-public-entry-v1', 'tlc-public-entry-v2', 'unrelated-cache'], delete: async k => { removed.push(k); } };
+  events.activate({ waitUntil: value => { pending = value; } });
+  await pending;
+  assert.deepEqual(removed, ['tlc-public-entry-v1']);
+});
