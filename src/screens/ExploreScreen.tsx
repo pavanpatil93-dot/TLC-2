@@ -37,7 +37,7 @@ import {
   classifyLocationMatch,
   canonicalizeLocation,
 } from '../utils/matching';
-import { matchesPublicSearch } from '../utils/publicPropertySearch';
+import { discoveryRows, matchesPublicSearch } from '../utils/publicPropertySearch';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -80,6 +80,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const isStaff = isStaffSession && portalView === 'admin';
   const selectedType = isStaff ? staffType : publicType;
+  const scopedProperties = useMemo(() => discoveryRows(properties, isStaff), [properties, isStaff]);
   type ExploreView = 'grid' | 'table';
   const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
   const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {
@@ -102,8 +103,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
   const searchQuery = filter.query.trim();
-  const [privateSearch, setPrivateSearch] = useState<{ query: string; ids: Set<string>; failed: boolean }>();
-  const privateResult = canSearchPrivate && privateSearch?.query === searchQuery ? privateSearch : undefined;
+  const [privateSearch, setPrivateSearch] = useState<{ accountId: string; query: string; ids: Set<string>; failed: boolean }>();
+  const privateResult = canSearchPrivate && privateSearch?.accountId === activeAccount.id && privateSearch.query === searchQuery ? privateSearch : undefined;
   useEffect(() => {
     setPrivateSearch(undefined);
     if (!canSearchPrivate || !searchQuery) return;
@@ -115,7 +116,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
-        setPrivateSearch({ query: searchQuery, ids: new Set(response.ok ? response.data?.ids : []), failed: !response.ok });
+        setPrivateSearch({ accountId: activeAccount.id, query: searchQuery, ids: new Set(response.ok ? response.data?.ids : []), failed: !response.ok });
       }
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -125,8 +126,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     const q = filter.query.trim().toLowerCase();
     const toleranceFactor = 1 + filter.tolerancePercent / 100;
 
-    const list = properties.filter((p) => {
-      if (!isStaff && (p.portfolio !== 'Commercial' || p.approvalStatus !== 'Approved' || p.sourceMissingFromMasterSheet)) return false;
+    const list = scopedProperties.filter((p) => {
       if (isStaff && filter.verificationFilter === 'Archive') {
         if (!isClosedOrArchived(p)) return false;
       } else {
@@ -234,11 +234,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     });
 
     return sorted;
-  }, [properties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType]);
+  }, [scopedProperties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType]);
 
   const shortlistedItems = useMemo(
-    () => properties.filter((p) => shortlistIds.includes(p.id)),
-    [properties, shortlistIds]
+    () => scopedProperties.filter((p) => shortlistIds.includes(p.id)),
+    [scopedProperties, shortlistIds]
   );
 
   const toggleLocation = (loc: string) => {
@@ -690,7 +690,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         )}
       </div>
 
-      {inventoryLoadError && properties.length > 0 && (
+      {inventoryLoadError && scopedProperties.length > 0 && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
           <span>Live inventory refresh failed. Displayed records may not reflect current availability.</span>
           <button type="button" onClick={() => void refreshLiveWorkspace(false)} className="rounded-md border border-current px-3 py-2 font-semibold">Retry refresh</button>
@@ -698,7 +698,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       )}
       {/* Empty State / High-Density 4-Column Grid / Table View */}
       {filteredProperties.length === 0 ? (
-        inventoryLoadError && properties.length === 0 ? (
+        inventoryLoadError && scopedProperties.length === 0 ? (
           <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-8 text-center space-y-2.5">
             <div className="text-sm font-semibold text-[#92400E] dark:text-[#FCD34D]">
               Live inventory database temporarily unavailable

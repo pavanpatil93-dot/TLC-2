@@ -1,0 +1,28 @@
+name: Segment 05 Discovery Regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/utils/publicPropertySearch.ts'
+      - 'src/screens/ExploreScreen.tsx'
+      - 'src/components/PropertyCard.tsx'
+      - 'src/store/useTlcStore.ts'
+      - 'src/utils/calculations.ts'
+      - 'src/types/tlc.ts'
+      - 'server/projections.ts'
+      - 'scripts/test-public-property-search.mts'
+      - 'scripts/test-public-discovery-privacy.mts'
+      - '.github/workflows/segment-05-discovery-regression.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npx --no-install tsx scripts/test-public-property-search.mts
+      - run: npx --no-install tsx scripts/test-public-discovery-privacy.mts
