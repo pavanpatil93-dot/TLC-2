@@ -40,7 +40,7 @@ export class CrmSyncCoordinator{
   private readonly reviews=new Map<string,ConflictReview>();
   constructor(session:SyncSession,private readonly storage:FencedSyncStorage,private readonly transport:BoundSyncTransport,
     private readonly isCurrent:(session:Readonly<SyncSession>)=>boolean){
-    if(!ID.test(session.accountId)||!ID.test(session.epoch)||!equalSession(session,transport.session))throw new Error('SESSION_MISMATCH');
+    if(typeof session.accountId!=='string'||typeof session.epoch!=='string'||!ID.test(session.accountId)||!ID.test(session.epoch)||!equalSession(session,transport.session))throw new Error('SESSION_MISMATCH');
     this.session=Object.freeze({...session});
   }
   /** Also call storage adapter's atomic epoch revocation on account transition. */
@@ -50,8 +50,8 @@ export class CrmSyncCoordinator{
   }
   private async load(){
     this.check();const raw=await this.storage.load(this.session);this.check();
-    return {expected:raw===null?null:validateSyncSnapshot(raw,this.session.accountId).revision,
-      snapshot:raw===null?emptySyncSnapshot(this.session.accountId):validateSyncSnapshot(raw,this.session.accountId)};
+    const snapshot=raw===null?emptySyncSnapshot(this.session.accountId):validateSyncSnapshot(raw,this.session.accountId);
+    return {expected:raw===null?null:snapshot.revision,snapshot};
   }
   private async mutate<T extends {snapshot:SyncSnapshot}>(fn:(s:SyncSnapshot)=>T):Promise<T>{
     for(let i=0;i<4;i++){
@@ -80,7 +80,7 @@ export class CrmSyncCoordinator{
     })).snapshot);}
   async resumeAuthorization(operationId:string){return this.exclusive(async()=>(
     await this.mutate(s=>({snapshot:resumeSyncAuthorization(s,this.session,operationId)}))).snapshot);}
-  /** Explicit invocation; no background timer. At most three sends per call, eight lifetime.
+  /** Explicit invocation; no background timer. At most one send per call, eight lifetime.
    * Transport should bound request duration and honor Retry-After/backoff; this coordinator
    * stops after any uncertain delivery, so repeated sends require another explicit call.
    */
