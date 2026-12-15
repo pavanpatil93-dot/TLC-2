@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createCrmFoundationService, CrmFoundationError, type CreateCrmRequirement } from '../server/crmFoundationRepository';
+import { createCrmFoundationService, CrmFoundationError, type CreateCrmRequirement, type CrmFoundationRepository, type CrmFoundationTransaction } from '../server/crmFoundationRepository';
 import { createCrmFoundationPostgresRepository } from '../server/crmFoundationPostgres';
 import { fixture, newTestPool, CRM_PG_ENABLED } from './fixtures/crmFoundationPostgresFixture';
 import { UserRole } from '../src/types/tlc';
@@ -61,9 +61,8 @@ test('postgres competing version updates preserve append-only assignment history
 });
 test('postgres transaction failure after writes rolls back client requirement history and receipt',opts,async()=>{
   const f=await fixture();try{
-    const failing={transaction:<T>(work:Parameters<typeof f.repo.transaction<T>>[0])=>f.repo.transaction(async tx=>{
-      const result=await work(tx);throw new Error('synthetic before commit failure');
-      return result;
+    const failing: CrmFoundationRepository={transaction:<T>(work:(tx:CrmFoundationTransaction)=>Promise<T>)=>f.repo.transaction(async tx=>{
+      await work(tx);throw new Error('synthetic before commit failure');
     })};
     const bad=createCrmFoundationService(failing);
     await assert.rejects(bad.create(admin,input),/before commit failure/);
