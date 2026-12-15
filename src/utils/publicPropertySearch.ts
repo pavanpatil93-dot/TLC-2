@@ -56,38 +56,56 @@ export interface PublicSearchEntry {
   property: PropertyItem;
   identity: readonly string[];
   fields: readonly string[];
+  tokenSet?: ReadonlySet<string>;
+  identityWords?: readonly string[];
+  compactIdentity?: ReadonlySet<string>;
+  normalizedCode?: string;
+  normalizedProject?: string;
+  normalizedLocation?: string;
 }
 const compactSearch = (value: string) => value.replace(/\s+/g, '');
 
 export function buildPublicSearchIndex(rows: readonly PropertyItem[], canonicalLocation: SearchNormalizer, canonicalProject: SearchNormalizer): PublicSearchEntry[] {
   return rows.filter(isPublicDiscoveryRow).map(property => {
     const identity = [...new Set([property.projectName, property.location, canonicalLocation(property.location), canonicalProject(property.projectName)].map(normalizeSearch).filter(Boolean))];
-    return { property, identity, fields: [...identity, ...[property.propertyCode, property.propertyType, property.transactionType, property.furnishing].map(value => normalizeSearch(String(value ?? '')))] };
+    const fields=[...identity,...[property.propertyCode,property.propertyType,property.transactionType,property.furnishing].map(value=>normalizeSearch(String(value??'')))];
+    return {property,identity,fields,tokenSet:new Set(fields.flatMap(f=>f.split(' '))),identityWords:[...new Set(identity.flatMap(f=>f.split(' ')))],compactIdentity:new Set(identity.map(compactSearch)),normalizedCode:normalizeSearch(property.propertyCode),normalizedProject:normalizeSearch(property.projectName),normalizedLocation:normalizeSearch(property.location)};
   });
 }
 
-function tokenWeight(token: string, identity: readonly string[], fields: readonly string[]): number {
-  if (fields.some(field => field.split(' ').includes(token))) return 12;
-  if (identity.some(field => field === token || compactSearch(field) === token)) return 11;
-  if (fields.some(field => field.includes(token))) return 7;
-  if (identity.some(field => field.split(' ').some(word => nearWord(token, word)))) return 3;
+function tokenWeight(token:string,entry:PublicSearchEntry):number {
+  const {identity,fields}=entry;
+  if(entry.tokenSet?.has(token)??fields.some(field=>field.split(' ').includes(token)))return 12;
+  if(entry.compactIdentity?.has(token)??identity.some(field=>field===token||compactSearch(field)===token))return 11;
+  if(fields.some(field=>field.includes(token)))return 7;
+  if((entry.identityWords??identity.flatMap(field=>field.split(' '))).some(word=>nearWord(token,word)))return 3;
   return 0;
 }
 
-export function publicSearchScore(query: string, entry: PublicSearchEntry): number | null {
-  if (query.length > 160) return null;
-  const q = normalizeSearch(query);
-  if (!q) return query.trim() ? null : 0;
-  const tokens = q.split(/\s+/);
-  if (tokens.length > 24) return null;
-  const weights = tokens.map(token => tokenWeight(token, entry.identity, entry.fields));
-  if (weights.some(weight => !weight)) return null;
-  const code = normalizeSearch(entry.property.propertyCode);
-  const project = normalizeSearch(entry.property.projectName);
-  const location = normalizeSearch(entry.property.location);
-  const bonus = code === q ? 100 : project === q ? 80 : location === q ? 60 :
-    entry.identity.includes(q) ? 45 : entry.identity.some(field => field.startsWith(q)) ? 25 : 0;
-  return weights.reduce((sum, weight) => sum + weight, bonus);
+function compilePublicQuery(query:string):{q:string;tokens:string[]}|null{
+  if(query.length>160)return null;
+  const q=normalizeSearch(query);
+  if(!q)return query.trim()?null:{q:'',tokens:[]};
+  const tokens=q.split(/\s+/);
+  return tokens.length>24?null:{q,tokens};
+}
+function scoreCompiled(entry:PublicSearchEntry,compiled:ReturnType<typeof compilePublicQuery>):number|null{
+  if(!compiled)return null;
+  const {q,tokens}=compiled;
+  if(!q)return 0;
+  let sum=0;
+  for(const token of tokens){const weight=tokenWeight(token,entry);if(!weight)return null;sum+=weight;}
+  const code=entry.normalizedCode??normalizeSearch(entry.property.propertyCode);
+  const project=entry.normalizedProject??normalizeSearch(entry.property.projectName);
+  const location=entry.normalizedLocation??normalizeSearch(entry.property.location);
+  const bonus=code===q?100:project===q?80:location===q?60:entry.identity.includes(q)?45:entry.identity.some(field=>field.startsWith(q))?25:0;
+  return sum+bonus;
+}
+export function publicSearchScore(query:string,entry:PublicSearchEntry):number|null{return scoreCompiled(entry,compilePublicQuery(query));}
+export function scorePublicSearchIndex(query:string,index:readonly PublicSearchEntry[]):Map<string,number|null>{
+  if(!query.trim())return new Map();
+  const compiled=compilePublicQuery(query);
+  return new Map(index.map(entry=>[entry.property.id,scoreCompiled(entry,compiled)]));
 }
 
 export interface PublicSearchSuggestion { kind: 'Project' | 'Location'; label: string; }

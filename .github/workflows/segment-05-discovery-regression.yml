@@ -29,6 +29,10 @@ on:
       - 'src/utils/publicRecommendations.ts'
       - 'src/components/PublicRequirementRecommendations.tsx'
       - 'scripts/test-public-recommendations.mts'
+      - 'src/utils/publicPagination.ts'
+      - 'src/utils/useBoundedPage.ts'
+      - 'src/components/PublicPagination.tsx'
+      - 'scripts/test-public-pagination.mts'
       - 'src/utils/matching.ts'
       - 'src/utils/projectMedia.ts'
       - '.github/workflows/segment-05-discovery-regression.yml'
@@ -57,3 +61,5 @@ jobs:
       - run: npx --no-install tsx scripts/test-public-geography.mts
 
       - run: npx --no-install tsx scripts/test-public-recommendations.mts
+
+      - run: npx --no-install tsx scripts/test-public-pagination.mts

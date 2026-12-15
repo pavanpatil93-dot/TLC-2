@@ -37,12 +37,16 @@ import {
   classifyLocationMatch,
   canonicalizeLocation,
 } from '../utils/matching';
-import { buildPublicSearchIndex, discoveryRows, publicSearchScore, publicSearchSuggestions } from '../utils/publicPropertySearch';
+import { buildPublicSearchIndex, discoveryRows, scorePublicSearchIndex, publicSearchSuggestions } from '../utils/publicPropertySearch';
 import { normalizeProjectKey } from '../utils/projectMedia';
 import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
 import { selectPublicShortlist } from '../utils/publicShortlist';
 import { GeographicDiscovery } from '../components/GeographicDiscovery';
 import { PublicRequirementRecommendations } from '../components/PublicRequirementRecommendations';
+import { PublicPagination } from '../components/PublicPagination';
+import { PUBLIC_PAGE_SIZE, searchPageScope, sortPublicResults } from '../utils/publicPagination';
+import { useBoundedPage } from '../utils/useBoundedPage';
+import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -94,9 +98,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     try{await navigator.clipboard.writeText(shareSearchUrl);setSearchLinkStatus('Filter link copied.');}
     catch{setSearchLinkStatus('Select and copy the filter link below.');}
   };
-  const scopedProperties = useMemo(() => discoveryRows(properties, isStaff), [properties, isStaff]);
+  const scopedProperties = useMemo(() => {const rows=discoveryRows(properties, isStaff);if(isStaff)return rows;const publicRows=new Set(rows);return uniqueShortlistInventory(properties).filter(p=>publicRows.has(p));}, [properties, isStaff]);
   const publicSearchIndex = useMemo(() => isStaff ? [] : buildPublicSearchIndex(scopedProperties, canonicalizeLocation, normalizeProjectKey), [scopedProperties, isStaff]);
-  const publicScores = useMemo(() => new Map(publicSearchIndex.map(entry => [entry.property.id, publicSearchScore(filter.query, entry)])), [publicSearchIndex, filter.query]);
+  const publicScores = useMemo(() => scorePublicSearchIndex(filter.query, publicSearchIndex), [publicSearchIndex, filter.query]);
   const [dismissedSuggestionQuery, setDismissedSuggestionQuery] = useState<string | null>(null);
   const suggestions = useMemo(() => isStaff || dismissedSuggestionQuery === filter.query ? [] : publicSearchSuggestions(filter.query, publicSearchIndex, canonicalizeLocation), [isStaff, dismissedSuggestionQuery, filter.query, publicSearchIndex]);
   type ExploreView = 'grid' | 'table' | 'geography' | 'requirements';
@@ -236,6 +240,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       return true;
     });
 
+    if(!isStaff)return sortPublicResults(list,filter.sortBy,q,publicScores);
     const sorted = [...list];
     sorted.sort((a, b) => {
       if (filter.sortBy === 'PriceLowHigh') {
@@ -259,6 +264,10 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
     return sorted;
   }, [scopedProperties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType, publicScores]);
+
+  const pageScope=searchPageScope(filter,selectedType,txMode,viewMode,activeAccount.id+':'+(isStaff?'staff':'public'));
+  const publicPage=useBoundedPage(isStaff?[]:filteredProperties,pageScope,PUBLIC_PAGE_SIZE);
+  const displayedProperties=isStaff?filteredProperties:publicPage.items;
 
   const shortlistedItems = useMemo(
     () => selectPublicShortlist(properties, shortlistIds).items,
@@ -690,7 +699,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       {/* Results Header & Batch Shortlist Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
         <div className="text-[#646D72] dark:text-[#9AA3A8]" role="status" aria-live="polite">
-          {!isStaff && viewMode === 'requirements' ? 'Requirement recommendations' : <>Showing{' '}
+          {!isStaff && viewMode === 'requirements' ? 'Requirement recommendations' : <>{!isStaff && viewMode !== 'geography' && filteredProperties.length>0 ? 'Showing '+publicPage.first+'–'+publicPage.last+' of ' : 'Showing '}
           <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
             {filteredProperties.length}
           </span>{' '}
@@ -739,8 +748,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           <button type="button" onClick={() => void refreshLiveWorkspace(false)} className="rounded-md border border-current px-3 py-2 font-semibold">Retry refresh</button>
         </div>
       )}
+      {!isStaff && (viewMode==='grid'||viewMode==='table') && publicPage.total>0 && <PublicPagination label="Property search results" {...publicPage} onPage={publicPage.setPage}/>}
       {/* Empty State / High-Density 4-Column Grid / Table View */}
-      {!isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? <GeographicDiscovery filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/> : filteredProperties.length === 0 ? (
+      {!isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? <GeographicDiscovery scope={pageScope} filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/> : filteredProperties.length === 0 ? (
         inventoryLoadError && scopedProperties.length === 0 ? (
           <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-8 text-center space-y-2.5">
             <div className="text-sm font-semibold text-[#92400E] dark:text-[#FCD34D]">
@@ -789,7 +799,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         )
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
-          {filteredProperties.map((p) => (
+          {displayedProperties.map((p) => (
             <PropertyCard
               key={p.id}
               property={p}

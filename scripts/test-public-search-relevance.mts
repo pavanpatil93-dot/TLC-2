@@ -36,6 +36,6 @@ check(JSON.stringify(suggestions('gera'))===JSON.stringify(publicSearchSuggestio
 const forged = {...a,property:rows[4]};check(publicSearchSuggestions('secret',[forged],canonicalizeLocation).length===0,'recheck eligibility at suggestion boundary');
 const screen=readFileSync(new URL('../src/screens/ExploreScreen.tsx',import.meta.url),'utf8');
 check(screen.includes('isStaff ? [] : buildPublicSearchIndex(scopedProperties'),'staff scope excluded');
-check(screen.indexOf("filter.sortBy === 'AreaHighLow'")<screen.indexOf('const relevance ='),'explicit sort before relevance');
+check(screen.includes('if(!isStaff)return sortPublicResults(list,filter.sortBy,q,publicScores)'),'public stable sort delegation');
 check(screen.includes('aria-label="Project and location suggestions"'),'accessible suggestion group');
 console.log(`${count} public search relevance assertions passed`);
