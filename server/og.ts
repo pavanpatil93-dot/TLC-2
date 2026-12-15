@@ -122,6 +122,10 @@ export function findProjectBySlugOrId(
   projects = projects.filter((p) => p.division === 'Commercial');
   const clean = decodeURIComponent(String(identifier || '')).trim().toLowerCase();
   if (!clean) return null;
+  if (['prj-cp-0197','cp-0197','gera-imperium-alpha','gera-imperium-alpha-kharadi'].includes(clean)) {
+    const canonical = projects.filter(p => p.id === 'prj-cp-0197');
+    return canonical.length === 1 ? canonical[0] : null;
+  }
 
   const byId = projects.find((p) => p.id.toLowerCase() === clean);
   if (byId) return byId;
@@ -271,6 +275,7 @@ export async function resolveBinaryCoverImage(
           unitNumber: '',
         };
         const projectMatches = approvedCentral.filter((m) => {
+          if (prj.id === 'prj-cp-0197') return m.scope === 'PROJECT' && m.projectId === prj.id;
           const scope = m.scope || 'PROJECT';
           if (scope === 'UNIT') return false;
           if (m.projectId && m.projectId === prj.id) return true;
