@@ -4,9 +4,10 @@ import { revokeCurrentSession, type LogoutProvider } from '../server/authLogout'
 import { confirmRegistrationProfile } from '../server/authRegistration';
 import type { AuthServiceResult, SessionPayload } from '../server/auth';
 import type { UserProfileRecord } from '../server/db';
-import type { User } from '@supabase/supabase-js';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
+import type { ServerRuntimeConfig } from '../server/config';
 import type { Request, Response as ExpressResponse } from 'express';
-import { buildPrincipalFromSupabaseUser, createAuthMiddlewares, type AuthService } from '../server/auth';
+import { buildPrincipalFromSupabaseUser, createAuthMiddlewares, createSupabaseAuthService, type AuthService } from '../server/auth';
 import type { AuthenticatedPrincipal } from '../server/roles';
 import { UserRole } from '../src/types/tlc';
 import { test, afterEach } from 'node:test';
@@ -537,4 +538,98 @@ test('cookie operation error releases coordinator without unlocked retry', async
   const locks: AuthCookieLock = {request(_name, _options, callback) {return callback();}};
   await assert.rejects(withAuthCookieLock(async () => {runs++; throw Error('operation failed');}, locks));
   assert.equal(runs, 1);
+});
+
+type IssuanceMethod = 'password' | 'refresh' | 'otp' | 'signup';
+type IssuanceScenario = 'live' | 'revoked' | 'foreign-provider-user' | 'provider-error' | 'repository-error' | 'missing-lookup';
+function issuanceService(scenario: IssuanceScenario, options: { noSession?: boolean; staffDisabled?: boolean; staff?: boolean } = {}) {
+  const accessToken = syntheticSessionJwt();
+  const providerUser = {
+    ...syntheticAuthUser({}, {}, options.staff ? 'synthetic@theleasingcompany.in' : 'synthetic@example.invalid'),
+    id: liveUserId, identities: [{id: 'synthetic-identity'}],
+  };
+  const returnedSession = options.noSession ? null : {access_token: accessToken, refresh_token: 'synthetic-refresh', expires_at: Math.floor(Date.now()/1000)+600};
+  const calls: string[] = [];
+  const issue = async () => ({data: {user: providerUser, session: returnedSession}, error: null});
+  const provider = {
+    auth: {
+      signInWithPassword: issue, refreshSession: issue, verifyOtp: issue, signUp: issue,
+      async getUser(token: string) {
+        calls.push('provider');
+        assert.equal(token, accessToken);
+        if (scenario === 'provider-error') return {data: {user: null}, error: new Error('synthetic private failure')};
+        return {data: {user: scenario === 'foreign-provider-user'
+          ? {...providerUser, id:'cccccccc-cccc-4ccc-8ccc-cccccccccccc'} : providerUser}, error: null};
+      },
+    },
+  } as unknown as SupabaseClient;
+  const config = {
+    supabaseUrl: 'https://synthetic.example.invalid', supabaseAnonKey: 'synthetic-key',
+    supabaseProjectMatchesExpected: true, staffSignInEnabled: !options.staffDisabled,
+  } as ServerRuntimeConfig;
+  const auth = createSupabaseAuthService(config,
+    async id => {calls.push('profile'); assert.equal(id, liveUserId); return options.staff ? {role: UserRole.ADMIN, status: 'Active'} : null;},
+    scenario === 'missing-lookup' ? undefined : async (sessionId, userId) => {
+      calls.push('repository'); assert.equal(sessionId, liveSessionId); assert.equal(userId, liveUserId);
+      if (scenario === 'repository-error') throw new Error('synthetic database failure');
+      return scenario !== 'revoked';
+    }, () => provider);
+  return {auth, calls, accessToken};
+}
+function issueVia(auth: AuthService, method: IssuanceMethod) {
+  switch (method) {
+    case 'password': return auth.signInWithPassword('synthetic@example.invalid', 'synthetic-password', false);
+    case 'refresh': return auth.refreshSession('synthetic-refresh');
+    case 'otp': return auth.verifyPhoneOtp('9000000000', '123456');
+    case 'signup': return auth.registerUser({name:'Synthetic', email:'synthetic@example.invalid', phone:'9000000000', password:'synthetic-password', role:UserRole.OWNER});
+  }
+}
+for (const method of ['password', 'refresh', 'otp', 'signup'] as const) {
+  test('actual auth service ' + method + ' issues credentials only after verified live account/session lookup', async () => {
+    const good = issuanceService('live');
+    const result = await issueVia(good.auth, method);
+    assert.equal(result.ok, true);
+    assert.equal(result.data?.accessToken, good.accessToken);
+    assert.equal(result.data?.principal?.id, liveUserId);
+    assert.deepEqual(good.calls, ['provider','repository','profile']);
+    for (const scenario of ['revoked','foreign-provider-user','provider-error','repository-error','missing-lookup'] as const) {
+      const bad = issuanceService(scenario);
+      const denied = await issueVia(bad.auth, method);
+      assert.equal(denied.ok, false, scenario);
+      assert.equal(denied.statusCode, 503, scenario);
+      assert.equal(denied.code, 'SESSION_LIVENESS_UNCONFIRMED', scenario);
+      assert.equal(denied.data, undefined, scenario);
+      assert.ok(!bad.calls.includes('profile'), scenario);
+      if (scenario === 'foreign-provider-user' || scenario === 'provider-error') assert.deepEqual(bad.calls, ['provider']);
+      if (scenario === 'missing-lookup') assert.deepEqual(bad.calls, []);
+    }
+  });
+}
+test('signup awaiting email confirmation preserves pending enrollment without issuing session', async () => {
+  const {auth, calls} = issuanceService('missing-lookup', {noSession: true});
+  const result = await issueVia(auth, 'signup');
+  assert.equal(result.ok, true);
+  assert.equal(result.data?.principal?.status, 'Pending Approval');
+  assert.equal(result.data?.accessToken, undefined);
+  assert.equal(result.data?.refreshToken, undefined);
+  assert.deepEqual(calls, ['profile']);
+});
+test('staff disable flag rejects ordinary password, OTP and refresh issuance', async () => {
+  for (const method of ['password','otp','refresh'] as const) {
+    const {auth} = issuanceService('live', {staff:true, staffDisabled:true});
+    const result = await issueVia(auth, method);
+    assert.equal(result.ok, false, method);
+    assert.equal(result.statusCode, 403, method);
+    assert.equal(result.data, undefined, method);
+  }
+});
+test('actual bearer service rejects revoked, foreign and unavailable sessions before profile resolution', async () => {
+  for (const scenario of ['revoked','foreign-provider-user','provider-error','repository-error','missing-lookup'] as const) {
+    const {auth, accessToken, calls} = issuanceService(scenario);
+    assert.equal(await auth.verifyAccessToken(accessToken), null, scenario);
+    assert.ok(!calls.includes('profile'), scenario);
+  }
+  const good = issuanceService('live');
+  assert.equal((await good.auth.verifyAccessToken(good.accessToken))?.id, liveUserId);
+  assert.deepEqual(good.calls, ['provider','repository','profile']);
 });
