@@ -40,6 +40,8 @@ function followUpState(lead: CrmLead, today: string): Exclude<FollowUpFilter, 'A
   if (lead.status === 'Closed Won' || lead.status === 'Closed Lost') return 'Closed';
   const date = (lead.nextFollowUp || '').trim().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'Unscheduled';
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return 'Unscheduled';
   return date <= today ? 'Due' : 'Upcoming';
 }
 
