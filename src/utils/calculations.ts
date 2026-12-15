@@ -90,18 +90,21 @@ export function normalizeSalePriceInr(raw: number | null | undefined): number {
 
 export function primaryAmountForProperty(property: PropertyItem): number {
   const stdTx = resolveStandardTransactionType(property.transactionType, property.tab);
+  if (property.portfolio === 'Commercial') {
+    // The canonical asking amount is INR; reject contradictory or invalid
+    // positive mirrors rather than letting consumers choose different prices.
+    const amount = property.priceOrRent;
+    const mirror = stdTx === StandardTransactionType.LEASE ? property.rent : property.priceSale;
+    if (!Number.isFinite(amount) || amount <= 0) return 0;
+    if (mirror != null && mirror !== 0 && mirror !== amount) return 0;
+    if (stdTx !== StandardTransactionType.LEASE && property.askingPriceUnit !== 'INR' && amount <= 500) return 0;
+    return amount;
+  }
   if (stdTx === StandardTransactionType.LEASE) {
     const raw = property.rent && property.rent > 0 ? property.rent : property.priceOrRent;
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   }
   const raw = property.priceSale && property.priceSale > 0 ? property.priceSale : property.priceOrRent;
-  if (property.portfolio === 'Commercial') {
-    // Canonical amount fields are rupees. Never infer crore from magnitude.
-    // Legacy small values lack unit evidence and are withheld pending review.
-    if (!Number.isFinite(raw) || raw <= 0) return 0;
-    if (property.askingPriceUnit !== 'INR' && raw <= 500) return 0;
-    return raw;
-  }
   return normalizeSalePriceInr(raw);
 }
 

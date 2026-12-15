@@ -448,3 +448,18 @@ test('actual runtime sync write interlock prevents all importer calls',async()=>
     assert.equal(r.status,503);assert.equal((await r.json()).code,'INVENTORY_SYNC_WRITE_DISABLED');assert.equal(calls,0);
   }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
+
+test('shared commercial pricing rejects conflicting mirrors across CRM and OG consumers',()=>{
+  const sale={...fixture,tab:InventoryTab.OFFICE_OUTRIGHT,transactionType:'Sale',priceOrRent:9000000,priceSale:8000000,askingPriceUnit:'INR'} as PropertyItem;
+  assert.equal(primaryAmountForProperty(sale),0);
+  assert.equal(primaryAmountForProperty({...fixture,priceOrRent:45000,rent:40000}),0);
+  assert.equal(primaryAmountForProperty({...fixture,priceOrRent:45000,rent:-1}),0);
+  assert.equal(primaryAmountForProperty({...fixture,priceOrRent:0,rent:45000}),0);
+  assert.equal(primaryAmountForProperty({...sale,priceSale:9000000}),9000000);
+});
+test('shared commercial price helper preserves valid preleased asking amount and legacy absent mirror',()=>{
+  const p={...fixture,tab:InventoryTab.PRE_LEASED,transactionType:'Pre-Leased Sale',priceOrRent:9000000,priceSale:9000000,rent:50000,askingPriceUnit:'INR'} as PropertyItem;
+  assert.equal(primaryAmountForProperty(p),9000000);
+  assert.equal(primaryAmountForProperty({...p,priceSale:null}),9000000);
+  assert.equal(primaryAmountForProperty({...fixture,rent:null}),40000);
+});
