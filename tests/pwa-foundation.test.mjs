@@ -450,7 +450,7 @@ test('resume reconciles missed browser network events; notice does not claim ref
 function syncHarness() {
   const exports = {};
   const code = ts.transpileModule(read('server/segment12/syncContract.ts').toString(), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  runInNewContext(code, { exports, Buffer, require: name => {
+  runInNewContext(code, { exports, Buffer, TextDecoder, require: name => {
     assert.equal(name, 'node:crypto');
     return { createHash };
   } });
@@ -839,4 +839,47 @@ test('numeric lexemes cannot round or normalize into a valid operation version',
   for(const numeric of ['3.0','3e0','3.0000000000000001','-0','9007199254740993']) {
     assert.equal(sync.prepareOperation(raw().replace('"expectedVersion":3','"expectedVersion":'+numeric)),null);
   }
+});
+
+
+test('byte boundary accepts shared UTF-8 operation vectors without changing digest', () => {
+  for (const v of wireFixtures.vectors) {
+    const prepared = sync.prepareWireOperation(Buffer.from(v.raw,'utf8'));
+    assert.equal(prepared.fingerprint,v.fingerprint);
+    assert.equal(prepared.canonical,v.canonical);
+  }
+});
+
+test('malformed UTF-8, BOM and oversized byte envelopes fail closed', () => {
+  for (const bytes of [[0xc0,0xaf],[0xed,0xa0,0x80],[0xf0,0x9f,0x92],[0xff],[0xef,0xbb,0xbf,0x7b,0x7d],Array(16385).fill(0x20)]) {
+    const input=Buffer.from(bytes);
+    assert.throws(()=>sync.decodeSyncUtf8(input));
+    assert.equal(sync.prepareWireOperation(input),null);
+  }
+});
+
+test('byte limit is measured before decoding, including multibyte Unicode', () => {
+  assert.equal(sync.decodeSyncUtf8(Buffer.alloc(16384,32)).length,16384);
+  const multibyte=Buffer.from('प'.repeat(5462),'utf8');
+  assert.throws(()=>sync.decodeSyncUtf8(multibyte));
+});
+
+test('wire receipt must match exact UTF-8, account and committed version', () => {
+  for (const v of wireFixtures.vectors) {
+    const prepared=sync.prepareWireOperation(Buffer.from(v.raw));
+    const response={status:200,contentType:'application/json',body:Buffer.from(v.acknowledgement)};
+    assert.equal(sync.classifySyncWireResponse(scopeA,prepared,response),'acknowledged');
+    assert.equal(sync.classifySyncWireResponse(scopeB,prepared,response),'review');
+    assert.equal(sync.classifySyncWireResponse(scopeA,prepared,{...response,body:Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),response.body])}),'review');
+    assert.equal(sync.classifySyncWireResponse(scopeA,prepared,{...response,body:Buffer.from([0xff])}),'review');
+  }
+});
+
+test('wire transport failure classification never treats malformed error body as acknowledgement', () => {
+  const prepared=sync.prepareWireOperation(Buffer.from(raw()));
+  for (const v of wireFixtures.retryCases) {
+    assert.equal(sync.classifySyncWireResponse(scopeA,prepared,{status:v.status,contentType:'text/html',body:Buffer.from([0xff])}),v.outcome);
+  }
+  assert.equal(sync.classifySyncWireResponse(scopeA,prepared,null),'retry-same-operation');
+  assert.equal(sync.classifySyncWireResponse({...scopeA,active:false},prepared,{status:200,contentType:'application/json',body:Buffer.from([0xff])}),'denied');
 });
