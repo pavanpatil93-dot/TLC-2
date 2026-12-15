@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { selectOwnerListings } from '../server/ownerListings.ts';
+const principal = {"id":"account-A","name":"Same Name","role":"Property Owner","status":"Active","tokenVerified":true};
+const item = {"id":"unit-A","submittedById":"account-A","portfolio":"Commercial","tab":"Off Lease","propertyCode":"TLC-A","projectName":"Example","location":"Pune","propertyType":"Office","carpetAreaSqFt":500,"builtUpAreaSqFt":700,"priceOrRent":45000,"availabilityStatus":"Not Confirmed","verificationStatus":"Pending","approvalStatus":"Pending Review","archiveStatus":"Active","lastUpdated":"2026-12-15","ownerName":"Same Name","ownerPhone":"private","brokerPhone":"private","unitNumber":"private","remarks":"private","mediaItems":[{"url":"private"}],"source":"private"};
+test("Own pending listing included", () => assert.ok((()=>selectOwnerListings(principal,[item]).length===1)()));
+test("Same name, different account excluded", () => assert.ok((()=>selectOwnerListings(principal,[{...item,submittedById:"account-B"}]).length===0)()));
+test("Unclaimed name match excluded", () => assert.ok((()=>selectOwnerListings(principal,[{...item,submittedById:undefined}]).length===0)()));
+test("Residential excluded", () => assert.ok((()=>selectOwnerListings(principal,[{...item,portfolio:"Residential"}]).length===0)()));
+test("Residential tab excluded despite commercial flag", () => assert.ok((()=>selectOwnerListings(principal,[{...item,tab:"Resi Rent"}]).length===0)()));
+test("Suspended and pending accounts excluded", () => assert.ok((()=>["Suspended","Pending Approval"].every(status=>selectOwnerListings({...principal,status},[item]).length===0))()));
+test("Unverified principal and other roles excluded", () => assert.ok((()=>selectOwnerListings({...principal,tokenVerified:false},[item]).length===0&&selectOwnerListings({...principal,role:"Broker"},[item]).length===0)()));
+test("Private metadata omitted", () => assert.ok((()=>["ownerName","ownerPhone","brokerPhone","unitNumber","remarks","mediaItems","source","submittedById"].every(key=>!(key in selectOwnerListings(principal,[item])[0])))()));
+test("Archived listing remains identifiable without publishing", () => assert.ok((()=>selectOwnerListings(principal,[{...item,archiveStatus:"Archived"}])[0].archiveStatus==="Archived")()));
+test("Empty principal ID fails closed", () => assert.ok((()=>selectOwnerListings({...principal,id:" "},[{...item,submittedById:" "}]).length===0)()));
