@@ -17,7 +17,7 @@ async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'u
     authService: { verifyAccessToken: async () => mode === 'unauthenticated' ? null : ({id:'admin-fixture', email:'admin@example.invalid', name:'Fixture Admin', role:UserRole.SUPER_ADMIN, status:'Active'}) },
     db: {
       getPropertyByIdOrCode: async () => existing,
-      compareAndSetProperty: async (_old: PropertyItem,p: PropertyItem) => { saves++; return mode === 'stale' ? null : mode === 'unpublished' ? {...p, approvalStatus:'Pending Review'} : p; },
+      commitPropertyChange: async (_old: PropertyItem,p: PropertyItem) => { saves++; if(mode === 'stale')return null; if(mode === 'unpublished')return {...p,approvalStatus:'Pending Review'}; resolutions++;audits++;return p; },
       resolveReverificationRequestsForProperty: async () => { resolutions++; },
       recordAuditLog: async () => { audits++; },
     },
@@ -41,6 +41,7 @@ test('approved persisted commercial listing succeeds with redacted response', as
   assert.equal(r.body.ok, true);
   assert.equal(r.saves, 1);
   assert.equal(r.resolutions, 1);
+  assert.equal(r.audits,1);assert.equal(r.sheetCalls,0);
   assert.doesNotMatch(JSON.stringify(r.body), /PRIVATE_/);
 });
 for (const [name, patch] of Object.entries({
@@ -462,4 +463,15 @@ test('shared commercial price helper preserves valid preleased asking amount and
   assert.equal(primaryAmountForProperty(p),9000000);
   assert.equal(primaryAmountForProperty({...p,priceSale:null}),9000000);
   assert.equal(primaryAmountForProperty({...fixture,rent:null}),40000);
+});
+
+test('runtime recovery interlock refuses unsafe incomplete imports without accessing repository',async()=>{
+  let calls=0;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',role:UserRole.SUPER_ADMIN,status:'Active'})},
+    db:{getIncompleteInventoryState:async()=>{calls++;throw Error('unexpected read');},upsertProperty:async()=>{calls++;throw Error('unexpected write');}},masterSheet:{}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
+    const r=await fetch('http://127.0.0.1:'+a.port+'/api/admin/incomplete-inventory/fixture/complete',{method:'POST',headers:{Authorization:'Bearer synthetic','Content-Type':'application/json'},body:'{}'});
+    assert.equal(r.status,503);assert.equal((await r.json()).code,'INCOMPLETE_IMPORT_WRITE_DISABLED');assert.equal(calls,0);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
