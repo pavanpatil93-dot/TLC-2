@@ -2558,6 +2558,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
       }
 
+      const shortlist = (req.body as { giaShortlistIds?: unknown })?.giaShortlistIds;
+      let shortlistNote = '';
+      if (shortlist !== undefined) {
+        const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
+          ? validateGiaShortlist(shortlist, await db.listProperties()) : null;
+        if (!selected) {
+          res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
+          return;
+        }
+        shortlistNote = '\nGIA shortlist: ' + selected.map(item => item.propertyCode).join(', ');
+      }
+
       const verifiedReferral = body.refToken?.trim()
         ? await verifyAndResolveReferral(body.refToken.trim(), config, db)
         : null;
@@ -2608,7 +2620,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         submissionChannel: 'Public Share Link',
         preferredDate: body.preferredDate?.trim() || undefined,
         preferredTime: body.preferredTime?.trim() || undefined,
-        message: body.message?.trim() || defaultMsg,
+        message: (body.message?.trim() || defaultMsg) + shortlistNote,
         status: 'New',
         createdAt: today,
         updatedAt: today,
