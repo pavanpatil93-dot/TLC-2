@@ -12,65 +12,65 @@ test("Instagram reel canonical identity and case", ()=>{const x=parseShortUrl('h
 
 test("Facebook reel preserves opaque numeric ID as text", ()=>{const x=parseShortUrl('https://m.facebook.com/reel/12345678901234567890?mibextid=abc');assert.equal(x.contentId,'12345678901234567890');assert.equal(x.canonicalUrl,'https://www.facebook.com/reel/12345678901234567890/')});
 
-test("Opaque share requires resolution: https://facebook.com/share/r/Abc123/", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'unresolved');assert.equal(x.canonicalUrl,undefined);assert.equal(x.identityKey,undefined)});
+test("Opaque share requires resolution: https://facebook.com/share/r/Abc123/", ()=>{const x=parseShortUrl("https://facebook.com/share/r/Abc123/");assert.equal(x.status,'unresolved');assert.equal(x.canonicalUrl,undefined);assert.equal(x.identityKey,undefined)});
 
-test("Opaque share requires resolution: https://fb.watch/Abc123/", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'unresolved');assert.equal(x.canonicalUrl,undefined);assert.equal(x.identityKey,undefined)});
+test("Opaque share requires resolution: https://fb.watch/Abc123/", ()=>{const x=parseShortUrl("https://fb.watch/Abc123/");assert.equal(x.status,'unresolved');assert.equal(x.canonicalUrl,undefined);assert.equal(x.identityKey,undefined)});
 
-test("Opaque share requires resolution: https://instagram.com/share/reel/Abc123/", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'unresolved');assert.equal(x.canonicalUrl,undefined);assert.equal(x.identityKey,undefined)});
+test("Opaque share requires resolution: https://instagram.com/share/reel/Abc123/", ()=>{const x=parseShortUrl("https://instagram.com/share/reel/Abc123/");assert.equal(x.status,'unresolved');assert.equal(x.canonicalUrl,undefined);assert.equal(x.identityKey,undefined)});
 
-test("Reject unsafe or unsupported URL 1", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 1", ()=>{const x=parseShortUrl("http://youtube.com/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 2", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 2", ()=>{const x=parseShortUrl("//youtube.com/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 3", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 3", ()=>{const x=parseShortUrl("javascript:alert(1)");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 4", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 4", ()=>{const x=parseShortUrl("data:text/html,hello");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 5", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 5", ()=>{const x=parseShortUrl("https://youtube.com.evil.test/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 6", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 6", ()=>{const x=parseShortUrl("https://evil.test@youtube.com/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 7", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 7", ()=>{const x=parseShortUrl("https://youtube.com@evil.test/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 8", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 8", ()=>{const x=parseShortUrl("https://youtube.com:443/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 9", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 9", ()=>{const x=parseShortUrl("https://127.0.0.1/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 10", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 10", ()=>{const x=parseShortUrl("https://[::1]/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 11", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 11", ()=>{const x=parseShortUrl("https://youtube.com./shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 12", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 12", ()=>{const x=parseShortUrl("https://%79outube.com/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 13", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 13", ()=>{const x=parseShortUrl("https://youtube.com\\@evil.test/shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 14", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 14", ()=>{const x=parseShortUrl("https://youtube.com/shorts/%41bCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 15", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 15", ()=>{const x=parseShortUrl("https://youtube.com/a/../shorts/AbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 16", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 16", ()=>{const x=parseShortUrl("https://youtube.com/shorts/AbCdEf123_-/extra");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 17", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 17", ()=>{const x=parseShortUrl("https://youtube.com/shorts/short");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 18", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 18", ()=>{const x=parseShortUrl("https://youtube.com/watch?v=AbCdEf123_-&v=ZbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 19", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 19", ()=>{const x=parseShortUrl("https://youtube.com/watch?v=AbCdEf123_-&%76=ZbCdEf123_-");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 20", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 20", ()=>{const x=parseShortUrl("https://youtube.com/shorts/AbCdEf123_-?x=%0a");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 21", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 21", ()=>{const x=parseShortUrl("https://youtube.com/shorts/AbCdEf123_-\n");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 22", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 22", ()=>{const x=parseShortUrl("https://instagram.com/p/AbCdE_123/");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 23", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 23", ()=>{const x=parseShortUrl("https://instagram.com/reel/AbCdE_123/embed/");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 24", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 24", ()=>{const x=parseShortUrl("https://facebook.com/reel/abc123");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 25", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 25", ()=>{const x=parseShortUrl("https://facebook.com/watch/?v=123");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 26", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 26", ()=>{const x=parseShortUrl("https://youtube.com/redirect?q=https://evil.test");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
-test("Reject unsafe or unsupported URL 27", ()=>{const x=parseShortUrl(u);assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
+test("Reject unsafe or unsupported URL 27", ()=>{const x=parseShortUrl("https://youtube.com/shorts/AbCdEf123_-?x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");assert.equal(x.status,'invalid');assert.equal(x.canonicalUrl,undefined)});
 
 test("Reject non-string input", ()=>assert.equal(parseShortUrl({url:'https://youtube.com/shorts/AbCdEf123_-'}).status,'invalid'));
 
