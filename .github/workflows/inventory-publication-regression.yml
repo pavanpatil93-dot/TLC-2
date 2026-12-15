@@ -32,5 +32,8 @@ jobs:
       - run: npx --no-install tsx --test tests/inventory-postgres.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
+      - run: npx --no-install tsx --test tests/crm-enquiry-privacy.test.ts tests/crm-preleased-matching.test.ts tests/segment01-crm-enquiry-integration.test.ts
+        env:
+          TLC_SYNTHETIC_INVENTORY_DB: '1'
       - run: npm run lint
       - run: npm run build
