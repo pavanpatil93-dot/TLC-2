@@ -172,3 +172,19 @@ test('revoked assignee cannot be used for new writes; authorized original receip
     assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:2,operations:2});
   }finally{await f.close();}
 });
+
+test('canonical actor-authorized transaction rolls back when activity persistence fails and safely retries',opts,async()=>{
+  const f=await canonicalFixture();try{
+    const a=await f.service.create(admin,command);
+    const before=await f.service.read(admin,a.requirementId);
+    const update={operationId:'op-2',requirementId:a.requirementId,expectedVersion:1,description:'Changed',assignedToId:null};
+    await f.pool.query('ALTER TABLE '+f.t('activities')+" ADD CONSTRAINT synthetic_reject_version CHECK(version=1)");
+    await assert.rejects(f.service.update(admin,update),(e:unknown)=>(e as {code?:string}).code==='23514');
+    assert.deepEqual(await f.service.read(admin,a.requirementId),before);
+    assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:1,operations:1});
+    await f.pool.query('ALTER TABLE '+f.t('activities')+' DROP CONSTRAINT synthetic_reject_version');
+    const receipt=await f.service.update(admin,update);
+    assert.equal(receipt.version,2);assert.deepEqual(await f.service.update(admin,update),receipt);
+    assert.deepEqual(await f.counts(),{clients:1,requirements:1,activities:2,operations:2});
+  }finally{await f.close();}
+});
