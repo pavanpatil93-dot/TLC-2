@@ -1,4 +1,4 @@
-import type { BrokerProfile, PropertyItem } from '../types/tlc';
+import type { BrokerProfile, BrokerRequirement, PropertyItem } from '../types/tlc';
 
 export const PARTNER_MARKETS = [
   'Kharadi', 'Viman Nagar', 'Mundhwa', 'Wagholi', 'Hadapsar', 'Magarpatta',
@@ -397,4 +397,146 @@ export function reconcileBrokerDirectory(server: readonly BrokerProfile[], works
   }
   return { ...base, queues, decisions, fresh,
     workspaceOnlyIds: [...workspaceIds].filter(([id, rows]) => !serverIds.has(id) && rows.some(p => p.directorySheet === 'Commercial Brokers' || p.directorySheet === 'Land & Multi-Segment')).length };
+}
+
+export type BrokerRequirementQueue = 'review' | 'candidates' | 'noCandidates';
+export type BrokerRequirementCandidate = { propertyCode: string; projectName: string; location: string; carpetSqFt: number; amountInr: number };
+export type BrokerRequirementAuditRow = { requirementCode: string; transactionType: string; propertyType: string; issues: string[]; manualChecks: string[]; candidates: BrokerRequirementCandidate[]; queue: BrokerRequirementQueue };
+const REQUIREMENT_SEGMENTS = new Set(['Commercial','Land','Pre-Leased / Investment','Industrial / Warehouse']);
+const canonicalKey = (s: string) => s.trim().toLowerCase();
+const validCode = (s: string) => !!s && s === s.trim() && /^[a-z0-9][a-z0-9_-]*$/i.test(s);
+const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const optionalBound = (v: unknown) => v == null || v === 0 || positive(v);
+const distinctStrings = (values: readonly string[]) => new Set(values.map(canonicalKey).filter(Boolean));
+
+function requirementCategory(type: string): string | null {
+  const key = normalize(type);
+  if (['office','office space'].includes(key)) return 'office';
+  if (key === 'shop' || key === 'showroom') return key;
+  if (['retail','retail space'].includes(key)) return 'retail';
+  if (['warehouse','industrial','industrial warehouse'].includes(key)) return 'warehouse';
+  if (['commercial land','land','plot'].includes(key)) return 'land';
+  return null;
+}
+function requirementCategoryMatches(wanted: string, actual: string | null) {
+  return wanted === actual || (wanted === 'retail' && (actual === 'shop' || actual === 'showroom'));
+}
+function propertyIdentityCounts<T>(rows: readonly T[], pick: (row: T) => string) {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const key = canonicalKey(pick(row));
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
+/** Mirrors the existing legacy sale-amount convention (0.25–500 means crore).
+ * Conflicting recorded amounts are never silently selected. */
+function requirementPropertyAmount(p: PropertyItem, lease: boolean): number | null {
+  const convert = (n: number) => !lease && n >= 0.25 && n <= 500 ? n * 10_000_000 : n;
+  const explicit = lease ? p.rent : p.priceSale;
+  const fallback = p.priceOrRent;
+  if (explicit != null && explicit !== 0 && !positive(explicit)) return null;
+  if (fallback != null && fallback !== 0 && !positive(fallback)) return null;
+  if (positive(explicit) && positive(fallback) && Math.abs(convert(explicit) - convert(fallback)) > 0.01) return null;
+  const raw = positive(explicit) ? explicit : positive(fallback) ? fallback : null;
+  return raw === null ? null : convert(raw);
+}
+
+/** Validate the exact server response envelope; retain incomplete business fields for review. */
+export function readRequirementAuditSnapshot(payload: unknown): BrokerRequirement[] | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const d = payload as {ok?: unknown; count?: unknown; items?: unknown};
+  if (d.ok !== true || !Array.isArray(d.items) || d.count !== d.items.length) return null;
+  for (const r of d.items) {
+    if (!r || typeof r !== 'object' ||
+      !['id','requirementCode','segment','transactionType','propertyType','status'].every(k => typeof r[k] === 'string') ||
+      !['locations','preferredProjects'].every(k => Array.isArray(r[k]) && r[k].every((v: unknown) => typeof v === 'string')) ||
+      !['minAreaSqFt','maxAreaSqFt','budgetMin','budgetMax'].every(k => r[k] == null || typeof r[k] === 'number') ||
+      !['furnishingPreference','possessionTimeline'].every(k => r[k] == null || typeof r[k] === 'string')) return null;
+  }
+  return d.items as BrokerRequirement[];
+}
+
+export function readRequirementInventorySnapshot(payload: unknown): PropertyItem[] | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const d = payload as {ok?: unknown; count?: unknown; items?: unknown};
+  if (d.ok !== true || !Array.isArray(d.items) || d.count !== d.items.length) return null;
+  for (const p of d.items) {
+    if (!p || typeof p !== 'object' ||
+      !['id','propertyCode','portfolio','transactionType','tab','propertyType','projectName','location','availabilityStatus','verificationStatus','archiveStatus'].every(k => typeof p[k] === 'string') ||
+      !['carpetAreaSqFt','priceOrRent','rent','priceSale'].every(k => p[k] == null || typeof p[k] === 'number') ||
+      (p.approvalStatus != null && typeof p.approvalStatus !== 'string') ||
+      (p.sourceMissingFromMasterSheet != null && typeof p.sourceMissingFromMasterSheet !== 'boolean')) return null;
+  }
+  return d.items as PropertyItem[];
+}
+
+/** Read-only requirement readiness and preliminary matches against a confirmed scoped inventory response.
+ * Ambiguous IDs/codes are quarantined before any availability filtering. Never infer identity from contacts. */
+export function auditBrokerRequirements(requirements: readonly BrokerRequirement[], inventory: readonly PropertyItem[]) {
+  const reqIds = propertyIdentityCounts(requirements, r => r.id);
+  const reqCodes = propertyIdentityCounts(requirements, r => r.requirementCode);
+  const propIds = propertyIdentityCounts(inventory, p => p.id);
+  const propCodes = propertyIdentityCounts(inventory, p => p.propertyCode);
+  const ambiguousProperties = inventory.filter(p => (propIds.get(canonicalKey(p.id)) || 0) > 1 || (propCodes.get(canonicalKey(p.propertyCode)) || 0) > 1).length;
+  const marketTags = new Set(PARTNER_MARKETS.map(normalizePartnerMarket));
+  const eligible: { p: PropertyItem; category: string; tx: 'Lease'|'Sale'|'Pre-Leased'; amount: number }[] = [];
+  for (const p of inventory) {
+    if (!validCode(p.propertyCode) || !p.id.trim() || p.id !== p.id.trim() ||
+      propIds.get(canonicalKey(p.id)) !== 1 || propCodes.get(canonicalKey(p.propertyCode)) !== 1 ||
+      p.portfolio !== 'Commercial' || ['Resi Rent','Resi Resale','Und Const'].includes(p.tab) ||
+      p.archiveStatus !== 'Active' || p.availabilityStatus !== 'Available' ||
+      p.verificationStatus !== 'Verified' || p.approvalStatus !== 'Approved' || p.sourceMissingFromMasterSheet ||
+      !positive(p.carpetAreaSqFt) || !p.projectName.trim() || !marketTags.has(normalizePartnerMarket(p.location))) continue;
+    const category = requirementCategory(p.propertyType);
+    const spec = partnerPropertySpecialisation(p);
+    const rawTx = normalize(p.transactionType);
+    const tx = spec === 'pre leased investment' && p.tab === 'Pre - Leased' && ['sale','resale','outright','pre leased','pre leased sale'].includes(rawTx) ? 'Pre-Leased'
+      : spec?.endsWith(' leasing') && ['lease','rent','rental','leasing'].includes(rawTx) ? 'Lease'
+      : spec?.endsWith(' sale') && ['sale','resale','outright','buy'].includes(rawTx) ? 'Sale' : null;
+    if (!category || !tx) continue;
+    const amount = requirementPropertyAmount(p, tx === 'Lease');
+    if (amount === null || !positive(amount)) continue;
+    eligible.push({p,category,tx,amount});
+  }
+  const queues: Record<BrokerRequirementQueue, BrokerRequirementAuditRow[]> = {review:[],candidates:[],noCandidates:[]};
+  let excluded = 0, inactive = 0;
+  for (const r of requirements) {
+    if (!REQUIREMENT_SEGMENTS.has(r.segment)) { excluded++; continue; }
+    if (r.status === 'Closed' || r.status === 'Fulfilled') { inactive++; continue; }
+    const issues: string[] = [], manualChecks = ['Confirm current availability and client requirements before proposing.'];
+    if (r.status !== 'Active') issues.push('Unknown requirement status');
+    if (!r.id.trim() || r.id !== r.id.trim() || !validCode(r.requirementCode)) issues.push('Missing or invalid requirement identity');
+    if ((reqIds.get(canonicalKey(r.id)) || 0) > 1 || (reqCodes.get(canonicalKey(r.requirementCode)) || 0) > 1) issues.push('Duplicate requirement ID or code — review separately');
+    if (!['Lease','Sale','Pre-Leased'].includes(r.transactionType)) issues.push('Unknown transaction');
+    const category = requirementCategory(r.propertyType);
+    if (!category) issues.push('Unrecognised property type');
+    if ((r.segment === 'Land' && category !== 'land') ||
+      (r.segment === 'Industrial / Warehouse' && category !== 'warehouse') ||
+      (r.segment === 'Pre-Leased / Investment' && r.transactionType !== 'Pre-Leased')) issues.push('Segment and transaction/type conflict');
+    const markets = new Set(r.locations.map(normalizePartnerMarket));
+    if (!markets.size || [...markets].some(m => !marketTags.has(m))) issues.push('Confirm recognised target micro-markets');
+    for (const [lo, hi, label] of [[r.minAreaSqFt,r.maxAreaSqFt,'Carpet area'],[r.budgetMin,r.budgetMax,'Budget']] as const) {
+      if (!optionalBound(lo) || !optionalBound(hi)) issues.push(label + ' bounds invalid');
+      else if (positive(lo) && positive(hi) && lo > hi) issues.push(label + ' bounds reversed');
+      else if (!positive(lo) && !positive(hi)) issues.push(label + ' range not recorded');
+    }
+    const projects = distinctStrings(r.preferredProjects);
+    if (r.preferredProjects.some(p => !p.trim())) issues.push('Blank preferred project — clarify');
+    if (r.furnishingPreference?.trim()) manualChecks.push('Confirm furnishing preference manually.');
+    if (r.possessionTimeline?.trim()) manualChecks.push('Confirm possession timeline manually.');
+    const candidates = issues.length || !category ? [] : eligible.filter(({p,category: actual,tx,amount}) =>
+      tx === r.transactionType && requirementCategoryMatches(category,actual) &&
+      markets.has(normalizePartnerMarket(p.location)) && (!projects.size || projects.has(canonicalKey(p.projectName))) &&
+      (!positive(r.minAreaSqFt) || p.carpetAreaSqFt >= r.minAreaSqFt) &&
+      (!positive(r.maxAreaSqFt) || p.carpetAreaSqFt <= r.maxAreaSqFt) &&
+      (!positive(r.budgetMin) || amount >= r.budgetMin) &&
+      (!positive(r.budgetMax) || amount <= r.budgetMax)
+    ).map(({p,amount}) => ({propertyCode:p.propertyCode,projectName:p.projectName,location:p.location,carpetSqFt:p.carpetAreaSqFt,amountInr:amount}))
+      .sort((a,b) => a.amountInr - b.amountInr || a.propertyCode.localeCompare(b.propertyCode));
+    const queue: BrokerRequirementQueue = issues.length ? 'review' : candidates.length ? 'candidates' : 'noCandidates';
+    queues[queue].push({requirementCode:validCode(r.requirementCode) ? r.requirementCode : 'Unresolved reference',transactionType:r.transactionType,propertyType:category || 'Unrecognised',issues,manualChecks,candidates,queue});
+  }
+  return { queues, excluded, inactive, scopedInventory: inventory.length, eligibleInventory: eligible.length, ambiguousProperties };
 }
