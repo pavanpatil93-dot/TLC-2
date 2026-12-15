@@ -1,0 +1,21 @@
+name: Segment 09 CRM matching regression
+on:
+  pull_request:
+    paths:
+      - 'src/utils/matching.ts'
+      - 'src/utils/calculations.ts'
+      - 'src/types/tlc.ts'
+      - 'tests/crm-preleased-matching.test.ts'
+      - '.github/workflows/segment09-crm-matching.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts
