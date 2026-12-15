@@ -26,7 +26,41 @@ export function createProposalLifecyclePostgresRepository(pool:Pool,schema:strin
           consent_source_id AS "consentSourceId" FROM ${events} WHERE proposal_id=$1 ORDER BY revision`,[id])).rows;
         return rows.map(e=>({...e,occurredAt:new Date(e.occurredAt).toISOString()}));
       },
-      async lockEvidence(base){
+      lockEvidence:base=>lockProposalCrmEvidence(c,schema,base),
+      async compareAndAppend(expected,e){
+        if(e.proposalId!==expected.proposal.id||e.previousRevision!==expected.revision||e.revision!==expected.revision+1||e.fromStatus!==expected.status)return false;
+        const current=await state(e.proposalId);
+        if(!current||current.revision!==expected.revision||current.status!==expected.status)return false;
+        const result=await c.query(`INSERT INTO ${events}(id,proposal_id,revision,previous_revision,from_status,status,actor_id,occurred_at,crm_requirement_id,crm_requirement_version,consent_source_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[e.id,e.proposalId,e.revision,e.previousRevision,e.fromStatus,e.status,e.actorId,e.occurredAt,e.crmRequirementId,e.crmRequirementVersion,e.consentSourceId]);
+        return result.rowCount===1;
+      }
+    };
+  }
+  return {async transaction<T>(work:(tx:ProposalLifecycleTransaction)=>Promise<T>):Promise<T>{
+    for(let i=0;i<5;i++){
+      const c=await pool.connect();let discard=false;
+      try{
+        await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+        await c.query("SET LOCAL lock_timeout='5s'");await c.query("SET LOCAL statement_timeout='10s'");
+        // Fixture-only coarse locks protect against source/identity phantoms and revocations.
+        await c.query(`LOCK TABLE ${actors},${reqs},${props},${links},${crm},${clients},${consents} IN SHARE MODE`);
+        const result=await work(port(c));await c.query('COMMIT');return result;
+      }catch(err){
+        try{await c.query('ROLLBACK');}catch{discard=true;}
+        const e=err as {code?:string;constraint?:string};
+        if(discard||i===4||!(e.code==='40001'||e.code==='40P01'||(e.code==='23505'&&e.constraint==='broker_lifecycle_revision_unique')))throw err;
+      }finally{c.release(discard);}
+    }
+    throw Error('Lifecycle transaction retry exhausted');
+  }};
+}
+
+/** Same-connection canonical fixture evidence reader used for creation and review. Caller holds evidence locks. */
+export async function lockProposalCrmEvidence(c:PoolClient,schema:string,base:ProposalLifecycleBase):Promise<ProposalCrmEvidence|null>{
+  if(!/^broker_proposal_test_[a-f0-9]{32}$/.test(schema))throw Error('Disposable proposal schema required');
+  const t=(n:string)=>'"'+schema+'"."'+n+'"';
+  const actors=t('actors'),reqs=t('requirements'),props=t('properties'),links=t('crm_links'),crm=t('crm_requirements'),clients=t('crm_clients'),consents=t('crm_consents');
         const read=async(table:string,id:string)=>{
           const rows=(await c.query<{id:string;code:string;version:number;payload:unknown}>(`SELECT id,code,version::float8 AS version,payload FROM ${table} WHERE lower(btrim(id))=lower($1) FOR SHARE`,[id])).rows;
           if(rows.length!==1||rows[0].id!==id)return null;
@@ -57,32 +91,4 @@ export function createProposalLifecyclePostgresRepository(pool:Pool,schema:strin
           row.brokerAccountId!==rr[0].postedByAccountId||row.brokerRole!=='Broker'||row.clientRole!=='Registered Client'||
           row.sourceChannel!=='Authenticated Portal')return null;
         return {...row,brokerRequirementVersion:r.version,propertyId:p.id,propertyVersion:p.version,consentAt:new Date(row.consentDate).toISOString()};
-      },
-      async compareAndAppend(expected,e){
-        if(e.proposalId!==expected.proposal.id||e.previousRevision!==expected.revision||e.revision!==expected.revision+1||e.fromStatus!==expected.status)return false;
-        const current=await state(e.proposalId);
-        if(!current||current.revision!==expected.revision||current.status!==expected.status)return false;
-        const result=await c.query(`INSERT INTO ${events}(id,proposal_id,revision,previous_revision,from_status,status,actor_id,occurred_at,crm_requirement_id,crm_requirement_version,consent_source_id)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[e.id,e.proposalId,e.revision,e.previousRevision,e.fromStatus,e.status,e.actorId,e.occurredAt,e.crmRequirementId,e.crmRequirementVersion,e.consentSourceId]);
-        return result.rowCount===1;
-      }
-    };
-  }
-  return {async transaction<T>(work:(tx:ProposalLifecycleTransaction)=>Promise<T>):Promise<T>{
-    for(let i=0;i<5;i++){
-      const c=await pool.connect();let discard=false;
-      try{
-        await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
-        await c.query("SET LOCAL lock_timeout='5s'");await c.query("SET LOCAL statement_timeout='10s'");
-        // Fixture-only coarse locks protect against source/identity phantoms and revocations.
-        await c.query(`LOCK TABLE ${actors},${reqs},${props},${links},${crm},${clients},${consents} IN SHARE MODE`);
-        const result=await work(port(c));await c.query('COMMIT');return result;
-      }catch(err){
-        try{await c.query('ROLLBACK');}catch{discard=true;}
-        const e=err as {code?:string;constraint?:string};
-        if(discard||i===4||!(e.code==='40001'||e.code==='40P01'||(e.code==='23505'&&e.constraint==='broker_lifecycle_revision_unique')))throw err;
-      }finally{c.release(discard);}
-    }
-    throw Error('Lifecycle transaction retry exhausted');
-  }};
 }
