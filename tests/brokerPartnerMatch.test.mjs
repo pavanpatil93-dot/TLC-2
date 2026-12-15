@@ -1,7 +1,7 @@
 // Run with Node 22: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, auditBrokerDirectory, reconcileBrokerDirectory, brokerDirectorySnapshotFresh, BROKER_DIRECTORY_ACTION_TTL_MS, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
+import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, auditBrokerDirectory, auditBrokerRequirements, readRequirementAuditSnapshot, readRequirementInventorySnapshot, reconcileBrokerDirectory, brokerDirectorySnapshotFresh, BROKER_DIRECTORY_ACTION_TTL_MS, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
 
 const broker = { workingLocations: ['Kharadi', 'Hinjewadi'], specializations: ['Office Lease'], accessStatus: 'Active' };
 const property = { id: 'fixture', propertyCode: 'TEST-1', portfolio: 'Commercial', propertyType: 'Office', location: 'Kharadi', transactionType: 'Lease', tab: 'Off Lease', archiveStatus: 'Active', availabilityStatus: 'Available', verificationStatus: 'Verified', approvalStatus: 'Approved' };
@@ -273,4 +273,67 @@ test('inconsistent governance is review-only and is not resolved by matching sna
   assert.equal(result.decisions.get('a').reason,'Governance inconsistency requires review');
   assert.equal(result.decisions.get('a').canEdit,false);
   assert.equal(result.queues.ready.length,0);
+});
+
+const reqFixture={id:'req-a',requirementCode:'REQ-1',segment:'Commercial',status:'Active',transactionType:'Lease',propertyType:'Office',locations:['Kharadi'],preferredProjects:[],minAreaSqFt:800,maxAreaSqFt:1200,budgetMin:50000,budgetMax:100000,postedByAccountId:'private-account',contactPhone:'private-phone',publicBrief:'private-brief'};
+const inventoryFixture={...property,id:'prop-a',propertyCode:'PROP-1',projectName:'Example Business Park',carpetAreaSqFt:1000,builtUpAreaSqFt:1500,rent:75000,priceOrRent:75000,priceSale:null,ownerPhone:'private-owner',unitNumber:'private-unit'};
+test('requirement candidate respects monthly budget, carpet area, exact micro-market and public output allowlist',()=>{
+ const before=JSON.stringify([reqFixture,inventoryFixture]);
+ const result=auditBrokerRequirements([reqFixture],[inventoryFixture]);
+ assert.equal(result.queues.candidates.length,1);
+ assert.deepEqual(result.queues.candidates[0].candidates,[{propertyCode:'PROP-1',projectName:'Example Business Park',location:'Kharadi',carpetSqFt:1000,amountInr:75000}]);
+ assert.ok(!JSON.stringify(result).includes('private-'));
+ assert.equal(JSON.stringify([reqFixture,inventoryFixture]),before);
+ for(const patch of [{carpetAreaSqFt:700},{location:'Kharadi Extension'},{rent:110000,priceOrRent:110000},{transactionType:'Sale',tab:'Off Out'},{carpetAreaSqFt:0,builtUpAreaSqFt:1000}]){
+  assert.equal(auditBrokerRequirements([reqFixture],[{...inventoryFixture,...patch}]).queues.noCandidates.length,1);
+ }
+});
+test('missing and contradictory requirement ranges are review-only including negative and nonfinite bounds',()=>{
+ for(const patch of [{minAreaSqFt:null,maxAreaSqFt:0},{budgetMin:0,budgetMax:null},{minAreaSqFt:1300},{budgetMin:120000},{budgetMin:-1},{maxAreaSqFt:Infinity},{locations:['Kharadi','Unknown']},{propertyType:'3 BHK'},{segment:'Land'},{transactionType:'Other'}]){
+  const audit=auditBrokerRequirements([{...reqFixture,...patch}],[inventoryFixture]);
+  assert.equal(audit.queues.review.length,1,JSON.stringify(patch));
+  assert.equal(audit.queues.candidates.length,0);
+ }
+});
+test('closed and noncommercial requirements excluded but their colliding references remain review evidence',()=>{
+ const audit=auditBrokerRequirements([reqFixture,{...reqFixture,id:'req-b',status:'Closed'},{...reqFixture,id:'req-c',requirementCode:'REQ-3',segment:'Residential'}],[inventoryFixture]);
+ assert.equal(audit.inactive,1);assert.equal(audit.excluded,1);
+ assert.equal(audit.queues.review.length,1);
+ assert.ok(audit.queues.review[0].issues.some(x=>x.includes('Duplicate')));
+});
+test('duplicate property codes and IDs quarantine all conflicting rows before status filtering',()=>{
+ for(const rows of [[inventoryFixture,{...inventoryFixture,id:'prop-b',propertyCode:'prop-1',availabilityStatus:'Leased'}],[inventoryFixture,{...inventoryFixture,propertyCode:'PROP-2'}]]){
+  const audit=auditBrokerRequirements([reqFixture],rows);
+  assert.equal(audit.ambiguousProperties,2);assert.equal(audit.eligibleInventory,0);
+  assert.equal(audit.queues.noCandidates.length,1);
+ }
+});
+test('unverified, nonavailable, private and contradictory price rows cannot become candidates',()=>{
+ for(const patch of [{availabilityStatus:'On Hold'},{verificationStatus:'Pending'},{approvalStatus:'Draft'},{sourceMissingFromMasterSheet:true},{archiveStatus:'Archived'},{portfolio:'Residential'},{priceOrRent:90000},{rent:-100},{tab:'Off Out'},{propertyCode:' bad '}]){
+  assert.equal(auditBrokerRequirements([reqFixture],[{...inventoryFixture,...patch}]).eligibleInventory,0,JSON.stringify(patch));
+ }
+});
+test('sale and pre-leased requirements remain distinct and legacy crore amounts are normalized to total INR',()=>{
+ const sale={...reqFixture,transactionType:'Sale',budgetMin:10000000,budgetMax:20000000};
+ const inv={...inventoryFixture,transactionType:'Sale',tab:'Off Out',rent:null,priceSale:1.5,priceOrRent:15000000};
+ const leased={...inv,transactionType:'Pre-Leased Sale',tab:'Pre - Leased'};
+ assert.equal(auditBrokerRequirements([sale],[inv]).queues.candidates[0].candidates[0].amountInr,15000000);
+ assert.equal(auditBrokerRequirements([sale],[leased]).queues.noCandidates.length,1);
+ assert.equal(auditBrokerRequirements([{...sale,transactionType:'Pre-Leased'}],[leased]).queues.candidates.length,1);
+ assert.equal(auditBrokerRequirements([{...sale,transactionType:'Pre-Leased'}],[{...leased,tab:'Off Out'}]).eligibleInventory,0);
+});
+test('preferred project and explicit shop/showroom constraints are conservative and furnishing/possession remain manual',()=>{
+ const row={...reqFixture,preferredProjects:['example business park'],furnishingPreference:'Furnished',possessionTimeline:'Immediate'};
+ assert.equal(auditBrokerRequirements([row],[inventoryFixture]).queues.candidates[0].manualChecks.length,3);
+ assert.equal(auditBrokerRequirements([{...row,preferredProjects:['Other Park']}],[inventoryFixture]).queues.noCandidates.length,1);
+ const showroom={...inventoryFixture,propertyType:'Showroom',tab:'Shop Lease'};
+ assert.equal(auditBrokerRequirements([{...reqFixture,propertyType:'Shop'}],[showroom]).queues.noCandidates.length,1);
+ assert.equal(auditBrokerRequirements([{...reqFixture,propertyType:'Retail'}],[showroom]).queues.candidates.length,1);
+});
+test('requirement and inventory snapshot envelopes fail closed rather than invent empty counts',()=>{
+ for(const [read,row] of [[readRequirementAuditSnapshot,reqFixture],[readRequirementInventorySnapshot,inventoryFixture]]){
+  assert.deepEqual(read({ok:true,count:0,items:[]}),[]);
+  assert.deepEqual(read({ok:true,count:1,items:[row]}),[row]);
+  for(const data of [null,{}, {ok:false,count:0,items:[]},{ok:true,count:2,items:[row]},{ok:true,count:1,items:[null]},{ok:true,count:1,items:[{...row,id:undefined}]}])assert.equal(read(data),null);
+ }
 });
