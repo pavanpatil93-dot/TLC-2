@@ -19,10 +19,10 @@ interface ClientMatcherScreenProps {
 }
 
 const SAMPLE_PROMPTS = [
-  'Need 1300 sq ft furnished office in Kharadi under ₹2 Lac/mo',
-  'Looking to buy office 800-1800 sq ft in Kharadi under ₹2.8 Cr',
-  'Want 3 BHK apartment for rent in Kharadi or Koregaon Park under ₹1.5 Lac/mo',
-  'Pre-leased showroom in Viman Nagar or NIBM for investment',
+  'Need furnished office for rent, 1300 sq ft carpet in Kharadi under ₹2 Lac/mo',
+  'Looking to buy office, 1500 sq ft carpet in Kharadi under ₹2.8 Cr',
+  'Need showroom for rent, 1000 sq ft carpet in Viman Nagar under ₹1.5 Lac/mo',
+  'Commercial office for sale in Viman Nagar or NIBM under ₹2 Cr',
 ];
 
 export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
@@ -31,19 +31,20 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
 }) => {
   const { properties, shortlistIds, toggleShortlist } = useTlcStore();
 
-  const [requirementText, setRequirementText] = useState(SAMPLE_PROMPTS[0]);
+  const [requirementText, setRequirementText] = useState('');
   const [tolerance, setTolerance] = useState(20);
   const [includeNearby, setIncludeNearby] = useState(true);
   const [matchTab, setMatchTab] = useState<'best' | 'nearby'>('best');
 
+  const hasRequirement = requirementText.trim().length > 0;
   const parsed = useMemo(
     () => parseClientRequirementText(requirementText),
     [requirementText]
   );
 
   const matches = useMemo(
-    () => matchPropertiesForRequirement(properties, parsed, tolerance, includeNearby),
-    [properties, parsed, tolerance, includeNearby]
+    () => hasRequirement ? matchPropertiesForRequirement(properties, parsed, tolerance, includeNearby) : [],
+    [properties, parsed, tolerance, includeNearby, hasRequirement]
   );
 
   const displayedMatches = useMemo(() => {
@@ -53,72 +54,82 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
     return matches.slice(0, 24);
   }, [matches, matchTab]);
 
+  const nearbyCount = matches.filter((m) => m.locationMatch === 'NEARBY').length;
+  const shareCount = Math.min(5, displayedMatches.length);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Requirement Composer */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
-        <div className="flex items-start justify-between gap-4">
+      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#E96932]" />
               <span>Requirement Matcher</span>
             </h2>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
-              Paste a WhatsApp client brief or type requirements to score and rank inventory across Pune.
+              Paste a client brief or enter location, carpet area, budget and transaction. Review the ranked results before sharing.
             </p>
           </div>
           {displayedMatches.length > 0 && (
             <button
               type="button"
               onClick={() => onShareProperties(displayedMatches.slice(0, 5).map((m) => m.property))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-2 px-3 rounded-lg bg-[#B84514] text-white text-sm font-semibold sm:shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>Share Top 5</span>
+              <span>Share top {shareCount}</span>
             </button>
           )}
         </div>
 
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="matcher-brief" className="text-sm font-semibold">Client requirement</label>
+          <button type="button" disabled={!hasRequirement} onClick={() => { setRequirementText(''); setMatchTab('best'); }} className="min-h-11 px-3 text-sm font-medium text-[#B84514] dark:text-[#F48A5D] disabled:opacity-40">Clear</button>
+        </div>
         <textarea
-          rows={3}
+          id="matcher-brief"
+          rows={4}
           value={requirementText}
           onChange={(e) => setRequirementText(e.target.value)}
-          placeholder="e.g. Looking for 1500 sq ft furnished office in Kharadi under ₹2 Lac/mo..."
+          placeholder="e.g. Furnished office for rent, 1500 sq ft carpet in Kharadi under ₹2 Lac/mo"
           className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] p-3 text-sm focus:outline-2 focus:outline-[#E96932]"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-full font-semibold">Example requirements</span>
             {SAMPLE_PROMPTS.map((sp, idx) => (
               <button
                 key={idx}
                 type="button"
-                onClick={() => setRequirementText(sp)}
-                className="px-2.5 py-1 rounded-md border border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] truncate max-w-[260px]"
+                onClick={() => { setRequirementText(sp); setMatchTab('best'); }}
+                className="min-h-11 max-w-full px-3 py-2 rounded-lg border border-[#E2DFD8] dark:border-[#2C343A] text-left text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 {sp}
               </button>
             ))}
           </div>
 
-          <div className="flex items-center gap-4">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="inline-flex min-h-11 items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeNearby}
                 onChange={(e) => setIncludeNearby(e.target.checked)}
                 className="accent-[#E96932]"
               />
-              <span>Nearby Belts</span>
+              <span>Rank nearby belts</span>
             </label>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#646D72] dark:text-[#9AA3A8]">Flex:</span>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Matching flexibility">
+              <span className="text-[#646D72] dark:text-[#9AA3A8]">Flexibility:</span>
               {[10, 20, 35, 50].map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setTolerance(t)}
-                  className={`px-2 py-0.5 rounded font-mono-num ${
+                  aria-pressed={tolerance === t}
+                  className={`min-h-11 min-w-11 px-2 rounded-lg font-mono-num ${
                     tolerance === t
                       ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
                       : 'bg-[#F4F2EE] dark:bg-[#20272C]'
@@ -132,7 +143,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
         </div>
 
         {/* Parsed Interpretation Strip */}
-        <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center gap-3 text-xs text-[#525A5F] dark:text-[#A5AEB4]">
+        {hasRequirement && <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center gap-3 text-xs text-[#525A5F] dark:text-[#A5AEB4]">
           <span>
             Portfolio: <strong className="text-[#202629] dark:text-[#F5F5F2]">{parsed.portfolio}</strong>
           </span>
@@ -149,7 +160,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            Target Area:{' '}
+            Target carpet area:{' '}
             <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">
               {parsed.targetAreaSqFt ? `${formatNumber(parsed.targetAreaSqFt)} sq.ft` : 'Any'}
             </strong>
@@ -163,16 +174,17 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
                 : 'Any'}
             </strong>
           </span>
-        </div>
+        </div>}
       </section>
 
       {/* Match Tabs */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center p-1 rounded-lg bg-[#ECE9E3] dark:bg-[#171C20] w-fit">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center p-1 rounded-lg bg-[#ECE9E3] dark:bg-[#171C20] w-full sm:w-fit" role="group" aria-label="Match results">
           <button
             type="button"
             onClick={() => setMatchTab('best')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+            aria-pressed={matchTab === 'best'}
+            className={`flex-1 min-h-11 px-3 rounded-md text-xs font-medium ${
               matchTab === 'best'
                 ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -183,25 +195,29 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
           <button
             type="button"
             onClick={() => setMatchTab('nearby')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+            aria-pressed={matchTab === 'nearby'}
+            className={`flex-1 min-h-11 px-3 rounded-md text-xs font-medium ${
               matchTab === 'nearby'
                 ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72] dark:text-[#9AA3A8]'
             }`}
           >
-            Nearby Belts ({matches.filter((m) => m.locationMatch === 'NEARBY').length})
+            Nearby Belts ({nearbyCount})
           </button>
         </div>
+        <p role="status" className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Showing {displayedMatches.length} of {matchTab === 'nearby' ? nearbyCount : matches.length} ranked options</p>
       </div>
+
+      {hasRequirement && <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Scores are indicative rankings, not verified availability or strict budget/area filters. Review each property's terms and mismatch notes before sharing.</p>}
 
       {/* Match Results */}
       {displayedMatches.length === 0 ? (
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-10 text-center text-xs text-[#646D72] dark:text-[#9AA3A8]">
-          No properties matched this criteria. Broaden locations or increase flexibility.
+          {!hasRequirement ? 'Enter a client requirement or choose an example to begin matching.' : 'No ranked options in this view. Review the requirement or choose Ranked Matches.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {displayedMatches.map(({ property: p, score, reasons, mismatchNotes }) => {
+          {displayedMatches.map(({ property: p, score, reasons, mismatchNotes, locationMatch }) => {
             const isRental = isRentalTab(p.tab);
             const amt = primaryAmountForProperty(p);
             const isShortlisted = shortlistIds.includes(p.id);
@@ -211,12 +227,12 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
                 className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-col justify-between space-y-3"
               >
                 <div>
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
                       {p.propertyCode} · {p.location}
                     </span>
                     <span className="font-mono-num font-bold text-[#16A34A]">
-                      {score}% match
+                      {score}/100 score
                     </span>
                   </div>
                   <button
@@ -227,15 +243,16 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
                     {p.projectName} {p.unitNumber ? `(${p.unitNumber})` : ''}
                   </button>
 
-                  <div className="mt-2 flex items-baseline justify-between text-xs">
+                  <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2 text-xs">
                     <span className="font-mono-num font-bold text-sm">
                       {amt > 0 ? formatIndianCurrency(amt, isRental) : 'On Request'}
                     </span>
                     <span className="font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                      {formatNumber(p.carpetAreaSqFt)} sq.ft · {p.furnishing}
+                      {p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft carpet` : 'Carpet on request'} · {p.furnishing || 'Furnishing on request'}
                     </span>
                   </div>
 
+                  <p className="mt-2 text-xs text-[#525A5F] dark:text-[#A5AEB4]">{parsed.locations.length === 0 ? 'Location not specified' : locationMatch === 'EXACT' ? 'Target micro-market' : locationMatch === 'NEARBY' ? 'Nearby micro-market' : locationMatch === 'MISSING' ? 'Location on request' : 'Outside target micro-market'}</p>
                   {reasons.length > 0 && (
                     <div className="mt-2.5 text-[11px] text-[#16A34A]">
                       {reasons.join(' · ')}
@@ -248,11 +265,12 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
                   )}
                 </div>
 
-                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex items-center justify-between gap-2 text-xs">
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <button
                     type="button"
                     onClick={() => toggleShortlist(p.id)}
-                    className={`px-2.5 py-1 rounded-md border font-medium ${
+                    aria-pressed={isShortlisted}
+                    className={`min-h-11 px-3 rounded-lg border font-medium ${
                       isShortlisted
                         ? 'bg-[#202629] text-white border-[#202629] dark:bg-[#F5F5F2] dark:text-[#121619]'
                         : 'border-[#DCD8D0] dark:border-[#2F373D]'
@@ -264,14 +282,14 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onShareProperties([p])}
-                      className="text-[#646D72] hover:text-[#202629] dark:hover:text-[#F5F5F2]"
+                      className="inline-flex min-h-11 items-center px-2 font-medium text-[#646D72] hover:text-[#202629] dark:hover:text-[#F5F5F2]"
                     >
                       WhatsApp
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenProperty(p)}
-                      className="font-semibold text-[#B84514] dark:text-[#F48A5D]"
+                      className="inline-flex min-h-11 items-center px-2 font-semibold text-[#B84514] dark:text-[#F48A5D]"
                     >
                       Details
                     </button>

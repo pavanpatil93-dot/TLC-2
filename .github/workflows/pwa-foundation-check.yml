@@ -1,0 +1,59 @@
+name: TLC PWA Foundation Check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'public/sw.js'
+      - 'public/manifest.webmanifest'
+      - 'public/pwa/**'
+      - 'src/pwa/**'
+      - 'src/components/InstallAppButton.tsx'
+      - 'src/components/OfflineNotice.tsx'
+      - 'src/components/AppShell.tsx'
+      - 'src/main.tsx'
+      - 'index.html'
+      - 'vercel.json'
+      - 'tests/pwa-foundation.test.mjs'
+      - 'server/segment12/**'
+      - 'tests/segment12/**'
+      - 'tests/fixtures/segment12-sync-wire-v1.json'
+      - '.github/workflows/pwa-foundation-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-pwa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Test PWA foundation
+        run: node --test tests/pwa-foundation.test.mjs
+
+  kotlin-wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile and run standalone Kotlin fixture harness
+        shell: bash
+        run: |
+          command -v kotlinc
+          kotlinc -version
+          node tests/segment12/export-wire-fixtures.mjs > "$RUNNER_TEMP/segment12-wire.tsv"
+          kotlinc tests/segment12/kotlin/SyncWireConformance.kt -jvm-target 11 -include-runtime -d "$RUNNER_TEMP/segment12-wire.jar"
+          java -jar "$RUNNER_TEMP/segment12-wire.jar" "$RUNNER_TEMP/segment12-wire.tsv"

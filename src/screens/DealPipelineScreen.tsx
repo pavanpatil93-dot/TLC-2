@@ -25,8 +25,14 @@ export const DealPipelineScreen: React.FC = () => {
   const [transaction, setTransaction] = useState<'Lease' | 'Sale'>('Lease');
   const [dealValue, setDealValue] = useState('');
   const [brokerageAmount, setBrokerageAmount] = useState('');
+  const [applyGst, setApplyGst] = useState(false);
+  const [closeDate, setCloseDate] = useState('');
+  const [search, setSearch] = useState('');
+  const [stageFilter, setStageFilter] = useState<CrmDealStage | 'All'>('All');
+  const visibleDeals = deals.filter((d) => (stageFilter === 'All' || d.stage === stageFilter) && `${d.clientName} ${d.projectName} ${d.propertyCode} ${d.assignedTo}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const activeDeals = deals.filter((d) => d.stage !== 'Commission Collected');
 
-  const totalBrokerage = deals.reduce((sum, d) => sum + d.brokerageAmount, 0);
+  const totalBrokerage = activeDeals.reduce((sum, d) => sum + d.brokerageAmount, 0);
   const collected = deals
     .filter((d) => d.stage === 'Commission Collected')
     .reduce((sum, d) => sum + d.brokerageAmount, 0);
@@ -34,8 +40,9 @@ export const DealPipelineScreen: React.FC = () => {
   const handleCreateDeal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() || !projectName.trim()) return;
-    const val = Number(dealValue) || 0;
-    const brok = Number(brokerageAmount) || (transaction === 'Lease' ? val : val * 0.02);
+    const val = Number(dealValue);
+    const brok = Number(brokerageAmount);
+    if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok < 0 || !closeDate) return;
     upsertDeal({
       id: `DEAL-${Date.now().toString().slice(-4)}`,
       clientName: clientName.trim(),
@@ -44,10 +51,10 @@ export const DealPipelineScreen: React.FC = () => {
       location: location.trim(),
       transaction,
       dealValue: val,
-      brokerageAmount: Math.round(brok),
-      gstIncluded: true,
+      brokerageAmount: brok,
+      gstIncluded: applyGst,
       stage: 'LOI / Token',
-      expectedCloseDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+      expectedCloseDate: closeDate,
       ownerName: 'Owner Desk',
       assignedTo: currentEmployee.name,
       notes: 'Created from Deal Pipeline board.',
@@ -58,6 +65,8 @@ export const DealPipelineScreen: React.FC = () => {
     setProjectName('');
     setDealValue('');
     setBrokerageAmount('');
+    setApplyGst(false);
+    setCloseDate('');
     setAddOpen(false);
   };
 
@@ -68,16 +77,16 @@ export const DealPipelineScreen: React.FC = () => {
         <div className="flex flex-wrap items-center gap-6 text-xs">
           <div>
             <div className="text-[#646D72] dark:text-[#9AA3A8]">Active Deals</div>
-            <div className="text-lg font-bold font-mono-num">{deals.length}</div>
+            <div className="text-lg font-bold font-mono-num">{activeDeals.length}</div>
           </div>
           <div>
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">Pipeline Brokerage</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Open pipeline brokerage (excl. GST)</div>
             <div className="text-lg font-bold font-mono-num">
               {formatIndianCurrency(totalBrokerage)}
             </div>
           </div>
           <div>
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">Collected Commission</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Brokerage marked collected (excl. GST)</div>
             <div className="text-lg font-bold font-mono-num text-[#16A34A]">
               {formatIndianCurrency(collected)}
             </div>
@@ -94,14 +103,16 @@ export const DealPipelineScreen: React.FC = () => {
         </button>
       </div>
 
+      <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] no-print">Amounts reflect recorded deal stages, not reconciled payments or a cash ledger.</p>
+      <div className="flex flex-wrap gap-2 no-print"><input aria-label="Search deals" type="search" placeholder="Client, project, property code, assignee" value={search} onChange={(e) => setSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm" /><select aria-label="Filter deal stage" value={stageFilter} onChange={(e) => setStageFilter(e.target.value as typeof stageFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs"><option value="All">All stages</option>{STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select><span role="status" className="self-center text-xs">{visibleDeals.length} deals</span></div>
       {/* 5-Stage Pipeline Columns */}
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 no-print">
-        {STAGES.map((stage) => {
-          const stageDeals = deals.filter((d) => d.stage === stage);
+      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-5 gap-3 no-print">
+        {STAGES.filter((stage) => stageFilter === 'All' || stage === stageFilter).map((stage) => {
+          const stageDeals = visibleDeals.filter((d) => d.stage === stage);
           return (
             <div
               key={stage}
-              className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F4F2EE]/60 dark:bg-[#14191D] p-3 space-y-2.5 min-h-[320px]"
+              className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F4F2EE]/60 dark:bg-[#14191D] p-3 space-y-2.5"
             >
               <div className="flex items-center justify-between text-xs pb-2 border-b border-[#E6E3DD] dark:border-[#272E34]">
                 <span className="font-semibold">{stage}</span>
@@ -111,6 +122,7 @@ export const DealPipelineScreen: React.FC = () => {
               </div>
 
               <div className="space-y-2.5">
+                {stageDeals.length === 0 && <p className="py-3 text-xs text-[#646D72] dark:text-[#9AA3A8]">No deals in this stage.</p>}
                 {stageDeals.map((d) => (
                   <div
                     key={d.id}
@@ -127,6 +139,8 @@ export const DealPipelineScreen: React.FC = () => {
                       <div className="text-[#525A5F] dark:text-[#A5AEB4]">
                         {d.projectName} · {d.location}
                       </div>
+                      <div className="mt-1 text-[#646D72] dark:text-[#9AA3A8]">Assigned: {d.assignedTo || 'Unassigned'} · Close: {d.expectedCloseDate || 'Not set'}</div>
+                      <div className="mt-1 font-medium">{d.transaction === 'Lease' ? 'Monthly rent' : 'Sale value'}: {formatIndianCurrencyFull(d.dealValue)}</div>
                     </div>
                     <div className="pt-2 border-t border-[#F0EDE7] dark:border-[#232A30] flex items-center justify-between">
                       <span className="text-[#646D72] dark:text-[#9AA3A8]">Brokerage</span>
@@ -171,10 +185,10 @@ export const DealPipelineScreen: React.FC = () => {
             className="fixed inset-0 bg-black/50 no-print"
             onClick={() => setLoiDeal(null)}
           />
-          <div className="relative z-10 w-full max-w-2xl rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 sm:p-8 space-y-5 text-xs">
+          <div className="relative z-10 w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 sm:p-8 space-y-5 text-xs">
             <div className="flex items-start justify-between pb-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
-                <div className="text-sm font-bold">THE LEASING COMPANY — LETTER OF INTENT SUMMARY</div>
+                <div className="text-sm font-bold">THE LEASING COMPANY — DRAFT DEAL SUMMARY</div>
                 <div className="text-[#646D72] dark:text-[#9AA3A8] font-mono-num mt-0.5">
                   Ref: {loiDeal.id} · Date: {loiDeal.updatedAt}
                 </div>
@@ -183,7 +197,7 @@ export const DealPipelineScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+                  className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Print / Save PDF</span>
@@ -235,7 +249,7 @@ export const DealPipelineScreen: React.FC = () => {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span>GST @ 18%</span>
+                <span>{loiDeal.gstIncluded ? 'GST @ 18% (recorded setting)' : 'GST not added (recorded setting)'}</span>
                 <span className="font-mono-num">
                   {formatIndianCurrencyFull(
                     BrokerageMath.gstOnBrokerage(loiDeal.brokerageAmount, loiDeal.gstIncluded)
@@ -265,7 +279,7 @@ export const DealPipelineScreen: React.FC = () => {
           <div className="fixed inset-0 bg-black/45" onClick={() => setAddOpen(false)} />
           <form
             onSubmit={handleCreateDeal}
-            className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold">Add Deal to Pipeline</h3>
@@ -335,6 +349,8 @@ export const DealPipelineScreen: React.FC = () => {
                 <input
                   type="number"
                   required
+                  min="0.01"
+                  step="0.01"
                   value={dealValue}
                   onChange={(e) => setDealValue(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -344,13 +360,19 @@ export const DealPipelineScreen: React.FC = () => {
                 <label className="block font-medium mb-1">Brokerage (INR)</label>
                 <input
                   type="number"
-                  placeholder="Auto if blank"
+                  required
+                  min="0"
+                  step="0.01"
+                  placeholder="Enter agreed fee, including 0"
                   value={brokerageAmount}
                   onChange={(e) => setBrokerageAmount(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
                 />
               </div>
             </div>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Enter agreed brokerage before tax. No automatic fee or GST assumption.</p>
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={applyGst} onChange={(e) => setApplyGst(e.target.checked)} /> Add GST at the existing calculator rate (18%)</label>
+            <label className="block font-medium">Expected close date *<input type="date" required value={closeDate} onChange={(e) => setCloseDate(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3" /></label>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
