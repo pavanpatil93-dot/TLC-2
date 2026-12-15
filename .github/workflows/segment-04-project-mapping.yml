@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/segment-04-project-mapping-audit.test.mjs'
+      - 'scripts/segment-04-gia-reconciliation.test.mjs'
       - '.github/workflows/segment-04-project-mapping.yml'
 permissions:
   contents: read
@@ -14,4 +15,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/segment-04-project-mapping-audit.test.mjs
+      - run: node --test scripts/segment-04-project-mapping-audit.test.mjs scripts/segment-04-gia-reconciliation.test.mjs
