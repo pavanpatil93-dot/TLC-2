@@ -46,7 +46,9 @@ const repo=createTransactionalPublicationRepository(pool,{
  appendContinuity:async(client,event)=>{
    const inserted=await client.query('INSERT INTO fixture_continuity VALUES($1,$2::timestamptz,$3::jsonb) RETURNING event',[event.propertyId,event.afterVersion,JSON.stringify(event)]);
    return inserted.rows[0]?.event??null;
- }});
+ },
+ readContinuity:async(client,id,version)=>(await client.query('SELECT event FROM fixture_continuity WHERE property_id=$1 AND version=$2::timestamptz FOR SHARE',[id,version])).rows[0]?.event??null
+ });
 async function saved(){return (await pool.query("SELECT payload,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS version FROM tlc_properties")).rows[0];}
 async function children(){return (await pool.query('SELECT event FROM fixture_continuity')).rows.map(r=>r.event as PublicationContinuity);}
 async function audits(){return (await pool.query('SELECT metadata FROM tlc_audit_logs')).rows;}
@@ -114,4 +116,13 @@ test('database trigger changes locked source revision during continuity insert; 
    assert.equal((await saved()).version,v);assert.equal((await audits()).length,0);assert.equal((await children()).length,0);
    assert.equal((await pool.query('SELECT current_revision FROM fixture_evidence')).rows[0].current_revision,'rev-a');
  }finally{await pool.query('DROP TRIGGER fixture_drift ON fixture_continuity');await pool.query('DROP FUNCTION fixture_drift()');}
+});
+
+test('audit trigger corrupts persisted child; final readback rolls back property, evidence and audit',async()=>{
+ await pool.query("CREATE FUNCTION fixture_child_corrupt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE fixture_continuity SET event=jsonb_set(event,'{parentDigest}','\"corrupt\"'::jsonb) WHERE property_id=NEW.resource_id; RETURN NEW; END; $$");
+ await pool.query('CREATE TRIGGER fixture_child_corrupt AFTER INSERT ON tlc_audit_logs FOR EACH ROW EXECUTE FUNCTION fixture_child_corrupt()');
+ try{
+   assert.deepEqual(await executePublication(repo,principal,cmd),{ok:false,code:'CONTINUITY_FAILED'});
+   assert.equal((await saved()).version,v);assert.equal((await audits()).length,0);assert.equal((await children()).length,0);
+ }finally{await pool.query('DROP TRIGGER fixture_child_corrupt ON tlc_audit_logs');await pool.query('DROP FUNCTION fixture_child_corrupt()');}
 });
