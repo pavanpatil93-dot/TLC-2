@@ -11,6 +11,7 @@ export class CrmFoundationMemory implements CrmFoundationRepository {
   private tail: Promise<void> = Promise.resolve();
   readonly sources = new Map<string,CrmSourceEvidence>();
   readonly assignees = new Set<string>();
+  readonly actors = new Map<string,{role:string;division:string;active:boolean}>([['admin-1',{role:'Admin',division:'Commercial',active:true}],['admin-2',{role:'Admin',division:'Commercial',active:true}]]);
   calls = 0;
   failAt: 'activity' | 'receipt' | null = null;
   snapshot(): State { return structuredClone(this.state); }
@@ -22,9 +23,11 @@ export class CrmFoundationMemory implements CrmFoundationRepository {
     await previous;
     try {
       const s = structuredClone(this.state);
-      const evidence = structuredClone(this.sources), assignees = new Set(this.assignees);
+      const evidence = structuredClone(this.sources), assignees = new Set(this.assignees), actors=structuredClone(this.actors);
       const opKey = (actor:string,operation:string)=>JSON.stringify([actor,operation]);
       const tx: CrmFoundationTransaction = {
+        async revalidateActor(p) {const a=actors.get(p.id);return !!a&&a.active&&a.role===p.role&&a.division===p.division;},
+        async getClient(id) {return s.clients.get(id)??null;},
         async resolveSource(key) { return evidence.get(key) ?? null; },
         async isEligibleAssignee(key) { return assignees.has(key); },
         async getOperation(actor,key) { return s.operations.get(opKey(actor,key)) ?? null; },
