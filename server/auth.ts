@@ -148,7 +148,8 @@ export async function buildPrincipalFromSupabaseUser(
 export function createSupabaseAuthService(
   config: ServerRuntimeConfig,
   profileLookup?: ProfileLookupFn,
-  sessionLookup?: SessionLookup
+  sessionLookup?: SessionLookup,
+  createProviderClient?: () => SupabaseClient
 ): AuthService {
   const configured = Boolean(
     config.supabaseUrl && config.supabaseAnonKey && config.supabaseProjectMatchesExpected
@@ -156,6 +157,8 @@ export function createSupabaseAuthService(
 
   function createStatelessClient(): SupabaseClient | null {
     if (!configured) return null;
+    // Server-owned dependency injection for synthetic service tests; never request-controlled.
+    if (createProviderClient) return createProviderClient();
     return createClient(config.supabaseUrl, config.supabaseAnonKey, {
       auth: {
         persistSession: false,
