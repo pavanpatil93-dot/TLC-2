@@ -229,3 +229,86 @@ export function filterBrokerOnboardingQueue(profiles: readonly BrokerProfile[], 
     .some(value => value.toLowerCase().includes(needle)))
     .slice().sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
+
+export type BrokerAuditEvidence = 'Repeated profile ID' | 'Shared linked account' | 'Shared mobile' | 'Shared email' | 'Same name and company';
+export type BrokerAuditProfile = { id: string; name: string; company: string };
+export type BrokerDuplicateCandidate = { evidence: BrokerAuditEvidence; profiles: BrokerAuditProfile[]; distinctLinkedAccounts: boolean };
+export type BrokerClassificationIssue = { profile: BrokerAuditProfile; field: 'Micro-market' | 'Specialisation'; missing: boolean; unrecognised: number; repeated: number; canonicalSuggestions: string[] };
+export type BrokerQualityIssue = { profile: BrokerAuditProfile; issues: string[] };
+
+/** Review candidates only: no transitive merging, no contact values in results, no mutation. */
+export function auditBrokerDirectory(profiles: readonly BrokerProfile[]) {
+  const scoped = profiles.filter(p => p.directorySheet === 'Commercial Brokers' || p.directorySheet === 'Land & Multi-Segment');
+  const safe = (p: BrokerProfile): BrokerAuditProfile => ({ id: p.id, name: p.name, company: p.company });
+  const trimmed = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const normalizedText = (value: unknown) => trimmed(value).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+  const phone = (value: unknown) => {
+    const clean = trimmed(value).replace(/[\s()-]/g, '');
+    return /^(?:\+91|91)?[6-9]\d{9}$/.test(clean) ? clean.slice(-10) : '';
+  };
+  const email = (value: unknown) => {
+    const clean = trimmed(value).toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) ? clean : '';
+  };
+  const buckets = new Map<BrokerAuditEvidence, Map<string, Set<number>>>();
+  function index(evidence: BrokerAuditEvidence, key: string, row: number) {
+    if (!key) return;
+    let keys = buckets.get(evidence);
+    if (!keys) { keys = new Map(); buckets.set(evidence, keys); }
+    let rows = keys.get(key);
+    if (!rows) { rows = new Set(); keys.set(key, rows); }
+    rows.add(row);
+  }
+  const classification: BrokerClassificationIssue[] = [];
+  const quality: BrokerQualityIssue[] = [];
+  const recognizedMarkets = new Map(PARTNER_MARKETS.map(tag => [normalizePartnerMarket(tag), tag]));
+  const recognizedSpecs = new Map(PARTNER_SPECIALISATIONS.map(tag => [normalizePartnerSpecialisation(tag), tag]));
+  scoped.forEach((p, row) => {
+    index('Repeated profile ID', trimmed(p.id), row);
+    index('Shared linked account', trimmed(p.claimedByAccountId), row);
+    for (const v of new Set([phone(p.phone), phone(p.whatsappPhone)])) index('Shared mobile', v, row);
+    index('Shared email', email(p.email), row);
+    const name = normalizedText(p.name), company = normalizedText(p.company);
+    if (name && company) index('Same name and company', JSON.stringify([name, company]), row);
+    const issues: string[] = [];
+    if (!trimmed(p.id)) issues.push('Missing profile ID');
+    if (!name) issues.push('Missing broker name');
+    if (!phone(p.phone) && !phone(p.whatsappPhone)) issues.push('No valid-format mobile');
+    if ((trimmed(p.phone) && !phone(p.phone)) || (trimmed(p.whatsappPhone) && !phone(p.whatsappPhone))) issues.push('Invalid recorded mobile format');
+    if (trimmed(p.email) && !email(p.email)) issues.push('Invalid email format');
+    if (!company) issues.push('Company not recorded');
+    if (!['Active','Restricted','Suspended'].includes(p.accessStatus) || !['Verified','Pending Verification','Unclaimed','Suspended'].includes(p.verificationStatus) || !['None','Pending Review','Approved','Rejected'].includes(p.claimStatus)) issues.push('Unknown governance state');
+    const linked = !!trimmed(p.claimedByAccountId);
+    if (p.claimStatus === 'Approved' && !linked) issues.push('Approved claim without linked account');
+    if (linked && p.claimStatus !== 'Approved') issues.push('Linked account without approved claim');
+    if (p.claimStatus === 'Approved' && p.verificationStatus !== 'Verified') issues.push('Approved claim not verified');
+    if (p.accessStatus === 'Active' && p.verificationStatus === 'Suspended') issues.push('Active access with suspended verification');
+    if (p.directorySheet === 'Commercial Brokers' && p.segments.length > 0 && p.segments.every(v => v === 'Residential')) issues.push('Commercial directory with residential-only segment');
+    if (issues.length) quality.push({ profile: safe(p), issues });
+    function inspect(field: BrokerClassificationIssue['field'], tags: readonly string[], normalizeTag: (s: string) => string, canonical: ReadonlyMap<string,string>) {
+      const seen = new Set<string>(), suggestions = new Set<string>();
+      let unrecognised = 0, repeated = 0, recognized = 0;
+      for (const tag of tags) {
+        const key = normalizeTag(tag);
+        if (!key || !canonical.has(key)) { unrecognised++; continue; }
+        recognized++;
+        if (seen.has(key)) repeated++;
+        seen.add(key);
+        const standard = canonical.get(key)!;
+        if (tag !== standard) suggestions.add(standard);
+      }
+      if (!recognized || unrecognised || repeated || suggestions.size) classification.push({ profile: safe(p), field, missing: !recognized, unrecognised, repeated, canonicalSuggestions: [...suggestions].sort() });
+    }
+    inspect('Micro-market', p.workingLocations, normalizePartnerMarket, recognizedMarkets);
+    inspect('Specialisation', p.specializations, normalizePartnerSpecialisation, recognizedSpecs);
+  });
+  const duplicates: BrokerDuplicateCandidate[] = [];
+  for (const [evidence, keys] of buckets) {
+    for (const rows of keys.values()) {
+      if (rows.size < 2) continue;
+      const members = [...rows].map(i => scoped[i]);
+      duplicates.push({ evidence, profiles: members.map(safe), distinctLinkedAccounts: new Set(members.map(p => trimmed(p.claimedByAccountId)).filter(Boolean)).size > 1 });
+    }
+  }
+  return { scopedRows: scoped.length, excludedRows: profiles.length - scoped.length, duplicates, quality, classification };
+}
