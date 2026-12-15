@@ -1,0 +1,17 @@
+name: Segment 04 project mapping audit
+on:
+  pull_request:
+    paths:
+      - 'scripts/segment-04-project-mapping-audit.test.mjs'
+      - '.github/workflows/segment-04-project-mapping.yml'
+permissions:
+  contents: read
+jobs:
+  project-mapping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/segment-04-project-mapping-audit.test.mjs
