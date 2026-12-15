@@ -213,3 +213,27 @@ export function classifySyncResponse(
     return validateAcknowledgement(scope, prepared, parseStrictSyncJson(response.body)) ? 'acknowledged' : 'review';
   } catch { return 'review'; }
 }
+
+// Byte-level boundary for a future transport adapter. Reject replacement decoding,
+// BOM, and oversize bytes before the existing string validator. No HTTP wiring.
+export function decodeSyncUtf8(bytes: Uint8Array): string {
+  if (bytes.byteLength > MAX_BYTES) throw Error('invalid size');
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  if (text.charCodeAt(0) === 0xfeff) throw Error('BOM not allowed');
+  return text;
+}
+export function prepareWireOperation(bytes: Uint8Array): Prepared | null {
+  try { return prepareOperation(decodeSyncUtf8(bytes)); }
+  catch { return null; }
+}
+export function classifySyncWireResponse(
+  scope: Scope, prepared: Prepared,
+  response: { status: number; contentType: string; body: Uint8Array; redirected?: boolean } | null
+): WireOutcome {
+  if (!response) return classifySyncResponse(scope, prepared, null);
+  // Error statuses classify without inspecting body. Only a successful receipt
+  // requires strict UTF-8 and JSON; no text replacement can acknowledge a write.
+  if (response.status !== 200 || response.redirected) return classifySyncResponse(scope, prepared, { ...response, body: '' });
+  try { return classifySyncResponse(scope, prepared, { ...response, body: decodeSyncUtf8(response.body) }); }
+  catch { return validScope(scope) ? 'review' : 'denied'; }
+}
