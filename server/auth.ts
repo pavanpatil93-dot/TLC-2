@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { revokeCurrentSession } from './authLogout.js';
+import { verifyLiveSession, type SessionLookup } from './sessionLiveness.js';
 import type { NextFunction, Request, Response } from 'express';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
 import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
@@ -146,7 +147,8 @@ export async function buildPrincipalFromSupabaseUser(
 
 export function createSupabaseAuthService(
   config: ServerRuntimeConfig,
-  profileLookup?: ProfileLookupFn
+  profileLookup?: ProfileLookupFn,
+  sessionLookup?: SessionLookup
 ): AuthService {
   const configured = Boolean(
     config.supabaseUrl && config.supabaseAnonKey && config.supabaseProjectMatchesExpected
@@ -197,7 +199,13 @@ export function createSupabaseAuthService(
       if (error || !data.user) {
         return null;
       }
-      return buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      // getUser authenticated this exact token against the configured Auth project.
+      // Missing lookup, invalid claims, revoked row or DB error all deny access.
+      if (!sessionLookup || !await verifyLiveSession(cleanToken, async candidate =>
+        candidate === cleanToken ? data.user : null, sessionLookup)) return null;
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      if (isStaffRole(principal.role) && !config.staffSignInEnabled) return null;
+      return principal;
     },
 
     async refreshSession(refreshToken: string) {
