@@ -15,7 +15,7 @@ const request=(id='c1')=>({claimId:id,propertyId:'P',expectedPropertyVersion:3,e
 before(async()=>{assert.equal((await pool.query('SELECT current_database() AS name')).rows[0].name,'tlc_owner_claim_fixture');await pool.query(await readFile(new URL('./fixtures/ownerClaimsFixture.sql',import.meta.url),'utf8'));});
 after(async()=>{await pool.end();});
 async function seed(){
-  await pool.query('TRUNCATE owner_claim_fixture.audit,owner_claim_fixture.reservations,owner_claim_fixture.evidence,owner_claim_fixture.claims,owner_claim_fixture.sessions,owner_claim_fixture.authorities,owner_claim_fixture.properties');
+  await pool.query('TRUNCATE owner_claim_fixture.intake_audit,owner_claim_fixture.claim_uploads,owner_claim_fixture.audit,owner_claim_fixture.reservations,owner_claim_fixture.evidence,owner_claim_fixture.claims,owner_claim_fixture.sessions,owner_claim_fixture.authorities,owner_claim_fixture.properties');
   const p={id:'P',canonical:true,portfolio:'Commercial',version:3,activeOwnerIds:[],approvedClaimIds:[],submittedById:'original-submitter'};
   await pool.query('INSERT INTO owner_claim_fixture.properties VALUES($1,$2)',[p.id,p]);
   for(const a of [actor,reviewer,...['A','B'].map(id=>({id,role:'Property Owner',status:'Active',tokenVerified:true,version:2,canDecide:false,canReview:false}))])await pool.query('INSERT INTO owner_claim_fixture.authorities VALUES($1,$2)',[a.id,a]);
@@ -97,4 +97,29 @@ test('reverse lock order is resolved by PostgreSQL without partial approval or d
     assert.equal(s.audit.length,result.ok?1:0);assert.equal(s.reservations.length,result.ok?1:0);assert.equal(s.claims.filter(c=>c.status==='Approved').length,result.ok?1:0);assert.equal(s.p.version,result.ok?4:3);assert.equal(s.p.submittedById,'original-submitter');assert.deepEqual(s.p.activeOwnerIds,[]);
     assert.equal(await reconcileFixtureDecision(pool,session,request()),result.ok?'committed':'unconfirmed');
   }finally{if(open)await writer.query('ROLLBACK');writer.release();if(decision)await decision;}
+});
+
+import { createFixtureIntakeRepository,readFixtureClaimStatuses } from './fixtures/ownerClaimsIntakePostgres.ts';
+import { executeClaimIntake } from '../server/ownerClaimsIntake.ts';
+const intakeSession=id=>({principal:{id,role:'Property Owner',status:'Active',tokenVerified:true},sessionId:'session-'+id,authorityVersion:2});
+const intakeRequest={propertyId:'P',expectedPropertyVersion:3,uploadIds:['U']};
+async function seedIntake(){
+  await seed();await pool.query('TRUNCATE owner_claim_fixture.intake_audit,owner_claim_fixture.claim_uploads,owner_claim_fixture.audit,owner_claim_fixture.reservations,owner_claim_fixture.evidence,owner_claim_fixture.claims');
+  for(const id of ['A','B'])await pool.query('INSERT INTO owner_claim_fixture.sessions VALUES($1,$2,$3)',['session-'+id,id,{id:'session-'+id,accountId:id,active:true}]);
+  await pool.query('INSERT INTO owner_claim_fixture.claim_uploads(id,account_id,property_id,payload) VALUES($1,$2,$3,$4)',['U','A','P',{id:'U',accountId:'A',propertyId:'P',version:1,visibility:'Private',inspection:'Clean',state:'Ready'}]);
+}
+async function intakeState(){return {property:(await pool.query("SELECT payload FROM owner_claim_fixture.properties WHERE id='P'")).rows[0].payload,claims:(await pool.query('SELECT * FROM owner_claim_fixture.claims')).rows,evidence:(await pool.query('SELECT * FROM owner_claim_fixture.evidence')).rows,uploads:(await pool.query('SELECT * FROM owner_claim_fixture.claim_uploads')).rows,audit:(await pool.query('SELECT * FROM owner_claim_fixture.intake_audit')).rows};}
+test('intake concurrent clients create exactly one pending claim, private bundle, consumed upload and audit',async()=>{
+  await seedIntake();const repo=createFixtureIntakeRepository(pool),s=intakeSession('A');
+  const results=await Promise.all([executeClaimIntake(repo,s,intakeRequest),executeClaimIntake(repo,s,intakeRequest)]);
+  assert.equal(results.filter(x=>x.ok).length,1);const d=await intakeState();assert.equal(d.claims.length,1);assert.equal(d.evidence.length,1);assert.equal(d.audit.length,1);assert.equal(d.uploads[0].consumed_claim_id,d.claims[0].id);assert.equal(d.uploads[0].payload.state,'Consumed');assert.equal(d.evidence[0].payload.visibility,'Private');assert.equal(d.evidence[0].payload.status,'Pending');assert.equal(d.property.submittedById,'original-submitter');assert.deepEqual(d.property.activeOwnerIds,[]);
+  assert.deepEqual(await readFixtureClaimStatuses(pool,s),{ok:true,items:[{id:d.claims[0].id,propertyId:'P',status:'Pending Review',evidenceStatus:'Pending'}]});assert.deepEqual(await readFixtureClaimStatuses(pool,intakeSession('B')),{ok:true,items:[]});
+});
+test('intake audit failure rolls back claim, evidence and upload consumption',async()=>{
+  await seedIntake();const before=await intakeState();const failing={async connect(){const c=await pool.connect();return {query(sql,params){if(sql.startsWith('INSERT INTO owner_claim_fixture.intake_audit'))return c.query('SELECT 1/0');return c.query(sql,params);},release(destroy){c.release(destroy);}};}};
+  assert.deepEqual(await executeClaimIntake(createFixtureIntakeRepository(failing),intakeSession('A'),intakeRequest),{ok:false,code:'CLAIM_UNCONFIRMED'});assert.deepEqual(await intakeState(),before);
+});
+test('intake rejects foreign uploads and revoked session; status rechecks session liveness',async()=>{
+  await seedIntake();const repo=createFixtureIntakeRepository(pool),before=await intakeState();assert.equal((await executeClaimIntake(repo,intakeSession('B'),intakeRequest)).ok,false);assert.deepEqual(await intakeState(),before);assert.equal((await executeClaimIntake(repo,intakeSession('A'),intakeRequest)).ok,true);
+  await pool.query("UPDATE owner_claim_fixture.sessions SET payload=jsonb_set(payload,'{active}','false') WHERE id=$1",['session-A']);assert.deepEqual(await readFixtureClaimStatuses(pool,intakeSession('A')),{ok:false,code:'FORBIDDEN'});assert.equal((await executeClaimIntake(repo,intakeSession('A'),intakeRequest)).ok,false);
 });

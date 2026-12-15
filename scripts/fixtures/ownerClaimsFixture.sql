@@ -12,4 +12,9 @@ CREATE TABLE audit(claim_id text NOT NULL,claim_version integer NOT NULL,propert
 -- Append-only for ordinary DML; fixture setup may TRUNCATE between cases.
 CREATE FUNCTION deny_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN RAISE EXCEPTION 'fixture audit is append-only' USING ERRCODE='55000'; END; $audit$;
 CREATE TRIGGER audit_append_only BEFORE UPDATE OR DELETE ON audit FOR EACH ROW EXECUTE FUNCTION deny_audit_mutation();
+CREATE UNIQUE INDEX one_pending_claim_per_account ON claims(property_id,claimant_id) WHERE payload->>'status'='Pending Review';
+ALTER TABLE claims ADD UNIQUE(id,property_id,claimant_id);
+CREATE TABLE claim_uploads(id text PRIMARY KEY,account_id text NOT NULL REFERENCES authorities(id),property_id text NOT NULL REFERENCES properties(id),payload jsonb NOT NULL CHECK(payload->>'id'=id AND payload->>'accountId'=account_id AND payload->>'propertyId'=property_id),consumed_claim_id text,FOREIGN KEY(consumed_claim_id,property_id,account_id) REFERENCES claims(id,property_id,claimant_id),CHECK((consumed_claim_id IS NULL AND payload->>'state'<>'Consumed') OR (consumed_claim_id IS NOT NULL AND payload->>'state'='Consumed')));
+CREATE TABLE intake_audit(claim_id text PRIMARY KEY,property_id text NOT NULL,actor_id text NOT NULL,payload jsonb NOT NULL,FOREIGN KEY(claim_id,property_id,actor_id) REFERENCES claims(id,property_id,claimant_id));
+CREATE TRIGGER intake_audit_append_only BEFORE UPDATE OR DELETE ON intake_audit FOR EACH ROW EXECUTE FUNCTION deny_audit_mutation();
 RESET search_path;
