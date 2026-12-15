@@ -1,7 +1,7 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {Pool} from 'pg';
-import {executePublication,type PublicationEvidence} from '../server/superAdminTransactionalPublication.js';
+import {executePublication,type PublicationEvidence, type PublicationContinuity, publicationEvidenceDigest} from '../server/superAdminTransactionalPublication.js';
 import {createTransactionalPublicationRepository} from '../server/superAdminPublicationPostgres.js';
 import {UserRole,InventoryTab,AvailabilityStatus,ArchiveStatus,VerificationStatus} from '../src/types/tlc.js';
 import type {AuthenticatedPrincipal} from '../server/roles.js';
@@ -21,10 +21,11 @@ before(async()=>{
  await pool.query('CREATE UNIQUE INDEX fixture_audit_id ON tlc_audit_logs ((metadata->>\'id\'))');
  await pool.query('CREATE TABLE fixture_actors(id text PRIMARY KEY,email text NOT NULL,role text NOT NULL,status text NOT NULL,division text NOT NULL)');
  await pool.query('CREATE TABLE fixture_evidence(property_id text PRIMARY KEY,evidence jsonb NOT NULL,current_revision text NOT NULL)');
+ await pool.query('CREATE TABLE fixture_continuity(property_id text NOT NULL, version timestamptz NOT NULL, event jsonb NOT NULL, PRIMARY KEY(property_id,version))');
 });
 after(async()=>{await pool.end();});
 beforeEach(async()=>{
- await pool.query('TRUNCATE tlc_properties,tlc_audit_logs,fixture_actors,fixture_evidence');
+ await pool.query('TRUNCATE tlc_properties,tlc_audit_logs,fixture_actors,fixture_evidence,fixture_continuity');
  await pool.query('INSERT INTO tlc_properties VALUES($1,$2,$3,$4,$5::jsonb,$6::timestamptz)',[p.id,p.propertyCode,p.verificationStatus,p.availabilityStatus,JSON.stringify(p),v]);
  await pool.query('INSERT INTO fixture_actors VALUES($1,$2,$3,$4,$5)',[principal.id,principal.email,principal.role,principal.status,principal.division]);
  const e:PublicationEvidence={source:{sheetId:'1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0',
@@ -37,14 +38,24 @@ const repo=createTransactionalPublicationRepository(pool,{
  lockActor:async(client,id)=>(await client.query('SELECT id,email,role,status,division FROM fixture_actors WHERE id=$1 FOR UPDATE',[id])).rows[0]??null,
  lockEvidence:async(client,row)=>{
    const r=(await client.query('SELECT evidence,current_revision FROM fixture_evidence WHERE property_id=$1 FOR UPDATE',[row.property.id])).rows[0];
-   return r?{...r.evidence,source:{...r.evidence.source,currentRevision:r.current_revision}}:null;
+   if(!r)return null;
+   const child=(await client.query('SELECT event FROM fixture_continuity WHERE property_id=$1 AND version=$2::timestamptz FOR SHARE',[row.property.id,row.version])).rows[0]?.event as PublicationContinuity|undefined;
+   const e=child?.evidence??r.evidence;
+   return {...e,source:{...e.source,currentRevision:r.current_revision}};
+ },
+ appendContinuity:async(client,event)=>{
+   const inserted=await client.query('INSERT INTO fixture_continuity VALUES($1,$2::timestamptz,$3::jsonb) RETURNING event',[event.propertyId,event.afterVersion,JSON.stringify(event)]);
+   return inserted.rows[0]?.event??null;
  }});
 async function saved(){return (await pool.query("SELECT payload,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS version FROM tlc_properties")).rows[0];}
+async function children(){return (await pool.query('SELECT event FROM fixture_continuity')).rows.map(r=>r.event as PublicationContinuity);}
 async function audits(){return (await pool.query('SELECT metadata FROM tlc_audit_logs')).rows;}
 test('real PostgreSQL CAS and audit commit with exact native revision, then unpublish without evidence',async()=>{
  const r=await executePublication(repo,principal,cmd);assert.equal(r.ok,true);if(!r.ok)throw Error(r.code);
  assert.equal((await saved()).version,r.version);assert.equal((await saved()).payload.approvalStatus,'Approved');
  assert.equal((await audits()).length,1);
+ const [child]=await children();assert.equal(child.evidence.source.propertyVersion,r.version);assert.equal(child.evidence.price.version,r.version);
+ assert.equal((await audits())[0].metadata.continuityDigest,publicationEvidenceDigest(child));
  await pool.query('DELETE FROM fixture_evidence');
  const u=await executePublication(repo,principal,{...cmd,expectedVersion:r.version,action:'unpublish'});
  assert.equal(u.ok,true);assert.equal((await saved()).payload.approvalStatus,'Pending Review');assert.equal((await audits()).length,2);
@@ -59,7 +70,7 @@ test('actual audit insertion failure rolls back canonical property mutation',asy
  await pool.query("ALTER TABLE tlc_audit_logs ADD CONSTRAINT fixture_reject_publish CHECK (action <> 'ADMIN_PUBLISH_PROPERTY')");
  try{
   assert.deepEqual(await executePublication(repo,principal,cmd),{ok:false,code:'UNAVAILABLE'});
-  assert.equal((await saved()).version,v);assert.equal((await saved()).payload.approvalStatus,'Pending Review');assert.equal((await audits()).length,0);
+  assert.equal((await saved()).version,v);assert.equal((await saved()).payload.approvalStatus,'Pending Review');assert.equal((await audits()).length,0);assert.equal((await children()).length,0);
  }finally{await pool.query('ALTER TABLE tlc_audit_logs DROP CONSTRAINT fixture_reject_publish');}
 });
 test('database trigger changes saved payload; readback mismatch rolls back mutation',async()=>{
@@ -76,4 +87,31 @@ test('persisted source revision and actor revocation deny current publication',a
  await pool.query("UPDATE fixture_actors SET status='Suspended'");
  assert.deepEqual(await executePublication(repo,principal,cmd),{ok:false,code:'FORBIDDEN'});
  assert.equal((await saved()).version,v);assert.equal((await audits()).length,0);
+});
+
+test('failed evidence append rolls back property and leaves no success audit',async()=>{
+ await pool.query("ALTER TABLE fixture_continuity ADD CONSTRAINT fixture_reject_child CHECK (false)");
+ try{
+   assert.deepEqual(await executePublication(repo,principal,cmd),{ok:false,code:'UNAVAILABLE'});
+   assert.equal((await saved()).version,v);assert.equal((await audits()).length,0);assert.equal((await children()).length,0);
+ }finally{await pool.query('ALTER TABLE fixture_continuity DROP CONSTRAINT fixture_reject_child');}
+});
+test('new revision can reuse only exact version-bound child without refreshing original capture',async()=>{
+ const before=(await pool.query('SELECT evidence FROM fixture_evidence')).rows[0].evidence;
+ const first=await executePublication(repo,principal,cmd);assert.equal(first.ok,true);if(!first.ok)throw Error(first.code);
+ const second=await executePublication(repo,principal,{...cmd,expectedVersion:first.version});
+ assert.equal(second.ok,true);if(!second.ok)throw Error(second.code);
+ const list=await children();assert.equal(list.length,2);
+ const child=list.find(x=>x.afterVersion===second.version)!;
+ assert.equal(child.beforeVersion,first.version);assert.equal(child.evidence.source.capturedAt,before.source.capturedAt);
+ assert.equal(child.parentDigest,publicationEvidenceDigest(list.find(x=>x.afterVersion===first.version)!.evidence));
+});
+test('database trigger changes locked source revision during continuity insert; all changes roll back',async()=>{
+ await pool.query("CREATE FUNCTION fixture_drift() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE fixture_evidence SET current_revision='rev-b' WHERE property_id=NEW.property_id; RETURN NEW; END; $$");
+ await pool.query('CREATE TRIGGER fixture_drift AFTER INSERT ON fixture_continuity FOR EACH ROW EXECUTE FUNCTION fixture_drift()');
+ try{
+   assert.deepEqual(await executePublication(repo,principal,cmd),{ok:false,code:'EVIDENCE_REQUIRED'});
+   assert.equal((await saved()).version,v);assert.equal((await audits()).length,0);assert.equal((await children()).length,0);
+   assert.equal((await pool.query('SELECT current_revision FROM fixture_evidence')).rows[0].current_revision,'rev-a');
+ }finally{await pool.query('DROP TRIGGER fixture_drift ON fixture_continuity');await pool.query('DROP FUNCTION fixture_drift()');}
 });
