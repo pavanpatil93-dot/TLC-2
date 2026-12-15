@@ -1,4 +1,4 @@
-import { GIA_PROJECT_ID, selectGiaMandateInventory } from './giaMandate.js';
+import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2400,6 +2400,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
+      const shortlist = (req.body as { giaShortlistIds?: unknown })?.giaShortlistIds;
+      let shortlistNote = '';
+      if (shortlist !== undefined) {
+        const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
+          ? validateGiaShortlist(shortlist, await db.listProperties()) : null;
+        if (!selected) {
+          res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
+          return;
+        }
+        shortlistNote = '\nGIA shortlist: ' + selected.map(item => item.propertyCode).join(', ');
+      }
       const today = new Date().toISOString().slice(0, 10);
       const enquiry: PropertyEnquiry = {
         contactConsent: true,
@@ -2419,7 +2430,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ownerAccountId: resolvedProperty?.submittedById,
         preferredDate: body.preferredDate,
         preferredTime: body.preferredTime,
-        message: body.message.trim(),
+        message: body.message.trim() + shortlistNote,
         status: 'New',
         createdAt: today,
         updatedAt: today,
