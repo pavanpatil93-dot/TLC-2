@@ -12,10 +12,10 @@ function envelope<T,K extends 'inventory'|'follow-up'|'visit'|'negotiation'|'rec
   return {state:'complete' as const,source,authority:'canonical-repository' as const,scope,observedAt,records};
 }
 const ev=(recordId:string,version=1)=>({recordId,version,evidenceId:'evidence-'+recordId});
-const follow:CanonicalFollowUp={id:'task-a',segment:'Commercial',status:'Contacted',nextFollowUp:date,taskEvidence:ev('task-a')};
+const follow:CanonicalFollowUp={id:'task-a',segment:'Commercial',status:'Contacted',nextFollowUp:date,taskState:'Open',taskVersion:1,taskEvidence:ev('task-a')};
 const visit:CanonicalVisit={id:'visit-a',segment:'Commercial',status:'Confirmed',scheduledDate:date,scheduleVersion:2,
   confirmation:{...ev('visit-a',2),kind:'confirmed-appointment',confirmedAt:observedAt}};
-const negotiation:CanonicalNegotiation={id:'neg-a',segment:'Commercial',status:'Active',nextActionDate:date,negotiationEvidence:ev('neg-a')};
+const negotiation:CanonicalNegotiation={id:'neg-a',segment:'Commercial',status:'Active',nextActionDate:date,negotiationVersion:1,negotiationEvidence:ev('neg-a')};
 const invoice:CanonicalReceivable={id:'invoice-a',segment:'Commercial',state:'Open',currency:'INR',evidence:'reconciled-ledger',
   billedPaise:100000,receivedPaise:20000,creditedPaise:10000,dueDate:date,ledgerVersion:3,
   reconciliation:{...ev('invoice-a',3),kind:'invoice-reconciliation',reconciledAt:observedAt}};
@@ -95,7 +95,7 @@ test('stale, future and timezone-less source observations cannot certify current
 });
 test('follow-up and negotiation evidence must bind exact canonical record ID',async()=>{
   const r=await daily({...empty(),readFollowUps:async s=>envelope(s,'follow-up',[{...follow,taskEvidence:ev('other')}]),
-    readNegotiations:async s=>envelope(s,'negotiation',[{...negotiation,negotiationEvidence:ev('neg-a',0)}])});
+    readNegotiations:async s=>envelope(s,'negotiation',[{...negotiation,negotiationEvidence:ev('neg-a',2)}])});
   assert.equal(r.sections['follow-up'].actionCount,null);assert.equal(r.sections.negotiation.actionCount,null);
 });
 test('preferred visit without current confirmation evidence cannot become confirmed',async()=>{
@@ -126,4 +126,13 @@ test('invalid server clock and policy options fail before reads',async()=>{
     await assert.rejects(assembleOperationalSources(reader,principal,opts),e=>e instanceof OperationalReadError&&e.code==='INVALID_CLOCK');
   }
   assert.equal(calls,0);
+});
+
+test('completed and cancelled canonical tasks do not become open follow-up actions',async()=>{
+  const completed={...follow,id:'done',taskState:'Completed' as const,taskEvidence:ev('done')};
+  const cancelled={...follow,id:'cancelled',taskState:'Cancelled' as const,taskEvidence:ev('cancelled')};
+  const r=await daily({...empty(),readFollowUps:async s=>envelope(s,'follow-up',[completed,cancelled,follow])});
+  assert.deepEqual(r.actions.map(a=>a.recordId),[follow.id]);
+  const stale=await daily({...empty(),readFollowUps:async s=>envelope(s,'follow-up',[{...follow,taskVersion:2}])});
+  assert.equal(stale.sections['follow-up'].actionCount,null);
 });
