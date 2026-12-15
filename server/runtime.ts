@@ -30,8 +30,9 @@ export function getServerRuntime(): TlcServerRuntime {
 
   const config = loadServerConfig();
   const db = createPostgresRepository(config);
-  const authService = createSupabaseAuthService(config, (userId, email) =>
-    db.getUserProfile(userId, email)
+  const authService = createSupabaseAuthService(config,
+    (userId, email) => db.getUserProfile(userId, email),
+    (sessionId, userId) => db.isAuthSessionLive(sessionId, userId)
   );
   const masterSheet = createMasterSheetService(config);
   const app = createTlcApiApp({
