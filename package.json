@@ -9,10 +9,11 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
-    "build": "npm run test:auth && tsc --noEmit && vite build",
+    "build": "npm run test:auth && npm run test:projects && tsc --noEmit && vite build",
     "test:auth": "tsx --test tests/auth-session.test.ts",
     "lint": "tsc --noEmit",
-    "preview": "NODE_ENV=production tsx server.ts"
+    "preview": "NODE_ENV=production tsx server.ts",
+    "test:projects": "tsx --test tests/project-directory.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
