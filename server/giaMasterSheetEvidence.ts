@@ -108,7 +108,7 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
    if(options.ledger){if(!after.version)throw Error('missing-durable-version');await options.ledger.observe({sheetId:GIA_SOURCE_SHEET,version:after.version,revision:after.revision},signal);}
    if(signal.aborted||before.revision!==after.revision||before.version!==after.version||!sameGrid(grids,endGrids))throw Error('revision-drift');
    const count=canonicalCount(values[2]);if(count!==1)throw Error('canonical-project-unconfirmed');
-   const e=immutable({sheetId:GIA_SOURCE_SHEET,revision:before.revision,currentRevision:after.revision,fetchedAt:new Date(now()).toISOString(),complete:true,canonicalProjectCount:count,rows:[...parseInventory(values[0],tabs[0]),...parseInventory(values[1],tabs[1])]});
+   const e=immutable({sheetId:GIA_SOURCE_SHEET,revision:before.revision,currentRevision:after.revision,driveVersion:after.version,fetchedAt:new Date(now()).toISOString(),complete:true,canonicalProjectCount:count,rows:[...parseInventory(values[0],tabs[0]),...parseInventory(values[1],tabs[1])]});
    return {e,grids:endGrids,version:after.version};
   };
   const limit=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('evidence-timeout'));},timeout);});
