@@ -122,3 +122,43 @@ test('logout failure clears local token and reports the failed response', async 
   assert.equal((await tlcApi.logout()).ok, false);
   assert.equal(getInMemoryAccessToken(), null);
 });
+
+
+test('ordinary requests cannot use an old token during a pending account switch', async () => {
+  const pending = deferred<Response>();
+  let loginCount = 0;
+  let privateCalls = 0;
+  mock(url => {
+    if (url === '/api/auth/login') return ++loginCount === 1 ? session('a', 'old') : pending.promise;
+    privateCalls++;
+    return json(200, { ok: true });
+  });
+  await tlcApi.login('a@example.invalid', 'mock');
+  const switching = tlcApi.login('b@example.invalid', 'mock');
+  const blocked = await apiRequest('/api/private');
+  assert.equal(blocked.code, 'AUTH_TRANSITION');
+  assert.equal(privateCalls, 0);
+  pending.resolve(session('b', 'new'));
+  assert.equal((await switching).ok, true);
+  assert.equal(getInMemoryAccessToken(), 'new');
+});
+
+test('superseded successful sign-in is discarded before a queued failed sign-in', async () => {
+  const first = deferred<Response>();
+  let logins = 0;
+  let revoked = false;
+  mock((url, options) => {
+    if (url === '/api/auth/login') return ++logins === 1 ? first.promise : json(401, { ok: false });
+    assert.equal(url, '/api/auth/logout');
+    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer superseded');
+    revoked = true;
+    return json(200, { ok: true });
+  });
+  const a = tlcApi.login('a@example.invalid', 'mock');
+  const b = tlcApi.login('b@example.invalid', 'mock');
+  first.resolve(session('a', 'superseded'));
+  assert.equal((await a).code, 'AUTH_TRANSITION');
+  assert.equal((await b).ok, false);
+  assert.equal(revoked, true);
+  assert.equal(getInMemoryAccessToken(), null);
+});
