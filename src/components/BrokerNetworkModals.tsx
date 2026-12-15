@@ -13,7 +13,7 @@ import {
   SUPPORTED_BROKER_SEGMENTS,
 } from '../utils/brokerNetwork';
 import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
-import { PARTNER_MARKETS, PARTNER_SPECIALISATIONS, BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, buildPartnerOpportunityMessage, matchPartnerProperties, normalizePartnerMarket, normalizePartnerSpecialisation } from '../utils/brokerPartnerMatch';
+import { PARTNER_MARKETS, PARTNER_SPECIALISATIONS, BROKER_CLAIM_DESK_MESSAGE, getBrokerOnboardingReadiness, buildPartnerOpportunityMessage, matchPartnerProperties, normalizePartnerMarket, normalizePartnerSpecialisation } from '../utils/brokerPartnerMatch';
 import { useTlcStore } from '../store/useTlcStore';
 import { canManageBrokerNetwork } from '../utils/permissions';
 import { TLC_WHATSAPP_NUMBER } from '../utils/masterSheetSync';
@@ -159,7 +159,6 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
   const savedMatches = editing && (canAssistOnboarding || (isAuthenticated && activeAccount.status === 'Active' && editing.claimedByAccountId === activeAccount.id))
     ? matchPartnerProperties(editing, properties) : [];
   const readiness = editing && canAssistOnboarding ? getBrokerOnboardingReadiness(editing) : null;
-  const invitation = editing && canAssistOnboarding ? buildBrokerOnboardingInvitation(editing) : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -260,8 +259,7 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
             <div className="h-2 rounded bg-[#E6E3DD] dark:bg-[#272E34]" aria-hidden="true"><div className="h-full rounded bg-[#E96932]" style={{width: (readiness.complete / readiness.total * 100) + '%'}} /></div>
             <ul className="space-y-1">{readiness.checks.map(check => <li key={check.label}>{check.complete ? 'Recorded: ' : 'Missing: '}{check.label}</li>)}</ul>
             <p className="text-[#646D72] dark:text-[#9AA3A8]">Saved profile only. Save and reopen after edits. Data completeness is not identity verification or permission to contact.</p>
-            {invitation && <a href={buildWhatsAppUrl(invitation)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold">Prepare onboarding invitation</a>}
-            {invitation && <p>Confirm permission and select the recipient manually. No profile IDs, phone numbers or credentials are embedded.</p>}
+            <p className="font-medium">Prepare onboarding invitations from the refreshed Admin Governance → Broker onboarding &amp; readiness queue. Profile completeness alone does not establish invitation eligibility; duplicate and snapshot checks are required.</p>
             <p>Existing profile claims must be reviewed by TLC. Never ask a broker to share an OTP or password.</p>
           </section>
         )}
