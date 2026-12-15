@@ -43,3 +43,19 @@ test('public projection removes private fixture values', () => {
   const output = JSON.stringify(projectPublicProperty(listing));
   assert.doesNotMatch(output, /PRIVATE_/);
 });
+
+import { selectGiaMandateInventory, GIA_PROJECT_ID } from '../server/giaMandate.js';
+const gia = { ...listing, projectId: GIA_PROJECT_ID, transactionType: 'Lease' } as PropertyItem;
+test('GIA selector excludes pending WA, on hold and wrong canonical ID', () => {
+  const rows = [gia, { ...gia, propertyCode: 'WA-1', sourceRef: 'Commercial Lease Inventory!R2', verificationStatus: VerificationStatus.PENDING }, { ...gia, propertyCode: 'HOLD-1', availabilityStatus: AvailabilityStatus.ON_HOLD }, { ...gia, propertyCode: 'OTHER-1', projectId: 'other' }];
+  const result = selectGiaMandateInventory(rows);
+  assert.equal(result.length, 1);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_/);
+});
+test('GIA transaction filters use eligible rows only', () => {
+  const rows = [gia, { ...gia, propertyCode: 'SALE-1', transactionType: 'Sale' } as PropertyItem, { ...gia, propertyCode: 'PRE-1', transactionType: 'Pre-Leased Sale' } as PropertyItem];
+  for (const filter of ['lease', 'sale', 'preleased'] as const) assert.equal(selectGiaMandateInventory(rows, filter).length, 1);
+});
+test('GIA ambiguous duplicate codes are excluded', () => {
+  assert.equal(selectGiaMandateInventory([gia, { ...gia, propertyCode: gia.propertyCode.toLowerCase() }]).length, 0);
+});
