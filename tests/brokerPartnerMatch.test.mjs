@@ -1,7 +1,7 @@
 // Run with Node 22: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, auditBrokerDirectory, auditBrokerRequirements, readRequirementAuditSnapshot, readRequirementInventorySnapshot, reconcileBrokerDirectory, brokerDirectorySnapshotFresh, BROKER_DIRECTORY_ACTION_TTL_MS, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
+import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, auditBrokerDirectory, auditBrokerRequirements, readBrokerProposalSnapshot, brokerProposalSnapshotFresh, prepareBrokerCandidateProposal, readRequirementAuditSnapshot, readRequirementInventorySnapshot, reconcileBrokerDirectory, brokerDirectorySnapshotFresh, BROKER_DIRECTORY_ACTION_TTL_MS, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
 
 const broker = { workingLocations: ['Kharadi', 'Hinjewadi'], specializations: ['Office Lease'], accessStatus: 'Active' };
 const property = { id: 'fixture', propertyCode: 'TEST-1', portfolio: 'Commercial', propertyType: 'Office', location: 'Kharadi', transactionType: 'Lease', tab: 'Off Lease', archiveStatus: 'Active', availabilityStatus: 'Available', verificationStatus: 'Verified', approvalStatus: 'Approved' };
@@ -335,5 +335,104 @@ test('requirement and inventory snapshot envelopes fail closed rather than inven
   assert.deepEqual(read({ok:true,count:0,items:[]}),[]);
   assert.deepEqual(read({ok:true,count:1,items:[row]}),[row]);
   for(const data of [null,{}, {ok:false,count:0,items:[]},{ok:true,count:2,items:[row]},{ok:true,count:1,items:[null]},{ok:true,count:1,items:[{...row,id:undefined}]}])assert.equal(read(data),null);
+ }
+});
+
+const proposalReq = {...reqFixture,updatedAt:'2026-12-15',createdAt:'2026-12-15',title:'Private client requirement',contactSharingAllowed:false};
+const proposalProp = {...inventoryFixture,lastUpdated:'2026-12-15',lastVerifiedDate:'2026-12-15',furnishing:'Furnished',possession:'Immediate'};
+const proposalSelection = {requirementCode:'REQ-1',propertyCode:'PROP-1'};
+const proposalStart = 1797350000000;
+const responseFor = items => ({ok:true,count:items.length,items});
+const proposalSnapshot = (reqs=[proposalReq],props=[proposalProp],start=proposalStart,end=start+100) =>
+  readBrokerProposalSnapshot(responseFor(reqs),responseFor(props),start,end);
+const initialProposalSnapshot=()=>proposalSnapshot();
+const recheckProposalSnapshot=(reqs=[proposalReq],props=[proposalProp],start=proposalStart+200)=>proposalSnapshot(reqs,props,start,start+100);
+const proposalNow=proposalStart+400;
+
+test('proposal preparation rechecks independently read snapshots and returns public-only unsent draft',()=>{
+ const first=initialProposalSnapshot(), latest=recheckProposalSnapshot();
+ const before=JSON.stringify([first,latest]);
+ const result=prepareBrokerCandidateProposal(first,latest,proposalSelection,[],proposalNow);
+ assert.equal(result.ok,true);
+ assert.equal(result.receipts.length,1);
+ assert.equal(result.draft.expiresAt,proposalStart+BROKER_DIRECTORY_ACTION_TTL_MS);
+ assert.ok(result.draft.text.includes('https://www.theleasingcompany.in/properties/prop-1'));
+ assert.ok(result.draft.text.includes('75,000'));
+ assert.ok(result.draft.text.includes('Subject to TLC confirmation'));
+ for(const secret of ['private-account','private-phone','private-owner','private-unit','private-brief','Private client requirement']) assert.ok(!JSON.stringify(result).includes(secret));
+ assert.equal(JSON.stringify([first,latest]),before);
+});
+test('proposal freshness starts at first request and rejects invalid, future, late or stale response times',()=>{
+ const first=initialProposalSnapshot(),latest=recheckProposalSnapshot();
+ assert.equal(brokerProposalSnapshotFresh(first,proposalStart+BROKER_DIRECTORY_ACTION_TTL_MS-1),true);
+ assert.equal(brokerProposalSnapshotFresh(first,proposalStart+BROKER_DIRECTORY_ACTION_TTL_MS),false);
+ for(const now of [proposalStart-1,proposalStart+BROKER_DIRECTORY_ACTION_TTL_MS,NaN,Infinity]){
+  assert.equal(prepareBrokerCandidateProposal(first,latest,proposalSelection,[],now).ok,false);
+ }
+ assert.equal(readBrokerProposalSnapshot(responseFor([proposalReq]),responseFor([proposalProp]),proposalStart,proposalStart-1),null);
+ assert.equal(readBrokerProposalSnapshot(responseFor([proposalReq]),responseFor([proposalProp]),proposalStart,proposalStart+BROKER_DIRECTORY_ACTION_TTL_MS),null);
+});
+test('same snapshot or a recheck started before first response cannot prepare a proposal',()=>{
+ const first=initialProposalSnapshot();
+ for(const latest of [first,proposalSnapshot([proposalReq],[proposalProp],proposalStart+10,proposalStart+150)]){
+  assert.deepEqual(prepareBrokerCandidateProposal(first,latest,proposalSelection,[],proposalNow),{ok:false,reason:'Independent recheck required'});
+ }
+});
+test('same-day changes in terms, requirement ownership, preferences and identity block proposal',()=>{
+ const first=initialProposalSnapshot();
+ for(const [r,p] of [
+  [{...proposalReq,budgetMax:90000},proposalProp],
+  [{...proposalReq,postedByAccountId:'changed-account'},proposalProp],
+  [{...proposalReq,furnishingPreference:'Warm Shell'},proposalProp],
+  [{...proposalReq,id:'changed-requirement'},proposalProp],
+  [proposalReq,{...proposalProp,rent:80000,priceOrRent:80000}],
+  [proposalReq,{...proposalProp,furnishing:'Warm Shell'}],
+  [proposalReq,{...proposalProp,lastUpdated:'2026-12-16'}],
+  [proposalReq,{...proposalProp,id:'changed-property'}]
+ ]){
+  const result=prepareBrokerCandidateProposal(first,recheckProposalSnapshot([r],[p]),proposalSelection,[],proposalNow);
+  assert.deepEqual(result,{ok:false,reason:'Recorded requirement or property changed'});
+ }
+});
+test('withdrawn, unavailable, unverified and conflicting property or requirement references are held',()=>{
+ const first=initialProposalSnapshot();
+ for(const [reqs,props] of [
+  [[{...proposalReq,status:'Closed'}],[proposalProp]],
+  [[proposalReq],[{...proposalProp,availabilityStatus:'Leased'}]],
+  [[proposalReq],[{...proposalProp,verificationStatus:'Pending'}]],
+  [[proposalReq],[proposalProp,{...proposalProp,id:'other-id',propertyCode:'prop-1'}]],
+  [[proposalReq,{...proposalReq,id:'another-req',requirementCode:'req-1'}],[proposalProp]],
+  [[],[proposalProp]],
+  [[proposalReq],[]]
+ ]){
+  assert.deepEqual(prepareBrokerCandidateProposal(first,recheckProposalSnapshot(reqs,props),proposalSelection,[],proposalNow),{ok:false,reason:'Candidate missing or ambiguous'});
+ }
+});
+test('missing version or ownership evidence is held even with otherwise identical matching records',()=>{
+ for(const [r,p] of [[{...proposalReq,postedByAccountId:''},proposalProp],[{...proposalReq,updatedAt:undefined},proposalProp],[proposalReq,{...proposalProp,lastUpdated:''}]]){
+  const first=proposalSnapshot([r],[p]),latest=recheckProposalSnapshot([r],[p]);
+  assert.deepEqual(prepareBrokerCandidateProposal(first,latest,proposalSelection,[],proposalNow),{ok:false,reason:'Version or ownership evidence missing'});
+ }
+});
+test('proposal receipt rejects repeat preparation across refresh, case changes or rebound public references',()=>{
+ const first=initialProposalSnapshot(),latest=recheckProposalSnapshot(),receipts=[];
+ const created=prepareBrokerCandidateProposal(first,latest,proposalSelection,receipts,proposalNow);
+ assert.equal(created.ok,true);assert.equal(receipts.length,0);
+ const repeat=(r,p,selection)=>prepareBrokerCandidateProposal(proposalSnapshot([r],[p]),recheckProposalSnapshot([r],[p]),selection,created.receipts,proposalNow);
+ for(const [r,p,selection] of [
+  [proposalReq,proposalProp,proposalSelection],
+  [{...proposalReq,requirementCode:'REQ-2'},{...proposalProp,propertyCode:'PROP-2'},{requirementCode:'REQ-2',propertyCode:'PROP-2'}],
+  [{...proposalReq,id:'new-req'},{...proposalProp,id:'new-prop'},proposalSelection],
+  [proposalReq,proposalProp,{requirementCode:'req-1',propertyCode:'prop-1'}]
+ ]){
+  assert.deepEqual(repeat(r,p,selection),{ok:false,reason:'Duplicate proposal preparation'});
+ }
+ const other={...proposalReq,id:'req-other',requirementCode:'REQ-OTHER'};
+ assert.equal(repeat(other,proposalProp,{requirementCode:'REQ-OTHER',propertyCode:'PROP-1'}).ok,true);
+});
+test('unavailable or partial response prevents proposal snapshot creation',()=>{
+ for(const invalid of [null,{ok:false,count:0,items:[]},{ok:true,count:2,items:[proposalReq]}]){
+  assert.equal(readBrokerProposalSnapshot(invalid,responseFor([proposalProp]),proposalStart,proposalStart+1),null);
+  assert.equal(readBrokerProposalSnapshot(responseFor([proposalReq]),invalid,proposalStart,proposalStart+1),null);
  }
 });
