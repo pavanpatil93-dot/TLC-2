@@ -5,10 +5,12 @@ import {
   BrokerRequirement,
   PropertyEnquiry,
   PropertyItem,
+  PropertyMediaItem,
   UserRole,
   VerificationStatus,
 } from '../src/types/tlc.js';
 import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles.js';
+import { primaryAmountForProperty } from '../src/utils/calculations.js';
 
 const CLOSED_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.LEASED,
@@ -47,18 +49,16 @@ export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
   if (isClosedProperty(item)) return false;
   if (item.sourceMissingFromMasterSheet) return false;
   if (item.approvalStatus !== 'Approved') return false;
-  const approvedWhatsApp = item.verificationStatus === VerificationStatus.PENDING &&
-    /^WA-/i.test(item.propertyCode) &&
-    /^Commercial (Lease|Resale) Inventory!R\d+$/i.test(item.sourceRef || '') &&
-    item.availabilityStatus === AvailabilityStatus.AVAILABLE;
-  if (item.verificationStatus !== VerificationStatus.VERIFIED && !approvedWhatsApp) return false;
+  // Publication approval and verification are independent. Source provenance,
+  // including an approved WhatsApp import, cannot substitute for verification.
+  if (item.verificationStatus !== VerificationStatus.VERIFIED) return false;
   if (!CONFIRMED_LIVE_AVAILABILITY.has(item.availabilityStatus)) return false;
   if (!item.projectName?.trim() || !item.location?.trim()) return false;
   const hasArea =
     Number(item.carpetAreaSqFt || 0) > 0 ||
     Number(item.builtUpAreaSqFt || 0) > 0 ||
     Number(item.saleableAreaSqFt || 0) > 0;
-  if (!hasArea || Number(item.priceOrRent || 0) <= 0) return false;
+  if (!hasArea || !Number.isFinite(item.priceOrRent) || item.priceOrRent <= 0 || primaryAmountForProperty(item) !== item.priceOrRent) return false;
   return true;
 }
 
@@ -69,39 +69,46 @@ export function isReverificationCandidate(item: PropertyItem): boolean {
   return item.verificationStatus !== VerificationStatus.VERIFIED;
 }
 
-/**
- * Tier 1: Public / Client / Owner / Broker Confirmed Inventory Projection.
- * Explicitly strips all confidential owner, broker source, private unit/door numbers, and internal remarks.
- */
-export function projectPublicProperty(item: PropertyItem): PropertyItem {
-  const publicMedia = (item.mediaItems ?? []).filter(
-    (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
-  ).map(m => m.url.startsWith('data:image/') ? {
-    ...m, url: '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id)
-  } : m);
+/** Public projection is an allowlist: unknown persisted JSON fields must never leak. */
+const publicPropertyFields = [
+  'id','propertyCode','dateAdded','tab','portfolio','transactionType','projectName','location',
+  'floor','propertyType','subType','carpetAreaSqFt','builtUpAreaSqFt','saleableAreaSqFt',
+  'priceOrRent','askingPriceUnit','priceSale','rent','deposit','depositText','roiPercent','possession',
+  'furnishing','availabilityStatus','verificationStatus','archiveStatus','lastVerifiedDate',
+  'parking','workstations','cabins','conferenceRooms','lockInMonths','escalationText','maintenanceText',
+  'googleMapsUrl','brochureName','videoUrl','projectId','towerName','developerName','buildingGrade',
+  'frontageFt','roadWidthFt','powerLoadKw','ceilingHeightFt','leaseTenureMonths','noticePeriodMonths',
+  'rentFreeDays','agreementValue','stampDutyPercent','gstApplicable','bathrooms','balconies','facing',
+  'landAreaGuntha','landAreaAcres','fsiPotential','zoningType','approvalStatus','lastUpdated','isBuilderStock'
+] as const satisfies readonly (keyof PropertyItem)[];
 
+export function isApprovedPropertyMedia(property: PropertyItem, media: PropertyMediaItem): boolean {
+  return media.approvedForPublic === true && media.approvalStatus === 'Approved' &&
+    typeof media.url === 'string' && media.url.trim().length > 0 &&
+    (!media.propertyId || media.propertyId === property.id) &&
+    (!media.propertyCode || media.propertyCode === property.propertyCode) &&
+    (!media.projectId || media.projectId === property.projectId);
+}
+
+export function projectPublicProperty(item: PropertyItem): PropertyItem {
+  const publicMedia = (item.mediaItems ?? []).filter(m => isApprovedPropertyMedia(item,m)).map(m => ({
+    id:m.id, url:m.url.startsWith('data:image/') ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id) : m.url,
+    category:m.category,caption:m.caption,displayOrder:m.displayOrder,scope:m.scope,
+    projectId:m.projectId,projectName:m.projectName,towerName:m.towerName,
+    propertyId:m.propertyId,propertyCode:m.propertyCode,isCover:m.isCover,isProjectCover:m.isProjectCover,
+    approvedForPublic:true,approvalStatus:'Approved' as const,watermarked:m.watermarked,
+    usageRights:m.usageRights,addedAt:m.addedAt
+  }));
+  const fields=Object.fromEntries(publicPropertyFields.map(key => [key,item[key]]));
   return {
-    ...item,
-    adminFollowUpAt: undefined,
-    sourceRef: undefined,
-    approvalNote: undefined,
-    submittedById: undefined,
-    submittedByName: undefined,
-    submittedByRole: undefined,
-    sourceMissingDetectedAt: undefined,
+    ...fields,
     verifiedBy: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC' : '',
-    unitNumber: '',
-    ownerName: 'TLC Protected Owner',
-    ownerPhone: '',
-    brokerName: undefined,
-    brokerPhone: undefined,
-    tenantName: undefined,
-    remarks: '',
+    unitNumber: '', ownerName: 'TLC Protected Owner', ownerPhone: '', remarks: '',
     source: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC Verified Inventory' : 'Availability subject to confirmation',
-    // Never fall back to the raw legacy array when a reviewed gallery exists.
-    images: item.mediaItems?.length ? publicMedia.map(m => m.url) : (item.images ?? []),
-    mediaItems: publicMedia.length > 0 ? publicMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media) : undefined,
-  };
+    // No automatic approval of raw legacy image URLs.
+    images: publicMedia.filter(m=>!m.scope||m.scope==='UNIT').map(m=>m.url),
+    mediaItems: publicMedia.length ? publicMedia : undefined,
+  } as PropertyItem;
 }
 
 /**

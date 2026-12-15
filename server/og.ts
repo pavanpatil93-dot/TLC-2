@@ -7,7 +7,7 @@ import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/proj
 import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
 import { MasterSheetService } from './masterSheet.js';
-import { isVerifiedPublicAvailable } from './projections.js';
+import { isVerifiedPublicAvailable, isApprovedPropertyMedia } from './projections.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -258,7 +258,7 @@ export async function resolveBinaryCoverImage(
     if (kind === 'property') {
       const prop = await db.getPropertyByIdOrCode(decodeURIComponent(identifier));
       if (prop && isVerifiedPublicAvailable(prop)) {
-        const resolved = resolvePropertyMedia(prop, approvedCentral, projects, false);
+        const resolved = resolvePropertyMedia({...prop,images:[],mediaItems:(prop.mediaItems??[]).filter(m=>isApprovedPropertyMedia(prop,m))}, approvedCentral, projects, false);
         chosenUrl = resolved.whatsappThumbnail?.url || resolved.coverPhoto?.url;
       }
     } else {
