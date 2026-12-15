@@ -50,6 +50,23 @@ export function createCombinedBrokerProposalRouter(services:{
     const candidate=projectCandidate(await services.candidate.select(p.id,requirementId,propertyId),requirementId,propertyId);
     res.status(200).json({ok:true,candidate});
   });
+  router.get('/proposal-operations/:operationId',async(req,res)=>{
+    const p=await resolvePrincipal(req);
+    if(!p||p.tokenVerified!==true){fail(res,401,'UNAUTHORIZED');return;}
+    if(p.status!=='Active'||!STAFF.has(p.role)||!['Commercial','All Businesses'].includes(p.division)){
+      fail(res,403,'FORBIDDEN');return;
+    }
+    const {operationId}=req.params;
+    if(!ID.test(operationId)||Object.keys(req.query).length){fail(res,400,'INVALID_INPUT');return;}
+    const receipt=await services.submission.recoverConsentBound(p.id,operationId);
+    // No committed receipt observed is NOT proof that an in-flight submission failed.
+    if(!receipt){fail(res,404,'NOT_FOUND');return;}
+    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(receipt.proposalId)||
+      receipt.status!=='Prepared for review'||typeof receipt.createdAt!=='string'||
+      !Number.isFinite(Date.parse(receipt.createdAt))||new Date(receipt.createdAt).toISOString()!==receipt.createdAt)
+      throw Error('Invalid receipt');
+    res.status(200).json({ok:true,receipt:{proposalId:receipt.proposalId,status:receipt.status,createdAt:receipt.createdAt}});
+  });
   router.post('/proposals',(req,res,next)=>submit(req,res,next));
   router.get('/proposals/:id',(req,res,next)=>lifecycle(req,res,next));
   router.patch('/proposals/:id',(req,res,next)=>lifecycle(req,res,next));
