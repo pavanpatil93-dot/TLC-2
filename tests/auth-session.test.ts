@@ -1,3 +1,5 @@
+import { authCallbackUrl } from '../server/authRedirect';
+import { parseAuthCallback } from '../src/lib/authCallback';
 import { verifyLiveSession } from '../server/sessionLiveness';
 import { AUTH_COOKIE_LOCK_NAME, withAuthCookieLock, type AuthCookieLock } from '../src/lib/authCookieLock';
 import { revokeCurrentSession, type LogoutProvider } from '../server/authLogout';
@@ -566,6 +568,7 @@ function issuanceService(scenario: IssuanceScenario, options: { noSession?: bool
   const config = {
     supabaseUrl: 'https://synthetic.example.invalid', supabaseAnonKey: 'synthetic-key',
     supabaseProjectMatchesExpected: true, staffSignInEnabled: !options.staffDisabled,
+    publicHostname: 'https://synthetic.example.invalid', resolvedAllowedOrigins: [], isProduction: true,
   } as ServerRuntimeConfig;
   const auth = createSupabaseAuthService(config,
     async id => {calls.push('profile'); assert.equal(id, liveUserId); return options.staff ? {role: UserRole.ADMIN, status: 'Active'} : null;},
@@ -632,4 +635,77 @@ test('actual bearer service rejects revoked, foreign and unavailable sessions be
   const good = issuanceService('live');
   assert.equal((await good.auth.verifyAccessToken(good.accessToken))?.id, liveUserId);
   assert.deepEqual(good.calls, ['provider','repository','profile']);
+});
+
+const redirectConfig = { publicHostname:'https://theleasingcompany.in', resolvedAllowedOrigins:['https://theleasingcompany.in','https://synthetic-preview.example.invalid','http://localhost:5173'], isProduction:true };
+test('production authentication redirects use canonical origin and fixed callback path', () => {
+  for (const candidate of ['https://evil.example.invalid','https://synthetic-preview.example.invalid','https://theleasingcompany.in@evil.example.invalid','https://theleasingcompany.in/path','//evil.example.invalid','http://localhost:5173']) {
+    assert.equal(authCallbackUrl(redirectConfig,'recovery',candidate),'https://theleasingcompany.in/auth/reset-callback');
+  }
+  assert.equal(authCallbackUrl(redirectConfig,'verify'),'https://theleasingcompany.in/auth/verify-callback');
+});
+test('development callback allows exact approved origin only and invalid canonical fails closed', () => {
+  const config = {...redirectConfig,isProduction:false};
+  assert.equal(authCallbackUrl(config,'recovery','http://localhost:5173'),'http://localhost:5173/auth/reset-callback');
+  assert.equal(authCallbackUrl(config,'recovery','http://localhost:5174'),'https://theleasingcompany.in/auth/reset-callback');
+  for(const publicHostname of ['http://theleasingcompany.in','https://example.invalid/path','https://example.invalid@evil.invalid','https://*.example.invalid','https://example.invalid?foo=bar']) {
+    assert.equal(authCallbackUrl({...redirectConfig,publicHostname},'verify'),null);
+  }
+});
+test('verification callback never returns URL credentials or asserts verified identity', () => {
+  assert.deepEqual(parseAuthCallback('/auth/verify-callback','','#type=signup&access_token=synthetic&refresh_token=synthetic'),{kind:'verify',errorDescription:undefined});
+  const result = parseAuthCallback('/auth/verify-callback','','#type=recovery&access_token=synthetic');
+  assert.ok(result?.errorDescription);
+  assert.equal(JSON.stringify(result).includes('synthetic'),false);
+});
+test('recovery callback accepts only unambiguous recovery token hash or fragment pair', () => {
+  assert.deepEqual(parseAuthCallback('/auth/reset-callback','?type=recovery&token_hash=synthetic',''),{kind:'recovery',type:'recovery',tokenHash:'synthetic'});
+  assert.deepEqual(parseAuthCallback('/auth/reset-callback','','#type=recovery&access_token=a&refresh_token=b'),{kind:'recovery',type:'recovery',accessToken:'a',refreshToken:'b'});
+  assert.equal(parseAuthCallback('/properties/abc','','#type=recovery&access_token=a&refresh_token=b'),null);
+});
+test('recovery callback rejects duplicate mixed query credentials and sanitizes provider errors', () => {
+  for (const [q,h] of [['?type=recovery&token_hash=a','#token_hash=b'],['?type=recovery&access_token=a','#refresh_token=b'],['?type=recovery&token_hash=a','#access_token=a&refresh_token=b'],['','#type=recovery&access_token=a'],['?type=signup&token_hash=a',''],['?type=recovery&error_description=private-provider-error','']]) {
+    const result = parseAuthCallback('/auth/reset-callback',q,h);
+    assert.ok(result?.errorDescription);
+    assert.equal(JSON.stringify(result).includes('private-provider-error'),false);
+    assert.equal(result?.kind === 'recovery' && result.accessToken,undefined);
+  }
+});
+function recoveryFixture(mode: 'live'|'foreign'|'other-session'|'revoked'|'provider-error') {
+  const initial = syntheticSessionJwt();
+  const afterId = mode === 'foreign' ? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' : liveUserId;
+  const afterSession = mode === 'other-session' ? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' : liveSessionId;
+  const renewed = syntheticSessionJwt({sub:afterId,session_id:afterSession});
+  const user = {...syntheticAuthUser({}, {}, 'synthetic@example.invalid'),id:liveUserId};
+  let updates=0; let refreshes=0; let otp=0;
+  const provider = {auth:{
+    async getUser(token:string) { return {data:{user: token === renewed && mode === 'foreign' ? {...user,id:afterId}:user},error:null}; },
+    async refreshSession() { refreshes++; return {data:{user:{...user,id:afterId},session:{access_token:renewed}},error:mode==='provider-error'?new Error('private'):null}; },
+    async verifyOtp(args:{type:string}) {otp++; assert.equal(args.type,'recovery'); return {data:{user,session:{access_token:initial}},error:null};},
+    async updateUser() {updates++; return {error:null};}
+  }} as unknown as SupabaseClient;
+  const auth = createSupabaseAuthService({...redirectConfig,supabaseUrl:'https://synthetic.example.invalid',supabaseAnonKey:'synthetic',supabaseProjectMatchesExpected:true} as ServerRuntimeConfig,undefined,async()=>mode!=='revoked',()=>provider);
+  return {auth,initial,counts:()=>({updates,refreshes,otp})};
+}
+test('recovery provider exchange refuses foreign account/session and revoked or unavailable session',async()=>{
+  for(const mode of ['foreign','other-session','revoked','provider-error'] as const) {
+    const f=recoveryFixture(mode);
+    const result=await f.auth.completePasswordReset({type:'recovery',accessToken:f.initial,refreshToken:'synthetic-refresh',newPassword:'synthetic-password'});
+    assert.equal(result.ok,false,mode); assert.equal(f.counts().updates,0,mode);
+  }
+});
+test('matching live recovery pair or provider-verified recovery hash updates only intended account',async()=>{
+  const pair=recoveryFixture('live');
+  assert.equal((await pair.auth.completePasswordReset({type:'recovery',accessToken:pair.initial,refreshToken:'synthetic-refresh',newPassword:'synthetic-password'})).ok,true);
+  assert.deepEqual(pair.counts(),{updates:1,refreshes:1,otp:0});
+  const hash=recoveryFixture('live');
+  assert.equal((await hash.auth.completePasswordReset({type:'recovery',tokenHash:'synthetic-hash',newPassword:'synthetic-password'})).ok,true);
+  assert.deepEqual(hash.counts(),{updates:1,refreshes:0,otp:1});
+});
+test('ambiguous and access-only recovery requests never reach password mutation',async()=>{
+  const f=recoveryFixture('live');
+  for(const payload of [{accessToken:f.initial},{tokenHash:'synthetic',accessToken:f.initial},{tokenHash:'synthetic',type:'signup'}]) {
+    assert.equal((await f.auth.completePasswordReset({type:'recovery',newPassword:'synthetic-password',...payload})).ok,false);
+  }
+  assert.deepEqual(f.counts(),{updates:0,refreshes:0,otp:0});
 });
