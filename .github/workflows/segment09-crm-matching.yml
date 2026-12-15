@@ -6,6 +6,9 @@ on:
       - 'src/utils/calculations.ts'
       - 'src/types/tlc.ts'
       - 'tests/crm-preleased-matching.test.ts'
+      - 'tests/crm-enquiry-privacy.test.ts'
+      - 'server/projections.ts'
+      - 'server/roles.ts'
       - '.github/workflows/segment09-crm-matching.yml'
 permissions:
   contents: read
@@ -18,4 +21,4 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts
