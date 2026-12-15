@@ -11,7 +11,7 @@ let state = {
   activeAccount:account('guest',UserRole.GUEST), isAuthenticated:false, isStaffSession:false,
   portalView:'public', properties:[], enquiries:[], shortlistIds:[], brokerProfiles:[], toasts:[],
   activeReferral:{name:'Fixture Partner', company:'Fixture Company', refToken:'synthetic-only'},
-  authMode:''
+  authMode:'', authModalOpen:false, authModalTab:'signin', accounts:[], passwordRecoverySession:false
 };
 function update(patch: Partial<typeof state>) { state={...state,...patch}; listeners.forEach(fn=>fn()); }
 export function snapshot(){return state;}
@@ -21,15 +21,22 @@ function submit(kind:string,payload:unknown){return new Promise<{ok:boolean;enqu
 const actions = {
   setRoute:(route:string)=>update({route}), setFilter:()=>{}, resetFilter:()=>{}, toggleTheme:()=>{},
   setPortalView:(portalView:string)=>update({portalView}), startUploadProperty:()=>{},
-  openAuthModal:(mode:string)=>{authEvents.push({mode,openDialogs:document.querySelectorAll('dialog[open]').length});update({authMode:mode});},
+  openAuthModal:(mode:string)=>{authEvents.push({mode,openDialogs:document.querySelectorAll('dialog[open]').length});update({authMode:mode,authModalOpen:true,authModalTab:mode});},
+  closeAuthModal:()=>fixture.closeAuth(), clearPasswordRecoverySession:()=>{},
+  signInWithEmail:async()=>({ok:false,message:'Synthetic sign-in disabled'}),
+  sendMobileOtp:async()=>({ok:false,message:'Synthetic OTP disabled'}),
+  verifyMobileOtp:async()=>({ok:false,message:'Synthetic OTP disabled'}),
+  registerAccount:async()=>({ok:false,message:'Synthetic registration disabled'}),
+  resetPassword:async()=>({ok:false,message:'Synthetic reset disabled'}),
+  confirmPasswordReset:async()=>({ok:false,message:'Synthetic reset disabled'}),
   signOut:()=>fixture.account('guest',UserRole.GUEST), dismissToast:()=>{}, notify:()=>{},
   upsertLead:(lead:unknown)=>leads.push(lead), addEnquiry:(payload:unknown)=>submit('auth',payload),
   submitPublicEnquiry:(payload:unknown)=>submit('public',payload)
 };
 export function useTlcStore(){return {...useSyncExternalStore(subscribe,snapshot),...actions};}
 export const fixture = {
-  account:(id:string,role:UserRole)=>{generation++;update({activeAccount:account(id,role),isAuthenticated:role!==UserRole.GUEST,isStaffSession:role===UserRole.SUPER_ADMIN,portalView:role===UserRole.SUPER_ADMIN?'admin':'public',authMode:''});},
-  route:(route:string)=>update({route}), closeAuth:()=>update({authMode:''}),
+  account:(id:string,role:UserRole)=>{generation++;update({activeAccount:account(id,role),isAuthenticated:role!==UserRole.GUEST,isStaffSession:role===UserRole.SUPER_ADMIN,portalView:role===UserRole.SUPER_ADMIN?'admin':'public',authMode:'',authModalOpen:false});},
+  route:(route:string)=>update({route}), closeAuth:()=>update({authMode:'',authModalOpen:false}),
   complete:(index:number,ok=true)=>calls[index].resolve({ok,enquiryId:ok?'SYNTH-'+index:undefined}),
   calls:()=>calls.map(({kind,payload})=>({kind,payload})), leads:()=>leads, authEvents:()=>authEvents
 };

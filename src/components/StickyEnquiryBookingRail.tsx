@@ -326,11 +326,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
             <p className="text-[#444D52] dark:text-[#C5CDD2] leading-relaxed">
               Our TLC coordination desk has logged your request for{' '}
               <strong>{property?.propertyCode || title}</strong> and will contact you to confirm availability and timing. A visit is not booked until TLC confirms it.
-              {activeReferral
-                ? ` Attributed to Partner ${activeReferral.name}${
-                    activeReferral.company ? ` (${activeReferral.company})` : ''
-                  }.`
-                : ''}
+              {/* Referral attribution is server-owned; a generic enquiry receipt does not confirm it. */}
             </p>
             <button
               type="button"

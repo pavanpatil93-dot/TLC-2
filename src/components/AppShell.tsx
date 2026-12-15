@@ -405,8 +405,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   }, [effectiveRole]);
 
   const handleNav = (id: AppRoute) => {
-    setRoute(id);
+    const fromDrawer = drawerRef.current?.open;
     closeMobileDrawer();
+    setRoute(id);
+    if (fromDrawer) mainRef.current?.focus({ preventScroll: true });
   };
 
   const openPublicInventory = (preLeased = false) => {
