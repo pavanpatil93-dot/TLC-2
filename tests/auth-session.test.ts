@@ -1,3 +1,6 @@
+import { confirmRegistrationProfile } from '../server/authRegistration';
+import type { AuthServiceResult, SessionPayload } from '../server/auth';
+import type { UserProfileRecord } from '../server/db';
 import type { User } from '@supabase/supabase-js';
 import type { Request, Response as ExpressResponse } from 'express';
 import { buildPrincipalFromSupabaseUser, createAuthMiddlewares, type AuthService } from '../server/auth';
@@ -258,4 +261,58 @@ test('staff role with pending, missing or malformed trusted status fails closed'
     assert.equal(principal.role, UserRole.ADMIN);
     assert.equal(principal.status, 'Suspended');
   }
+});
+
+const registrationPrincipal: AuthenticatedPrincipal = {
+  id: 'synthetic-registration', name: 'Synthetic', email: 'synthetic@example.invalid',
+  phone: '', role: UserRole.OWNER, status: 'Pending Approval', division: 'External Portal',
+  authProvider: 'email', tokenVerified: true,
+};
+function registrationResult(): AuthServiceResult<Partial<SessionPayload>> {
+  return { ok: true, statusCode: 201, message: 'Registered', data: {
+    principal: registrationPrincipal, accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh',
+  } };
+}
+test('registration rejects a null persisted profile and suppresses both tokens', async () => {
+  const r = await confirmRegistrationProfile(registrationResult(), async () => null);
+  assert.equal(r.statusCode, 503);
+  assert.equal(r.ok, false);
+  assert.equal(r.data, undefined);
+});
+test('registration hides persistence exceptions and session data', async () => {
+  const r = await confirmRegistrationProfile(registrationResult(), async () => { throw new Error('synthetic-private-error'); });
+  assert.equal(r.code, 'REGISTRATION_PROFILE_NOT_CONFIRMED');
+  assert.equal(r.data, undefined);
+  assert.ok(!r.message.includes('synthetic-private-error'));
+});
+test('registration rejects conflicting authoritative identity or approval', async () => {
+  for (const patch of [{userId: 'different-id'}, {email: 'different@example.invalid'}, {role: UserRole.BROKER}, {status: 'Active' as const}, {status: 'Suspended' as const}]) {
+    const r = await confirmRegistrationProfile(registrationResult(), async p => ({...p, ...patch}));
+    assert.equal(r.ok, false);
+    assert.equal(r.data, undefined);
+  }
+});
+test('registration returns session only after a matching stored profile', async () => {
+  const result = registrationResult();
+  let captured: UserProfileRecord | undefined;
+  const r = await confirmRegistrationProfile(result, async p => { captured = p; return p; });
+  assert.equal(captured?.userId, registrationPrincipal.id);
+  assert.equal(captured?.status, 'Pending Approval');
+  assert.equal(r, result);
+});
+test('obfuscated duplicate signup without principal or tokens does not persist a profile', async () => {
+  let calls = 0;
+  const result = {ok: true, statusCode: 201, message: 'Check email'};
+  assert.equal(await confirmRegistrationProfile(result, async () => { calls++; return null; }), result);
+  assert.equal(calls, 0);
+});
+test('registration without immediate session still requires confirmed profile', async () => {
+  const result = {ok: true, statusCode: 201, message: 'Check email', data: {principal: registrationPrincipal}};
+  assert.equal((await confirmRegistrationProfile(result, async () => null)).ok, false);
+  assert.equal(await confirmRegistrationProfile(result, async p => p), result);
+});
+test('registration rejects malformed success with tokens but no principal', async () => {
+  const r = await confirmRegistrationProfile({ok: true, statusCode: 201, message: 'Invalid', data: {accessToken: 'synthetic'}}, async () => null);
+  assert.equal(r.ok, false);
+  assert.equal(r.data, undefined);
 });
