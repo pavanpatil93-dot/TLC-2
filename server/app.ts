@@ -36,6 +36,7 @@ import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
+import { sanitizeNonAdminPropertyPayload } from './superAdminSubmissionPolicy.js';
 import {
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
@@ -68,6 +69,28 @@ import {
   projectPublicProperty,
   projectReverificationProperty,
 } from './projections.js';
+
+function commercialFormPrice(input: Partial<PropertyItem>, existing?: PropertyItem): Partial<PropertyItem> | null {
+  const tab = existing?.tab ?? input.tab;
+  const kind: CommercialPriceKind | undefined = tab === 'Off Lease' || tab === 'Shop Lease' ? 'lease' :
+    tab === 'Off Out' || tab === 'Shop Out' ? 'sale' : tab === 'Pre - Leased' ? 'pre-leased' : undefined;
+  if (!kind) return null;
+  const has = (key: keyof PropertyItem) => Object.prototype.hasOwnProperty.call(input,key);
+  if (existing && !['priceOrRent','rent','priceSale'].some(key=>has(key as keyof PropertyItem))) return {};
+  const amount = has('priceOrRent') ? input.priceOrRent : existing?.priceOrRent;
+  const primary = kind === 'lease' ? 'rent' : 'priceSale';
+  const secondary = kind === 'lease' ? 'priceSale' : 'rent';
+  if (has(primary) && !has('priceOrRent')) return null;
+  if (amount === 0 && !has(primary) && !has(secondary)) return {priceOrRent:0,priceSale:null,rent:null,askingPriceUnit:undefined};
+  if (amount === 0 && (input[primary] == null || input[primary] === 0) && (input[secondary] == null || input[secondary] === 0)) return {priceOrRent:0,priceSale:null,rent:null,askingPriceUnit:undefined};
+  if (typeof amount !== 'number' || (kind !== 'lease' && amount <= 500 && existing?.askingPriceUnit !== 'INR')) return null;
+  const raw: Record<string,unknown> = {priceOrRent:amount};
+  if (has(primary)) raw[primary]=input[primary];
+  if (has(secondary)) raw[secondary]=input[secondary];
+  else if (kind==='pre-leased') raw.rent=existing?.rent??null;
+  const validated=validateCommercialAskingPrice(kind,raw,'INR');
+  return validated.ok ? validated.amounts : null;
+}
 
 export interface TlcServerDeps {
   config: ServerRuntimeConfig;
@@ -803,8 +826,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     async (req, res) => {
       try {
         const principal = req.principal!;
-        const payload = (req.body ?? {}) as Partial<PropertyItem>;
-        if (payload.portfolio === 'Residential' || ['Resi Rent', 'Resi Resale', 'Und Const'].includes(payload.tab || '')) {
+        let payload = { ...(req.body ?? {}) } as Partial<PropertyItem>;
+        if (payload.portfolio !== 'Commercial' || ['Resi Rent', 'Resi Resale', 'Und Const'].includes(payload.tab || '')) {
           res.status(400).json({ ok: false, message: 'Only commercial listings are accepted.' });
           return;
         }
@@ -818,16 +841,24 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
         const isAdmin = isApprovalRole(principal.role);
         const today = new Date().toISOString().slice(0, 10);
-        const generatedId =
-          payload.id && isAdmin ? payload.id : `prop-${crypto.randomUUID().slice(0, 12)}`;
+        const generatedId = `prop-${crypto.randomUUID()}`;
         const generatedCode =
-          payload.propertyCode?.trim() || `TLC-${Date.now().toString().slice(-5)}`;
+          typeof payload.propertyCode==='string' && payload.propertyCode.trim() ? payload.propertyCode.trim() : `TLC-${crypto.randomUUID().slice(0,12)}`;
 
+        const requestedApproval=payload.approvalStatus;
+        // Do not import source provenance or client-owned identity/INR flags.
+        delete payload.sourceRef;delete payload.sourceMissingFromMasterSheet;delete payload.sourceMissingDetectedAt;
+        delete payload.askingPriceUnit;delete payload.projectId;
+        if (!isAdmin) {
+          const clean=sanitizeNonAdminPropertyPayload(payload,{mode:'create',propertyId:generatedId,propertyCode:generatedCode,actorName:principal.name,actorRole:principal.role,today});
+          if(!clean.ok){res.status(400).json({ok:false,message:'Invalid submission field.',field:clean.field});return;}
+          payload=clean.patch;
+        }
+        const pricing=commercialFormPrice(payload);
+        if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         const sanitizedItem: PropertyItem = {
           ...(payload as PropertyItem),
-          mediaItems: isAdmin ? payload.mediaItems : payload.mediaItems?.map(m => ({
-            ...m, approvedForPublic: false, approvalStatus: 'Pending Review'
-          })),
+          ...pricing,
           id: generatedId,
           propertyCode: generatedCode,
           dateAdded: payload.dateAdded || today,
@@ -835,36 +866,32 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           archiveStatus: ArchiveStatus.ACTIVE,
           // Server-authoritative publication & verification gate: non-admins cannot self-approve
           verificationStatus: isAdmin
-            ? payload.verificationStatus ?? VerificationStatus.VERIFIED
+            ? payload.verificationStatus ?? VerificationStatus.PENDING
             : VerificationStatus.PENDING,
-          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Approved' : 'Pending Review',
+          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Pending Review' : requestedApproval === 'Draft' ? 'Draft' : 'Pending Review',
           availabilityStatus: isAdmin
-            ? payload.availabilityStatus ?? AvailabilityStatus.AVAILABLE
+            ? payload.availabilityStatus ?? AvailabilityStatus.NOT_CONFIRMED
             : AvailabilityStatus.NOT_CONFIRMED,
           submittedById: principal.id,
           submittedByName: principal.name,
           submittedByRole: principal.role,
         };
 
-        if (isAdmin && req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(sanitizedItem)) {
+        if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(sanitizedItem))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
           return;
         }
-        const saved = await db.upsertProperty(sanitizedItem);
-        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {
-          res.status(409).json({ ok:false, message:'Listing saved but public availability was not confirmed. Reopen it to review.' });
-          return;
-        }
-        await db.recordAuditLog({
+        const saved = await db.createPropertyWithAudit(sanitizedItem,{
           actorId: principal.id,
           actorEmail: principal.email,
           actorRole: principal.role,
           action: isAdmin ? 'ADMIN_UPSERT_PROPERTY' : 'SUBMIT_PROPERTY_FOR_REVIEW',
           resourceType: 'property',
-          resourceId: saved.id,
-          metadata: { propertyCode: saved.propertyCode, approvalStatus: saved.approvalStatus },
+          resourceId: sanitizedItem.id,
+          metadata: { propertyCode: sanitizedItem.propertyCode, approvalStatus: sanitizedItem.approvalStatus },
         });
 
+        if (!saved || !confirmPropertyPublication(sanitizedItem,saved).ok) {res.status(409).json({ok:false,message:'Property identity already exists or creation was not confirmed.'});return;}
         res.status(201).json({
           ok: true,
           item: isAdmin ? saved : projectPublicProperty(saved),
@@ -901,7 +928,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        const patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
+        let patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
         if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId)) {
           res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
         }
@@ -921,7 +948,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           }
         }
         const today = new Date().toISOString().slice(0, 10);
-
+        if (existing.portfolio !== 'Commercial' || (patch.portfolio !== undefined && patch.portfolio!==existing.portfolio) ||
+            (patch.tab!==undefined && patch.tab!==existing.tab) || (patch.transactionType!==undefined && patch.transactionType!==existing.transactionType)) {
+          res.status(409).json({ok:false,message:'Commercial portfolio and transaction identity require dedicated review.'});return;
+        }
+        if (!isAdmin) {
+          const clean=sanitizeNonAdminPropertyPayload(patch,{mode:'patch',existing,propertyId:existing.id,propertyCode:existing.propertyCode,actorName:principal.name,actorRole:principal.role,today});
+          if(!clean.ok){res.status(400).json({ok:false,message:'Invalid edit field.',field:clean.field});return;}
+          patch=clean.patch;
+        }
+        const pricing=commercialFormPrice(patch,existing);
+        if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
+        patch={...patch,...pricing};
         let updated: PropertyItem;
         if (isAdmin) {
           const nextVerification = patch.verificationStatus ?? existing.verificationStatus;
@@ -985,9 +1023,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             ...(availabilityOnly ? { availabilityStatus: patch.availabilityStatus } : patch),
             id: existing.id,
             propertyCode: existing.propertyCode,
-            mediaItems: patch.mediaItems?.map(m => ({
-              ...m, approvedForPublic: false, approvalStatus: 'Pending Review'
-            })) ?? existing.mediaItems,
+            mediaItems: patch.mediaItems ?? existing.mediaItems,
             submittedById: existing.submittedById,
             submittedByName: existing.submittedByName,
             submittedByRole: existing.submittedByRole,
@@ -1000,7 +1036,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (!isAdmin && !isVerifiedPublicAvailable(existing) && isVerifiedPublicAvailable(updated)) {
           updated.verificationStatus=VerificationStatus.PENDING;updated.approvalStatus='Pending Review';
         }
-        if (isAdmin && req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(updated)) {
+        if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(updated))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
           return;
         }
