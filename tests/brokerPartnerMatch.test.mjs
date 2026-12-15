@@ -1,7 +1,7 @@
 // Run with Node 22: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
+import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
 
 const broker = { workingLocations: ['Kharadi', 'Hinjewadi'], specializations: ['Office Lease'], accessStatus: 'Active' };
 const property = { id: 'fixture', propertyCode: 'TEST-1', portfolio: 'Commercial', propertyType: 'Office', location: 'Kharadi', transactionType: 'Lease', tab: 'Off Lease', archiveStatus: 'Active', availabilityStatus: 'Available', verificationStatus: 'Verified', approvalStatus: 'Approved' };
@@ -86,4 +86,37 @@ test('onboarding invitation and desk handoff disclose no private broker data or 
   assert.ok(message.includes('Never share OTPs or passwords'));
   for (const value of ['PRIVATE-ID','PRIVATE-NAME','98765','ref=']) assert.ok(!message.includes(value));
   assert.ok(BROKER_CLAIM_DESK_MESSAGE.includes('not an approved claim'));
+});
+
+test('onboarding summary reconciles exclusive queues with duplicate and excluded IDs', () => {
+  const row = (id, patch = {}) => ({...onboardingBroker,id,...patch});
+  const summary = summarizeBrokerOnboarding([
+    row('ready'),row('details',{workingLocations:[]}),
+    row('pending',{claimStatus:'Pending Review'}),row('verify',{verificationStatus:'Pending Verification'}),
+    row('claimed',{claimedByAccountId:'a',claimStatus:'Approved',verificationStatus:'Verified'}),
+    row('restricted',{accessStatus:'Restricted'}),row('duplicate'),row('duplicate',{claimStatus:'Approved'}),
+    row('residential',{directorySheet:'Residential Brokers'}),row(''),
+  ]);
+  assert.equal(summary.total,7);
+  assert.equal(summary.duplicateGroups,1);
+  assert.equal(summary.excluded,1);
+  assert.equal(summary.missingId,1);
+  assert.equal(summary.activeClassifiable,5);
+  assert.equal(summary.missingMarket,1);
+  assert.deepEqual(Object.fromEntries(Object.entries(summary.queues).map(([key,rows])=>[key,rows.length])),{details:1,ready:1,review:2,claimed:1,restricted:1});
+  assert.equal(Object.values(summary.queues).flat().length + summary.duplicateGroups,summary.total);
+});
+test('classification gaps overlap and unknown or inconsistent claim states are not invitation-ready', () => {
+  const summary = summarizeBrokerOnboarding([
+    {...onboardingBroker,id:'a',phone:'',workingLocations:[],specializations:[],claimStatus:'Approved'},
+    {...onboardingBroker,id:'b',directorySheet:'Land & Multi-Segment'},
+    {...onboardingBroker,id:'c',directorySheet:'Residential Brokers',workingLocations:[]},
+  ]);
+  assert.equal(summary.total,2);
+  assert.equal(summary.activeClassifiable,2);
+  assert.equal(summary.missingMarket,1);
+  assert.equal(summary.missingSpecialisation,1);
+  assert.equal(summary.missingMobile,1);
+  assert.deepEqual(summary.queues.review.map(p=>p.id),['a']);
+  assert.deepEqual(summary.queues.ready.map(p=>p.id),['b']);
 });
