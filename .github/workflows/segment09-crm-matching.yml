@@ -11,6 +11,8 @@ on:
       - 'server/roles.ts'
       - 'server/db.ts'
       - 'server/enquiryStatus.ts'
+      - 'server/crmDuplicateCandidates.ts'
+      - 'tests/crm-duplicate-candidates.test.ts'
       - 'tests/crm-enquiry-status.test.ts'
       - '.github/workflows/segment09-crm-matching.yml'
 permissions:
@@ -38,6 +40,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts tests/crm-duplicate-candidates.test.ts
         env:
           TLC_CRM_LOCAL_PG_TEST: '1'
