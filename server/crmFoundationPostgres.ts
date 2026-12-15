@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { resolveCanonicalCrmEvidence, resolveCanonicalAssignee } from './crmCanonicalEvidence.js';
+import { resolveCanonicalCrmEvidence, resolveCanonicalAssignee, revalidateCanonicalActor } from './crmCanonicalEvidence.js';
 import { createCanonicalEvidencePostgresReader } from './crmCanonicalEvidencePostgres.js';
 import type { CrmFoundationRepository, CrmFoundationTransaction, CrmClientRecord, CrmRequirementRecord,
   CrmFoundationActivity, CrmSourceEvidence, CrmOperationRecord } from './crmFoundationRepository.js';
@@ -26,6 +26,15 @@ export function createCrmFoundationPostgresRepository(pool: Pool, schema: string
   function transactionPort(connection: PoolClient): CrmFoundationTransaction {
     const canonical = options.canonicalEvidence === true ? createCanonicalEvidencePostgresReader(connection,schema) : null;
     return {
+      async revalidateActor(principal) {
+        if(canonical)return revalidateCanonicalActor(canonical,principal);
+        // Explicit legacy synthetic fixture authority; never a production fallback.
+        return Boolean((await connection.query(`SELECT account_id FROM ${table('test_actors')} WHERE account_id=$1 AND role=$2 AND division=$3 AND active=true FOR SHARE`,[principal.id,principal.role,principal.division])).rowCount);
+      },
+      async getClient(id) {
+        const row=(await connection.query<CrmClientRecord>(`SELECT ${clientColumns} FROM ${clients} WHERE id=$1`,[id])).rows[0];
+        return row?client(row):null;
+      },
       async resolveSource(id) {
         if(canonical){const result=await resolveCanonicalCrmEvidence(canonical,id);return result.ok?result.evidence:null;}
         // A shared row lock prevents consent/scope changes during a write.
