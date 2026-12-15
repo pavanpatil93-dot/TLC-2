@@ -111,12 +111,12 @@ export function canAccessReverification(role: UserRole, status: AccountStatus): 
 
 export function canSubmitProperty(role: UserRole, status: AccountStatus): boolean {
   if (status === 'Suspended') return false;
-  return (
-    role === UserRole.OWNER ||
-    role === UserRole.BROKER ||
-    role === UserRole.DEVELOPER ||
-    INTERNAL_STAFF_ROLES.has(role)
-  );
+  // External onboarding may submit a draft for review, never self-approve.
+  if (role === UserRole.OWNER || role === UserRole.BROKER || role === UserRole.DEVELOPER) {
+    return status === 'Active' || status === 'Pending Approval';
+  }
+  // Staff writes require an active account; read-only users never mutate inventory.
+  return status === 'Active' && role !== UserRole.READ_ONLY && INTERNAL_STAFF_ROLES.has(role);
 }
 
 export function isAllowedPublicRegistrationRole(role: UserRole): boolean {

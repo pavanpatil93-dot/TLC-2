@@ -1,0 +1,177 @@
+{
+  "base": "1b8bbd9b08d185a4f08d8f24e4005cbfeb33314e",
+  "segmentBase": "3ddf4d503148bd15067de4e1edd33749c5d1f18a",
+  "files": [
+    {
+      "path": "server/app.ts",
+      "baseBlob": "4a06fa63b74e6dfb67e3ab7cca192ff35d1a0cb6",
+      "edits": [
+        {
+          "before": "import { parseTraffic } from './traffic.js';",
+          "after": "import { parseTraffic } from './traffic.js';\nimport { confirmPropertyPublication, assessNonAdminAvailabilityChange } from './superAdminPublicationPolicy.js';\nimport { sanitizeNonAdminPropertyPayload } from './superAdminSubmissionPolicy.js';\nimport { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';\nimport type { OperationalSourceReader } from './superAdminOperationalAssembler.js';"
+        },
+        {
+          "before": "  masterSheet: MasterSheetService;\n}",
+          "after": "  masterSheet: MasterSheetService;\n  // Explicitly injected, independently authorized canonical readers only.\n  operationalReader?: OperationalSourceReader;\n}"
+        },
+        {
+          "before": "  app.use('/api', attachPrincipal);\n  app.post('/api/traffic'",
+          "after": "  app.use('/api', attachPrincipal);\n  app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(deps.operationalReader ?? {}));\n  app.post('/api/traffic'"
+        },
+        {
+          "before": "        const payload = (req.body ?? {}) as Partial<PropertyItem>;\n        if (payload.portfolio",
+          "after": "        let payload = (req.body ?? {}) as Partial<PropertyItem>;\n        if (payload.portfolio"
+        },
+        {
+          "before": "        if (!payload.projectName?.trim() || !payload.location?.trim()) {",
+          "after": "        if (typeof payload.projectName !== 'string' || typeof payload.location !== 'string' ||\n            !payload.projectName.trim() || !payload.location.trim()) {"
+        },
+        {
+          "before": "        const generatedCode =\n          payload.propertyCode?.trim() || `TLC-${Date.now().toString().slice(-5)}`;\n\n        const sanitizedItem: PropertyItem = {\n          ...(payload as PropertyItem),\n          mediaItems: isAdmin ? payload.mediaItems : payload.mediaItems?.map(m => ({\n            ...m, approvedForPublic: false, approvalStatus: 'Pending Review'\n          })),",
+          "after": "        const generatedCode = isAdmin && typeof payload.propertyCode === 'string' && payload.propertyCode.trim()\n          ? payload.propertyCode.trim() : `TLC-${crypto.randomUUID()}`;\n        let draftRequested = false;\n        if (!isAdmin) {\n          const result = sanitizeNonAdminPropertyPayload(req.body, {mode:'create',propertyId:generatedId,\n            propertyCode:generatedCode,actorName:principal.name,actorRole:principal.role,today});\n          if (!result.ok || !result.patch.tab || result.patch.portfolio !== 'Commercial') {\n            res.status(400).json({ok:false,message:'Invalid commercial listing submission.'}); return;\n          }\n          payload=result.patch;\n          draftRequested=result.draftRequested;\n          // Untrusted code/project proposals are not canonical associations.\n        }\n        const sanitizedItem: PropertyItem = {\n          ...(payload as PropertyItem),\n          mediaItems: payload.mediaItems,"
+        },
+        {
+          "before": "          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Approved' : 'Pending Review',",
+          "after": "          approvalStatus: isAdmin ? payload.approvalStatus ?? 'Approved' : draftRequested ? 'Draft' : 'Pending Review',"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(sanitizedItem);\n        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {",
+          "after": "        const saved = await db.upsertProperty(sanitizedItem);\n        if (!confirmPropertyPublication(sanitizedItem,saved).ok ||\n            (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {"
+        },
+        {
+          "before": "        const patch = (req.body ?? {}) as Partial<PropertyItem>;\n        res.set('Cache-Control', 'private, no-store');",
+          "after": "        let patch = (req.body ?? {}) as Partial<PropertyItem>;\n        res.set('Cache-Control', 'private, no-store');"
+        },
+        {
+          "before": "          // Non-admin submitter can only update availability status or draft fields without self-verifying/publishing\n          const availabilityOnly =\n            patch.availabilityStatus !== undefined &&\n            Object.keys(patch).every((k) => k === 'availabilityStatus');\n\n          updated = {\n            ...existing,\n            ...(availabilityOnly ? { availabilityStatus: patch.availabilityStatus } : patch),\n            id: existing.id,\n            propertyCode: existing.propertyCode,\n            mediaItems: patch.mediaItems?.map(m => ({\n              ...m, approvedForPublic: false, approvalStatus: 'Pending Review'\n            })) ?? existing.mediaItems,\n            submittedById: existing.submittedById,\n            submittedByName: existing.submittedByName,\n            submittedByRole: existing.submittedByRole,\n            verificationStatus: availabilityOnly ? existing.verificationStatus : VerificationStatus.PENDING,\n            approvalStatus: availabilityOnly ? existing.approvalStatus : 'Pending Review',\n            lastUpdated: today,\n          };",
+          "after": "          const result=sanitizeNonAdminPropertyPayload(req.body,{mode:'patch',existing,propertyId:existing.id,\n            propertyCode:existing.propertyCode,actorName:principal.name,actorRole:principal.role,today});\n          if(!result.ok){res.status(400).json({ok:false,message:'Invalid commercial listing update.'});return;}\n          patch=result.patch;\n          if(!Object.keys(patch).length){res.status(400).json({ok:false,message:'No editable fields supplied.'});return;}\n          const availabilityOnly=patch.availabilityStatus!==undefined && Object.keys(patch).every(k=>k==='availabilityStatus');\n          const assessment=availabilityOnly?assessNonAdminAvailabilityChange(existing,patch.availabilityStatus):'review-required';\n          if(assessment==='invalid'){res.status(400).json({ok:false,message:'Invalid availability.'});return;}\n          const keepReview=availabilityOnly&&assessment==='no-public-reactivation'&&!result.draftRequested;\n          updated={\n            ...existing,...patch,id:existing.id,propertyCode:existing.propertyCode,\n            mediaItems:patch.mediaItems??existing.mediaItems,\n            verificationStatus:keepReview?existing.verificationStatus:VerificationStatus.PENDING,\n            approvalStatus:keepReview?existing.approvalStatus:result.draftRequested?'Draft':'Pending Review',\n            lastUpdated:today,\n          };"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(updated);\n        if (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved)) {",
+          "after": "        const saved = await db.upsertProperty(updated);\n        if (!confirmPropertyPublication(updated,saved).ok ||\n            (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {"
+        },
+        {
+          "before": "  app.patch(\n    '/api/admin/reverification/:propertyId/approve',\n    requirePermission(\n      (p) => isApprovalRole(p.role),\n      'Only TLC Admins and Approval Managers can verify and publish properties.'",
+          "after": "  app.patch(\n    '/api/admin/reverification/:propertyId/approve',\n    requirePermission(\n      (p) => p.status === 'Active' && isApprovalRole(p.role) && (p.division === 'Commercial' || p.division === 'All Businesses'),\n      'Only TLC Admins and Approval Managers can verify and publish properties.'"
+        },
+        {
+          "before": "  app.post(\n    '/api/admin/incomplete-inventory/:tempId/complete',\n    requirePermission(\n      (p) => isApprovalRole(p.role),\n      'Only authorized TLC Admins and Managers can complete and import incomplete records.'",
+          "after": "  app.post(\n    '/api/admin/incomplete-inventory/:tempId/complete',\n    requirePermission(\n      (p) => p.status === 'Active' && isApprovalRole(p.role) && (p.division === 'Commercial' || p.division === 'All Businesses'),\n      'Only authorized TLC Admins and Managers can complete and import incomplete records.'"
+        },
+        {
+          "before": "  app.post(\n    '/api/admin/properties/:id/reconfirm',\n    requirePermission(\n      (p) => isApprovalRole(p.role),\n      'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'",
+          "after": "  app.post(\n    '/api/admin/properties/:id/reconfirm',\n    requirePermission(\n      (p) => p.status === 'Active' && isApprovalRole(p.role) && (p.division === 'Commercial' || p.division === 'All Businesses'),\n      'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'"
+        },
+        {
+          "before": "        const today = new Date().toISOString().slice(0, 10);\n        const resolvedAvailability = availabilityStatus || AvailabilityStatus.AVAILABLE;\n        const updated = await db.updatePropertyVerification(propertyId, {\n          verificationStatus: VerificationStatus.VERIFIED,\n          availabilityStatus: resolvedAvailability,\n          verifiedBy: principal.name,\n          lastVerifiedDate: today,\n          priceOrRent: typeof priceOrRent === 'number' && priceOrRent > 0 ? priceOrRent : undefined,\n          remarks: typeof remarks === 'string' ? remarks : undefined,\n        });\n\n        if (!updated) {\n          res.status(404).json({ ok: false, message: 'Property not found.' });\n          return;\n        }",
+          "after": "        // Reconcile the Segment03 reverification preflight with Segment06 readback confirmation.\n        const existing = await db.getPropertyByIdOrCode(propertyId);\n        if (!existing) {\n          res.status(404).json({ok:false,message:'Property not found.'}); return;\n        }\n        const today = new Date().toISOString().slice(0, 10);\n        const resolvedAvailability = availabilityStatus ?? existing.availabilityStatus;\n        if (priceOrRent !== undefined && (typeof priceOrRent !== 'number' || !Number.isFinite(priceOrRent) || priceOrRent <= 0)) {\n          res.status(400).json({ok:false,message:'Invalid asking price or rent.'}); return;\n        }\n        const candidate:PropertyItem = {...existing,verificationStatus:VerificationStatus.VERIFIED,\n          approvalStatus:'Approved',availabilityStatus:resolvedAvailability,verifiedBy:principal.name,\n          lastVerifiedDate:today,lastUpdated:today,priceOrRent:priceOrRent??existing.priceOrRent,\n          remarks:typeof remarks==='string'?remarks:existing.remarks};\n        if (!Number.isFinite(candidate.priceOrRent) || !isVerifiedPublicAvailable(candidate)) {\n          res.status(422).json({ok:false,message:'Cannot publish: review source, availability, area and asking price.'}); return;\n        }\n        const updated=await db.upsertProperty(candidate);\n        if (!confirmPropertyPublication(candidate,updated).ok) {\n          res.status(409).json({ok:false,message:'Saved publication state could not be confirmed.'}); return;\n        }"
+        },
+        {
+          "before": "        const today = new Date().toISOString().slice(0, 10);\n        const merged: PropertyItem = {\n          ...queueItem.candidateProperty,\n          ...(patch ?? {}),\n          id: queueItem.candidateProperty.id,\n          sourceRef: queueItem.sourceRef,\n          lastUpdated: today,\n        };",
+          "after": "        if (queueItem.candidateProperty.portfolio !== 'Commercial' ||\n            (mode !== 'save_reverification' && mode !== 'verify_and_publish')) {\n          res.status(400).json({ok:false,message:'Invalid commercial correction mode.'}); return;\n        }\n        const today = new Date().toISOString().slice(0, 10);\n        const merged: PropertyItem = {\n          ...queueItem.candidateProperty,\n          ...(patch ?? {}),\n          id: queueItem.candidateProperty.id,\n          portfolio:queueItem.candidateProperty.portfolio,\n          tab:queueItem.candidateProperty.tab,\n          sourceRef: queueItem.sourceRef,\n          sourceMissingFromMasterSheet:queueItem.candidateProperty.sourceMissingFromMasterSheet,\n          sourceMissingDetectedAt:queueItem.candidateProperty.sourceMissingDetectedAt,\n          submittedById:queueItem.candidateProperty.submittedById,\n          submittedByName:queueItem.candidateProperty.submittedByName,\n          submittedByRole:queueItem.candidateProperty.submittedByRole,\n          lastUpdated: today,\n        };"
+        },
+        {
+          "before": "          propertyCode,\n          verificationStatus: publishNow ? VerificationStatus.VERIFIED : VerificationStatus.PENDING,",
+          "after": "          propertyCode,\n          availabilityStatus:avail,\n          verificationStatus: publishNow ? VerificationStatus.VERIFIED : VerificationStatus.PENDING,"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(finalProperty);\n        await db.recordAuditLog({",
+          "after": "        if (publishNow && (!Number.isFinite(finalProperty.priceOrRent) || !isVerifiedPublicAvailable(finalProperty))) {\n          res.status(422).json({ok:false,message:'Canonical publication preflight failed.'});return;\n        }\n        const saved = await db.upsertProperty(finalProperty);\n        if(!confirmPropertyPublication(finalProperty,saved).ok){\n          res.status(409).json({ok:false,message:'Saved correction state could not be confirmed.'});return;\n        }\n        await db.recordAuditLog({"
+        },
+        {
+          "before": "        const mode = body.action || 'reverification';\n\n        let updated: PropertyItem = {\n          ...existing,\n          sourceMissingFromMasterSheet: false,\n          sourceMissingDetectedAt: undefined,",
+          "after": "        const mode = body.action || 'reverification';\n        if(existing.portfolio!=='Commercial'||!['publish','reverification','closed','archive'].includes(mode)){\n          res.status(400).json({ok:false,message:'Invalid commercial reconfirmation action.'});return;\n        }\n        // A request to reconfirm is not authoritative evidence of a restored source.\n        if(mode==='publish'&&existing.sourceMissingFromMasterSheet){\n          res.status(422).json({ok:false,message:'Verified source restoration is required before publication.'});return;\n        }\n\n        let updated: PropertyItem = {\n          ...existing,"
+        },
+        {
+          "before": "          const nextAvail = body.availabilityStatus || AvailabilityStatus.AVAILABLE;",
+          "after": "          const nextAvail = body.availabilityStatus ?? existing.availabilityStatus;"
+        },
+        {
+          "before": "        const saved = await db.upsertProperty(updated);\n        await db.recordAuditLog({\n          actorId: principal.id,\n          actorEmail: principal.email,\n          actorRole: principal.role,\n          action: 'ADMIN_RECONFIRM_SOURCE_MISSING_PROPERTY',",
+          "after": "        if (mode==='publish'&&(!Number.isFinite(updated.priceOrRent)||!isVerifiedPublicAvailable(updated))){\n          res.status(422).json({ok:false,message:'Canonical publication preflight failed.'});return;\n        }\n        const saved = await db.upsertProperty(updated);\n        if(!confirmPropertyPublication(updated,saved).ok){\n          res.status(409).json({ok:false,message:'Saved reconfirmation state could not be confirmed.'});return;\n        }\n        await db.recordAuditLog({\n          actorId: principal.id,\n          actorEmail: principal.email,\n          actorRole: principal.role,\n          action: 'ADMIN_RECONFIRM_SOURCE_MISSING_PROPERTY',"
+        }
+      ]
+    },
+    {
+      "path": "server/roles.ts",
+      "baseBlob": "72bbca29a49fb9a9721ad72057779cc1debaf572",
+      "edits": [
+        {
+          "before": "  return (\n    role === UserRole.OWNER ||\n    role === UserRole.BROKER ||\n    role === UserRole.DEVELOPER ||\n    INTERNAL_STAFF_ROLES.has(role)\n  );",
+          "after": "  if (role === UserRole.OWNER || role === UserRole.BROKER || role === UserRole.DEVELOPER) {\n    return status === 'Active' || status === 'Pending Approval';\n  }\n  return status === 'Active' && role !== UserRole.READ_ONLY && INTERNAL_STAFF_ROLES.has(role);"
+        }
+      ]
+    },
+    {
+      "path": "src/lib/apiClient.ts",
+      "baseBlob": "72a7a7e25a922fbabbb7fab1e305a6235fde6fa3",
+      "edits": [
+        {
+          "before": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;",
+          "after": "let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status' | 'division' | 'tokenVerified'> | null = null;\nlet operationalGeneration=0;\nlet operationalAcceptedAuthGeneration=-1;\nconst operationalListeners=new Set<()=>void>();\nfunction notifyOperationalSession(){\n  operationalGeneration++;\n  for(const listener of operationalListeners) listener();\n}\n// Never expose a token or derive authority from the local UI account.\nexport const operationalSessionProvider = {\n  getSession(){\n    if(operationalAcceptedAuthGeneration!==sessionGeneration || !sessionPrincipal || !inMemoryAccessToken || signingOut || authTransition || sessionPrincipal.tokenVerified!==true) return null;\n    return {accountId:sessionPrincipal.id,generation:operationalGeneration,role:sessionPrincipal.role,\n      status:sessionPrincipal.status,division:sessionPrincipal.division,tokenVerified:true as const};\n  },\n  subscribe(listener:()=>void){\n    operationalListeners.add(listener);\n    return ()=>{operationalListeners.delete(listener);};\n  }\n};"
+        },
+        {
+          "before": "  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status };",
+          "after": "  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status,\n    division:principal.division,tokenVerified:principal.tokenVerified };\n  operationalAcceptedAuthGeneration=sessionGeneration;\n  notifyOperationalSession();"
+        },
+        {
+          "before": "  authTransition = next;\n  void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});",
+          "after": "  authTransition = next;\n  notifyOperationalSession();\n  void next.finally(() => {\n    if (authTransition === next) { authTransition = null; notifyOperationalSession(); }\n  }).catch(() => {});"
+        },
+        {
+          "before": "sessionPrincipal.status !== restored.principal.status))",
+          "after": "sessionPrincipal.status !== restored.principal.status || sessionPrincipal.division !== restored.principal.division))"
+        },
+        {
+          "before": "  inMemoryAccessToken = token && token.trim() ? token.trim() : null;\n  if (!inMemoryAccessToken) sessionPrincipal = null;",
+          "after": "  const nextToken = token && token.trim() ? token.trim() : null;\n  if(nextToken!==inMemoryAccessToken || !nextToken){\n    inMemoryAccessToken=nextToken;\n    sessionPrincipal=null;\n    operationalAcceptedAuthGeneration=-1;\n    notifyOperationalSession();\n  }"
+        }
+      ]
+    },
+    {
+      "path": "src/screens/RoleDashboardScreen.tsx",
+      "baseBlob": "b6675dfc3668ae4d550e65d5a383df8e262299ae",
+      "edits": [
+        {
+          "before": "import { VisitorAnalytics } from '../components/VisitorAnalytics';",
+          "after": "import { VisitorAnalytics } from '../components/VisitorAnalytics';\nimport { OperationalDashboard } from '../components/OperationalDashboard';\nimport { operationalSessionProvider } from '../lib/apiClient';"
+        },
+        {
+          "before": "      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics",
+          "after": "      <OperationalDashboard sessionProvider={operationalSessionProvider} />\n      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics"
+        }
+      ]
+    }
+  ],
+  "copy": [
+    "server/superAdminPublicationPolicy.ts",
+    "server/superAdminSubmissionPolicy.ts",
+    "server/superAdminInventoryMetrics.ts",
+    "server/superAdminDailyActions.ts",
+    "server/superAdminOperationalAssembler.ts",
+    "server/superAdminOperationalRoute.ts",
+    "src/lib/operationalDashboardClient.ts",
+    "src/components/OperationalDashboard.tsx",
+    "tests/super-admin-permissions.test.ts",
+    "tests/super-admin-http.test.ts",
+    "tests/super-admin-submission.test.ts",
+    "tests/super-admin-inventory-metrics.test.ts",
+    "tests/super-admin-daily-actions.test.ts",
+    "tests/super-admin-operational-assembler.test.ts",
+    "tests/super-admin-operational-route.test.ts",
+    "tests/super-admin-operational-dashboard.test.tsx",
+    "tests/fixtures/segment06-operational-browser.html",
+    "tests/fixtures/segment06-operational-browser.tsx",
+    "tests/segment06-operational-browser.test.py",
+    "tests/super-admin-consolidated.test.ts",
+    "server/superAdminCanonicalInventoryReader.ts",
+    "tests/super-admin-canonical-inventory.test.ts",
+    "server/superAdminTransactionalPublication.ts",
+    "server/superAdminPublicationPostgres.ts",
+    "tests/super-admin-transactional-publication.test.ts",
+    "server/superAdminRuntime.ts",
+    "tests/super-admin-runtime.test.ts",
+    "tests/segment06-canonical-postgres.test.ts",
+    "tests/segment06-publication-postgres.test.ts"
+  ]
+}

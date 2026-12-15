@@ -1,0 +1,88 @@
+name: Segment 06 Pinned Integration Candidate
+on:
+  pull_request:
+    paths:
+      - 'docs/development/segment06-integration-proposal/**'
+      - 'tests/super-admin-consolidated.test.ts'
+      - 'server/superAdmin*.ts'
+      - 'src/components/OperationalDashboard.tsx'
+      - 'src/lib/operationalDashboardClient.ts'
+      - 'tests/super-admin-*.test.*'
+      - 'tests/fixtures/segment06-operational-browser.*'
+      - 'tests/segment06-operational-browser.test.py'
+      - 'tests/segment06-*-postgres.test.ts'
+      - '.github/workflows/segment06-integration-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      inventory-postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: segment06_fixture
+        ports:
+          - 55436:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d segment06_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      publication-postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: publication_fixture
+        ports:
+          - 55437:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d publication_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply exact-source patch to disposable worktree
+        run: |
+          BASE=1b8bbd9b08d185a4f08d8f24e4005cbfeb33314e
+          git cat-file -e "$BASE^{commit}" || git fetch --no-tags origin "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/tlc-segment06-candidate" "$BASE"
+          node docs/development/segment06-integration-proposal/apply-candidate.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/tlc-segment06-candidate"
+      - name: Run all Segment06 tests, GIA regression and DEV2 build
+        run: |
+          cd "$RUNNER_TEMP/tlc-segment06-candidate"
+          npm ci
+          npx --no-install tsx --test tests/super-admin-*.test.ts tests/super-admin-operational-dashboard.test.tsx
+          npx --no-install tsx --test tests/gia-backend.test.ts
+          npm run build
+      - name: Disposable canonical inventory and publication PostgreSQL acceptance
+        run: |
+          cd "$RUNNER_TEMP/tlc-segment06-candidate"
+          SEGMENT06_DISPOSABLE_POSTGRES=1 npx --no-install tsx --test tests/segment06-canonical-postgres.test.ts
+          SEGMENT06_DISPOSABLE_PUBLICATION_PG=1 npx --no-install tsx --test tests/segment06-publication-postgres.test.ts
+      - name: Chromium mounted dashboard regressions
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+          cd "$RUNNER_TEMP/tlc-segment06-candidate"
+          python tests/segment06-operational-browser.test.py
+          node tests/fixtures/segment01-mounted-bundle.mjs "$RUNNER_TEMP/segment06-dev2-mounted.js"
+          python tests/segment01-mounted-browser.test.py "$RUNNER_TEMP/segment06-dev2-mounted.js" "$(find dist/assets -maxdepth 1 -name 'index-*.css' | head -n 1)"
+          npx --no-install esbuild tests/fixtures/segment01-real-store.tsx --bundle --platform=browser --format=iife --jsx=automatic --define:process.env.NODE_ENV=\'"development"\' --outfile="$RUNNER_TEMP/segment06-real-store.js"
+          python tests/segment01-real-store-browser.test.py "$RUNNER_TEMP/segment06-real-store.js"
+      - name: Remove disposable worktree
+        if: always()
+        run: git worktree remove --force "$RUNNER_TEMP/tlc-segment06-candidate" || true
