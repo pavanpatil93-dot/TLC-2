@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { BrokerRequirement, PropertyItem } from '../src/types/tlc';
 import { auditBrokerRequirements } from '../src/utils/brokerPartnerMatch.ts';
+import { validProposalCrmEvidence, type ProposalCrmEvidence, type ProposalLifecycleBase } from './brokerProposalLifecycle.ts';
 
 export interface BrokerProposalActor {
   id: string;
@@ -61,7 +62,14 @@ export interface BrokerProposalOperation {
  * Translate serialization/unique races into retry or safe conflict; do not return success until commit.
  * No side effects outside the transaction. No actual sending, CRM conversion, or schema deployment.
  */
+export interface BrokerProposalConsentProof {
+  proposalId:string; crmRequirementId:string; crmRequirementVersion:number;
+  consentSourceId:string; consentVersion:string; consentAt:string;
+}
 export interface BrokerProposalTransaction {
+  /** Strict creation uses the same transactional evidence authority as lifecycle review. */
+  resolveConsentEvidence?(base:ProposalLifecycleBase):Promise<ProposalCrmEvidence|null>;
+  appendConsentProof?(proof:BrokerProposalConsentProof):Promise<void>;
   resolveActor(actorId: string): Promise<BrokerProposalActor | null>;
   resolveEvidence(requirementId: string, propertyId: string): Promise<BrokerProposalEvidence | null>;
   getOperation(actorId: string, operationId: string): Promise<BrokerProposalOperation | null>;
@@ -82,7 +90,7 @@ export interface BrokerProposalSubmission {
   expectedPropertyVersion: number;
 }
 export type BrokerProposalErrorCode = 'FORBIDDEN' | 'INVALID_INPUT' | 'OPERATION_CONFLICT' |
-  'EVIDENCE_UNAVAILABLE' | 'STALE_EVIDENCE' | 'INELIGIBLE_CANDIDATE' | 'PROPOSAL_EXISTS';
+  'EVIDENCE_UNAVAILABLE' | 'STALE_EVIDENCE' | 'INELIGIBLE_CANDIDATE' | 'PROPOSAL_EXISTS' | 'CONSENT_OR_LINKAGE_UNVERIFIED';
 export class BrokerProposalError extends Error {
   readonly code: BrokerProposalErrorCode;
   constructor(code: BrokerProposalErrorCode) {
@@ -109,7 +117,8 @@ function authorized(actor: BrokerProposalActor | null, id: string) {
 }
 
 /** Internal service only. actorId must originate from a verified server session, never request payload. */
-export function createBrokerProposalService(repo: BrokerProposalRepository) {
+export function createBrokerProposalService(repo: BrokerProposalRepository, options: { requireConsent?: boolean } = {}) {
+  const strict=options.requireConsent===true;
   return {
     async submit(trustedActorId: string | null, input: BrokerProposalSubmission): Promise<BrokerProposalReceipt> {
       if (!trustedActorId || !SAFE_ID.test(trustedActorId) || RESERVED_ACTOR.test(trustedActorId))
@@ -118,7 +127,7 @@ export function createBrokerProposalService(repo: BrokerProposalRepository) {
       const operationId = safeId(input.operationId);
       const requirementId = safeId(input.requirementId), propertyId = safeId(input.propertyId);
       const rv = version(input.expectedRequirementVersion), pv = version(input.expectedPropertyVersion);
-      const fingerprint = hash(['broker-proposal-v1',requirementId,propertyId,rv,pv]);
+      const fingerprint = hash([strict?'broker-proposal-consent-v1':'broker-proposal-v1',requirementId,propertyId,rv,pv]);
       return repo.transaction(async tx => {
         if (!authorized(await tx.resolveActor(actorId),actorId)) throw new BrokerProposalError('FORBIDDEN');
         const previous = await tx.getOperation(actorId,operationId);
@@ -148,13 +157,29 @@ export function createBrokerProposalService(repo: BrokerProposalRepository) {
           pairKey,referenceKey,requirementVersion:rv,propertyVersion:pv,transaction:r.transactionType,
           carpetSqFt:candidate.carpetSqFt,amountInr:candidate.amountInr,actorId,createdAt:now,status:'Prepared for review',
         };
+        let proof:BrokerProposalConsentProof|null=null;
+        if(strict){
+          if(!tx.resolveConsentEvidence||!tx.appendConsentProof)throw new BrokerProposalError('CONSENT_OR_LINKAGE_UNVERIFIED');
+          const consent=await tx.resolveConsentEvidence(record);
+          if(!validProposalCrmEvidence(record,consent,Date.now())||consent.brokerAccountId!==r.postedByAccountId)
+            throw new BrokerProposalError('CONSENT_OR_LINKAGE_UNVERIFIED');
+          proof={proposalId:record.id,crmRequirementId:consent.crmRequirementId,crmRequirementVersion:consent.crmRequirementVersion,
+            consentSourceId:consent.consentSourceId,consentVersion:consent.consentVersion,consentAt:consent.consentAt};
+        }
         await tx.insertProposal(record);
         await tx.appendAudit({id:randomUUID(),proposalId:record.id,actorId,kind:'Prepared for review',
           requirementVersion:rv,propertyVersion:pv,occurredAt:now});
         const receipt: BrokerProposalReceipt = {proposalId:record.id,status:record.status,createdAt:now};
+        if(proof)await tx.appendConsentProof!(proof);
         await tx.insertOperation(actorId,operationId,{fingerprint,receipt});
         return {...receipt};
       });
     },
   };
+}
+
+/** Only this explicitly consent-bound service may be supplied to the submission router. */
+export function createConsentBoundBrokerProposalService(repo:BrokerProposalRepository){
+  const service=createBrokerProposalService(repo,{requireConsent:true});
+  return {submitConsentBound:service.submit};
 }
