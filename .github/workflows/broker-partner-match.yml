@@ -4,12 +4,18 @@ on:
     paths:
       - 'src/utils/brokerPartnerMatch.ts'
       - 'tests/brokerPartnerMatch.test.mjs'
+      - 'server/brokerProposalRepository.ts'
+      - 'tests/broker-proposal-repository.test.mjs'
+      - 'tests/fixtures/brokerProposalSqlite.mjs'
       - '.github/workflows/broker-partner-match.yml'
   push:
     branches: [main]
     paths:
       - 'src/utils/brokerPartnerMatch.ts'
       - 'tests/brokerPartnerMatch.test.mjs'
+      - 'server/brokerProposalRepository.ts'
+      - 'tests/broker-proposal-repository.test.mjs'
+      - 'tests/fixtures/brokerProposalSqlite.mjs'
       - '.github/workflows/broker-partner-match.yml'
 permissions:
   contents: read
@@ -23,4 +29,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
+      - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs tests/broker-proposal-repository.test.mjs
