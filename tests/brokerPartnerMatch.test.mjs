@@ -1,7 +1,7 @@
 // Run with Node 22: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
+import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, summarizeBrokerOnboarding, auditBrokerDirectory, readBrokerDirectorySnapshot, filterBrokerOnboardingQueue, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
 
 const broker = { workingLocations: ['Kharadi', 'Hinjewadi'], specializations: ['Office Lease'], accessStatus: 'Active' };
 const property = { id: 'fixture', propertyCode: 'TEST-1', portfolio: 'Commercial', propertyType: 'Office', location: 'Kharadi', transactionType: 'Lease', tab: 'Off Lease', archiveStatus: 'Active', availabilityStatus: 'Available', verificationStatus: 'Verified', approvalStatus: 'Approved' };
@@ -137,4 +137,65 @@ test('queue search sorts deterministically and never matches private phone, emai
   assert.deepEqual(filterBrokerOnboardingQueue(profiles,' ASHA ').map(p=>p.id),['a']);
   assert.equal(filterBrokerOnboardingQueue(profiles,'kharadi').length,2);
   for(const query of ['9999999999','private@example.invalid','hidden-account']) assert.deepEqual(filterBrokerOnboardingQueue(profiles,query),[]);
+});
+
+test('audit groups normalized mobile and email evidence without exposing raw contacts or linking different accounts', () => {
+  const rows = [
+    {...directoryFixture,id:'a',name:'First',phone:'+91 98765 43210',email:'DESK@example.invalid',claimedByAccountId:'private-account-1'},
+    {...directoryFixture,id:'b',name:'Second',phone:'',whatsappPhone:'9876543210',email:'desk@example.invalid',claimedByAccountId:'private-account-2'},
+    {...directoryFixture,id:'c',name:'Third',phone:'1234567890',email:'invalid'},
+  ];
+  const before = JSON.stringify(rows);
+  const audit = auditBrokerDirectory(rows);
+  const mobile = audit.duplicates.find(g=>g.evidence==='Shared mobile');
+  const email = audit.duplicates.find(g=>g.evidence==='Shared email');
+  assert.deepEqual(mobile.profiles.map(p=>p.id),['a','b']);
+  assert.equal(mobile.distinctLinkedAccounts,true);
+  assert.equal(email.distinctLinkedAccounts,true);
+  for (const secret of ['9876543210','desk@example.invalid','private-account-1','private-account-2']) assert.ok(!JSON.stringify(audit).includes(secret));
+  assert.equal(JSON.stringify(rows),before);
+});
+test('audit isolates repeated IDs, same-account links and name/company evidence without transitive merging', () => {
+  const rows = [
+    {...directoryFixture,id:'a',name:'Asha',phone:'9876543210',claimedByAccountId:'linked'},
+    {...directoryFixture,id:'b',name:'  ASHA ',phone:'9876543210',email:'shared@example.invalid',claimedByAccountId:'linked'},
+    {...directoryFixture,id:'c',name:'Other',company:'Other firm',phone:'',email:'shared@example.invalid'},
+    {...directoryFixture,id:'c',name:'Different',phone:''},
+  ];
+  const a = auditBrokerDirectory(rows);
+  assert.equal(a.duplicates.find(g=>g.evidence==='Repeated profile ID').profiles.length,2);
+  assert.equal(a.duplicates.find(g=>g.evidence==='Shared linked account').profiles.length,2);
+  assert.equal(a.duplicates.find(g=>g.evidence==='Same name and company').profiles.length,2);
+  assert.ok(a.duplicates.every(g=>g.profiles.length===2));
+});
+test('audit excludes residential scope, empty and malformed contacts, and self-matches', () => {
+  const row = (id, patch={})=>({...directoryFixture,id,name:'',company:'',phone:'1234567890',whatsappPhone:'1234567890',email:'not-an-email',...patch});
+  const a=auditBrokerDirectory([row('a'),row('b'),row('c',{phone:'9876543210',whatsappPhone:'+919876543210'}),row('r',{directorySheet:'Residential Brokers',phone:'9876543210'})]);
+  assert.equal(a.scopedRows,3);
+  assert.equal(a.excludedRows,1);
+  assert.equal(a.duplicates.length,0);
+  assert.equal(a.quality.length,3);
+});
+test('audit recommends known aliases only, flags repeated and unknown tags without changing source values', () => {
+  const row={...directoryFixture,workingLocations:['Hinjewadi','Hinjawadi','unknown-private-tag'],specializations:['office lease','Office Leasing']};
+  const before=JSON.stringify(row);
+  const a=auditBrokerDirectory([row]);
+  const market=a.classification.find(x=>x.field==='Micro-market');
+  const spec=a.classification.find(x=>x.field==='Specialisation');
+  assert.equal(market.unrecognised,1);
+  assert.equal(market.repeated,1);
+  assert.deepEqual(market.canonicalSuggestions,['Hinjawadi']);
+  assert.equal(spec.repeated,1);
+  assert.deepEqual(spec.canonicalSuggestions,['Office Leasing']);
+  assert.ok(!JSON.stringify(a).includes('unknown-private-tag'));
+  assert.equal(JSON.stringify(row),before);
+});
+test('audit flags governance contradictions and missing classification without automatic approvals', () => {
+  const a=auditBrokerDirectory([{...directoryFixture,claimStatus:'Approved',verificationStatus:'Suspended',accessStatus:'Active',segments:['Residential'],workingLocations:[],specializations:[]}]);
+  assert.ok(a.quality[0].issues.includes('Approved claim without linked account'));
+  assert.ok(a.quality[0].issues.includes('Approved claim not verified'));
+  assert.ok(a.quality[0].issues.includes('Active access with suspended verification'));
+  assert.ok(a.quality[0].issues.includes('Commercial directory with residential-only segment'));
+  assert.equal(a.classification.length,2);
+  assert.ok(a.classification.every(x=>x.missing));
 });
