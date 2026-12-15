@@ -39,6 +39,7 @@ import {
 } from '../utils/matching';
 import { buildPublicSearchIndex, discoveryRows, publicSearchScore, publicSearchSuggestions } from '../utils/publicPropertySearch';
 import { normalizeProjectKey } from '../utils/projectMedia';
+import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -81,6 +82,14 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const isStaff = isStaffSession && portalView === 'admin';
   const selectedType = isStaff ? staffType : publicType;
+  const shareSearchUrl = usePublicSearchUrl({isStaff,filter,propertyType:publicType,transaction:txMode,setFilter,setPropertyType:setPublicType,setTransaction:setTxMode});
+  const [showSearchLink,setShowSearchLink]=useState(false);
+  const [searchLinkStatus,setSearchLinkStatus]=useState('');
+  const copySearchLink=async()=>{
+    setShowSearchLink(true);
+    try{await navigator.clipboard.writeText(shareSearchUrl);setSearchLinkStatus('Filter link copied.');}
+    catch{setSearchLinkStatus('Select and copy the filter link below.');}
+  };
   const scopedProperties = useMemo(() => discoveryRows(properties, isStaff), [properties, isStaff]);
   const publicSearchIndex = useMemo(() => isStaff ? [] : buildPublicSearchIndex(scopedProperties, canonicalizeLocation, normalizeProjectKey), [scopedProperties, isStaff]);
   const publicScores = useMemo(() => new Map(publicSearchIndex.map(entry => [entry.property.id, publicSearchScore(filter.query, entry)])), [publicSearchIndex, filter.query]);
@@ -310,6 +319,15 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div></div>
             <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{txMode==='All'&&filter.tab==='All'?<p className="text-xs">Choose Lease, Sale or Pre-Leased first.</p>:<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={filter.maxBudget===bp.value} className={chip(filter.maxBudget===bp.value)} onClick={()=>setFilter(f=>({...f,minBudget:null,maxBudget:bp.value}))}>{bp.label}</button>)}</div>}</div>
             <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=><button key={ap.label} type="button" aria-pressed={filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max} className={chip(filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max)} onClick={()=>setFilter(f=>({...f,minAreaSqFt:ap.min,maxAreaSqFt:ap.max}))}>{ap.label}</button>)}</div></div>
+          </div>}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={chip(false)} onClick={()=>void copySearchLink()}>Copy filter link</button>
+            <a className={chip(false)+' inline-flex items-center'} href={'https://wa.me/?text='+encodeURIComponent('Explore commercial properties on TLC: '+shareSearchUrl)} target="_blank" rel="noopener noreferrer">Share filters on WhatsApp</a>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Links include structured filters only, not search text or private details.</p>
+          </div>
+          {showSearchLink && <div className="space-y-1">
+            <p role="status" className="text-xs">{searchLinkStatus}</p>
+            <input readOnly aria-label="Shareable commercial filter link" value={shareSearchUrl} onFocus={e=>e.currentTarget.select()} className="w-full rounded-md border p-2 text-xs bg-transparent"/>
           </div>}
           <div className="flex items-center justify-end gap-2">
             <select aria-label="Sort results" value={filter.sortBy} onChange={e=>setFilter(f=>({...f,sortBy:e.target.value as typeof f.sortBy}))} className="rounded-lg border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-2 py-2 text-xs"><option value="Newest">Recommended</option><option value="PriceLowHigh">Price: low to high</option><option value="PriceHighLow">Price: high to low</option><option value="AreaHighLow">Largest area</option></select>
