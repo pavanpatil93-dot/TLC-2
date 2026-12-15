@@ -9,6 +9,7 @@ type Options={
   lockEvidence:(client:PoolClient,row:VersionedPublicationRow)=>Promise<PublicationEvidence|null>;
   // Append immutable child and read it back on the same transaction connection.
   appendContinuity:(client:PoolClient,event:PublicationContinuity)=>Promise<PublicationContinuity|null>;
+  readContinuity:(client:PoolClient,id:string,version:string)=>Promise<PublicationContinuity|null>;
   connectTimeoutMs?:number;
 };
 const timestamp=`to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
@@ -59,6 +60,7 @@ export function createTransactionalPublicationRepository(pool:Pick<Pool,'connect
         },
         readLockedProperty:id=>lockRow(client,id),
         appendContinuity:event=>options.appendContinuity(client,event),
+        readContinuity:(id,version)=>options.readContinuity(client,id,version),
         appendAudit:async(event:PublicationAudit)=>{
           if(!lockedActor||lockedActor.id!==event.actorId)throw Error('Audit actor mismatch');
           const r=await client.query<{metadata:PublicationAudit}>(
