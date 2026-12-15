@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - inventory/segment03-reverification-20261215
+      - inventory/segment03-runtime-integration-20261216
 jobs:
   regression:
     runs-on: ubuntu-latest
@@ -32,3 +33,4 @@ jobs:
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
       - run: npm run lint
+      - run: npm run build
