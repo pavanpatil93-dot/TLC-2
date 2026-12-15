@@ -62,7 +62,7 @@ const missing=<T>(reason:UnavailableReason):ReadResult<T>=>({state:'unavailable'
 /** Independent read failure is isolated and raw exceptions never escape into reports. */
 async function readSource<T,K extends SourceKind>(
   scope:Scope, kind:K, read:((scope:Scope)=>Promise<Snapshot<T,K>>)|undefined,
-  now:number,maxAgeMs:number,valid:(row:T,observedAt:number)=>boolean
+  now:number,maxAgeMs:number,observationClock:()=>Date,valid:(row:T,observedAt:number)=>boolean
 ):Promise<ReadResult<T>> {
   if(!read)return missing('not-loaded');
   try{
@@ -72,10 +72,11 @@ async function readSource<T,K extends SourceKind>(
       return missing(reason==='not-loaded'||reason==='read-failed'||reason==='incomplete-scope'?reason:'incomplete-scope');
     }
     const observed=instant(result.observedAt);
+    const completed=observationClock().getTime();
     if(result.source!==kind||result.authority!=='canonical-repository'||
        result.scope?.actorId!==scope.actorId||result.scope?.segment!=='Commercial'||
-       result.scope?.coverage!=='commercial-management'||observed===null||observed>now||
-       now-observed>maxAgeMs||!Array.isArray(result.records)||!result.records.every(row=>valid(row,observed)))
+       result.scope?.coverage!=='commercial-management'||observed===null||!Number.isFinite(completed)||completed<now||observed>completed||
+       completed-observed>maxAgeMs||!Array.isArray(result.records)||!result.records.every(row=>valid(row,observed)))
       return missing('incomplete-scope');
     const ids=new Set<string>();
     for(const row of result.records){
@@ -98,7 +99,7 @@ function businessDate(now:Date):string{
  * financial authority is implemented. No DB writes, notifications, or raw rows returned. */
 export async function assembleOperationalSources(
   reader:OperationalSourceReader,principal:AuthenticatedPrincipal|null|undefined,
-  options:{now:Date;maxAgeMs?:number;horizonDays?:number;staleAfterDays?:number}
+  options:{now:Date;maxAgeMs?:number;horizonDays?:number;staleAfterDays?:number;observationClock?:()=>Date}
 ){
   if(!canReadOperationalSources(principal)||!principal)throw new OperationalReadError('FORBIDDEN',403);
   const now=options.now instanceof Date?options.now.getTime():NaN;
@@ -107,23 +108,24 @@ export async function assembleOperationalSources(
     (options.horizonDays!==undefined&&(!Number.isSafeInteger(options.horizonDays)||options.horizonDays<0||options.horizonDays>90))||
     (options.staleAfterDays!==undefined&&(!Number.isSafeInteger(options.staleAfterDays)||options.staleAfterDays<1||options.staleAfterDays>3650)))
     throw new OperationalReadError('INVALID_CLOCK',400);
+  const observationClock=options.observationClock??(()=>options.now);
   const scope:Scope=Object.freeze({actorId:principal.id,segment:'Commercial',coverage:'commercial-management'});
   const asOfDate=businessDate(options.now);
   const [inventory,followUps,visits,negotiations,receivables]=await Promise.all([
-    readSource(scope,'inventory',reader.readInventory?.bind(reader),now,maxAgeMs,row=>
+    readSource(scope,'inventory',reader.readInventory?.bind(reader),now,maxAgeMs,observationClock,row=>
       !!row&&isId(row.id)&&row.portfolio==='Commercial'),
-    readSource(scope,'follow-up',reader.readFollowUps?.bind(reader),now,maxAgeMs,row=>
+    readSource(scope,'follow-up',reader.readFollowUps?.bind(reader),now,maxAgeMs,observationClock,row=>
       commercial(row)&&['Open','Completed','Cancelled'].includes(row.taskState)&&
       evidenceMatches(row.taskEvidence,row.id,row.taskVersion)&&Number.isSafeInteger(row.taskVersion)&&row.taskVersion>0),
-    readSource(scope,'visit',reader.readVisits?.bind(reader),now,maxAgeMs,(row,observed)=>
+    readSource(scope,'visit',reader.readVisits?.bind(reader),now,maxAgeMs,observationClock,(row,observed)=>
       commercial(row)&&Number.isSafeInteger(row.scheduleVersion)&&row.scheduleVersion>0&&
       (row.status!=='Confirmed'||(row.confirmation?.kind==='confirmed-appointment'&&
         evidenceMatches(row.confirmation,row.id,row.scheduleVersion)&&validEvidenceDate(row.confirmation.confirmedAt,observed)))),
-    readSource(scope,'negotiation',reader.readNegotiations?.bind(reader),now,maxAgeMs,row=>
+    readSource(scope,'negotiation',reader.readNegotiations?.bind(reader),now,maxAgeMs,observationClock,row=>
       commercial(row)&&evidenceMatches(row.negotiationEvidence,row.id,row.negotiationVersion)&&
       Number.isSafeInteger(row.negotiationVersion)&&row.negotiationVersion>0),
     financeRoles.has(principal.role)
-      ? readSource(scope,'receivable',reader.readReceivables?.bind(reader),now,maxAgeMs,(row,observed)=>
+      ? readSource(scope,'receivable',reader.readReceivables?.bind(reader),now,maxAgeMs,observationClock,(row,observed)=>
           commercial(row)&&Number.isSafeInteger(row.ledgerVersion)&&row.ledgerVersion>0&&
           (row.evidence!=='reconciled-ledger'||(row.reconciliation?.kind==='invoice-reconciliation'&&
             evidenceMatches(row.reconciliation,row.id,row.ledgerVersion)&&validEvidenceDate(row.reconciliation.reconciledAt,observed))))
