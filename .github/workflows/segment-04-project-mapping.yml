@@ -68,3 +68,26 @@ jobs:
           cd dev1-fixture
           npm ci --ignore-scripts --no-audit --no-fund
           node --import tsx --test tests/segment-04-gia-express-integration.test.ts
+  express-strict-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fc4b7b61e15213cf055a94276b51e209c06cbc32
+          path: strict-fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          mkdir -p strict-fixture/scripts
+          cp scripts/segment-04-gia-express-integration.test.ts strict-fixture/tests/
+          cp scripts/segment-04-gia-transaction-contract.mjs strict-fixture/scripts/
+          cd strict-fixture
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run lint
+          SEG04_ENFORCE_STRICT=1 node --import tsx --test tests/segment-04-gia-express-integration.test.ts
