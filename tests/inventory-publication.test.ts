@@ -25,7 +25,7 @@ async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'u
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const response = await fetch('http://127.0.0.1:' + address.port + '/api/admin/reverification/' + fixture.id + '/approve', {
-      method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer synthetic'}, body:JSON.stringify(body)
+      method:'PATCH', headers:{'Content-Type':'application/json', Authorization:'Bearer synthetic'}, body:JSON.stringify(body)
     });
     return {status:response.status, body:await response.json(), saves, resolutions, audits, sheetCalls};
   } finally { await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve())); }
