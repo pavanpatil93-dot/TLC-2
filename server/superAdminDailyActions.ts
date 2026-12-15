@@ -68,7 +68,7 @@ export function buildDailyOperationalActions(input:DailyActionInput,asOfDate:str
     const ids=new Set<string>(), staged:DailyAction[]=[];
     try{
       for(const row of source.records){
-        if(!row||!idPattern.test(row.id)||ids.has(row.id)||!['Commercial','Residential'].includes(row.segment)){
+        if(!row||typeof row.id!=='string'||!idPattern.test(row.id)||ids.has(row.id)||!['Commercial','Residential'].includes(row.segment)){
           sections[category]=unavailable('invalid-or-duplicate-record');return;
         }
         ids.add(row.id);if(row.segment==='Residential')continue;
@@ -87,7 +87,7 @@ export function buildDailyOperationalActions(input:DailyActionInput,asOfDate:str
     const ids=new Set<string>(), staged:DailyAction[]=[];
     let invalid=false;
     for(const row of input.inventory.queue){
-      if(!idPattern.test(row.propertyId)||ids.has(row.propertyId)||!row.reasons.length||
+      if(!row||typeof row.propertyId!=='string'||!idPattern.test(row.propertyId)||ids.has(row.propertyId)||!Array.isArray(row.reasons)||!row.reasons.length||
           row.reasons.some(r=>!verificationReasons.has(r))){invalid=true;break;}
       ids.add(row.propertyId);
       staged.push(make('verification',row.propertyId,'inventory-review',
