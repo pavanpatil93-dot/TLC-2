@@ -834,7 +834,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
-              {filteredProperties.map((p) => {
+              {displayedProperties.map((p) => {
                 const isRental = isRentalTab(p.tab);
                 const amount = primaryAmountForProperty(p);
                 return (
