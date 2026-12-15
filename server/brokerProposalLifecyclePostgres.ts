@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { auditBrokerRequirements, readRequirementAuditSnapshot, readRequirementInventorySnapshot } from '../src/utils/brokerPartnerMatch.ts';
 import type { BrokerProposalActor } from './brokerProposalRepository.ts';
-import type { ProposalLifecycleRepository, ProposalLifecycleTransaction, ProposalLifecycleBase, ProposalLifecycleState, ProposalCrmEvidence, LifecycleStatus } from './brokerProposalLifecycle.ts';
+import type { ProposalLifecycleRepository, ProposalLifecycleTransaction, ProposalLifecycleBase, ProposalLifecycleState, ProposalCrmEvidence, ProposalLifecycleEvent, LifecycleStatus } from './brokerProposalLifecycle.ts';
 
 /** Disposable fixture only. No live schema discovery, writes or migration. */
 export function createProposalLifecyclePostgresRepository(pool:Pool,schema:string):ProposalLifecycleRepository{
@@ -19,6 +19,13 @@ export function createProposalLifecyclePostgresRepository(pool:Pool,schema:strin
     return {
       async lockActor(id){return (await c.query<BrokerProposalActor>(`SELECT id,role,status,division FROM ${actors} WHERE id=$1 FOR SHARE`,[id])).rows[0]??null;},
       lockState:state,
+      async listEvents(id){
+        const rows=(await c.query<ProposalLifecycleEvent>(`SELECT id,proposal_id AS "proposalId",revision::float8 AS revision,
+          previous_revision::float8 AS "previousRevision",from_status AS "fromStatus",status,actor_id AS "actorId",
+          occurred_at AS "occurredAt",crm_requirement_id AS "crmRequirementId",crm_requirement_version::float8 AS "crmRequirementVersion",
+          consent_source_id AS "consentSourceId" FROM ${events} WHERE proposal_id=$1 ORDER BY revision`,[id])).rows;
+        return rows.map(e=>({...e,occurredAt:new Date(e.occurredAt).toISOString()}));
+      },
       async lockEvidence(base){
         const read=async(table:string,id:string)=>{
           const rows=(await c.query<{id:string;code:string;version:number;payload:unknown}>(`SELECT id,code,version::float8 AS version,payload FROM ${table} WHERE lower(btrim(id))=lower($1) FOR SHARE`,[id])).rows;
