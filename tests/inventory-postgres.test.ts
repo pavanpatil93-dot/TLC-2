@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { InventoryPostgresFixture, syntheticInventoryPool, type FixtureProperty, type FixtureSetup } from './support/inventory-postgres-fixture.js';
+import { InventoryPostgresFixture, syntheticInventoryPool, type FixtureProperty, type FixtureSetup, FIXTURE_RECEIPT_TTL_MS } from './support/inventory-postgres-fixture.js';
 import { recordInventoryRetentionAudit, type SourceEvidence } from '../server/inventoryReconciliationContract.js';
 
 const source:SourceEvidence={code:'CL-FIXTURE',sourceRef:'Commercial Lease Inventory!R2',projectId:'CP-FIXTURE',projectName:'Synthetic Tower',location:'Synthetic Locality',unit:'101',tower:'A',tab:'Off Lease',disposition:'eligible',rowDigest:'a'.repeat(64)};
 const property:FixtureProperty={id:'fixture-property',code:source.code,sourceRef:source.sourceRef,projectName:source.projectName!,location:source.location!,unit:source.unit!,tower:source.tower,tab:source.tab!,portfolio:'Commercial',approvalStatus:'Pending Review',verificationStatus:'Pending',archiveStatus:'Active',media:[{id:'fixture-media',approved:false}],ownerPhone:'SYNTHETIC_OWNER',brokerPhone:'SYNTHETIC_BROKER',sourceMissingFromMasterSheet:false};
 const now=1700000000000;
-async function fixture(fn:(f:InventoryPostgresFixture)=>Promise<void>,sources=[source],properties=[property],options:FixtureSetup={}){
-  const pool=syntheticInventoryPool(),f=new InventoryPostgresFixture(pool,()=>now);
+async function fixture(fn:(f:InventoryPostgresFixture)=>Promise<void>,sources=[source],properties=[property],options:FixtureSetup={},clock:()=>number=()=>now){
+  const pool=syntheticInventoryPool(),f=new InventoryPostgresFixture(pool,clock);
   try{await f.setup(sources,properties,options);await fn(f);}
   finally{try{await f.close();}finally{await pool.end();}}
 }
@@ -262,4 +262,87 @@ test('mapping failure after audit and receipt insertion rolls back all three wri
   assert.deepEqual(await f.readProperties(),records);assert.equal(await f.receiptCount(),0);assert.equal((await f.mutationAudits()).length,0);
   assert.equal(await f.applyTrustedFixtureMapping(admin,before,property.id,'1','CP-FIXTURE',undefined,'map-rollback'),'2');
   assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
+},[source],[property],opts));
+
+import type { TrustedInventoryReader } from '../server/inventoryTrustedEvidence.js';
+test('receipt lifecycle expires exact replays and retains compacted uniqueness tombstone',async()=>{
+  let time=now;
+  await fixture(async f=>{
+    const first=await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'bounded');
+    time=now+FIXTURE_RECEIPT_TTL_MS-1;
+    assert.deepEqual(await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'bounded'),first);
+    time++;
+    await assert.rejects(()=>f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'bounded'),/Expired receipt/);
+    assert.equal(await f.compactExpiredReceipts(),1);assert.equal(await f.compactExpiredReceipts(),0);
+    await assert.rejects(()=>f.applyFixturePrice(owner,priced.id,'2',{priceOrRent:46000},'edit',undefined,'bounded'),/Conflicting request key/);
+    await f.withReconnectedPool(async other=>{
+      await assert.rejects(()=>other.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'bounded'),/Expired receipt/);
+      assert.equal(await other.receiptCount(),1);
+    });
+    assert.equal((await f.mutationAudits()).length,1);
+    assert.equal((await f.readScopedFixture(owner,priced.id)).version,'2');
+    time=now; // Compaction cannot be undone by a clock rollback.
+    await assert.rejects(()=>f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'bounded'),/Expired receipt/);
+  },[source],[priced],opts,()=>time);
+});
+test('revoked actor and downgraded administrator cannot replay committed receipts',async()=>fixture(async f=>{
+  await f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'owner-revoke');
+  await f.applyFixturePrice(admin,priced.id,'2',{priceOrRent:46000},'reverify',undefined,'admin-revoke');
+  await f.setFixtureActorState('fixture-owner',false,'submitter');
+  await f.setFixtureActorState('fixture-admin',true,'readonly');
+  await assert.rejects(()=>f.applyFixturePrice(owner,priced.id,'1',{priceOrRent:45000},'edit',undefined,'owner-revoke'),/Forbidden/);
+  await assert.rejects(()=>f.applyFixturePrice(admin,priced.id,'2',{priceOrRent:46000},'reverify',undefined,'admin-revoke'),/Forbidden/);
+  await assert.rejects(()=>f.readScopedFixture(owner,priced.id,'3'),/Forbidden/);
+  assert.equal(await f.receiptCount(),2);assert.equal((await f.mutationAudits()).length,2);
+},[source],[priced],opts));
+test('mapping replay requires current administrator authority',async()=>fixture(async f=>{
+  const preflight=await f.snapshot();
+  await f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'revoke-map');
+  await f.setFixtureActorState('fixture-admin',false,'admin');
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'revoke-map'),/Forbidden/);
+  assert.equal(await f.receiptCount(),1);assert.equal((await f.mutationAudits()).length,1);
+},[source],[property],opts));
+test('HTTP historical receipt is not a current version-bound readback',async()=>fixture(async f=>httpFixture(f,async url=>{
+  const path=url+'/fixture/properties/'+priced.id,input={expectedVersion:'1',mode:'edit',price:{priceOrRent:45000}};
+  const first=await request(path+'/price','PATCH',owner,input,'historical');
+  assert.equal(first.status,200);assert.equal((await request(path+'?expectedVersion=2','GET',owner)).status,200);
+  await f.applyFixturePrice(admin,priced.id,'2',{priceOrRent:50000},'reverify');
+  assert.deepEqual(await request(path+'/price','PATCH',owner,input,'historical'),first);
+  const stale=await request(path+'?expectedVersion=2','GET',owner);
+  assert.equal(stale.status,409);assert.deepEqual(stale.body,{ok:false,code:'CONFLICT'});
+  const latest=await request(path+'?expectedVersion=3','GET',owner);
+  assert.equal(latest.status,200);assert.equal(latest.body.item.rent,50000);
+  assert.equal((await request(path+'?expectedVersion=bad','GET',owner)).status,400);
+}),[source],[priced],opts));
+test('HTTP expired receipts return sanitized 410 and cannot recreate writes',async()=>{
+  let time=now;
+  await fixture(async f=>httpFixture(f,async url=>{
+    const path=url+'/fixture/properties/'+priced.id+'/price',input={expectedVersion:'1',mode:'edit',price:{priceOrRent:45000}};
+    assert.equal((await request(path,'PATCH',owner,input,'expired-http')).status,200);
+    time+=FIXTURE_RECEIPT_TTL_MS;
+    const stale=await request(path,'PATCH',owner,input,'expired-http');
+    assert.equal(stale.status,410);assert.equal(stale.cache,'private, no-store');
+    assert.deepEqual(stale.body,{ok:false,code:'RECEIPT_EXPIRED'});
+    assert.equal((await f.mutationAudits()).length,1);
+  }),[source],[priced],opts,()=>time);
+});
+function externalReader(revision:()=>string,projects:()=>NonNullable<FixtureSetup['directory']>=()=>directory):TrustedInventoryReader{
+  return {async readSourceRevision(){return revision();},
+    async readCanonicalDirectory(){const rev=revision(),rows=projects();return {sheetId:'1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0',revisionBefore:rev,revisionAfter:rev,capturedAt:now,complete:true,expectedCount:rows.length,projects:structuredClone(rows)};}};
+}
+test('independent external source revision drift after audit rolls back mapping and receipt',async()=>fixture(async f=>{
+  let revision='rev1';const reader=externalReader(()=>revision);
+  const preflight=await f.snapshot(),records=await f.readProperties();
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',async()=>{revision='rev2';},'external-drift',reader),/revision changed/);
+  assert.deepEqual(await f.readProperties(),records);assert.equal(await f.receiptCount(),0);assert.equal((await f.mutationAudits()).length,0);
+  revision='rev1';
+  assert.equal(await f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'external-drift',reader),'2');
+},[source],[property],opts));
+test('independent external directory disagreement or read failure blocks mapping',async()=>fixture(async f=>{
+  const preflight=await f.snapshot(),records=await f.readProperties();
+  const disagreement=externalReader(()=> 'rev1',()=>[{...directory[0],version:'external-v2'}]);
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'disagree',disagreement),/External directory evidence mismatch/);
+  const unavailable:TrustedInventoryReader={...externalReader(()=> 'rev1'),async readSourceRevision(){throw Error('external unavailable');}};
+  await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'unavailable',unavailable),/external unavailable/);
+  assert.deepEqual(await f.readProperties(),records);assert.equal(await f.receiptCount(),0);assert.equal((await f.mutationAudits()).length,0);
 },[source],[property],opts));
