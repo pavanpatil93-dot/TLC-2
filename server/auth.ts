@@ -551,8 +551,8 @@ export function createSupabaseAuthService(
           const { data: before, error: beforeError } = await client.auth.getUser(cleanAccessToken);
           if (beforeError || !before.user ||
               !await issuedSessionIsLive(client, cleanAccessToken, before.user.id)) return invalidRecovery();
-          const { data: after, error: afterError } = await client.auth.setSession({
-            access_token: cleanAccessToken, refresh_token: cleanRefreshToken,
+          const { data: after, error: afterError } = await client.auth.refreshSession({
+            refresh_token: cleanRefreshToken,
           });
           if (afterError || !after.user || !after.session || after.user.id !== before.user.id ||
               !await issuedSessionIsLive(client, after.session.access_token, before.user.id)) return invalidRecovery();
