@@ -540,3 +540,93 @@ export function auditBrokerRequirements(requirements: readonly BrokerRequirement
   }
   return { queues, excluded, inactive, scopedInventory: inventory.length, eligibleInventory: eligible.length, ambiguousProperties };
 }
+
+/** In-memory read evidence. This is not an atomic server snapshot or a database lock. */
+export type BrokerProposalSnapshot = {
+  requirements: readonly BrokerRequirement[];
+  inventory: readonly PropertyItem[];
+  startedAt: number;
+  receivedAt: number;
+};
+export type BrokerProposalSelection = { requirementCode: string; propertyCode: string };
+export type BrokerProposalReceipt = { pairKey: string; referenceKey: string };
+export type BrokerProposalDraft = {
+  requirementCode: string;
+  propertyCode: string;
+  text: string;
+  preparedAt: number;
+  expiresAt: number;
+};
+export type BrokerProposalDecision =
+  | { ok: false; reason: 'Snapshot unavailable or expired' | 'Independent recheck required' | 'Candidate missing or ambiguous' | 'Recorded requirement or property changed' | 'Version or ownership evidence missing' | 'Duplicate proposal preparation'; }
+  | { ok: true; draft: BrokerProposalDraft; receipts: readonly BrokerProposalReceipt[] };
+
+export function brokerProposalSnapshotFresh(snapshot: BrokerProposalSnapshot, now: number): boolean {
+  return brokerDirectorySnapshotFresh(snapshot.startedAt, now) &&
+    Number.isFinite(snapshot.receivedAt) && snapshot.receivedAt >= snapshot.startedAt && snapshot.receivedAt <= now;
+}
+export function readBrokerProposalSnapshot(requirementPayload: unknown, inventoryPayload: unknown, startedAt: number, receivedAt: number): BrokerProposalSnapshot | null {
+  const requirements = readRequirementAuditSnapshot(requirementPayload);
+  const inventory = readRequirementInventorySnapshot(inventoryPayload);
+  if (!requirements || !inventory || !brokerDirectorySnapshotFresh(startedAt, receivedAt)) return null;
+  return { requirements, inventory, startedAt, receivedAt };
+}
+
+function requirementProposalContent(r: BrokerRequirement): string {
+  return JSON.stringify([r.id,r.requirementCode,r.updatedAt,r.createdAt,r.postedByAccountId,r.postedByBrokerId ?? '',
+    r.title ?? '',r.segment,r.transactionType,r.propertyType,r.locations,r.preferredProjects,r.minAreaSqFt ?? null,
+    r.maxAreaSqFt ?? null,r.budgetMin ?? null,r.budgetMax ?? null,r.furnishingPreference ?? '',
+    r.possessionTimeline ?? '',r.publicBrief ?? '',r.status,r.contactSharingAllowed,r.dataSource ?? '']);
+}
+function propertyProposalContent(p: PropertyItem): string {
+  return JSON.stringify([p.id,p.propertyCode,p.lastUpdated,p.lastVerifiedDate ?? '',p.projectId ?? '',p.projectName,p.towerName ?? '',
+    p.portfolio,p.tab,p.transactionType,p.propertyType,p.subType ?? '',p.location,p.carpetAreaSqFt,
+    p.builtUpAreaSqFt ?? null,p.saleableAreaSqFt ?? null,p.rent ?? null,p.priceSale ?? null,p.priceOrRent,
+    p.deposit ?? null,p.maintenanceText ?? '',p.furnishing ?? '',p.possession ?? '',p.availabilityStatus,p.verificationStatus,
+    p.approvalStatus,p.archiveStatus,p.sourceMissingFromMasterSheet ?? false]);
+}
+function resolveProposalCandidate(snapshot: BrokerProposalSnapshot, selection: BrokerProposalSelection) {
+  const reqs = snapshot.requirements.filter(r => canonicalKey(r.requirementCode) === canonicalKey(selection.requirementCode));
+  const props = snapshot.inventory.filter(p => canonicalKey(p.propertyCode) === canonicalKey(selection.propertyCode));
+  if (reqs.length !== 1 || props.length !== 1) return null;
+  const r = reqs[0], p = props[0];
+  const audit = auditBrokerRequirements(snapshot.requirements, snapshot.inventory);
+  const row = audit.queues.candidates.find(x => x.requirementCode === r.requirementCode);
+  const candidate = row?.candidates.find(x => x.propertyCode === p.propertyCode);
+  return candidate ? { r, p, candidate } : null;
+}
+const hasEvidence = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+
+/** Call only from existing authorized admin scope. Pure, immutable preparation contract.
+ * Receipts prevent repeat preparation for the same canonical pair within the caller's ledger;
+ * a durable repository must enforce uniqueness transactionally before any real proposal submission.
+ */
+export function prepareBrokerCandidateProposal(displayed: BrokerProposalSnapshot, rechecked: BrokerProposalSnapshot, selection: BrokerProposalSelection, receipts: readonly BrokerProposalReceipt[], now: number): BrokerProposalDecision {
+  if (!brokerProposalSnapshotFresh(displayed, now) || !brokerProposalSnapshotFresh(rechecked, now)) return { ok:false, reason:'Snapshot unavailable or expired' };
+  if (rechecked === displayed || rechecked.startedAt < displayed.receivedAt) return { ok:false, reason:'Independent recheck required' };
+  if (!validCode(selection.requirementCode) || !validCode(selection.propertyCode)) return { ok:false, reason:'Candidate missing or ambiguous' };
+  const old = resolveProposalCandidate(displayed, selection), latest = resolveProposalCandidate(rechecked, selection);
+  if (!old || !latest) return { ok:false, reason:'Candidate missing or ambiguous' };
+  if (![old.r.updatedAt,latest.r.updatedAt,old.r.postedByAccountId,latest.r.postedByAccountId,old.p.lastUpdated,latest.p.lastUpdated].every(hasEvidence))
+    return { ok:false, reason:'Version or ownership evidence missing' };
+  if (requirementProposalContent(old.r) !== requirementProposalContent(latest.r) || propertyProposalContent(old.p) !== propertyProposalContent(latest.p))
+    return { ok:false, reason:'Recorded requirement or property changed' };
+  const pairKey = JSON.stringify([canonicalKey(latest.r.id),canonicalKey(latest.p.id)]);
+  const referenceKey = JSON.stringify([canonicalKey(latest.r.requirementCode),canonicalKey(latest.p.propertyCode)]);
+  if (receipts.some(receipt => receipt.pairKey === pairKey || receipt.referenceKey === referenceKey))
+    return { ok:false, reason:'Duplicate proposal preparation' };
+  const c = latest.candidate;
+  // Only the already public property reference and numeric asking terms belong in the draft.
+  // Do not embed requester/owner details, account identifiers, unit numbers or private notes.
+  const draft: BrokerProposalDraft = {
+    requirementCode: latest.r.requirementCode, propertyCode: c.propertyCode, preparedAt: now,
+    expiresAt: Math.min(displayed.startedAt,rechecked.startedAt) + BROKER_DIRECTORY_ACTION_TTL_MS,
+    text: ['TLC — Preliminary commercial property recommendation',
+      'Property reference: ' + c.propertyCode,
+      'Carpet area: ' + c.carpetSqFt.toLocaleString('en-IN') + ' sq.ft',
+      (latest.r.transactionType === 'Lease' ? 'Asking monthly rent: ' : 'Total asking price: ') + '₹' + c.amountInr.toLocaleString('en-IN'),
+      'View listing: https://www.theleasingcompany.in/properties/' + encodeURIComponent(c.propertyCode.toLowerCase()),
+      'Subject to TLC confirmation of current availability, furnishing, possession, applicable charges and final terms.'].join('\n'),
+  };
+  return { ok:true,draft,receipts:[...receipts,{pairKey,referenceKey}] };
+}
