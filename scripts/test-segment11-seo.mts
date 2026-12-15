@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { sitemap, directoryLinks } from '../server/searchPages.js';
+import { indexableProjectRecords, type ProjectSeoRecord } from '../server/projectSeoPolicy.js';
 import { buildOgMetadataForRoutePath, injectOgMetaIntoHtml } from '../server/og.js';
 import type { TlcDataRepository } from '../server/db.js';
 import type { PropertyItem, DirectoryProject } from '../src/types/tlc.js';
@@ -17,8 +18,8 @@ const variants = [
   { propertyCode: 'HIDDEN-ZERO', priceOrRent: 0 },
   { propertyCode: 'TEST-HIDDEN' },
 ].map(p => ({ ...verified, ...p } as PropertyItem));
-const project = { id: 'synthetic-commercial', division: 'Commercial', officialName: 'Synthetic Commercial', locality: 'Kharadi' } as DirectoryProject;
-const projects = [project, { ...project, id: 'hidden-residential', division: 'Residential' } as DirectoryProject];
+const project = { id: 'synthetic-commercial', division: 'Commercial', officialName: 'Synthetic Commercial', locality: 'Kharadi', approvalStatus: 'Approved', verificationStatus: 'Portal Listed', builderPocName: 'PRIVATE_PROJECT_CONTACT', builderPocPhone: '9999999999', priceRange: 'PRIVATE_PROJECT_PRICE', areaRange: 'PRIVATE_PROJECT_AREA', developerName: 'PRIVATE_PROJECT_DEVELOPER' } as ProjectSeoRecord;
+const projects: ProjectSeoRecord[] = [project, { ...project, id: 'hidden-residential', division: 'Residential' }, { ...project, id: 'hidden-unapproved', approvalStatus: undefined }, { ...project, id: 'hidden-review', verificationStatus: 'Needs Review' }, { ...project, id: 'hidden-pending-project', approvalStatus: 'Pending Review' }];
 const db = {
   isConfigured: () => true,
   listProperties: async () => [verified, ...variants],
@@ -89,4 +90,40 @@ test('Vercel protects non-public SPA and direct API routes without blocking curr
   }
   const home = config.headers.find((r: { source: string }) => r.source === '/');
   assert.ok(home.headers.some((h: {key: string; value: string}) => h.key === 'Link' && h.value === '<https://www.theleasingcompany.in/>; rel="canonical"'));
+});
+
+test('project SEO gate requires explicit approval and known commercial verification state', () => {
+  assert.deepEqual(indexableProjectRecords(projects), [{ id: project.id, officialName: project.officialName, locality: project.locality }]);
+  assert.equal(indexableProjectRecords([{...project, verificationStatus: 'Developer Verified', approvalStatus: undefined}]).length, 0);
+  assert.equal(indexableProjectRecords([{...project, approvalStatus: 'approved'}]).length, 0);
+});
+
+test('project SEO gate rejects ambiguous IDs and contact-like public labels', () => {
+  assert.equal(indexableProjectRecords([project, {...project,id:project.id.toUpperCase()}]).length, 0);
+  for (const fields of [{officialName:'Office 9999999999'}, {locality:'PRIVATE_PROJECT_CONTACT'}, {officialName:'name@example.com'}, {id:'../secret'}, {officialName:'<script>'}]) {
+    assert.equal(indexableProjectRecords([{...project,...fields}]).length, 0);
+  }
+});
+
+test('approved project metadata uses only safe identity fields and canonical ID', async () => {
+  const meta = await buildOgMetadataForRoutePath('/projects/synthetic-commercial-kharadi', request, config, db, sheet);
+  assert.ok(meta);
+  assert.equal(meta.canonicalUrl, 'https://www.theleasingcompany.in/projects/synthetic-commercial');
+  assert.notEqual(meta.noIndex,true);
+  assert.doesNotMatch(JSON.stringify(meta), /PRIVATE_|9999999999/);
+});
+
+test('unapproved, malformed and unknown project metadata is generic and noindex', async () => {
+  for (const slug of ['hidden-unapproved','hidden-review','hidden-pending-project','hidden-residential','PRIVATE_INPUT_SENTINEL','%ZZ']) {
+    const meta = await buildOgMetadataForRoutePath('/projects/'+slug, request, config, db, sheet);
+    assert.equal(meta?.noIndex,true);
+    assert.equal(meta?.canonicalUrl,'https://www.theleasingcompany.in/projects');
+    assert.doesNotMatch(JSON.stringify(meta), /PRIVATE_|9999999999/);
+  }
+});
+
+test('project SEO fails closed when database reads fail', async () => {
+  const unavailable = {...db, listProjects: async () => { throw new Error('unavailable'); }} as TlcDataRepository;
+  const meta = await buildOgMetadataForRoutePath('/projects/synthetic-commercial',request,config,unavailable,sheet);
+  assert.equal(meta?.noIndex,true);
 });
