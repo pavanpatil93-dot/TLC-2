@@ -139,3 +139,48 @@ export async function persistSyncTransition<T extends {snapshot:SyncSnapshot}>(s
   ensure(result.snapshot.revision===snapshot.revision+1);
   return await storage.compareAndSet(session.accountId,current?.revision??null,result.snapshot)?result:null;
 }
+
+const states=new Set<SyncState>(['queued','sending','retry','blocked','conflict','acknowledged','superseded']);
+const blockedReasons=new Set(['AUTHORIZATION_REQUIRED','SOURCE_EXISTS','OPERATION_CONFLICT','UNVERIFIED_SOURCE','UNRECOGNIZED_CONFLICT','REQUEST_REJECTED']);
+function exactRecord(value:unknown,keys:readonly string[]):Record<string,unknown>{
+  ensure(value!==null&&typeof value==='object'&&!Array.isArray(value));
+  const r=value as Record<string,unknown>;
+  ensure(Object.keys(r).length===keys.length&&keys.every(k=>Object.hasOwn(r,k)));return r;
+}
+/** Reject malformed or foreign-account snapshots; no implicit reset or silent repair. */
+export function validateSyncSnapshot(value:unknown,accountId:string):SyncSnapshot{
+  const s=exactRecord(value,['accountId','revision','entries']);
+  ensure(validId(accountId)&&s.accountId===accountId&&typeof s.revision==='number'&&Number.isSafeInteger(s.revision)&&s.revision>=0&&s.revision<Number.MAX_SAFE_INTEGER);
+  ensure(Array.isArray(s.entries)&&s.entries.length<=1000);
+  const operations=new Set<string>(),targets=new Set<string>();let sending=0;
+  const entries:SyncEntry[]=s.entries.map(value=>{
+    const e=exactRecord(value,['command','state','attempt','attemptEpoch','receipt','reason']);
+    ensure(e.command!==null&&typeof e.command==='object');
+    const kind=(e.command as Record<string,unknown>).kind;
+    exactRecord(e.command,kind==='create'?['kind','operationId','sourceId','transaction','description','assignedToId']:
+      ['kind','operationId','requirementId','expectedVersion','description','assignedToId']);
+    const command=normalize(e.command as SyncCommand);
+    ensure(command.description===(e.command as SyncCommand).description&&!operations.has(command.operationId));
+    operations.add(command.operationId);
+    const state=e.state as SyncState,attempt=e.attempt,epoch=e.attemptEpoch,reason=e.reason;
+    ensure(states.has(state)&&typeof attempt==='number'&&Number.isSafeInteger(attempt)&&attempt>=0);
+    ensure(state==='sending'?validId(epoch):epoch===null);
+    ensure(state==='queued'?attempt===0:attempt>0);
+    if(state==='sending')sending++;
+    if(pending(state)){
+      const target=command.kind==='create'?'source:'+command.sourceId:'requirement:'+command.requirementId;
+      ensure(!targets.has(target));targets.add(target);
+    }
+    let receipt:SyncReceipt|null=null;
+    if(state==='acknowledged'){receipt=validReceipt(e.receipt,command);ensure(receipt&&reason===null);}
+    else ensure(e.receipt===null);
+    if(state==='queued'||state==='sending')ensure(reason===null);
+    if(state==='retry')ensure(reason==='UNCERTAIN_DELIVERY'||reason==='REAUTHENTICATED');
+    if(state==='blocked')ensure(typeof reason==='string'&&blockedReasons.has(reason));
+    if(state==='conflict')ensure(command.kind==='update'&&reason==='STALE_VERSION');
+    if(state==='superseded')ensure(command.kind==='update'&&reason==='USER_RECONCILED');
+    return {command,state,attempt,attemptEpoch:epoch as string|null,receipt,reason:reason as string|null};
+  });
+  ensure(sending<=1);
+  return {accountId,revision:s.revision,entries};
+}
