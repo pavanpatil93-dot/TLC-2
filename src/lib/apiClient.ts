@@ -255,14 +255,14 @@ let authTransition: Promise<unknown> | null = null;
 export function getSessionGeneration(): number { return sessionGeneration; }
 
 // Serialize explicit account changes with refresh-cookie rotation.
-function runAuthTransition<T>(operation: () => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
+function runAuthTransition<T>(operation: (isCurrent: () => boolean) => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
   const generation = ++sessionGeneration;
   const previous = authTransition;
   const pendingRefresh = renewal;
   const next = (async () => {
     if (previous) await previous.catch(() => {});
     if (pendingRefresh) await pendingRefresh;
-    const result = await operation();
+    const result = await operation(() => generation === sessionGeneration);
     return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
   })();
   authTransition = next;
@@ -308,6 +308,10 @@ export async function apiRequest<T>(
   options: RequestInit = {},
   allowRenewal = true
 ): Promise<ApiResponse<T>> {
+  // Never send ordinary API requests with a token while an explicit account change is queued.
+  if ((authTransition || signingOut) && !url.startsWith('/api/auth/')) {
+    return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+  }
   const headers = new Headers(options.headers || {});
   headers.set('Accept', 'application/json');
   if (options.body && !headers.has('Content-Type')) {
@@ -358,7 +362,7 @@ export async function apiRequest<T>(
 
 export const tlcApi = {
   async login(email: string, password: string, requireStaff = false) {
-    return runAuthTransition(async () => {
+    return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
         ok: boolean;
         message: string;
@@ -370,7 +374,15 @@ export const tlcApi = {
       const token = res.data?.data?.accessToken;
       const principal = res.data?.data?.principal;
       if (res.ok && token && principal) {
-        acceptSession(token, principal);
+        // A later account transition owns the result. Keep a token from this completed
+        // operation only for serialized logout/revocation, never ordinary API calls.
+        if (isCurrent()) acceptSession(token, principal);
+        else {
+          setInMemoryAccessToken(null);
+          // Prevent a failed queued sign-in from restoring the superseded cookie.
+          await apiRequest('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` } }, false);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
       }
       return res;
     });
@@ -385,7 +397,7 @@ export const tlcApi = {
     company?: string;
     reraNumber?: string;
   }) {
-    return runAuthTransition(async () => {
+    return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
         ok: boolean;
         message: string;
@@ -397,7 +409,15 @@ export const tlcApi = {
       const token = res.data?.data?.accessToken;
       const principal = res.data?.data?.principal;
       if (res.ok && token && principal) {
-        acceptSession(token, principal);
+        // A later account transition owns the result. Keep a token from this completed
+        // operation only for serialized logout/revocation, never ordinary API calls.
+        if (isCurrent()) acceptSession(token, principal);
+        else {
+          setInMemoryAccessToken(null);
+          // Prevent a failed queued sign-in from restoring the superseded cookie.
+          await apiRequest('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` } }, false);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
       }
       return res;
     });
@@ -411,7 +431,7 @@ export const tlcApi = {
   },
 
   async verifyPhoneOtp(phone: string, otp: string) {
-    return runAuthTransition(async () => {
+    return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
         ok: boolean;
         message: string;
@@ -423,7 +443,15 @@ export const tlcApi = {
       const token = res.data?.data?.accessToken;
       const principal = res.data?.data?.principal;
       if (res.ok && token && principal) {
-        acceptSession(token, principal);
+        // A later account transition owns the result. Keep a token from this completed
+        // operation only for serialized logout/revocation, never ordinary API calls.
+        if (isCurrent()) acceptSession(token, principal);
+        else {
+          setInMemoryAccessToken(null);
+          // Prevent a failed queued sign-in from restoring the superseded cookie.
+          await apiRequest('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` } }, false);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
       }
       return res;
     });
