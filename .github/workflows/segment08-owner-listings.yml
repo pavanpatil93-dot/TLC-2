@@ -6,6 +6,8 @@ on:
       - 'server/ownerListings*.ts'
       - 'server/ownerClaims*.ts'
       - 'scripts/test-owner-listings*.mjs'
+      - 'scripts/test-owner-claims-postgres.mjs'
+      - 'scripts/fixtures/ownerClaims*'
       - '.github/workflows/segment08-owner-listings.yml'
 permissions:
   contents: read
@@ -23,3 +25,34 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Run owner selector, repository and Express HTTP fixtures
         run: node --experimental-strip-types --test scripts/test-owner-listings*.mjs
+  owner-claim-postgres-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: tlc_owner_claim_fixture
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d tlc_owner_claim_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Typecheck detached adapter
+        run: npx tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions scripts/fixtures/ownerClaimsPostgres.ts
+      - name: Run PostgreSQL fixture concurrency and durability tests
+        env:
+          TLC_OWNER_POSTGRES_FIXTURE: '1'
+        run: node --experimental-strip-types --test scripts/test-owner-claims-postgres.mjs
