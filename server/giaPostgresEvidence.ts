@@ -7,6 +7,7 @@ import { GIA_SOURCE_SHEET } from './giaStrictEligibility.js';
 export interface GiaVersionObservation { sheetId:string; version:string; revision:string; }
 export interface GiaVersionLedger {
  observe(observation:GiaVersionObservation,signal:AbortSignal):Promise<void>;
+ assertCurrent(observation:GiaVersionObservation,signal:AbortSignal):Promise<void>;
 }
 type Snapshot={items:PropertyItem[];readAt:string;complete:true;rowVersions:Readonly<Record<string,string>>};
 type Options={timeoutMs?:number;maxRows?:number};
@@ -63,6 +64,12 @@ export function createGiaPostgresVersionLedger(pool:Pick<Pool,'connect'>,options
     "INSERT INTO tlc_gia_source_version_floor(sheet_id,version,modified_at) VALUES($1,$2::numeric,$3::timestamptz) ON CONFLICT(sheet_id) DO UPDATE SET version=EXCLUDED.version,modified_at=EXCLUDED.modified_at WHERE tlc_gia_source_version_floor.version<=EXCLUDED.version AND tlc_gia_source_version_floor.modified_at<=EXCLUDED.modified_at RETURNING version::text",
     [o.sheetId,o.version,o.revision]);
    if(r.rowCount!==1||r.rows[0]?.version!==o.version)throw unavailable();
+  });
+ },async assertCurrent(o,signal){
+  if(o?.sheetId!==GIA_SOURCE_SHEET||!validVersion(o.version)||!validTime(o.revision)||Date.parse(o.revision)>Date.now())throw unavailable();
+  await transaction(pool,signal,timeout,true,async client=>{
+   const result=await client.query('SELECT 1 FROM tlc_gia_source_version_floor WHERE sheet_id=$1 AND version=$2::numeric AND modified_at=$3::timestamptz',[o.sheetId,o.version,o.revision]);
+   if(result.rowCount!==1)throw unavailable();
   });
  }};
 }
