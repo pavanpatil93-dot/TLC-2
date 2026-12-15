@@ -1,7 +1,7 @@
 // Run with Node 22: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
+import { BROKER_CLAIM_DESK_MESSAGE, buildBrokerOnboardingInvitation, getBrokerOnboardingReadiness, buildPartnerOpportunityMessage, matchPartnerProperties, matchPropertyPartners, normalizePartnerMarket, normalizePartnerSpecialisation } from '../src/utils/brokerPartnerMatch.ts';
 
 const broker = { workingLocations: ['Kharadi', 'Hinjewadi'], specializations: ['Office Lease'], accessStatus: 'Active' };
 const property = { id: 'fixture', propertyCode: 'TEST-1', portfolio: 'Commercial', propertyType: 'Office', location: 'Kharadi', transactionType: 'Lease', tab: 'Off Lease', archiveStatus: 'Active', availabilityStatus: 'Available', verificationStatus: 'Verified', approvalStatus: 'Approved' };
@@ -61,4 +61,29 @@ test('invitation fails closed for unrelated brokers, invalid links and contradic
   assert.equal(buildPartnerOpportunityMessage(property,{...partner,workingLocations:['Baner']},valid),null);
   assert.equal(buildPartnerOpportunityMessage({...property,availabilityStatus:'Leased'},partner,valid),null);
   assert.deepEqual(matchPartnerProperties({...partner,specializations:['Pre-Leased Investment']},[{...property,tab:'Pre - Leased',transactionType:'Lease'}]),[]);
+});
+
+const onboardingBroker = {...broker,id:'PRIVATE-ID',name:'PRIVATE-NAME',phone:'+91 98765 43210',directorySheet:'Commercial Brokers',claimStatus:'None',verificationStatus:'Unclaimed'};
+test('readiness uses recorded data, normalized recognised tags and does not assume verification', () => {
+  const result = getBrokerOnboardingReadiness(onboardingBroker);
+  assert.equal(result.complete,4);
+  assert.equal(result.canPrepareInvitation,true);
+  assert.equal(result.stage,'Ready for assisted invitation');
+  assert.equal(getBrokerOnboardingReadiness({...onboardingBroker,phone:'1234567890',workingLocations:['unknown'],specializations:['unknown']}).complete,1);
+});
+test('readiness blocks suspended, noncommercial, linked, pending and inconsistent claims', () => {
+  for (const patch of [
+    {accessStatus:'Restricted'}, {verificationStatus:'Suspended'}, {directorySheet:'Residential Brokers'},
+    {claimedByAccountId:'another'}, {claimStatus:'Pending Review'}, {claimStatus:'Approved'},
+    {claimStatus:'Rejected'}, {claimStatus:undefined}
+  ]) assert.equal(buildBrokerOnboardingInvitation({...onboardingBroker,...patch}),null,JSON.stringify(patch));
+  assert.equal(getBrokerOnboardingReadiness({...onboardingBroker,claimStatus:'Approved',claimedByAccountId:'a',verificationStatus:'Verified'}).stage,'Claimed and verified');
+});
+test('onboarding invitation and desk handoff disclose no private broker data or claim credentials', () => {
+  const message = buildBrokerOnboardingInvitation(onboardingBroker);
+  assert.ok(message.includes('utm_campaign=tlc_onboarding'));
+  assert.ok(message.includes('https://wa.me/919766880099'));
+  assert.ok(message.includes('Never share OTPs or passwords'));
+  for (const value of ['PRIVATE-ID','PRIVATE-NAME','98765','ref=']) assert.ok(!message.includes(value));
+  assert.ok(BROKER_CLAIM_DESK_MESSAGE.includes('not an approved claim'));
 });
