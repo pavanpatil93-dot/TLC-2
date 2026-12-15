@@ -165,6 +165,9 @@
     "tests/segment06-operational-browser.test.py",
     "tests/super-admin-consolidated.test.ts",
     "server/superAdminCanonicalInventoryReader.ts",
-    "tests/super-admin-canonical-inventory.test.ts"
+    "tests/super-admin-canonical-inventory.test.ts",
+    "server/superAdminTransactionalPublication.ts",
+    "server/superAdminPublicationPostgres.ts",
+    "tests/super-admin-transactional-publication.test.ts"
   ]
 }
