@@ -122,3 +122,33 @@ test('logout failure clears local token and reports the failed response', async 
   assert.equal((await tlcApi.logout()).ok, false);
   assert.equal(getInMemoryAccessToken(), null);
 });
+
+test('revoked session clears the token without retrying a private request', async () => {
+  let privateCalls = 0;
+  mock(url => {
+    if (url === '/api/auth/login') return session('a', 'old');
+    if (url === '/api/auth/refresh') return json(401, { ok: false });
+    privateCalls++;
+    return json(401, { ok: false });
+  });
+  await tlcApi.login('test@example.invalid', 'mock');
+  const result = await apiRequest('/api/private');
+  assert.equal(result.ok, false);
+  assert.equal(privateCalls, 1);
+  assert.equal(getInMemoryAccessToken(), null);
+});
+
+test('a refreshed inactive account cannot retry its prior private request', async () => {
+  let privateCalls = 0;
+  mock(url => {
+    if (url === '/api/auth/login') return session('a', 'old');
+    if (url === '/api/auth/refresh') return json(200, { ok: true, data: { accessToken: 'changed', principal: { id: 'a', role: 'Broker', status: 'Suspended' } } });
+    privateCalls++;
+    return json(401, { ok: false });
+  });
+  await tlcApi.login('test@example.invalid', 'mock');
+  const result = await apiRequest('/api/private');
+  assert.equal(result.ok, false);
+  assert.equal(privateCalls, 1);
+  assert.equal(getInMemoryAccessToken(), null);
+});
