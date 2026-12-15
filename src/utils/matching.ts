@@ -1,5 +1,5 @@
-import { CrmLead, InventoryTab, PropertyItem } from '../types/tlc';
-import { isClosedOrArchived, parseCurrencyInput, primaryAmountForProperty } from './calculations';
+import { CrmLead, InventoryTab, PropertyItem, StandardTransactionType } from '../types/tlc';
+import { isClosedOrArchived, parseCurrencyInput, primaryAmountForProperty, resolveStandardTransactionType } from './calculations';
 
 export type LocationMatchType = 'EXACT' | 'NEARBY' | 'OTHER' | 'MISSING';
 
@@ -354,7 +354,13 @@ export function matchPropertiesForLead(properties: PropertyItem[], lead: CrmLead
     parsed.locations = leadLocs;
   }
 
-  return matchPropertiesForRequirement(properties, parsed, 25, true);
+  // A pre-leased investment requirement must never shortlist vacant sale stock.
+  const candidates = lead.transaction === 'Pre-Leased'
+    ? properties.filter((property) =>
+        resolveStandardTransactionType(property.transactionType, property.tab) === StandardTransactionType.PRE_LEASED_SALE
+      )
+    : properties;
+  return matchPropertiesForRequirement(candidates, parsed, 25, true);
 }
 
 export const LEASE_BUDGET_PRESETS = [
