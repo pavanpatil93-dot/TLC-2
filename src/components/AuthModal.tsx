@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { openModal } from '../utils/modalLifecycle';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -73,6 +74,31 @@ export const AuthModal: React.FC = () => {
       }
     }
   }, [authModalOpen, authModalTab]);
+
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const controllerRef = useRef<ReturnType<typeof openModal> | null>(null);
+  const closeRef = useRef(closeAuthModal);
+  useLayoutEffect(() => { closeRef.current = closeAuthModal; }, [closeAuthModal]);
+  useLayoutEffect(() => {
+    if (!authModalOpen || !dialogRef.current) return;
+    const dialog = dialogRef.current;
+    // Lock the root independently of AppShell's body scroll lock during handoff.
+    const root = dialog.ownerDocument.documentElement;
+    const previousOverflow = root.style.overflow;
+    const controller = openModal(dialog, {
+      initialFocus: closeButtonRef.current ?? undefined,
+      onDismiss: () => closeRef.current(),
+    });
+    controllerRef.current = controller;
+    root.style.overflow = 'hidden';
+    return () => {
+      controller.dispose();
+      controllerRef.current = null;
+      root.style.overflow = previousOverflow;
+    };
+  }, [authModalOpen]);
 
   if (!authModalOpen) return null;
 
@@ -158,9 +184,19 @@ export const AuthModal: React.FC = () => {
   const staffAccounts = accounts.filter((a) => isInternalStaffRole(a.role) && a.status === 'Active');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
-      <div className="fixed inset-0 bg-black/50" onClick={closeAuthModal} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-5">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      className="fixed inset-0 m-auto w-[92vw] max-w-xl max-h-[92dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] p-6 space-y-5 backdrop:bg-black/50 no-print"
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) {
+          controllerRef.current?.requestDismiss('backdrop');
+        }
+      }}
+    >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
           <div>
@@ -170,7 +206,7 @@ export const AuthModal: React.FC = () => {
                 ? 'The Leasing Company · Internal Team & Admin Portal'
                 : 'theleasingcompany.in · Account Access'}
             </div>
-            <h2 className="mt-0.5 text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
+            <h2 id={titleId} className="mt-0.5 text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
               {isTeamTab
                 ? 'TLC Team & Admin Sign In'
                 : isResetConfirmTab
@@ -191,9 +227,10 @@ export const AuthModal: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={closeAuthModal}
+            ref={closeButtonRef}
+            onClick={() => controllerRef.current?.requestDismiss('button')}
             aria-label="Close sign in dialog"
-            className="p-1.5 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="min-h-11 min-w-11 grid place-items-center p-1.5 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -715,7 +752,6 @@ export const AuthModal: React.FC = () => {
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </dialog>
   );
 };

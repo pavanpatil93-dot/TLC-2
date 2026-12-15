@@ -143,5 +143,58 @@ class MountedTests(unittest.TestCase):
         self.page.get_by_text('Site Visit request received (SYNTH-0)',exact=True).wait_for()
         self.assertEqual(self.page.get_by_text('Attributed to Partner',exact=False).count(),0)
 
+    def open_auth_from_drawer(self):
+        self.menu().click()
+        self.drawer().get_by_role('button',name='Sign In',exact=True).click()
+        self.drawer().wait_for(state='detached')
+        dialog = self.page.get_by_role('dialog',name='Sign In to The Leasing Company',exact=True)
+        dialog.wait_for()
+        return dialog
+
+    def test_auth_dialog_initial_focus_and_containment(self):
+        dialog = self.open_auth_from_drawer()
+        self.assertEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"),'Close sign in dialog')
+        for key in ['Tab'] * 14 + ['Shift+Tab'] * 14:
+            self.page.keyboard.press(key)
+            self.assertTrue(self.page.evaluate("document.activeElement === document.body || !!document.activeElement.closest('dialog[open]')"))
+        self.page.evaluate("document.querySelector('[aria-label=\"Open menu\"]').focus()")
+        self.assertNotEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"),'Open menu')
+        self.assertTrue(dialog.is_visible())
+        self.assertEqual(self.page.evaluate('document.documentElement.style.overflow'),'hidden')
+        self.page.keyboard.press('Escape')
+        dialog.wait_for(state='detached')
+        self.assertEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"),'Open menu')
+        self.assertEqual(self.page.evaluate('document.documentElement.style.overflow'),'')
+        self.assertEqual(self.page.evaluate('document.body.style.overflow'),'')
+
+    def test_auth_backdrop_and_inner_click(self):
+        dialog = self.open_auth_from_drawer()
+        self.page.get_by_placeholder('name@company.in',exact=True).click()
+        self.assertTrue(dialog.is_visible())
+        self.page.mouse.click(1,1)
+        dialog.wait_for(state='detached')
+        self.assertEqual(self.page.evaluate('document.documentElement.style.overflow'),'')
+        self.assertEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"),'Open menu')
+
+    def test_auth_programmatic_close_restores_root_style(self):
+        self.page.evaluate("document.documentElement.style.overflow = 'auto'")
+        dialog = self.open_auth_from_drawer()
+        self.page.evaluate('fixture.closeAuth()')
+        dialog.wait_for(state='detached')
+        self.assertEqual(self.page.evaluate('document.documentElement.style.overflow'),'auto')
+        self.assertEqual(self.page.evaluate('document.body.style.overflow'),'')
+
+    def test_auth_dialog_responsive_bounds(self):
+        for width in (320,390,768,1280):
+            self.page.set_viewport_size({'width':width,'height':844})
+            dialog = self.open_auth_from_drawer()
+            box = dialog.bounding_box()
+            self.assertGreaterEqual(box['x'],0)
+            self.assertLessEqual(box['x']+box['width'],width+1)
+            self.assertGreaterEqual(box['y'],0)
+            self.assertLessEqual(box['y']+box['height'],845)
+            dialog.get_by_role('button',name='Close sign in dialog').click()
+            dialog.wait_for(state='detached')
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
