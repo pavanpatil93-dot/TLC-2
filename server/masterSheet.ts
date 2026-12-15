@@ -1113,6 +1113,7 @@ export function parseInventoryTabRows(
       builtUpAreaSqFt,
       saleableAreaSqFt,
       priceOrRent,
+      ...(canonicalCommercial ? { askingPriceUnit: 'INR' as const } : {}),
       priceSale: isRental ? null : priceOrRent || null,
       rent: isRental ? priceOrRent || null : rent > 0 ? rent : null,
       deposit: depositNum > 0 ? depositNum : null,
