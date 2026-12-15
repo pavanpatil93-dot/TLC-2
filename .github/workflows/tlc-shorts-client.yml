@@ -8,6 +8,7 @@ on:
       - 'tests/fixtures/tlc-shorts-browser*'
       - 'server/tlcShortsPublicHttp.mjs'
       - 'server/tlcShortsActionHttp.mjs'
+      - 'server/tlcShortsConversionPolicy.mjs'
       - '.github/workflows/tlc-shorts-client.yml'
 permissions:
   contents: read
@@ -22,7 +23,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --test tests/tlc-shorts-client-controller.test.mjs
       - run: npx --no-install tsx --test tests/tlc-shorts-client-view.test.tsx
-      - run: node --test tests/tlc-shorts-http.test.mjs tests/tlc-shorts-client-actions.test.mjs
-      - run: npx --no-install tsx --test tests/tlc-shorts-client-http.test.ts tests/tlc-shorts-client-action-loader.test.ts
+      - run: node --test tests/tlc-shorts-http.test.mjs tests/tlc-shorts-client-actions.test.mjs tests/tlc-shorts-client-conversion.test.mjs
+      - run: npx --no-install tsx --test tests/tlc-shorts-client-http.test.ts tests/tlc-shorts-client-action-loader.test.ts tests/tlc-shorts-client-collection.test.tsx
       - run: node --test tests/tlc-shorts-client-browser.test.mjs
       - run: npm run lint
