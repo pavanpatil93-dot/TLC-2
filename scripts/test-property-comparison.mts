@@ -54,4 +54,8 @@ eq(screen.includes('comparisonSelection(properties, compareIds)'),true,'screen s
 eq(screen.includes('inventoryLoadError||(brokerShare&&!token)'),true,'stale or unsigned share blocked');
 eq(screen.includes('Mobile comparison focus'),true,'mobile focus wired');
 eq(screen.includes('openPropertyPage(p)'),true,'public canonical navigation');
+eq(comparisonRows([{...lease,maintenanceText:'Call owner contact 9876543210'}]).find(r=>r.label==='Maintenance / CAM')!.cells[0].text,'Requires TLC review','obvious private contact withheld');
+eq(comparisonRows([{...lease,parking:'contact@example.test'}]).find(r=>r.label==='Parking')!.cells[0].status,'unverified','email in free text withheld');
+eq(screen.includes('myReferralToken'),false,'no unbound own referral cache');
+eq(screen.includes('ownReferralRequested,activeAccount.id'),true,'fresh staff and broker attribution account-bound');
 console.log(`${count} property comparison assertions passed`);

@@ -16,7 +16,13 @@ const unverified=(text:string):ComparisonCell=>({text,status:'unverified'});
 const numberCell=(v:unknown,suffix:string):ComparisonCell=>positive(v)?recorded(formatNumber(v)+suffix):missing();
 const moneyCell=(v:unknown,suffix=''):ComparisonCell=>positive(v)?recorded(formatIndianCurrencyFull(v)+suffix):missing();
 // Recorded public commercial terms may be free text. They are not exported in comparison shares.
-const textCell=(v:unknown):ComparisonCell=>typeof v==='string' && v.trim() && !/^(?:-|n\/?a|unknown|not provided|not available|on request)$/i.test(v.trim())?recorded(v.trim()):missing();
+const textCell=(v:unknown):ComparisonCell=>{
+  if(typeof v!=='string'||!v.trim()||/^(?:-|n\/?a|unknown|not provided|not available|on request)$/i.test(v.trim()))return missing();
+  // Reject obvious contact details and confidential-field labels in free-text
+  // public terms. This is not a substitute for upstream content moderation.
+  if(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(v)||/(?:\+?91[\s-]*)?[6-9](?:[\s-]*\d){9}(?!\d)/.test(v)||/\b(?:owner|broker|tenant)\s*(?:name|phone|contact|mobile)\b|\b(?:unit|door)\s*(?:no\.?|number)\b/i.test(v))return unverified('Requires TLC review');
+  return recorded(v.trim());
+};
 
 export function comparisonSelection(rows: readonly PropertyItem[], ids: readonly string[]): PropertyItem[] {
   const byId=new Map<string,PropertyItem>();

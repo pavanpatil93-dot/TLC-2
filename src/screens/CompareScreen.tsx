@@ -14,7 +14,7 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
   onOpenProperty,
   // Comparison uses a restricted share payload, not the legacy property formatter.
 }) => {
-  const { properties, compareIds, toggleCompare, clearCompare, setRoute, isStaffSession, portalView, inventoryLoadError, refreshLiveWorkspace, openPropertyPage, activeAccount, isAuthenticated, activeReferral, myReferralToken } = useTlcStore();
+  const { properties, compareIds, toggleCompare, clearCompare, setRoute, isStaffSession, portalView, inventoryLoadError, refreshLiveWorkspace, openPropertyPage, activeAccount, isAuthenticated, activeReferral } = useTlcStore();
   const isStaff = isStaffSession && portalView === 'admin';
   const [diffOnly, setDiffOnly] = useState(false);
 
@@ -23,18 +23,19 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
   const mixedTransactions = new Set(items.map(p=>comparisonEconomics(p).transaction)).size > 1;
   const personalized = import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true';
   const brokerShare = personalized && isAuthenticated && activeAccount.role === UserRole.BROKER;
+  const ownReferralRequested=personalized && isAuthenticated && (brokerShare||isStaffSession);
   const [freshReferral,setFreshReferral]=useState<{accountId:string;token:string}|null>(null);
   const [shareStatus,setShareStatus]=useState('');
   useEffect(()=>{
     setFreshReferral(null);
-    if(!brokerShare)return;
+    if(!ownReferralRequested)return;
     let cancelled=false;
     void tlcApi.getMyReferralToken().then(r=>{
       if(!cancelled&&r.ok&&r.data?.refToken)setFreshReferral({accountId:activeAccount.id,token:r.data.refToken});
     }).catch(()=>{});
     return ()=>{cancelled=true;};
-  },[brokerShare,activeAccount.id]);
-  const token=personalized?(brokerShare?(freshReferral?.accountId===activeAccount.id?freshReferral.token:undefined):(myReferralToken||activeReferral?.refToken||undefined)):undefined;
+  },[ownReferralRequested,activeAccount.id]);
+  const token=personalized?(ownReferralRequested?(freshReferral?.accountId===activeAccount.id?freshReferral.token:undefined):activeReferral?.refToken||undefined):undefined;
   const shareMessage=inventoryLoadError||(brokerShare&&!token)?null:comparisonShareMessage(items,token);
   const copyComparison=async()=>{
     if(!shareMessage)return;
