@@ -58,8 +58,9 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   } = useTlcStore();
 
   const fieldScope = useId();
-  const nameField = accessibleField(fieldScope, 'name', { required: true });
-  const phoneField = accessibleField(fieldScope, 'phone', { required: true });
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; phone?: string }>({});
+  const nameField = accessibleField(fieldScope, 'name', { required: true, error: fieldErrors.name });
+  const phoneField = accessibleField(fieldScope, 'phone', { required: true, error: fieldErrors.phone });
   const emailField = accessibleField(fieldScope, 'email');
   const dateField = accessibleField(fieldScope, 'date');
   const timeField = accessibleField(fieldScope, 'time');
@@ -79,6 +80,17 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
 
   const pendingRequest = useRef<symbol | null>(null);
   const receivedRequest = useRef(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const phoneInputRef = useRef<HTMLInputElement>(null);
+  const receiptRef = useRef<HTMLDivElement>(null);
+  const focusNewRequest = useRef(false);
+  useLayoutEffect(() => {
+    if (confirmedId) receiptRef.current?.focus({ preventScroll: true });
+    else if (focusNewRequest.current) {
+      focusNewRequest.current = false;
+      nameInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [confirmedId]);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -146,11 +158,17 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
     e.preventDefault();
     if (!mounted.current || sessionGeneration !== getSessionGeneration() || pendingRequest.current || receivedRequest.current || submitting) return;
     setSubmitError('');
+    setFieldErrors({});
     if (!contactConsent) { setSubmitError('Please confirm that TLC may contact you about this request.'); return; }
     const rawDigits = requesterPhone.replace(/\D/g, '');
     const digits = rawDigits.length === 12 && rawDigits.startsWith('91') ? rawDigits.slice(2) : rawDigits;
     if (!requesterName.trim() || digits.length !== 10) {
-      notify('Enter your full name and a valid 10-digit mobile number.', 'warning');
+      setFieldErrors({
+        name: !requesterName.trim() ? 'Enter your full name.' : undefined,
+        phone: digits.length !== 10 ? 'Enter a valid 10-digit mobile number.' : undefined,
+      });
+      if (!requesterName.trim()) nameInputRef.current?.focus();
+      else phoneInputRef.current?.focus();
       return;
     }
 
@@ -319,7 +337,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
 
         {confirmedId ? (
           <div className="rounded-xl border border-[#16A34A]/40 bg-[#F0FDF4] dark:bg-[#13261A] p-4 space-y-2.5 text-xs">
-            <div role="status" className="flex items-center gap-2 font-bold text-[#15803D] dark:text-[#4ADE80]">
+            <div ref={receiptRef} tabIndex={-1} role="status" className="flex items-center gap-2 font-bold text-[#15803D] dark:text-[#4ADE80]">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{enquiryMode} request received ({confirmedId})</span>
             </div>
@@ -330,7 +348,17 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
             </p>
             <button
               type="button"
-              onClick={() => { receivedRequest.current = false; setConfirmedId(null); setContactConsent(false); }}
+              onClick={() => {
+                receivedRequest.current = false;
+                focusNewRequest.current = true;
+                setContactConsent(false);
+                setPreferredDate('');
+                setPreferredTime('11:30 AM');
+                setMessage('');
+                setSubmitError('');
+                setFieldErrors({});
+                setConfirmedId(null);
+              }}
               className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80] hover:underline"
             >
               Submit another request
@@ -344,13 +372,19 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
               </label>
               <input
                 {...nameField.controlProps}
+                ref={nameInputRef}
+                disabled={submitting}
                 type="text"
                 required
                 placeholder="Your full name"
                 value={requesterName}
-                onChange={(e) => setRequesterName(e.target.value)}
+                onChange={(e) => {
+                  setRequesterName(e.target.value);
+                  setFieldErrors(prev => ({ ...prev, name: undefined }));
+                }}
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-[#202629] dark:text-[#F5F5F2]"
               />
+              {nameField.error && <p id={nameField.error.id} role="alert" className="mt-1 text-xs text-red-700 dark:text-red-300">{nameField.error.text}</p>}
             </div>
 
             <div>
@@ -359,13 +393,19 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
               </label>
               <input
                 {...phoneField.controlProps}
+                ref={phoneInputRef}
+                disabled={submitting}
                 type="tel"
                 required
                 placeholder="e.g. 9822012345"
                 value={requesterPhone}
-                onChange={(e) => setRequesterPhone(e.target.value)}
+                onChange={(e) => {
+                  setRequesterPhone(e.target.value);
+                  setFieldErrors(prev => ({ ...prev, phone: undefined }));
+                }}
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num text-[#202629] dark:text-[#F5F5F2]"
               />
+              {phoneField.error && <p id={phoneField.error.id} role="alert" className="mt-1 text-xs text-red-700 dark:text-red-300">{phoneField.error.text}</p>}
             </div>
 
             <div>
@@ -374,6 +414,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
               </label>
               <input
                 {...emailField.controlProps}
+                disabled={submitting}
                 type="email"
                 placeholder="name@company.com"
                 value={requesterEmail}
@@ -390,6 +431,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
                   </label>
                   <input
                     {...dateField.controlProps}
+                    disabled={submitting}
                     type="date"
                     min={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())}
                     value={preferredDate}
@@ -403,6 +445,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
                   </label>
                   <select
                     {...timeField.controlProps}
+                    disabled={submitting}
                     value={preferredTime}
                     onChange={(e) => setPreferredTime(e.target.value)}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-2 text-[#202629] dark:text-[#F5F5F2]"
@@ -423,6 +466,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
               </label>
               <textarea
                 {...messageField.controlProps}
+                disabled={submitting}
                 rows={2}
                 placeholder={
                   mode === 'property'
@@ -436,7 +480,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
             </div>
 
             <label className="flex items-start gap-2 leading-relaxed text-[#444D52] dark:text-[#C5CDD2]">
-              <input type="checkbox" required checked={contactConsent} onChange={e => setContactConsent(e.target.checked)} className="mt-0.5 shrink-0" />
+              <input type="checkbox" required disabled={submitting} checked={contactConsent} onChange={e => setContactConsent(e.target.checked)} className="mt-0.5 shrink-0" />
               <span>{TLC_ENQUIRY_CONTACT_CONSENT_TEXT}</span>
             </label>
             {submitError && <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">{submitError}</p>}
