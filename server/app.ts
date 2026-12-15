@@ -644,6 +644,25 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     });
   });
 
+  // Superseded account-transition cleanup must never consume or clear the shared
+  // browser refresh cookie. Only the explicitly supplied bearer is targeted.
+  app.post('/api/auth/logout/superseded', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (req.headers['sec-fetch-site'] === 'cross-site' || req.headers['x-requested-with'] !== 'TLC-Session') {
+      res.status(403).json({ ok: false, message: 'Invalid session request.' }); return;
+    }
+    if (!req.accessToken?.trim()) {
+      res.status(401).json({ ok: false, code: 'SESSION_TARGET_REQUIRED', message: 'Explicit session target required.' }); return;
+    }
+    try {
+      const result = await authService.signOut(req.accessToken);
+      res.status(result.statusCode).json({ ok: result.ok, code: result.code,
+        message: result.ok ? result.message : 'Superseded session revocation could not be confirmed.' });
+    } catch {
+      res.status(503).json({ ok: false, code: 'LOGOUT_UNCONFIRMED', message: 'Superseded session revocation could not be confirmed.' });
+    }
+  });
+
   app.post('/api/auth/logout', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     if (req.headers['sec-fetch-site'] === 'cross-site' || req.headers['x-requested-with'] !== 'TLC-Session') {
