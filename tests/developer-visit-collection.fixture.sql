@@ -22,7 +22,7 @@ SELECT public.assert_equal(tlc_developer_sales.list_visit_status('acct1','p1','a
 SELECT public.assert_equal(tlc_developer_sales.list_visit_status('acct1','p1','all',50,NULL,NULL)->'summary'->>'legacyAcknowledgements','2','legacy acknowledgement aggregate');
 SELECT public.assert_equal(jsonb_array_length(tlc_developer_sales.list_visit_status('acct1','p1','current_evidence',50,NULL,NULL)->'items')::text,'2','current evidence filter');
 SELECT public.assert_equal(jsonb_array_length(tlc_developer_sales.list_visit_status('acct1','p1','historical_acknowledgement',50,NULL,NULL)->'items')::text,'3','historical and legacy filter');
-SELECT public.assert_equal(tlc_developer_sales.list_visit_status('acct1','p1','current_evidence',50,NULL,NULL)->'summary'::text,tlc_developer_sales.list_visit_status('acct1','p1','all',50,NULL,NULL)->'summary'::text,'summary independent of filter');
+SELECT public.assert_equal((tlc_developer_sales.list_visit_status('acct1','p1','current_evidence',50,NULL,NULL)->'summary')::text,(tlc_developer_sales.list_visit_status('acct1','p1','all',50,NULL,NULL)->'summary')::text,'summary independent of filter');
 SELECT public.assert_equal(tlc_developer_sales.list_visit_status('admin1','p1','current_evidence',50,NULL,NULL)->'items'->0->>'canRequestAcknowledgement','false','reviewer action flag false');
 SELECT public.assert_equal(has_function_privilege('segment10_browser_fixture','tlc_developer_sales.list_visit_status(text,text,text,integer,text,text)','EXECUTE')::text,'false','public collection execution denied');
 DO $$
