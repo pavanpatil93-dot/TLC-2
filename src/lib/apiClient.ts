@@ -1,3 +1,4 @@
+import { withAuthCookieLock } from './authCookieLock';
 import {
   AccountStatus,
   AvailabilityStatus,
@@ -242,11 +243,23 @@ export const SESSION_INVALIDATED_EVENT = 'tlc:session-invalidated';
 export const CROSS_TAB_SESSION_KEY = 'tlc_auth_transition_v1';
 let remoteGeneration = 0;
 let remoteSessionBlocked = false;
+let ownTransitionMarker: string | null = null;
+function readTransitionMarker(): string | null {
+  if (typeof window === 'undefined') return null;
+  try { return window.localStorage.getItem(CROSS_TAB_SESSION_KEY); } catch { return null; }
+}
+function observeQueuedRemoteTransition(previous: string | null) {
+  const current = readTransitionMarker();
+  if (current !== previous && current !== ownTransitionMarker) handleCrossTabSessionSignal(CROSS_TAB_SESSION_KEY, current);
+}
 
 // Store only a non-secret invalidation marker, never identity or session tokens.
 function announceAccountTransition() {
   if (typeof window === 'undefined') return;
-  try { window.localStorage.setItem(CROSS_TAB_SESSION_KEY, 'v1:' + Date.now() + ':' + Math.random().toString(36).slice(2)); }
+  try {
+    ownTransitionMarker = 'v1:' + Date.now() + ':' + Math.random().toString(36).slice(2);
+    window.localStorage.setItem(CROSS_TAB_SESSION_KEY, ownTransitionMarker);
+  }
   catch { /* Storage may be unavailable; same-tab protections remain active. */ }
 }
 export function handleCrossTabSessionSignal(key: string | null, value: string | null): boolean {
@@ -278,19 +291,26 @@ export function getSessionGeneration(): number { return sessionGeneration; }
 function runAuthTransition<T>(operation: (isCurrent: () => boolean) => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
   const generation = ++sessionGeneration;
   const remote = remoteGeneration;
+  const marker = readTransitionMarker();
   const previous = authTransition;
   const pendingRefresh = renewal;
   const next = (async () => {
     if (previous) await previous.catch(() => {});
     if (pendingRefresh) await pendingRefresh;
-    if (remote !== remoteGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
-    announceAccountTransition();
     try {
-      const result = await operation(() => generation === sessionGeneration);
-      return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
-    } finally {
-      // Notify peers after the server may have changed the shared cookie.
-      announceAccountTransition();
+      return await withAuthCookieLock(async (): Promise<ApiResponse<T>> => {
+        observeQueuedRemoteTransition(marker);
+        if (remote !== remoteGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+        announceAccountTransition();
+        try {
+          const result = await operation(() => generation === sessionGeneration);
+          return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+        } finally {
+          announceAccountTransition();
+        }
+      });
+    } catch {
+      return { ok: false, status: 503, code: 'AUTH_LOCK_UNAVAILABLE' };
     }
   })();
   authTransition = next;
@@ -303,8 +323,11 @@ export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: st
   if (remoteSessionBlocked) return Promise.resolve({ ok: false, status: 401, code: 'SESSION_IDENTITY_CHANGED', message: 'Account changed in another tab. Please sign in again.' });
   if (renewal) return renewal;
   const generation = sessionGeneration;
-  renewal = apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false)
-    .then(result => {
+  const marker = readTransitionMarker();
+  renewal = withAuthCookieLock(async (): Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> => {
+      observeQueuedRemoteTransition(marker);
+      if (signingOut || generation !== sessionGeneration || remoteSessionBlocked) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+      const result = await apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false);
       if (signingOut || generation !== sessionGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
       const restored = result.data?.data;
       if (result.ok && restored?.accessToken && restored.principal) {
@@ -319,7 +342,7 @@ export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: st
         return { ok: false, status: 503, code: 'INVALID_SESSION_RESPONSE' };
       }
       return result;
-    }).finally(() => { renewal = null; });
+    }).catch(() => ({ ok: false, status: 503, code: 'AUTH_LOCK_UNAVAILABLE' })).finally(() => { renewal = null; });
   return renewal;
 }
 
