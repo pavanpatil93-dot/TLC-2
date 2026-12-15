@@ -254,6 +254,17 @@ function acceptSession(accessToken: string, principal: ServerPrincipal) {
 let authTransition: Promise<unknown> | null = null;
 export function getSessionGeneration(): number { return sessionGeneration; }
 
+// A client-side completion fence only. Authentication and permissions remain server-owned.
+export function isSessionContextCurrent(
+  generation: number,
+  principal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null
+): boolean {
+  return generation === sessionGeneration && !authTransition && !signingOut &&
+    (principal === null ? sessionPrincipal === null :
+      sessionPrincipal !== null && principal.id === sessionPrincipal.id &&
+      principal.role === sessionPrincipal.role && principal.status === sessionPrincipal.status);
+}
+
 // Serialize explicit account changes with refresh-cookie rotation.
 function runAuthTransition<T>(operation: (isCurrent: () => boolean) => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
   const generation = ++sessionGeneration;
@@ -319,6 +330,9 @@ export async function apiRequest<T>(
   }
   const requestToken = inMemoryAccessToken;
   const generation = sessionGeneration;
+  const requestPrincipal = sessionPrincipal;
+  const isAuthEndpoint = url.startsWith('/api/auth/');
+  const completionIsCurrent = () => isAuthEndpoint || isSessionContextCurrent(generation, requestPrincipal);
   if (requestToken) {
     headers.set('Authorization', `Bearer ${requestToken}`);
   }
@@ -337,7 +351,7 @@ export async function apiRequest<T>(
       if (restored.ok && restored.data?.data?.accessToken && !signingOut && !authTransition && generation === sessionGeneration) return apiRequest<T>(url, options, false);
     }
     const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    if (requestToken && generation !== sessionGeneration && !url.startsWith('/api/auth/')) {
+    if (!completionIsCurrent()) {
       return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
     }
     return {
@@ -348,6 +362,7 @@ export async function apiRequest<T>(
       data: json as unknown as T,
     };
   } catch (err) {
+    if (!completionIsCurrent()) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
     return {
       ok: false,
       status: 0,
