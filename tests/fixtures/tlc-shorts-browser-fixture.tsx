@@ -1,6 +1,9 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ShortsFeed} from '../../src/features/shorts/ShortsFeed';
+import {ShortsVisitForm} from '../../src/features/shorts/ShortsVisitForm';
+import {createShortsWebVisitTransport} from '../../src/features/shorts/shortsWebVisitTransport';
+import type {VisitSession} from '../../src/features/shorts/shortsVisitController.mjs';
 import {ShortsDetailView} from '../../src/features/shorts/ShortsDetailView';
 import type {ShortsItem} from '../../src/features/shorts/shortsFeedController.mjs';
 import type {ShortsLoader} from '../../src/features/shorts/shortsFeedController.mjs';
@@ -62,6 +65,21 @@ async function run(){
  check(JSON.stringify(last).includes('"publicRef":"listing-1"'),'canonical selection');check(document.body.textContent?.includes('No booking submitted'),'no false receipt');
  click('Prepare WhatsApp share');const pending=resolveShare!;renderDetail('s2');await wait(()=>document.querySelector('select')?.selectedIndex===0);pending(makeShare('s1'));
  await new Promise(r=>setTimeout(r,30));check(!document.querySelector('a[href^="https://wa.me"]'),'stale share removed on switch');check(button('Continue to site visit form')?.disabled,'consent reset');
+ let sessionValue:VisitSession|null={generation:'g1',csrfToken:'csrf-fixture-token-1'};
+ const listeners=new Set<()=>void>(),session={getSnapshot:()=>sessionValue,subscribe(f:()=>void){listeners.add(f);return()=>{listeners.delete(f)}}};
+ const changeSession=(v:VisitSession|null)=>{sessionValue=v;for(const f of listeners)f()};
+ let keys=0;const commands:string[]=[];let finish:((r:Response)=>void)|undefined;
+ const transport=createShortsWebVisitTransport(async(url,init)=>{check(url==='/api/shorts/conversion/visit','fixed route');commands.push(String(init?.body));return new Promise<Response>(r=>{finish=r})});
+ const response=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
+ root.render(<ShortsVisitForm item={detail} session={session} submit={transport} createRequestKey={()=>'key-'+(++keys)}/>);
+ await wait(()=>button('Submit site visit enquiry'));check(button('Submit site visit enquiry')?.disabled,'visit consent gate');
+ const selectVisit=()=>{const s=document.querySelector('select')!;s.selectedIndex=1;s.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()};
+ selectVisit();await wait(()=>!button('Submit site visit enquiry')?.disabled);click('Submit site visit enquiry');await wait(()=>commands.length===1&&finish);finish!(response(503,{error:'conversion-unavailable'}));
+ await wait(()=>button('Retry same enquiry'));check(button('Retry same enquiry')?.disabled,'renew consent before retry');document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();await wait(()=>!button('Retry same enquiry')?.disabled);click('Retry same enquiry');await wait(()=>commands.length===2);
+ check(commands[0]===commands[1]&&keys===1,'stable retry command');finish!(response(200,{receiptId:'receipt-1',status:'replayed'}));await wait(()=>document.body.textContent?.includes('Receipt reference: receipt-1'));
+ changeSession({generation:'g2',csrfToken:'csrf-fixture-token-2'});await wait(()=>button('Submit site visit enquiry'));check(!document.body.textContent?.includes('receipt-1'),'old receipt cleared');
+ selectVisit();await wait(()=>!button('Submit site visit enquiry')?.disabled);click('Submit site visit enquiry');await wait(()=>commands.length===3);const late=finish!;changeSession(null);await wait(()=>document.body.textContent?.includes('Sign in to request a site visit'));late(response(201,{receiptId:'late-private',status:'accepted'}));
+ await new Promise(r=>setTimeout(r,30));check(!document.body.textContent?.includes('late-private'),'logout suppresses stale receipt');check(commands.length===3,'no automatic resubmission');
  document.getElementById('result')!.textContent='PASS';
 }
 run().catch(e=>{document.getElementById('result')!.textContent='FAIL: '+String(e)});

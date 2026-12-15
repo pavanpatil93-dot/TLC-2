@@ -42,5 +42,26 @@
     "project"
   ],
   "unknownOrDuplicateFields": "reject",
-  "cacheControl": "private, no-store, max-age=0"
+  "cacheControl": "private, no-store, max-age=0",
+  "clientLifecycle": {
+    "sessionGeneration": "opaque local epoch; reset and cancel on logout, account or session revision change",
+    "retry": "only explicit retry of identical command and requestKey after renewed consent; no automatic retries or offline queue",
+    "acceptedStatus": 201,
+    "replayStatus": 200,
+    "blockedStatuses": [
+      400,
+      401,
+      403,
+      404,
+      405,
+      409,
+      413
+    ],
+    "uncertainStatuses": [
+      503
+    ],
+    "unknownOutcome": "never claim booking or create new key automatically",
+    "receiptPersistence": "memory only; clear on session change",
+    "androidImplementation": "wire fixture only; native client not implemented"
+  }
 }
