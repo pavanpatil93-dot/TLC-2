@@ -9,16 +9,35 @@ on:
       - 'tests/crm-enquiry-privacy.test.ts'
       - 'server/projections.ts'
       - 'server/roles.ts'
+      - 'server/db.ts'
+      - 'server/enquiryStatus.ts'
+      - 'tests/crm-enquiry-status.test.ts'
       - '.github/workflows/segment09-crm-matching.yml'
 permissions:
   contents: read
 jobs:
   regression:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tlc_test
+          POSTGRES_PASSWORD: tlc_test
+          POSTGRES_DB: tlc_crm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tlc_test -d tlc_crm_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts
+        env:
+          TLC_CRM_LOCAL_PG_TEST: '1'
