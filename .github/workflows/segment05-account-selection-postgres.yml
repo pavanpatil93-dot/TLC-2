@@ -1,0 +1,41 @@
+name: Segment 05 Disposable PostgreSQL Selections
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/accountSelectionPostgres.ts'
+      - 'server/accountSelectionHttp.ts'
+      - 'scripts/test-account-selection-postgres.mts'
+      - 'scripts/fixtures/segment05-account-selections.sql'
+      - 'src/utils/accountSelections.ts'
+      - 'server/projections.ts'
+      - '.github/workflows/segment05-account-selection-postgres.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: segment05_fixture
+          POSTGRES_PASSWORD: segment05_fixture
+          POSTGRES_DB: segment05_fixture
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U segment05_fixture -d segment05_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npx --no-install tsx scripts/test-account-selection-postgres.mts
+        env:
+          SEGMENT05_DISPOSABLE_PG: '1'

@@ -6,6 +6,8 @@ import {decodeSelectionCodes,resolveSelectionScope,type SelectionCodes,type Sele
 
 export const ACCOUNT_SELECTION_PATH='/api/account/selections';
 export const MAX_SELECTION_BYTES=32768;
+/** Persisted authorization can change after initial token verification. */
+export class SelectionAuthorizationError extends Error {}
 const kinds=['favorites','shortlist','compare'] as const;
 const empty=():SelectionCodes=>({favorites:[],shortlist:[],compare:[]});
 const tabs=new Set([InventoryTab.OFFICE_LEASE,InventoryTab.OFFICE_OUTRIGHT,InventoryTab.SHOP_LEASE,InventoryTab.SHOP_OUTRIGHT,InventoryTab.PRE_LEASED]);
@@ -121,6 +123,6 @@ export function createAccountSelectionHandler(deps:SelectionHttpDependencies){
         if(saved.version!==expectedVersion+1||!kinds.every(k=>saved.codes[k].length===codes[k].length&&saved.codes[k].every((c,i)=>c===codes[k][i])))throw Error('Persistence mismatch');
         return reply(200,{ok:true,snapshot:saved});
       });
-    }catch{return error(503,'SELECTIONS_UNAVAILABLE');}
+    }catch(cause){return cause instanceof SelectionAuthorizationError?error(403,'FORBIDDEN'):error(503,'SELECTIONS_UNAVAILABLE');}
   };
 }
