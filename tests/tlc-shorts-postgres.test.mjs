@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {createLibraryHttp,createLibrarySessionResolver} from '../server/tlcShortsLibraryHttp.mjs';
 import {createShortsAccountLibrary} from '../server/tlcShortsAccountLibrary.mjs';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
@@ -221,6 +222,36 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
     assert.deepEqual(await libraryB.mutate({action:'clear-library',expectedRevision:1},'lib-b'),{status:'updated',revision:2});
     assert.deepEqual(await rawLibrary('lib-b'),{revision:2,savedIds:[],preferences:{enabled:false,categories:[],consentRevision:null}});
     assert.deepEqual(await libraryB.mutate(save('sLib1',0),'lib-b'),{status:'conflict',revision:2});assert.equal((await rawLibrary('lib-a')).savedIds.length,2);
+  });
+  await t.test('library authenticated loopback: concurrent CAS, account isolation, consent purge and clear',async()=>{
+    for(const accountId of ['http-lib-a','http-lib-b']){
+     await evidence('principal',accountId,{accountId,status:'Active',tokenVerified:true,sessionExpiresAtMs:2000,personalizationConsent:true,consentPurpose:'shorts-personalization',consentRevision:1,consentValidUntilMs:2000});
+     await evidence('principal','session-'+accountId,{kind:'verified-shorts-library-session',accountId,transport:'bearer',status:'Active',tokenVerified:true,expiresAtMs:2000,accountEvidenceKey:accountId,accountVersion:1});
+    }
+    const library=createShortsAccountLibrary(createPostgresShortsAdapter(pool),{clock:()=>1000,resolveAccount:createLibrarySessionResolver({clock:()=>1000})});
+    const http=createLibraryHttp({authenticate:async({transport,credential})=>{const accountId=credential==='bearer-library-fixture-a'?'http-lib-a':credential==='bearer-library-fixture-b'?'http-lib-b':null;return accountId?{transport,accountId,sessionKey:'session-'+accountId,sessionVersion:1}:null},verifyCsrf:async()=>false,library});
+    const server=createServer(createShortsConversionNodeHandler(http));server.requestTimeout=5000;await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    try{
+     const url='http://127.0.0.1:'+server.address().port+'/api/shorts/account-library';
+     const h=who=>({'content-type':'application/json',authorization:'Bearer bearer-library-fixture-'+who});
+     const read=who=>fetch(url,{headers:h(who)});
+     const send=(q,who='a',path='/commands')=>fetch(url+path,{method:'POST',headers:h(who),body:JSON.stringify(q)});
+     const rs=await Promise.all([send(save('sLib1',0)),send(save('sLib1',0))]);assert.deepEqual(rs.map(r=>r.status).sort(),[200,409]);
+     assert.deepEqual((await (await read('a')).json()).items.map(x=>x.shortId),['sLib1']);assert.deepEqual((await (await read('b')).json()).items,[]);
+     assert.equal((await send({...save('sLib1',0),accountId:'http-lib-a'},'b')).status,400);
+     assert.equal((await send(pref(1))).status,200);
+     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||$2::jsonb WHERE kind='principal' AND evidence_key=$1",['http-lib-a',JSON.stringify({personalizationConsent:false})]);
+     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||$2::jsonb WHERE kind='principal' AND evidence_key=$1",['session-http-lib-a',JSON.stringify({accountVersion:2})]);
+     assert.equal((await read('a')).status,403); // stale verified session revision
+     // New verified session version is supplied by a new authorized synthetic middleware.
+     const http2=createLibraryHttp({authenticate:async({transport,credential})=>credential==='bearer-library-fixture-a'?{transport,accountId:'http-lib-a',sessionKey:'session-http-lib-a',sessionVersion:2}:null,verifyCsrf:async()=>false,library});
+     const contextHeaders=h('a');
+     const r=await http2.handle({method:'GET',target:'/api/shorts/account-library',headers:contextHeaders});assert.deepEqual(r.body.preferences,{enabled:false,categories:[]});
+     const purge=await http2.handle({method:'POST',target:'/api/shorts/account-library/preferences/purge',headers:contextHeaders,body:JSON.stringify({action:'purge-revoked-preferences',expectedRevision:2})});assert.deepEqual(purge.body,{status:'updated',revision:3});
+     const clear=await http2.handle({method:'POST',target:'/api/shorts/account-library/clear',headers:contextHeaders,body:JSON.stringify({action:'clear-library',expectedRevision:3})});assert.deepEqual(clear.body,{status:'updated',revision:4});
+     assert.deepEqual(await rawLibrary('http-lib-a'),{revision:4,savedIds:[],preferences:{enabled:false,categories:[],consentRevision:null}});
+     assert.equal(await rawLibrary('http-lib-b'),null);
+    }finally{await new Promise(r=>server.close(r))}
   });
  }finally{await pool.end()}
 });

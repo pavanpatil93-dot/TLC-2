@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "basePath": "/api/shorts/account-library",
+  "routes": {
+    "GET": "/",
+    "POST": {
+      "/commands": [
+        "save",
+        "remove",
+        "set-preferences",
+        "clear-saves"
+      ],
+      "/preferences/disable": [
+        "disable-personalization"
+      ],
+      "/preferences/purge": [
+        "purge-revoked-preferences"
+      ],
+      "/clear": [
+        "clear-library"
+      ]
+    }
+  },
+  "web": {
+    "credentials": "cookie",
+    "csrfHeader": "x-csrf-token",
+    "csrfRequiredForRead": true,
+    "originRequiredForMutation": "https://www.theleasingcompany.in"
+  },
+  "android": {
+    "authorization": "Bearer <verified token>",
+    "cookies": false,
+    "browserHeaders": false
+  },
+  "maxBodyBytes": 4096,
+  "command": {
+    "action": "save",
+    "shortId": "s1",
+    "expectedRevision": 0
+  },
+  "read": {
+    "revision": 1,
+    "items": [],
+    "unavailableCount": 1,
+    "preferences": {
+      "enabled": false,
+      "categories": []
+    }
+  },
+  "mutation": {
+    "status": "updated",
+    "revision": 1
+  },
+  "conflict": {
+    "status": "conflict",
+    "revision": 2
+  },
+  "cacheControl": "private, no-store, max-age=0",
+  "privacy": "No account ID or consent proof in body. Disable is feature opt-out, purge erases revoked preferences, clear deletes feature content; authoritative consent revocation/whole-account erasure remain upstream."
+}
