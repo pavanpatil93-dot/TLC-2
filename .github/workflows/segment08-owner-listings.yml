@@ -1,0 +1,24 @@
+name: Segment 08 Owner Listings Regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/ownerListings*.ts'
+      - 'scripts/test-owner-listings*.mjs'
+      - '.github/workflows/segment08-owner-listings.yml'
+permissions:
+  contents: read
+jobs:
+  owner-listing-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Run owner selector, repository and Express HTTP fixtures
+        run: node --experimental-strip-types --test scripts/test-owner-listings*.mjs
