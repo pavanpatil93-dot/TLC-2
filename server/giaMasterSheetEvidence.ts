@@ -20,11 +20,13 @@ export interface GiaAuthenticatedTransport {
  authenticate(request:{sheetId:string; scopes:readonly string[]; signal:AbortSignal}):Promise<GiaReadSession>;
 }
 interface Options { timeoutMs?:number; ttlMs?:number; now?:()=>number; }
+export type GiaInvalidatableEvidenceProvider=GiaEvidenceProvider & { invalidate():void };
 const normalize=(x:unknown)=>String(x??'').trim().toLowerCase().replace(/\s+/g,' ');
 const cell=(x:unknown)=>typeof x==='string'?x.trim():typeof x==='number'&&Number.isFinite(x)?String(x):'';
 const bounded=(value:number|undefined,fallback:number,max:number)=>Number.isFinite(value)&&value!>0?Math.max(1,Math.min(Math.floor(value!),max)):fallback;
 function validateMetadata(m:Metadata,now:number){
  if(!m||m.sheetId!==GIA_SOURCE_SHEET||typeof m.revision!=='string'||!Number.isFinite(Date.parse(m.revision))||Date.parse(m.revision)>now||!Array.isArray(m.grids))throw Error('invalid-metadata');
+ if(m.version!==undefined&&(typeof m.version!=='string'||!/^[1-9]\d{0,39}$/.test(m.version)))throw Error('invalid-version');
  return tabs.map(title=>{
   const matches=m.grids.filter(g=>g.title===title);
   if(matches.length!==1)throw Error('missing-or-duplicate-tab');
@@ -69,12 +71,21 @@ function immutable(e:GiaTrustedEvidence):GiaTrustedEvidence {
 // Cache is process-local, only successful immutable snapshots, revision checked
 // on EVERY acquisition (including hits), never stale-if-error. Single flight
 // limits concurrent fetches. Timeout covers authentication, metadata and reads.
-export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedTransport,options:Options={}):GiaEvidenceProvider {
+export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedTransport,options:Options={}):GiaInvalidatableEvidenceProvider {
  const now=options.now??Date.now,ttl=bounded(options.ttlMs,60000,15*60*1000),timeout=bounded(options.timeoutMs,4000,15000);
  let cached:{e:GiaTrustedEvidence; grids:readonly Grid[]; version?:string}|null=null,inflight:Promise<GiaTrustedEvidence|null>|null=null;
- return ()=>{
+ let highestVersion:bigint|null=null,highestRevision=-Infinity,generation=0,active:AbortController|null=null;
+ const observe=(m:Metadata)=>{
+  const revision=Date.parse(m.revision);
+  const version=m.version===undefined?null:BigInt(m.version);
+  if((highestVersion!==null&&(version===null||version<highestVersion))||revision<highestRevision)throw Error('source-regression');
+  if(version!==null)highestVersion=version;
+  highestRevision=Math.max(highestRevision,revision);
+ };
+ const provider=()=>{
   if(inflight)return inflight;
-  const controller=new AbortController(),signal=controller.signal;
+  const epoch=generation;
+  const controller=new AbortController(),signal=controller.signal;active=controller;
   let timer:ReturnType<typeof setTimeout>;
   const acquire=async()=>{
    const session=await transport.authenticate({sheetId:GIA_SOURCE_SHEET,scopes:[GIA_READ_SCOPE,GIA_REVISION_SCOPE],signal});
@@ -82,6 +93,7 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
    const before=await session.metadata(signal);
    if(signal.aborted)throw Error('aborted');
    const grids=validateMetadata(before,now());
+   if(epoch!==generation)throw Error('invalidated');observe(before);
    const hit=cached;
    if(hit&&hit.e.revision===before.revision&&hit.version===before.version&&sameGrid(hit.grids,grids)&&now()-Date.parse(hit.e.fetchedAt)>=0&&now()-Date.parse(hit.e.fetchedAt)<ttl){
     return {e:hit.e,grids,version:before.version};
@@ -89,6 +101,7 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
    const ranges=await Promise.all(grids.map(g=>session.readFullGrid(g,signal)));
    const values=ranges.map((range,i)=>validateRange(range,grids[i]));
    const after=await session.metadata(signal),endGrids=validateMetadata(after,now());
+   if(signal.aborted||epoch!==generation)throw Error('invalidated');observe(after);
    if(signal.aborted||before.revision!==after.revision||before.version!==after.version||!sameGrid(grids,endGrids))throw Error('revision-drift');
    const count=canonicalCount(values[2]);if(count!==1)throw Error('canonical-project-unconfirmed');
    const e=immutable({sheetId:GIA_SOURCE_SHEET,revision:before.revision,currentRevision:after.revision,fetchedAt:new Date(now()).toISOString(),complete:true,canonicalProjectCount:count,rows:[...parseInventory(values[0],tabs[0]),...parseInventory(values[1],tabs[1])]});
@@ -96,9 +109,10 @@ export function createGiaMasterSheetEvidenceProvider(transport:GiaAuthenticatedT
   };
   const limit=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('evidence-timeout'));},timeout);});
   inflight=Promise.race([acquire(),limit]).then(result=>{
-   if(signal.aborted){cached=null;return null;}
+   if(signal.aborted||epoch!==generation)return null;
    cached=result;return result.e;
-  }).catch(()=>{cached=null;return null;}).finally(()=>{clearTimeout(timer);inflight=null;});
+  }).catch(()=>{if(epoch===generation)cached=null;return null;}).finally(()=>{clearTimeout(timer);if(epoch===generation){inflight=null;active=null;}});
   return inflight;
  };
+ return Object.assign(provider,{invalidate(){generation++;cached=null;active?.abort();active=null;inflight=null;}});
 }
