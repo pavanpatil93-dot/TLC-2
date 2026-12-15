@@ -1,0 +1,18 @@
+name: TLC Shorts durable transaction regression
+on:
+  pull_request:
+    paths:
+      - 'server/tlcShorts*.mjs'
+      - 'tests/tlc-shorts-*.test.mjs'
+      - '.github/workflows/tlc-shorts-durable.yml'
+permissions:
+  contents: read
+jobs:
+  durable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/tlc-shorts-identity.test.mjs tests/tlc-shorts-repository.test.mjs tests/tlc-shorts-durable.test.mjs
