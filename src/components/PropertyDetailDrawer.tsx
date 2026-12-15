@@ -517,6 +517,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
                 onShareWhatsApp={() => onShareWhatsApp(property)}
                 mapsUrl={mapsUrl}
                 canonicalUrl={canonicalUrl}
+                onBeforePostProperty={onClose}
               />
 
               {matchedProject && (
