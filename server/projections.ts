@@ -9,6 +9,7 @@ import {
   VerificationStatus,
 } from '../src/types/tlc.js';
 import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles.js';
+import { primaryAmountForProperty } from '../src/utils/calculations.js';
 
 const CLOSED_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.LEASED,
@@ -56,7 +57,7 @@ export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
     Number(item.carpetAreaSqFt || 0) > 0 ||
     Number(item.builtUpAreaSqFt || 0) > 0 ||
     Number(item.saleableAreaSqFt || 0) > 0;
-  if (!hasArea || Number(item.priceOrRent || 0) <= 0) return false;
+  if (!hasArea || !Number.isFinite(item.priceOrRent) || item.priceOrRent <= 0 || primaryAmountForProperty(item) <= 0) return false;
   return true;
 }
 
