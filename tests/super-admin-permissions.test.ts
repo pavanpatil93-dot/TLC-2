@@ -49,3 +49,49 @@ test('authorized vault retains private contacts and unit; follow-up restricted t
   const superAdmin = projectConfidentialPropertyVault(fixture, principal(UserRole.SUPER_ADMIN));
   assert.equal(superAdmin.adminFollowUpAt, fixture.adminFollowUpAt);
 });
+
+import { confirmPropertyPublication, assessNonAdminAvailabilityChange } from '../server/superAdminPublicationPolicy.js';
+import { ArchiveStatus, AvailabilityStatus, InventoryTab } from '../src/types/tlc.js';
+
+const publicationFixture: PropertyItem = {
+  ...fixture, portfolio:'Commercial', tab:InventoryTab.OFFICE_LEASE,
+  approvalStatus:'Approved', verificationStatus:VerificationStatus.VERIFIED,
+  availabilityStatus:AvailabilityStatus.AVAILABLE, archiveStatus:ArchiveStatus.ACTIVE,
+  builtUpAreaSqFt:800, priceOrRent:40000,
+};
+test('publication confirmation accepts matching repository return and successful unpublish',()=>{
+  assert.deepEqual(confirmPropertyPublication(publicationFixture,{...publicationFixture}),{ok:true,publicEligible:true});
+  const hidden:PropertyItem={...publicationFixture,approvalStatus:'Pending Review'};
+  assert.deepEqual(confirmPropertyPublication(hidden,{...hidden}),{ok:true,publicEligible:false});
+  assert.deepEqual(confirmPropertyPublication(hidden,publicationFixture),{ok:false,reason:'state-mismatch'});
+});
+test('publication confirmation fails closed on missing or mismatched record identity',()=>{
+  assert.deepEqual(confirmPropertyPublication(publicationFixture,undefined),{ok:false,reason:'missing-record'});
+  assert.deepEqual(confirmPropertyPublication(publicationFixture,{...publicationFixture,id:'other'}),{ok:false,reason:'identity-mismatch'});
+  assert.deepEqual(confirmPropertyPublication(publicationFixture,{...publicationFixture,propertyCode:'OTHER'}),{ok:false,reason:'identity-mismatch'});
+});
+test('publication confirmation checks independent governance states',()=>{
+  for(const patch of [
+    {verificationStatus:VerificationStatus.PENDING},
+    {approvalStatus:'Pending Review' as const},
+    {availabilityStatus:AvailabilityStatus.LEASED},
+    {archiveStatus:ArchiveStatus.ARCHIVED},
+    {sourceMissingFromMasterSheet:true},
+    {portfolio:'Residential' as const},
+    {tab:InventoryTab.SHOP_LEASE},
+  ]) assert.deepEqual(confirmPropertyPublication(publicationFixture,{...publicationFixture,...patch}),{ok:false,reason:'state-mismatch'});
+});
+test('publication confirmation rejects lost public eligibility even when state fields match',()=>{
+  assert.deepEqual(confirmPropertyPublication(publicationFixture,{...publicationFixture,builtUpAreaSqFt:0,carpetAreaSqFt:0,saleableAreaSqFt:0}),{ok:false,reason:'eligibility-mismatch'});
+  assert.deepEqual(confirmPropertyPublication(publicationFixture,{...publicationFixture,priceOrRent:0}),{ok:false,reason:'eligibility-mismatch'});
+});
+test('non-admin availability changes cannot reactivate a previously hidden approved record without review',()=>{
+  for(const availabilityStatus of [AvailabilityStatus.LEASED,AvailabilityStatus.SOLD,AvailabilityStatus.WITHDRAWN,AvailabilityStatus.NOT_CONFIRMED,AvailabilityStatus.VERIFICATION_PENDING]){
+    assert.equal(assessNonAdminAvailabilityChange({...publicationFixture,availabilityStatus},AvailabilityStatus.AVAILABLE),'review-required');
+  }
+  assert.equal(assessNonAdminAvailabilityChange(publicationFixture,AvailabilityStatus.LEASED),'no-public-reactivation');
+  assert.equal(assessNonAdminAvailabilityChange(publicationFixture,AvailabilityStatus.ON_HOLD),'no-public-reactivation');
+  assert.equal(assessNonAdminAvailabilityChange({...publicationFixture,approvalStatus:'Pending Review'},AvailabilityStatus.AVAILABLE),'no-public-reactivation');
+  assert.equal(assessNonAdminAvailabilityChange({...publicationFixture,sourceMissingFromMasterSheet:true},AvailabilityStatus.AVAILABLE),'no-public-reactivation');
+  assert.equal(assessNonAdminAvailabilityChange(publicationFixture,'fake-status'),'invalid');
+});
