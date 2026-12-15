@@ -1,4 +1,5 @@
 import { recordTraffic, trafficReport } from './traffic.js';
+import { isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import dns from 'dns';
 import { Pool } from 'pg';
 import {
@@ -1353,22 +1354,21 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async updateEnquiryStatus(id: string, status: EnquiryStatus): Promise<PropertyEnquiry | null> {
+      if (!isEnquiryStatus(status)) throw new InvalidEnquiryStatusError();
+      // Update only the intended fields on the latest row, never replace a
+      // stale copy of the payload. RETURNING confirms actual persistence.
       const rows = await safeQuery<{ payload: PropertyEnquiry }>(
-        `SELECT payload FROM tlc_enquiries WHERE id = $1 LIMIT 1`,
-        [id]
+        `UPDATE tlc_enquiries
+         SET status = $2,
+             payload = jsonb_set(
+               jsonb_set(payload, '{status}', to_jsonb($2::text), true),
+               '{updatedAt}', to_jsonb($3::text), true
+             )
+         WHERE id = $1 AND jsonb_typeof(payload) = 'object'
+         RETURNING payload`,
+        [id, status, new Date().toISOString().slice(0, 10)]
       );
-      const existing = rows[0]?.payload;
-      if (!existing) return null;
-      const updated: PropertyEnquiry = {
-        ...existing,
-        status,
-        updatedAt: new Date().toISOString().slice(0, 10),
-      };
-      await safeQuery(
-        `UPDATE tlc_enquiries SET status = $2, payload = $3::jsonb WHERE id = $1`,
-        [id, status, JSON.stringify(updated)]
-      );
-      return updated;
+      return rows[0]?.payload ?? null;
     },
 
     async getLatestMasterSheetSync() {

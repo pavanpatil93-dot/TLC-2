@@ -227,8 +227,17 @@ export function filterEnquiriesForPrincipal(
   principal: AuthenticatedPrincipal
 ): PropertyEnquiry[] {
   if (principal.status !== 'Active') return [];
-  if (isStaffRole(principal.role)) {
+  if (isStaffRole(principal.role) && principal.role !== UserRole.READ_ONLY) {
     return enquiries;
+  }
+  // Read-only staff may view enquiry records, but must not receive other
+  // requesters' direct contact fields in the server response.
+  if (principal.role === UserRole.READ_ONLY) {
+    return enquiries.map((enq) =>
+      enq.requesterId === principal.id
+        ? enq
+        : { ...enq, requesterPhone: undefined, requesterEmail: undefined }
+    );
   }
   return enquiries
     .filter((enq) => {

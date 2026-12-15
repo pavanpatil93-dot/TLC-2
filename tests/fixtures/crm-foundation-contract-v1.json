@@ -1,0 +1,159 @@
+{
+  "contractVersion": 1,
+  "synthetic": true,
+  "create": {
+    "method": "POST",
+    "path": "/requirements",
+    "body": {
+      "operationId": "op-1",
+      "sourceId": "enq-1",
+      "transaction": "Lease",
+      "description": "Synthetic office",
+      "assignedToId": null
+    }
+  },
+  "update": {
+    "method": "PATCH",
+    "path": "/requirements/2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+    "body": {
+      "operationId": "op-2",
+      "expectedVersion": 1,
+      "description": "Larger office",
+      "assignedToId": "staff-1"
+    }
+  },
+  "createReceipt": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "receipt": {
+        "requirementId": "2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+        "clientId": "2d4304e7-01b7-4be0-9b37-a4233b0f0001",
+        "version": 1
+      }
+    }
+  },
+  "updateReceipt": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "receipt": {
+        "requirementId": "2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+        "clientId": "2d4304e7-01b7-4be0-9b37-a4233b0f0001",
+        "version": 2
+      }
+    }
+  },
+  "read": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "requirement": {
+        "id": "2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+        "clientId": "2d4304e7-01b7-4be0-9b37-a4233b0f0001",
+        "sourceId": "enq-1",
+        "segment": "Commercial",
+        "transaction": "Lease",
+        "description": "Larger office",
+        "assignedToId": "staff-1",
+        "version": 2,
+        "updatedAt": "2026-12-15T10:00:00.000Z"
+      },
+      "activities": [
+        {
+          "id": "2d4304e7-01b7-4be0-9b37-a4233b0f0003",
+          "requirementId": "2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+          "actorId": "admin-1",
+          "kind": "Created",
+          "version": 1,
+          "occurredAt": "2026-12-15T10:00:00.000Z",
+          "previousAssigneeId": null,
+          "assignedToId": null
+        },
+        {
+          "id": "2d4304e7-01b7-4be0-9b37-a4233b0f0004",
+          "requirementId": "2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+          "actorId": "admin-1",
+          "kind": "Reassigned",
+          "version": 2,
+          "occurredAt": "2026-12-15T10:00:00.000Z",
+          "previousAssigneeId": null,
+          "assignedToId": "staff-1"
+        }
+      ]
+    }
+  },
+  "errors": [
+    {
+      "status": 401,
+      "body": {
+        "ok": false,
+        "code": "UNAUTHORIZED"
+      }
+    },
+    {
+      "status": 403,
+      "body": {
+        "ok": false,
+        "code": "FORBIDDEN"
+      }
+    },
+    {
+      "status": 400,
+      "body": {
+        "ok": false,
+        "code": "INVALID_INPUT"
+      }
+    },
+    {
+      "status": 400,
+      "body": {
+        "ok": false,
+        "code": "INVALID_JSON"
+      }
+    },
+    {
+      "status": 400,
+      "body": {
+        "ok": false,
+        "code": "DUPLICATE_JSON_KEY"
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "ok": false,
+        "code": "STALE_VERSION"
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "ok": false,
+        "code": "OPERATION_CONFLICT"
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "ok": false,
+        "code": "SOURCE_EXISTS"
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "ok": false,
+        "code": "UNVERIFIED_SOURCE"
+      }
+    },
+    {
+      "status": 500,
+      "body": {
+        "ok": false,
+        "code": "INTERNAL_ERROR"
+      }
+    }
+  ],
+  "duplicateRaw": "{\"sourceId\":\"enq-1\",\"\\u0073ourceId\":\"enq-2\"}"
+}
