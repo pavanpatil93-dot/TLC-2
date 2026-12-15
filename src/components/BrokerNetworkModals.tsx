@@ -13,7 +13,7 @@ import {
   SUPPORTED_BROKER_SEGMENTS,
 } from '../utils/brokerNetwork';
 import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
-import { PARTNER_MARKETS, PARTNER_SPECIALISATIONS, matchPartnerProperties, normalizePartnerMarket, normalizePartnerSpecialisation } from '../utils/brokerPartnerMatch';
+import { PARTNER_MARKETS, PARTNER_SPECIALISATIONS, buildPartnerOpportunityMessage, matchPartnerProperties, normalizePartnerMarket, normalizePartnerSpecialisation } from '../utils/brokerPartnerMatch';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -444,11 +444,11 @@ export const BrokerProfileFormModal: React.FC<BrokerProfileFormModalProps> = ({
               {savedMatches.length === 0 && <p>No exact matches. Confirm the profile's locations and specialisations first.</p>}
               {savedMatches.slice(0, 20).map(property => {
                 const url = getCanonicalPropertyUrl(property);
-                const message = ['TLC CONNECT — Commercial opportunity matching your business focus.', url, 'Explore the listing and connect with TLC. You can also post your own commercial property for free.'].join('\n');
+                const message = buildPartnerOpportunityMessage(property, editing, url);
                 return <div key={property.id} className="flex flex-wrap items-center gap-2 border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
                   <span className="flex-1 min-w-32">{property.projectName} · {property.location} · {property.propertyType}</span>
                   <a href={url} target="_blank" rel="noopener noreferrer" className="underline min-h-9 flex items-center">View listing</a>
-                  {isAdmin && <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" className="min-h-9 flex items-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-2">Share on WhatsApp</a>}
+                  {isAdmin && message && <a href={buildWhatsAppUrl(message)} target="_blank" rel="noopener noreferrer" className="min-h-9 flex items-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-2">Share on WhatsApp</a>}
                 </div>;
               })}
               {savedMatches.length > 20 && <p>Showing first 20 matches. Refine the saved tags for a narrower selection.</p>}
