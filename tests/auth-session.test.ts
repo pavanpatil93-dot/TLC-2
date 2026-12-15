@@ -1,3 +1,4 @@
+import { revokeCurrentSession, type LogoutProvider } from '../server/authLogout';
 import { confirmRegistrationProfile } from '../server/authRegistration';
 import type { AuthServiceResult, SessionPayload } from '../server/auth';
 import type { UserProfileRecord } from '../server/db';
@@ -315,4 +316,67 @@ test('registration rejects malformed success with tokens but no principal', asyn
   const r = await confirmRegistrationProfile({ok: true, statusCode: 201, message: 'Invalid', data: {accessToken: 'synthetic'}}, async () => null);
   assert.equal(r.ok, false);
   assert.equal(r.data, undefined);
+});
+
+function logoutFixture(refreshResult: {accessToken?: string; error?: unknown} = {accessToken: 'synthetic-renewed'}, revokeResult: {error?: unknown} = {}) {
+  const calls: string[][] = [];
+  const provider: LogoutProvider = {
+    async refresh(token) { calls.push(['refresh', token]); return refreshResult; },
+    async revoke(token, scope) { calls.push(['revoke', token, scope]); return revokeResult; },
+  };
+  return {calls, provider};
+}
+test('logout revokes only the current bearer session when no cookie exists', async () => {
+  const {calls, provider} = logoutFixture();
+  const r = await revokeCurrentSession(provider, 'synthetic-bearer');
+  assert.equal(r.code, 'SESSION_REVOKED');
+  assert.deepEqual(calls, [['revoke', 'synthetic-bearer', 'local']]);
+  assert.equal(r.data, undefined);
+});
+test('cookie-only logout renews privately and revokes current session', async () => {
+  const {calls, provider} = logoutFixture();
+  const r = await revokeCurrentSession(provider, undefined, 'synthetic-cookie');
+  assert.equal(r.ok, true);
+  assert.deepEqual(calls, [['refresh', 'synthetic-cookie'], ['revoke', 'synthetic-renewed', 'local']]);
+  assert.equal(r.data, undefined);
+});
+test('logout prioritizes browser cookie over potentially stale bearer identity', async () => {
+  const {calls, provider} = logoutFixture();
+  const r = await revokeCurrentSession(provider, 'synthetic-stale', 'synthetic-cookie');
+  assert.equal(r.ok, true);
+  assert.deepEqual(calls, [['refresh', 'synthetic-cookie'], ['revoke', 'synthetic-renewed', 'local']]);
+});
+test('logout does not claim revocation when provider rejects refresh or returns no token', async () => {
+  for (const refresh of [{error: new Error('synthetic-secret')}, {}]) {
+    const {calls, provider} = logoutFixture(refresh);
+    const r = await revokeCurrentSession(provider, 'synthetic-stale', 'synthetic-cookie');
+    assert.equal(r.statusCode, 503);
+    assert.equal(r.code, 'LOGOUT_UNCONFIRMED');
+    assert.equal(r.data, undefined);
+    assert.deepEqual(calls, [['refresh', 'synthetic-cookie']]);
+    assert.ok(!r.message.includes('synthetic-secret'));
+  }
+});
+test('logout treats provider revocation error as unconfirmed', async () => {
+  const {provider} = logoutFixture(undefined, {error: new Error('synthetic-secret')});
+  const r = await revokeCurrentSession(provider, 'synthetic-bearer');
+  assert.equal(r.ok, false);
+  assert.equal(r.statusCode, 503);
+  assert.ok(!r.message.includes('synthetic-secret'));
+});
+test('logout treats provider exceptions as unconfirmed', async () => {
+  const provider: LogoutProvider = {
+    async refresh() { throw new Error('synthetic-secret'); },
+    async revoke() { throw new Error('synthetic-secret'); },
+  };
+  for (const cookie of [undefined, 'synthetic-cookie']) {
+    const r = await revokeCurrentSession(provider, 'synthetic-bearer', cookie);
+    assert.equal(r.code, 'LOGOUT_UNCONFIRMED');
+    assert.equal(r.data, undefined);
+  }
+});
+test('logout distinguishes absent credentials from unavailable provider', async () => {
+  assert.equal((await revokeCurrentSession(null)).code, 'NO_LOCAL_SESSION');
+  assert.equal((await revokeCurrentSession(null, 'synthetic-bearer')).code, 'LOGOUT_UNCONFIRMED');
+  assert.equal((await revokeCurrentSession(null, undefined, 'synthetic-cookie')).code, 'LOGOUT_UNCONFIRMED');
 });
