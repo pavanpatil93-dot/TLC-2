@@ -12,6 +12,7 @@ on:
       - 'scripts/segment-04-gia-http-visibility.test.mjs'
       - 'scripts/segment-04-gia-express-integration.test.ts'
       - 'scripts/segment-04-gia-source-evidence.test.ts'
+      - 'scripts/segment-04-gia-google-transport.test.ts'
       - '.github/workflows/segment-04-project-mapping.yml'
 permissions:
   contents: read
@@ -78,7 +79,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: dc5b742bdd678fd430fee547f9cc19209661df2e
+          ref: cd8cb3ee66e1fc22978da7f8725488200e05f924
           path: strict-fixture
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -89,7 +90,8 @@ jobs:
           cp scripts/segment-04-gia-express-integration.test.ts strict-fixture/tests/
           cp scripts/segment-04-gia-transaction-contract.mjs strict-fixture/scripts/
           cp scripts/segment-04-gia-source-evidence.test.ts strict-fixture/tests/
+          cp scripts/segment-04-gia-google-transport.test.ts strict-fixture/tests/
           cd strict-fixture
           npm ci --ignore-scripts --no-audit --no-fund
           npm run lint
-          SEG04_ENFORCE_STRICT=1 node --import tsx --test tests/segment-04-gia-express-integration.test.ts tests/segment-04-gia-source-evidence.test.ts
+          SEG04_ENFORCE_STRICT=1 node --import tsx --test tests/segment-04-gia-express-integration.test.ts tests/segment-04-gia-source-evidence.test.ts tests/segment-04-gia-google-transport.test.ts
