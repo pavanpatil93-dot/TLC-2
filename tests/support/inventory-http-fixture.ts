@@ -15,6 +15,7 @@ export function createInventoryHttpFixture(db:InventoryPostgresFixture,preflight
   function error(res:express.Response,e:unknown){
     const message=e instanceof Error?e.message:'';
     if(message==='Forbidden actor scope'){res.status(403).json({ok:false,code:'FORBIDDEN'});return;}
+    if(message==='Expired receipt'){res.status(410).json({ok:false,code:'RECEIPT_EXPIRED'});return;}
     if(/Conflicting request key|Stale |CAS |identity or version/.test(message)){res.status(409).json({ok:false,code:'CONFLICT'});return;}
     if(/Invalid request key|Invalid JSON request|Price rejected|active commercial|Canonical target/.test(message)){res.status(422).json({ok:false,code:'INVALID_REQUEST'});return;}
     res.status(500).json({ok:false,code:'INTERNAL_ERROR'});
@@ -22,7 +23,9 @@ export function createInventoryHttpFixture(db:InventoryPostgresFixture,preflight
   app.get('/fixture/properties/:id',async(req,res)=>{
     const token=bearer(req.get('Authorization'));
     if(!token){res.status(401).json({ok:false,code:'AUTH_REQUIRED'});return;}
-    try{res.json({ok:true,item:await db.readScopedFixture(token,req.params.id)});}catch(e){error(res,e);}
+    const expected=req.query.expectedVersion;
+    if(expected!==undefined&&!validVersion(expected)){res.status(400).json({ok:false,code:'INVALID_REQUEST'});return;}
+    try{res.json({ok:true,item:await db.readScopedFixture(token,req.params.id,expected as string|undefined)});}catch(e){error(res,e);}
   });
   app.patch('/fixture/properties/:id/price',async(req,res)=>{
     const token=bearer(req.get('Authorization'));
