@@ -1,4 +1,5 @@
-import {useEffect,useId,useMemo,useRef,useSyncExternalStore} from 'react';
+import {useEffect,useId,useMemo,useRef,useSyncExternalStore,type ReactNode} from 'react';
+import {createShortsActionController,type ActionLoader,type AssociationResult,type PlaybackResult} from './shortsActionController.mjs';
 import {createShortsFeedController,type ShortsAssociation,type ShortsCategory,type ShortsLoader} from './shortsFeedController.mjs';
 const categories:readonly {value:ShortsCategory|null;label:string}[]=[
  {value:null,label:'All'},{value:'property-tour',label:'Properties'},{value:'project-tour',label:'Projects'},
@@ -7,31 +8,47 @@ const categories:readonly {value:ShortsCategory|null;label:string}[]=[
 ];
 const providers={youtube:'YouTube',instagram:'Instagram',facebook:'Facebook'} as const;
 const associationLabels={property:'Explore property',project:'Explore project',broker:'Explore broker',developer:'Explore developer'} as const;
-export interface ShortsFeedProps {loadPage:ShortsLoader;onExplore?:(association:ShortsAssociation)=>void;}
+export interface ShortsFeedProps {loadPage:ShortsLoader;loadAction?:ActionLoader;onNavigate?:(result:AssociationResult)=>void;renderPlayer?:(result:Extract<PlaybackResult,{mode:'consent-gated-youtube-embed'}>)=>ReactNode;}
+const unavailable:ActionLoader=async()=>{throw Error('action-unavailable')};
 // Keep the injected loader stable. No provider network calls or autoplay on mount.
-export function ShortsFeedView({loadPage,onExplore}:ShortsFeedProps){
+export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer}:ShortsFeedProps){
  const controller=useMemo(()=>createShortsFeedController(loadPage),[loadPage]);
  const state=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot);
+ const actions=useMemo(()=>createShortsActionController(loadAction??unavailable),[loadAction]);
+ const action=useSyncExternalStore(actions.subscribe,actions.getSnapshot,actions.getSnapshot);
  const headingId=useId(),listId=useId();
  const cards=useRef(new Map<string,HTMLElement>());
  useEffect(()=>{
-   void controller.refresh();
-   const refreshOnReturn=()=>{if(document.visibilityState==='visible')void controller.refresh();else controller.cancel()};
+   actions.close();void controller.refresh();
+   const refreshOnReturn=()=>{actions.close();if(document.visibilityState==='visible')void controller.refresh();else controller.cancel()};
    document.addEventListener('visibilitychange',refreshOnReturn);
    // Provisional visible-feed refresh policy; clear and reload rather than
    // retain stale cards. Runtime approval and evidence TTL tuning still needed.
-   const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void controller.refresh()},60000);
-   return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refreshOnReturn);controller.cancel()};
- },[controller]);
+   const timer=window.setInterval(()=>{if(document.visibilityState==='visible'){actions.close();void controller.refresh()}},60000);
+   return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refreshOnReturn);actions.close();controller.cancel()};
+ },[controller,actions]);
  const busy=state.status==='loading'||state.status==='loading-more';
- const move=(index:number)=>{const item=state.items[index];if(item)cards.current.get(item.shortId)?.focus()};
+ const move=(index:number)=>{const item=state.items[index];if(item){actions.close();cards.current.get(item.shortId)?.focus()}};
+ useEffect(()=>{
+   if(!action.shortId)return;
+   const node=cards.current.get(action.shortId);
+   if(!node){actions.close();return}
+   if(typeof IntersectionObserver==='undefined')return;
+   const observer=new IntersectionObserver(entries=>{if(entries.some(e=>!e.isIntersecting))actions.close()});
+   observer.observe(node);return()=>observer.disconnect();
+ },[action.shortId,actions,state.items]);
+ const refresh=()=>{actions.close();void controller.refresh()};
+ const explore=async(item:typeof state.items[number],a:ShortsAssociation)=>{
+   const r=await actions.run(item,{action:'association',type:a.type,publicRef:a.publicRef});
+   if(r&&'kind' in r&&actions.getSnapshot().result===r){onNavigate?.(r);actions.close()}
+ };
  return <section className="tlc-shorts" aria-labelledby={headingId}>
   <header className="tlc-shorts__header">
    <div><p className="tlc-shorts__eyebrow">THE LEASING COMPANY</p><h1 id={headingId}>TLC Shorts</h1><p>Discover commercial spaces, projects and property partners.</p></div>
-   <button type="button" onClick={()=>void controller.refresh()} disabled={busy}>Refresh</button>
+   <button type="button" onClick={refresh} disabled={busy}>Refresh</button>
   </header>
   <nav className="tlc-shorts__filters" aria-label="Filter Shorts by category">
-   {categories.map(c=><button key={c.value??'all'} type="button" aria-pressed={state.category===c.value} aria-controls={listId} onClick={()=>void controller.setCategory(c.value)}>{c.label}</button>)}
+   {categories.map(c=><button key={c.value??'all'} type="button" aria-pressed={state.category===c.value} aria-controls={listId} onClick={()=>{actions.close();void controller.setCategory(c.value)}}>{c.label}</button>)}
   </nav>
   <div role="status" aria-live="polite" className="tlc-shorts__status">
    {state.status==='loading'?'Loading Shorts…':state.status==='loading-more'?'Loading more Shorts…':state.status==='ready'?(state.items.length?state.items.length+' Shorts loaded':state.nextCursor?'No eligible Shorts on this page. Continue exploring.':'No Shorts available in this category.') : ''}
@@ -45,13 +62,26 @@ export function ShortsFeedView({loadPage,onExplore}:ShortsFeedProps){
     <div className="tlc-shorts__poster">
      <span className="tlc-shorts__provider">{providers[item.provider]}</span>
      <div className="tlc-shorts__play" aria-hidden="true">▶</div>
-     <p>Video opens on the original platform.</p>
-     <a className="tlc-shorts__cta" href={item.playback.url} target="_blank" rel="noopener noreferrer">Watch on {providers[item.provider]} <span className="tlc-shorts__sr">(opens in a new tab)</span></a>
+     {!loadAction?<p>Playback is not connected yet.</p>:<>
+      <p>Check current availability before opening video.</p>
+      <button type="button" onClick={()=>void actions.run(item,{action:'playback',consent:false})}>Prepare original video</button>
+      {item.provider==='youtube'&&<button type="button" onClick={()=>void actions.run(item,{action:'playback',consent:true})}>Allow YouTube player</button>}
+      {action.shortId===item.shortId&&<div className="tlc-shorts__player" role="region" aria-label="Video playback">
+       {action.status==='loading'&&<p role="status">Checking availability…</p>}
+       {action.status==='error'&&<p role="alert">Video or link is unavailable. Refresh and try again.</p>}
+       {action.result&&'mode' in action.result&&action.result.mode==='external-link'&&<a className="tlc-shorts__cta" href={action.result.url} target="_blank" rel="noopener noreferrer" onClick={()=>actions.close()}>Watch on {providers[item.provider]} <span className="tlc-shorts__sr">(opens in a new tab)</span></a>}
+       {action.result&&'mode' in action.result&&action.result.mode==='consent-gated-youtube-embed'&&<>
+        {renderPlayer?renderPlayer(action.result):<iframe title="YouTube video" src={action.result.embedUrl} referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-presentation" allow="encrypted-media; fullscreen" allowFullScreen/>}
+        <button type="button" onClick={()=>void actions.run(item,{action:'playback',consent:false})}>Use original platform instead</button>
+       </>}
+       <button type="button" onClick={actions.close}>Close playback</button>
+      </div>}
+     </>}
     </div>
     <div className="tlc-shorts__details">
      <h2>{categories.find(c=>c.value===item.category&&c.value!==null)?.label??'Commercial video'}</h2>
      <p>Explore associated commercial listings and profiles.</p>
-     {onExplore&&<div className="tlc-shorts__actions">{item.associations.map((a,i)=><button key={a.type+':'+a.publicRef} type="button" onClick={()=>onExplore(a)} aria-label={associationLabels[a.type]+' '+(i+1)}>{associationLabels[a.type]}</button>)}</div>}
+     {loadAction&&onNavigate&&<div className="tlc-shorts__actions">{item.associations.map((a,i)=><button key={a.type+':'+a.publicRef} type="button" onClick={()=>void explore(item,a)} aria-label={associationLabels[a.type]+' '+(i+1)}>{associationLabels[a.type]}</button>)}</div>}
      <div className="tlc-shorts__steps"><button type="button" disabled={index===0} onClick={()=>move(index-1)}>Previous short</button><button type="button" disabled={index===state.items.length-1} onClick={()=>move(index+1)}>Next short</button></div>
     </div>
    </article>)}
