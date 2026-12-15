@@ -47,6 +47,8 @@ export function createFixtureClaimRepository(pool: FixturePool): TransactionalCl
     try {
       await verifyFixture(c);
       await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE'); begun=true;
+      await c.query("SET LOCAL lock_timeout = '5s'");
+      await c.query("SET LOCAL statement_timeout = '10s'");
       let session:ClaimActorSession|null=null;
       const tx:ClaimTransaction={
         async loadLocked(propertyId,claimId,s){session=s;return load(c,propertyId,claimId,s);},
@@ -70,15 +72,20 @@ export function createFixtureClaimRepository(pool: FixturePool): TransactionalCl
     finally{c.release(destroy);}
   }};
 }
-/** Internal reconciliation only: never an authorization endpoint or automatic retry. */
-export async function reconcileFixtureDecision(pool:FixturePool, actorId:string, request:ClaimDecisionRequest):Promise<'committed'|'unconfirmed'> {
-  const c=await pool.connect();let destroy=false;
+/** Internal reconciliation only. Require a current server-verified staff session for the
+ * original decision actor; a successful historical decision does not grant current access.
+ * This is not an HTTP endpoint or an automatic retry. */
+export async function reconcileFixtureDecision(pool:FixturePool, session:ClaimActorSession, request:ClaimDecisionRequest):Promise<'committed'|'unconfirmed'> {
+  const principal=session.principal;
+  if (principal.tokenVerified!==true || principal.status!=='Active' || !['Admin','Super Administrator'].includes(principal.role) || !principal.id.trim() || !session.sessionId.trim() || !Number.isSafeInteger(session.authorityVersion) || session.authorityVersion<0) return 'unconfirmed';
+  let c:FixtureClient|undefined;let destroy=false;
   try{
+    c=await pool.connect();
     await verifyFixture(c);
     const expected={property:request.expectedPropertyVersion,claim:request.expectedClaimVersion,claimant:request.expectedClaimantVersion,evidence:request.expectedEvidenceVersion};
     const status=request.decision==='Approve'?'Approved':request.decision==='Reject'?'Rejected':null;
     if(!status)return 'unconfirmed';
-    const r=await c.query("SELECT a.claim_id FROM owner_claim_fixture.audit a JOIN owner_claim_fixture.claims c ON c.id=a.claim_id AND c.property_id=a.property_id JOIN owner_claim_fixture.properties p ON p.id=a.property_id WHERE a.claim_id=$1 AND a.claim_version=$2 AND a.property_id=$3 AND a.actor_id=$4 AND a.status=$5 AND a.expected=$6::jsonb AND a.payload->>'reason'=$7 AND c.payload->>'status'=$5 AND (c.payload->>'version')::int=$2 AND (p.payload->>'version')::int >= $8 AND a.payload->>'claimId'=a.claim_id AND a.payload->>'propertyId'=a.property_id AND a.payload->>'actorId'=a.actor_id AND a.payload->>'status'=a.status AND a.payload->>'claimantId'=c.claimant_id AND ($5='Rejected' OR ((p.payload->'approvedClaimIds') ? a.claim_id AND EXISTS(SELECT 1 FROM owner_claim_fixture.reservations r WHERE r.property_id=a.property_id AND r.claim_id=a.claim_id)))",[request.claimId,request.expectedClaimVersion+1,request.propertyId,actorId,status,JSON.stringify(expected),request.reason.trim(),request.expectedPropertyVersion+1]);
+    const r=await c.query("SELECT a.claim_id FROM owner_claim_fixture.audit a JOIN owner_claim_fixture.claims c ON c.id=a.claim_id AND c.property_id=a.property_id JOIN owner_claim_fixture.properties p ON p.id=a.property_id JOIN owner_claim_fixture.authorities u ON u.id=a.actor_id JOIN owner_claim_fixture.sessions s ON s.account_id=u.id AND s.id=$9 WHERE u.payload->>'id'=u.id AND u.payload->>'status'='Active' AND u.payload->>'role'=$10 AND u.payload->'tokenVerified'='true'::jsonb AND u.payload->'canDecide'='true'::jsonb AND (u.payload->>'version')::int=$11 AND s.payload->>'id'=s.id AND s.payload->>'accountId'=u.id AND s.payload->'active'='true'::jsonb AND a.claim_id=$1 AND a.claim_version=$2 AND a.property_id=$3 AND a.actor_id=$4 AND a.status=$5 AND a.expected=$6::jsonb AND a.payload->>'reason'=$7 AND c.payload->>'status'=$5 AND (c.payload->>'version')::int=$2 AND (p.payload->>'version')::int >= $8 AND a.payload->>'claimId'=a.claim_id AND a.payload->>'propertyId'=a.property_id AND a.payload->>'actorId'=a.actor_id AND a.payload->>'status'=a.status AND a.payload->>'claimantId'=c.claimant_id AND ($5='Rejected' OR ((p.payload->'approvedClaimIds') ? a.claim_id AND EXISTS(SELECT 1 FROM owner_claim_fixture.reservations r WHERE r.property_id=a.property_id AND r.claim_id=a.claim_id)))",[request.claimId,request.expectedClaimVersion+1,request.propertyId,principal.id,status,JSON.stringify(expected),request.reason.trim(),request.expectedPropertyVersion+1,session.sessionId,principal.role,session.authorityVersion]);
     return r.rows.length===1?'committed':'unconfirmed';
-  }catch{destroy=true;return 'unconfirmed';}finally{c.release(destroy);}
+  }catch{destroy=true;return 'unconfirmed';}finally{c?.release(destroy);}
 }
