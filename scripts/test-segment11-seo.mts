@@ -74,3 +74,19 @@ test('robots file advertises canonical sitemap and does not globally block crawl
   assert.match(robots, /^Sitemap:\s*https:\/\/www\.theleasingcompany\.in\/sitemap\.xml\s*$/mi);
   assert.doesNotMatch(robots, /^Disallow:\s*\/\s*$/mi);
 });
+
+test('Vercel protects non-public SPA and direct API routes without blocking current public pages or PWA assets', () => {
+  const config = JSON.parse(readFileSync('vercel.json', 'utf8'));
+  const rule = config.headers.find((r: { source: string; headers: { key: string; value: string }[] }) =>
+    r.headers.some(h => h.key.toLowerCase() === 'x-robots-tag' && h.value === 'noindex, nofollow'));
+  assert.ok(rule);
+  const matcher = new RegExp('^' + rule.source + '$');
+  for (const path of ['/admin', '/admin/users', '/crm', '/settings', '/auth/reset-callback', '/my-listings', '/saved', '/index.html', '/api/enquiries', '/api/og/page/properties', '/unknown', '/properties/abc/extra', '/projects-private', '/locations', '/locations/kharadi']) {
+    assert.ok(matcher.test(path), path + ' must be noindex');
+  }
+  for (const path of ['/', '/properties', '/properties/', '/properties/seo-fixture', '/projects', '/projects/synthetic-commercial', '/robots.txt', '/sitemap.xml', '/assets/example.js', '/pwa/icon-192.png', '/project-media/example.webp', '/manifest.webmanifest', '/sw.js']) {
+    assert.ok(!matcher.test(path), path + ' must not match the private route rule');
+  }
+  const home = config.headers.find((r: { source: string }) => r.source === '/');
+  assert.ok(home.headers.some((h: {key: string; value: string}) => h.key === 'Link' && h.value === '<https://www.theleasingcompany.in/>; rel="canonical"'));
+});

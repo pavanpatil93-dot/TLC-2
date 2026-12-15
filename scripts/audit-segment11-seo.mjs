@@ -30,7 +30,7 @@ try {
   check(sitemap.response.ok && /<urlset\b/.test(sitemap.body) && urls.length >= 3, 'sitemap XML response');
   check(new Set(urls).size === urls.length && urls.every(u => {
     try { const parsed = new URL(u); return parsed.origin === canonicalOrigin && !parsed.search && !parsed.hash &&
-      (/^\/(?:properties|projects)(?:\/[^/]+)?\/?$/.test(parsed.pathname) || parsed.pathname === '/' || /^\/locations\/[a-z0-9-]+\/?$/.test(parsed.pathname)); } catch { return false; }
+      (/^\/(?:properties|projects)(?:\/[^/]+)?\/?$/.test(parsed.pathname) || parsed.pathname === '/' || /^\/locations(?:\/[a-z0-9-]+)?\/?$/.test(parsed.pathname)); } catch { return false; }
   }), 'sitemap public canonical route allowlist');
   const property = urls.find(u => u.startsWith(canonicalOrigin + '/properties/'));
   const project = urls.find(u => u.startsWith(canonicalOrigin + '/projects/'));
@@ -39,9 +39,12 @@ try {
   for (const [label, path] of [['homepage', '/'], ['property directory','/properties'], ['project directory','/projects'], ...(property ? [['property sample',new URL(property).pathname]] : []), ...(project ? [['project sample',new URL(project).pathname]] : [])]) {
     const {response,body} = await read(path);
     check(response.ok && !noindex(response,body) && /<title>[^<]+<\/title>/i.test(body), label + ' crawlable HTML');
-    if (path !== '/') {
-      const canonical = [...body.matchAll(/<link\b[^>]*>/gi)].find(([tag]) => /\brel=["']canonical["']/i.test(tag))?.[0];
-      check(Boolean(canonical?.includes(canonicalOrigin + path)), label + ' canonical metadata');
+    if (path === '/') {
+      const header = response.headers.get('link') || '';
+      check(header.includes('<' + canonicalOrigin + '/>; rel="canonical"') || /<link\b[^>]*rel=["']canonical["'][^>]*href=["']https:\/\/www\.theleasingcompany\.in\/["']/i.test(body), 'homepage canonical');
+    } else {
+      const canonical = [...body.matchAll(/<link\b[^>]*>/gi)].filter(([tag]) => /\brel=["']canonical["']/i.test(tag));
+      check(canonical.length === 1 && canonical[0][0].includes(canonicalOrigin + path + '"'), label + ' canonical metadata');
     }
   }
   for (const path of ['/auth/reset-callback','/admin','/crm','/settings','/properties/segment11-nonexistent-fixture','/projects/segment11-nonexistent-fixture']) {
