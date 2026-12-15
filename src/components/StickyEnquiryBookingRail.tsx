@@ -4,7 +4,7 @@ import { CrmLead, DirectoryProject, InventoryTab, PropertyItem, TLC_ENQUIRY_CONT
 import { useTlcStore } from '../store/useTlcStore';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../utils/calculations';
 import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
-import { matchPropertyPartners } from '../utils/brokerPartnerMatch';
+import { buildPartnerOpportunityMessage, matchPropertyPartners } from '../utils/brokerPartnerMatch';
 import { canAccessRoute, canManageBrokerNetwork } from '../utils/permissions';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -114,8 +114,7 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
     isStaffSession && portalView === 'admin' && canManageBrokerNetwork(activeAccount.role);
   const matchedPartners = canMatchPartners && showPartners && property
     ? matchPropertyPartners(property, brokerProfiles) : [];
-  const partnerShareUrl = canMatchPartners && property
-    ? buildWhatsAppUrl(['TLC CONNECT — Commercial opportunity matching your business focus.', getCanonicalPropertyUrl(property), 'View the listing, connect with TLC and list your own commercial properties for free.'].join('\n')) : '';
+
 
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -487,11 +486,14 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           {showPartners && <div className="space-y-2 text-xs">
             <p>{matchedPartners.length} exact matches by saved location and specialisation. Verified profiles first.</p>
             {!matchedPartners.length && <p>No eligible matches in the loaded directory. Confirm listing approval and broker tags.</p>}
-            {matchedPartners.slice(0, 30).map(broker => <div key={broker.id} className="border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
+            {matchedPartners.slice(0, 30).map(broker => {
+              const message = buildPartnerOpportunityMessage(property, broker, getCanonicalPropertyUrl(property));
+              return <div key={broker.id} className="border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
               <div className="font-semibold">{broker.name}{broker.company ? ' · ' + broker.company : ''}</div>
               <p>{broker.verificationStatus} · {broker.claimStatus === 'Approved' ? 'Claim approved' : 'Claim not approved'}</p>
-              <a href={partnerShareUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 underline">Prepare WhatsApp message</a>
-            </div>)}
+              {message && <a href={buildWhatsAppUrl(message)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 underline">Prepare WhatsApp invitation</a>}
+            </div>;
+            })}
             {matchedPartners.length > 30 && <p>Showing the first 30 matches.</p>}
             <p>Choose the recipient manually and share only with permission. No contact or unit details are included in the message.</p>
           </div>}
