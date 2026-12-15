@@ -28,13 +28,13 @@ import {
   formatRateValue,
   formatIndianCurrency,
   formatNumber,
-  isClosedOrArchived,
   isRentalTab,
   primaryAmountForProperty,
   maskPhoneNumber,
 } from '../utils/calculations';
 import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
 import { getCanonicalPropertyUrl } from '../utils/whatsapp';
+import { selectPublicDetailResponse, selectRelatedPublicProperties, publicDetailMap } from '../utils/publicDetailDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
@@ -55,6 +55,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     properties,
     projects,
     centralMediaLibrary,
+    inventoryLoadError,
     activeReferral,
     myReferralToken,
     isStaffSession,
@@ -106,8 +107,9 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       setLoading(true);
       const res = await tlcApi.getPublicPropertyDetail(slug);
       if (!active) return;
-      if (res.ok && res.data?.property) {
-        setFetchedProperty(res.data.property);
+      const accepted=res.ok&&res.data?.property?(isStaff?res.data.property:selectPublicDetailResponse(res.data.property,slug)):null;
+      if (accepted && res.data) {
+        setFetchedProperty(accepted);
         setFetchedProject(res.data.project);
         setFetchedCentralMedia(res.data.centralMediaLibrary || []);
         setNotFoundError(null);
@@ -137,7 +139,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   }, [selectedPropertySlug, isStaff]);
 
   const property = useMemo(() => {
-    if (fetchedProperty) return fetchedProperty;
+    if (fetchedProperty) return isStaff?fetchedProperty:selectPublicDetailResponse(fetchedProperty,selectedPropertySlug);
     if (!selectedPropertySlug) return null;
     const needle = selectedPropertySlug.toLowerCase();
     const local = properties.find(
@@ -252,17 +254,13 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
 
-  const similarProperties = properties.filter((p) =>
-    p.id !== property.id && p.tab === property.tab && p.portfolio === property.portfolio &&
-    p.location.trim().toLowerCase() === property.location.trim().toLowerCase() &&
-    p.verificationStatus === VerificationStatus.VERIFIED && !p.sourceMissingFromMasterSheet &&
-    !isClosedOrArchived(p)
-  ).slice(0, 4);
+  const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);
   const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, I am interested in ${property.propertyCode} - ${property.projectName || property.propertyType}.\n${canonicalUrl}`)}`;
 
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
-  const mapsUrl =
-    property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
+  const safeMap=isStaff?null:publicDetailMap(property,properties,inventoryLoadError);
+  const mapsUrl=isStaff?(property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`):safeMap?.url??null;
+  const mapsLabel=isStaff?'Open Micro-Market on Google Maps':safeMap?.label;
 
   const specRows: { label: string; value: string }[] = [];
   if (property.propertyType) specRows.push({ label: 'Property Type', value: property.propertyType });
@@ -545,15 +543,15 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified via The Leasing Company' : 'Advertised details and availability subject to confirmation'} (Owner contacts &amp; unit door numbers masked publicly)
                 </span>
               </div>
-              <a
+              {mapsUrl&&<a
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
               >
-                <span>Open Micro-Market on Google Maps</span>
+                <span>{mapsLabel}</span>
                 <ExternalLink className="w-3 h-3" />
-              </a>
+              </a>}
             </div>
           </section>
 
@@ -632,6 +630,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             sticky={false}
             onShareWhatsApp={() => onShareWhatsApp(property)}
             mapsUrl={mapsUrl}
+            mapsLabel={mapsLabel}
             canonicalUrl={canonicalUrl}
           />
           <p className="px-2 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
