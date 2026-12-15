@@ -1,3 +1,4 @@
+import { assertUniqueJsonMembers, CrmStrictJsonError } from './crmStrictJson.js';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { AuthenticatedPrincipal } from './roles.js';
 import { canReviewCrmSources } from './crmSourceReview.js';
@@ -24,9 +25,19 @@ export function createCrmFoundationHttpRouter(service:Service, resolvePrincipal:
     if(!canReviewCrmSources(p)){fail(res,403,'FORBIDDEN');return;}
     res.locals.crmPrincipal=p;next();
   });
-  const json=express.json({strict:true,limit:'24kb',inflate:false,type:'application/json'});
+  // Parse only unconsumed UTF-8 request bytes, never a body parsed by upstream middleware.
+  const raw=express.raw({limit:'24kb',inflate:false,type:'application/json'});
+  const json=[raw,(req:Request,res:Response,next:NextFunction)=>{
+    if(!Buffer.isBuffer(req.body)){fail(res,400,'INVALID_JSON');return;}
+    try {
+      const input=new TextDecoder('utf-8',{fatal:true}).decode(req.body);
+      assertUniqueJsonMembers(input);
+      req.body=JSON.parse(input);
+      next();
+    } catch(e){fail(res,400,e instanceof CrmStrictJsonError?e.code:'INVALID_JSON');}
+  }];
   const media=(req:Request,res:Response,next:NextFunction)=>{
-    if(!req.is('application/json')){fail(res,415,'UNSUPPORTED_MEDIA_TYPE');return;}next();
+    if(!req.is('application/json')||!/^(?:application\/json)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(req.headers['content-type']??'')){fail(res,415,'UNSUPPORTED_MEDIA_TYPE');return;}next();
   };
   // Replays and original writes return the same committed receipt and HTTP 200.
   router.post('/requirements',media,json,async(req,res)=>{
