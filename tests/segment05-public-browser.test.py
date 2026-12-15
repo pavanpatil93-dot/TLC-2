@@ -215,6 +215,30 @@ class PublicBrowserTests(unittest.TestCase):
         expect(self.page.get_by_role('heading',name='Listing Unavailable or Under Verification')).to_be_visible()
         self.assertNotIn('ref',parse_qs(urlparse(self.page.url).query))
 
+    def test_stale_compare_collision_quarantined(self):
+        # Old browser preferences may still refer to a now-ambiguous code.
+        # Select through the existing UI, then introduce an identity collision
+        # on reload. The comparison must not substitute either row.
+        self.rows=[row for row in self.rows if row['id']!='fixture-805']
+        self.page.goto(ORIGIN+'/properties')
+        expect(self.nav()).to_contain_text('1–24 of 60')
+        self.page.get_by_role('button',name='Add to compare',exact=True).first.click()
+        self.page.get_by_role('button',name='Add to compare',exact=True).first.click()
+        # Determine selected IDs from the legacy browser preferences, not a
+        # fabricated API response. First selected row becomes ambiguous.
+        ids=self.page.evaluate("JSON.parse(localStorage.getItem('tlc_ui_prefs_v2')).compareIds")
+        self.assertEqual(len(ids),2)
+        chosen=next(row for row in self.rows if row['id']==ids[0])
+        self.rows.append(dict(chosen,id='fixture-collision',projectName='COLLISION FIXTURE',ownerPhone='PRIVATE'))
+        self.page.reload()
+        expect(self.nav()).to_contain_text('1–24 of 59')
+        self.page.get_by_role('button',name='Compare (2/4)',exact=True).click()
+        expect(self.page.get_by_role('heading',name='Comparing 1 of 4 Properties')).to_be_visible()
+        expect(self.page.locator('body')).not_to_contain_text(chosen['projectName'])
+        self.assert_private_absent()
+        link=self.page.get_by_role('link',name='WhatsApp comparison').get_attribute('href')
+        self.assertNotIn('/properties/'+chosen['propertyCode'].lower(),unquote(link))
+
     def test_initial_refresh_error_and_recovery(self):
         self.fail_inventory=True
         self.page.goto(ORIGIN+'/properties')

@@ -1,6 +1,7 @@
 import { InventoryTab, VerificationStatus, AvailabilityStatus, type PropertyItem } from '../types/tlc.js';
 import { calculateGrossYield, formatIndianCurrencyFull, formatNumber, formatRateValue, normalizeSalePriceInr, primaryAmountForProperty } from './calculations.js';
 import { isPublicDiscoveryRow } from './publicPropertySearch.js';
+import { uniqueShortlistInventory } from './publicShortlist.js';
 
 export const MISSING = 'Not provided';
 export const NOT_APPLICABLE = 'Not applicable';
@@ -25,16 +26,10 @@ const textCell=(v:unknown):ComparisonCell=>{
 };
 
 export function comparisonSelection(rows: readonly PropertyItem[], ids: readonly string[]): PropertyItem[] {
-  const byId=new Map<string,PropertyItem>();
-  const duplicates=new Set<string>();
-  for(const p of rows){
-    if(byId.has(p.id))duplicates.add(p.id);
-    else byId.set(p.id,p);
-  }
-  return [...new Set(ids)].flatMap(id=>{
-    const p=byId.get(id);
-    return p && !duplicates.has(id) && isPublicDiscoveryRow(p) ? [p] : [];
-  }).slice(0,COMPARISON_LIMIT);
+  // Check all inventory rows, including restricted rows, for ambiguous IDs
+  // and canonical codes before selecting any public record.
+  const byId=new Map(uniqueShortlistInventory(rows).filter(isPublicDiscoveryRow).map(p=>[p.id,p]));
+  return [...new Set(ids)].flatMap(id=>{const p=byId.get(id);return p?[p]:[];}).slice(0,COMPARISON_LIMIT);
 }
 export function comparisonTransaction(p:PropertyItem):Transaction{
   const tabTx=p.tab===InventoryTab.PRE_LEASED?'Pre-Leased':p.tab===InventoryTab.OFFICE_LEASE||p.tab===InventoryTab.SHOP_LEASE?'Lease':p.tab===InventoryTab.OFFICE_OUTRIGHT||p.tab===InventoryTab.SHOP_OUTRIGHT?'Sale':'Unclear';

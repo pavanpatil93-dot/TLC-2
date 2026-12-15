@@ -1,0 +1,28 @@
+# Segment 05 release-readiness checklist — Cycle 14
+Baseline e4c2336 (Cycle 13): exact 511/511 regression, 8/8 real Chromium built-app scenarios, web/TypeScript and Android build green; Vercel deployment dpl_4rifzmrRkXQrTEgJfd8kz45jcASL READY, target preview, exact Git SHA. Direct HTTP runtime attempt failed DNS in execution environment; authenticated fetch tool can create a temporary share link, not used under read-only scope. No live preview interaction or live inventory counts certified.
+## Evidence inventory (cycles 01–13)
+| Cycle | Implemented scope | Evidence / outstanding |
+|---|---|---|
+| 01 | public search | regression + built-app search |
+| 02 | privacy/eligibility | projected UI gate; authoritative server policy still shared |
+| 03 | relevance/autocomplete | regression; no multilingual quality guarantee |
+| 04 | safe search URLs | browser restoration/referral |
+| 05 | comparison | browser across pages; Cycle14 collision fix |
+| 06 | shortlist/combined validation | browser shortlist; combined write not mounted |
+| 07 | geography | browser project groups; recorded not independently verified coordinates |
+| 08 | requirement recommendation | browser matcher; legacy public matcher route still shared |
+| 09 | bounded pagination | browser 320/390/768/1280 and 10k synthetic processing; full dataset still loaded |
+| 10 | browser integration | 8/8 latest baseline |
+| 11 | detail safety helper | isolated tests; shared detail mount pending |
+| 12 | account ownership controller | isolated tests; shared store still unowned |
+| 13 | selection HTTP/CAS | localhost synthetic transactions; no durable repo/auth adapter/Android consumer |
+## Required release gates
+- [ ] DEV1 reconcile #105/#121 with #115, #112 auth, #113 inventory/types/pricing, #108 matching/projections, #111 frontend and #114 project evidence. Eight related PR path lists had zero direct overlap at inspection; dependency changes still require combined CI.
+- [ ] Public detail guard, related selection, map link and legacy public matcher route fixed in actual shared runtime; authoritative server eligibility/price provenance verified.
+- [ ] Account selections actual authenticated raw HTTP mount and durable transactional repository, account lifecycle/shared store/legacy preference cleanup; no cross-account replay during token renewal. See SEGMENT05_ACCOUNT_SELECTION_SYNC.md.
+- [ ] Combined enquiry/site visit persistence and consent with CRM and GIA mandate authority; no false booking state.
+- [ ] Server-side pagination/index and payload/latency benchmark with approved data, or explicit DEV1 acceptance of current client-load limits.
+- [ ] Exact merged-candidate CI, built-app/browser + real authorized preview, verified public counts/privacy and referral behavior; responsive real device, PWA/Android auth/cache/sync.
+- [ ] Segment11 SEO canonical/indexability and project metadata regression on exact candidate.
+- [ ] Full Specification v1.1 traceability reviewed; release authority DEV1; no promotion without approval.
+Cycle14 changes are isolated comparison safety and test improvements; checklist is a release gate, not certification.

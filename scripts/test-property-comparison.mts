@@ -6,14 +6,14 @@ let count=0;function eq(a:unknown,b:unknown,n:string){assert.deepEqual(a,b,n);co
 const lease={id:'a',propertyCode:'LO-123',portfolio:'Commercial',tab:InventoryTab.OFFICE_LEASE,transactionType:'Lease',projectName:'Synthetic Business Centre',location:'Kharadi',propertyType:'Office',furnishing:'Furnished',archiveStatus:ArchiveStatus.ACTIVE,availabilityStatus:AvailabilityStatus.AVAILABLE,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',ownerName:'TLC Protected Owner',ownerPhone:'',unitNumber:'',remarks:'',source:'TLC Verified Inventory',priceOrRent:60000,rent:60000,carpetAreaSqFt:400,builtUpAreaSqFt:600,maintenanceText:'PRIVATE_FREE_TEXT',workstations:24,parking:'2 car parks',gstApplicable:true} as PropertyItem;
 const sale={...lease,id:'b',propertyCode:'OO-456',tab:InventoryTab.OFFICE_OUTRIGHT,transactionType:'Sale',priceOrRent:9000000,priceSale:9000000};
 const pre={...sale,id:'c',propertyCode:'PL-789',tab:InventoryTab.PRE_LEASED,transactionType:'Pre-Leased',rent:75000,roiPercent:99};
-const raw={...lease,id:'raw',ownerPhone:'PRIVATE_OWNER'};
-const unavailable={...lease,id:'closed',availabilityStatus:AvailabilityStatus.LEASED};
+const raw={...lease,id:'raw',propertyCode:'LO-901',ownerPhone:'PRIVATE_OWNER'};
+const unavailable={...lease,id:'closed',propertyCode:'LO-902',availabilityStatus:AvailabilityStatus.LEASED};
 eq(comparisonSelection([lease,sale,raw,unavailable],['b','a','raw','closed','a']).map(p=>p.id),['b','a'],'eligible ordered unique');
 eq(comparisonSelection([lease,{...lease,ownerPhone:'PRIVATE'}],['a']),[],'duplicate ID quarantined');
 eq(comparisonSelection([lease,{...lease,id:'p',approvalStatus:'Draft'}],['p']),[],'unpublished');
 eq(comparisonSelection([{...lease,availabilityRequiresReconfirmation:true} as PropertyItem],['a']),[],'restricted projection');
 eq(comparisonSelection([{...lease,portfolio:'Residential'}],['a']),[],'residential');
-eq(comparisonSelection(Array.from({length:6},(_,i)=>({...lease,id:String(i)})),['0','1','2','3','4','5']).length,4,'limit');
+eq(comparisonSelection(Array.from({length:6},(_,i)=>({...lease,id:String(i),propertyCode:'LO-'+(300+i)})),['0','1','2','3','4','5']).length,4,'limit');
 eq(comparisonEconomics(lease).askingRent,60000,'monthly asking rent');
 eq(comparisonEconomics(lease).askingSale,null,'no sale for lease');
 eq(comparisonEconomics(lease).leasePsf,100,'monthly built-up PSF');
@@ -58,4 +58,9 @@ eq(comparisonRows([{...lease,maintenanceText:'Call owner contact 9876543210'}]).
 eq(comparisonRows([{...lease,parking:'contact@example.test'}]).find(r=>r.label==='Parking')!.cells[0].status,'unverified','email in free text withheld');
 eq(screen.includes('myReferralToken'),false,'no unbound own referral cache');
 eq(screen.includes('ownReferralRequested,activeAccount.id'),true,'fresh staff and broker attribution account-bound');
+eq(comparisonSelection([lease,{...lease,id:'collision'}],['a']),[],'same canonical code quarantines selected listing');
+eq(comparisonSelection([lease,{...lease,id:'private-collision',propertyCode:'lo-123',ownerPhone:'PRIVATE'}],['a']),[],'restricted case-folded collision quarantines public listing');
+eq(comparisonSelection([lease,{...lease,id:'draft-collision',approvalStatus:'Draft'}],['a']),[],'unpublished collision quarantines public listing');
+eq(comparisonSelection([{...lease,propertyCode:'LO-123?private=1'}],['a']),[],'noncanonical public code excluded');
+eq(comparisonSelection([lease,sale,{...lease,id:'collision'}],['a','b']).map(p=>p.id),['b'],'unambiguous selection remains');
 console.log(`${count} property comparison assertions passed`);
