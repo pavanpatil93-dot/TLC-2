@@ -99,7 +99,7 @@ test('reverse lock order is resolved by PostgreSQL without partial approval or d
   }finally{if(open)await writer.query('ROLLBACK');writer.release();if(decision)await decision;}
 });
 
-import { createFixtureIntakeRepository,readFixtureClaimStatuses } from './fixtures/ownerClaimsIntakePostgres.ts';
+import { createFixtureIntakeRepository,readFixtureClaimStatuses,reconcileFixtureIntake } from './fixtures/ownerClaimsIntakePostgres.ts';
 import { executeClaimIntake } from '../server/ownerClaimsIntake.ts';
 const intakeSession=id=>({principal:{id,role:'Property Owner',status:'Active',tokenVerified:true},sessionId:'session-'+id,authorityVersion:2});
 const intakeRequest={propertyId:'P',expectedPropertyVersion:3,uploadIds:['U']};
@@ -122,4 +122,23 @@ test('intake audit failure rolls back claim, evidence and upload consumption',as
 test('intake rejects foreign uploads and revoked session; status rechecks session liveness',async()=>{
   await seedIntake();const repo=createFixtureIntakeRepository(pool),before=await intakeState();assert.equal((await executeClaimIntake(repo,intakeSession('B'),intakeRequest)).ok,false);assert.deepEqual(await intakeState(),before);assert.equal((await executeClaimIntake(repo,intakeSession('A'),intakeRequest)).ok,true);
   await pool.query("UPDATE owner_claim_fixture.sessions SET payload=jsonb_set(payload,'{active}','false') WHERE id=$1",['session-A']);assert.deepEqual(await readFixtureClaimStatuses(pool,intakeSession('A')),{ok:false,code:'FORBIDDEN'});assert.equal((await executeClaimIntake(repo,intakeSession('A'),intakeRequest)).ok,false);
+});
+test('lost intake COMMIT acknowledgement reconciles exact durable receipt without retry',async()=>{
+  await seedIntake();let commits=0;const wrapped={async connect(){const c=await pool.connect();return {async query(sql,params){const result=await c.query(sql,params);if(sql==='COMMIT'){commits++;throw Error('lost acknowledgement');}return result;},release(destroy){c.release(destroy);}};}};
+  const s=intakeSession('A');assert.deepEqual(await executeClaimIntake(createFixtureIntakeRepository(wrapped),s,intakeRequest),{ok:false,code:'CLAIM_UNCONFIRMED'});assert.equal(commits,1);const d=await intakeState();assert.equal(d.claims.length,1);assert.equal(d.audit.length,1);assert.deepEqual(await reconcileFixtureIntake(pool,s,intakeRequest),{ok:true,claimId:d.claims[0].id,status:'Pending Review'});assert.deepEqual(await intakeState(),d);
+  for(const r of [{...intakeRequest,expectedPropertyVersion:4},{...intakeRequest,uploadIds:['U','other']},{...intakeRequest,propertyId:'other'}])assert.equal((await reconcileFixtureIntake(pool,s,r)).ok,false);
+});
+test('intake receipt reconciliation rejects other claimant, stale authority and revoked session',async()=>{
+  await seedIntake();const s=intakeSession('A');assert.equal((await executeClaimIntake(createFixtureIntakeRepository(pool),s,intakeRequest)).ok,true);for(const invalid of [intakeSession('B'),{...s,sessionId:'session-B'},{...s,authorityVersion:3},{...s,principal:{...s.principal,tokenVerified:false}}])assert.equal((await reconcileFixtureIntake(pool,invalid,intakeRequest)).ok,false);
+  await pool.query("UPDATE owner_claim_fixture.sessions SET payload=jsonb_set(payload,'{active}','false') WHERE id=$1",['session-A']);assert.equal((await reconcileFixtureIntake(pool,s,intakeRequest)).ok,false);assert.equal((await intakeState()).audit.length,1);
+});
+test('intake receipt fails closed after evidence or consumed upload mutation',async()=>{
+  for(const mutation of ["UPDATE owner_claim_fixture.evidence SET payload=jsonb_set(payload,'{version}','2')","UPDATE owner_claim_fixture.claim_uploads SET payload=jsonb_set(payload,'{version}','3')","UPDATE owner_claim_fixture.properties SET payload=jsonb_set(payload,'{canonical}','false')"]){await seedIntake();const s=intakeSession('A');assert.equal((await executeClaimIntake(createFixtureIntakeRepository(pool),s,intakeRequest)).ok,true);assert.equal((await reconcileFixtureIntake(pool,s,intakeRequest)).ok,true);await pool.query(mutation);assert.equal((await reconcileFixtureIntake(pool,s,intakeRequest)).ok,false);assert.equal((await intakeState()).audit.length,1);}
+});
+test('independent concurrent upload inspection mutation wins before intake lock, no partial records',async()=>{
+  await seedIntake();const writer=await pool.connect();let open=false,intake;let signal;const reached=new Promise(resolve=>{signal=resolve;});
+  try{await writer.query('BEGIN');open=true;await writer.query("UPDATE owner_claim_fixture.claim_uploads SET payload=jsonb_set(jsonb_set(payload,'{inspection}','\"Rejected\"'),'{version}','2') WHERE id=$1",['U']);const writerPid=(await writer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const observed={async connect(){const c=await pool.connect();const pid=(await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;return {query(sql,params){const result=c.query(sql,params);if(sql.includes('owner_claim_fixture.claim_uploads')&&sql.includes('FOR UPDATE'))signal(pid);return result;},release(destroy){c.release(destroy);}};}};
+    intake=executeClaimIntake(createFixtureIntakeRepository(observed),intakeSession('A'),intakeRequest);let timer;const pid=await Promise.race([reached,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('intake did not reach upload lock')),5000);})]).finally(()=>clearTimeout(timer));let blocked=false;for(let i=0;i<100;i++){blocked=(await pool.query('SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS blocked',[writerPid,pid])).rows[0].blocked;if(blocked)break;await new Promise(resolve=>setTimeout(resolve,20));}assert.ok(blocked,'intake must wait on upload writer');await writer.query('COMMIT');open=false;assert.equal((await intake).ok,false);const d=await intakeState();assert.equal(d.claims.length,0);assert.equal(d.evidence.length,0);assert.equal(d.audit.length,0);assert.equal(d.uploads[0].consumed_claim_id,null);assert.equal(d.uploads[0].payload.inspection,'Rejected');assert.equal(d.property.submittedById,'original-submitter');assert.deepEqual(d.property.activeOwnerIds,[]);
+  }finally{if(open)await writer.query('ROLLBACK');writer.release();if(intake)await intake;}
 });
