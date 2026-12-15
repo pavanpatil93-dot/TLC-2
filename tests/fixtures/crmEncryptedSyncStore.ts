@@ -96,6 +96,7 @@ export class EncryptedSyncStore implements FencedSyncStorage{
     await this.write({...this.state,snapshots});return true;
   });}
   async close(){
+    if(this.closed)return;
     // Close immediately fences new requests, then drains any previously started write.
     this.closed=true;this.active=null;await this.tail;
     this.key.fill(0);await unlink(join(this.dir,'exclusive.lock'));
