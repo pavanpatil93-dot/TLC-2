@@ -33,6 +33,8 @@ on:
       - 'src/utils/useBoundedPage.ts'
       - 'src/components/PublicPagination.tsx'
       - 'scripts/test-public-pagination.mts'
+      - 'src/utils/publicDetailDiscovery.ts'
+      - 'scripts/test-public-detail-discovery.mts'
       - 'src/utils/matching.ts'
       - 'src/utils/projectMedia.ts'
       - '.github/workflows/segment-05-discovery-regression.yml'
@@ -63,3 +65,5 @@ jobs:
       - run: npx --no-install tsx scripts/test-public-recommendations.mts
 
       - run: npx --no-install tsx scripts/test-public-pagination.mts
+
+      - run: npx --no-install tsx scripts/test-public-detail-discovery.mts
