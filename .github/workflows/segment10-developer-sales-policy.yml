@@ -20,6 +20,10 @@ on:
       - 'docs/development/sql/segment10-visit-collection.proposal.sql'
       - 'tests/developer-visit-collection.fixture.sql'
       - 'tests/developer-visit-collection.test.ts'
+      - 'docs/development/sql/segment10-visit-continuation.proposal.sql'
+      - 'tests/developer-visit-continuation.fixture.sql'
+      - 'tests/developer-visit-continuation.test.ts'
+      - 'src/utils/developerVisitDashboard.ts'
       - '.github/workflows/segment10-developer-sales-policy.yml'
 permissions:
   contents: read
@@ -31,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --experimental-strip-types --test tests/developer-sales-policy.test.ts tests/developer-sales-evidence.test.ts tests/developer-visit-status.test.ts tests/developer-visit-collection.test.ts
+      - run: node --experimental-strip-types --test tests/developer-sales-policy.test.ts tests/developer-sales-evidence.test.ts tests/developer-visit-status.test.ts tests/developer-visit-collection.test.ts tests/developer-visit-continuation.test.ts
   persistence:
     runs-on: ubuntu-latest
     services:
@@ -119,3 +123,5 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-status.fixture.sql
       - name: Scoped visit collection and bounded aggregate reconciliation
         run: psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-collection.fixture.sql
+      - name: Scalable visit continuation and bounded scan fixtures
+        run: PGOPTIONS='-c statement_timeout=2000' psql -X -v ON_ERROR_STOP=1 -f tests/developer-visit-continuation.fixture.sql
