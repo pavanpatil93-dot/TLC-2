@@ -13,6 +13,9 @@ on:
       - 'server/enquiryStatus.ts'
       - 'server/crmDuplicateCandidates.ts'
       - 'server/crmSourceReview.ts'
+      - 'server/crmFoundationRepository.ts'
+      - 'tests/fixtures/crmFoundationMemory.ts'
+      - 'tests/crm-foundation-repository.test.ts'
       - 'tests/crm-source-review.test.ts'
       - 'tests/crm-duplicate-candidates.test.ts'
       - 'tests/crm-enquiry-status.test.ts'
@@ -42,6 +45,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts tests/crm-duplicate-candidates.test.ts tests/crm-source-review.test.ts
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts tests/crm-enquiry-privacy.test.ts tests/crm-enquiry-status.test.ts tests/crm-duplicate-candidates.test.ts tests/crm-source-review.test.ts tests/crm-foundation-repository.test.ts
         env:
           TLC_CRM_LOCAL_PG_TEST: '1'
