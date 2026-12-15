@@ -40,7 +40,7 @@ export function createCrmFoundationHttpRouter(service:Service, resolvePrincipal:
     if(!req.is('application/json')||!/^(?:application\/json)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(req.headers['content-type']??'')){fail(res,415,'UNSUPPORTED_MEDIA_TYPE');return;}next();
   };
   // Replays and original writes return the same committed receipt and HTTP 200.
-  router.post('/requirements',media,json,async(req,res)=>{
+  router.post('/requirements',media,json,async(req:Request,res:Response)=>{
     const command=decodeCrmCreate(req.body);
     const receipt=projectCrmReceipt(await service.create(res.locals.crmPrincipal,command));
     res.status(200).json({ok:true,receipt});
@@ -50,7 +50,7 @@ export function createCrmFoundationHttpRouter(service:Service, resolvePrincipal:
     const result=projectCrmRead(await service.read(res.locals.crmPrincipal,id),id);
     res.status(200).json({ok:true,...result});
   });
-  router.patch('/requirements/:id',media,json,async(req,res)=>{
+  router.patch('/requirements/:id',media,json,async(req:Request,res:Response)=>{
     const command=decodeCrmUpdate(req.params.id,req.body);
     const receipt=projectCrmReceipt(await service.update(res.locals.crmPrincipal,command),command.requirementId);
     res.status(200).json({ok:true,receipt});
