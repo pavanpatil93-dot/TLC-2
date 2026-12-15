@@ -346,3 +346,36 @@ test('independent external directory disagreement or read failure blocks mapping
   await assert.rejects(()=>f.applyTrustedFixtureMapping(admin,preflight,property.id,'1','CP-FIXTURE',undefined,'unavailable',unavailable),/external unavailable/);
   assert.deepEqual(await f.readProperties(),records);assert.equal(await f.receiptCount(),0);assert.equal((await f.mutationAudits()).length,0);
 },[source],[property],opts));
+
+import { createPostgresRepository } from '../server/db.js';
+import type { ServerRuntimeConfig } from '../server/config.js';
+import { randomUUID } from 'node:crypto';
+import { AvailabilityStatus, VerificationStatus, InventoryTab, type PropertyItem } from '../src/types/tlc.js';
+test('actual TLC PostgreSQL repository CAS preserves identity and rejects concurrent stale writes',async()=>{
+  // The fixed, explicitly enabled CI database is the sole connection target.
+  // The real repository is scoped to a new synthetic search_path.
+  const pool=syntheticInventoryPool();
+  const schema='runtime_cas_'+randomUUID().replace(/-/g,'');
+  const url=new URL('postgresql://tlc_fixture:fixture-only-password@localhost:55433/tlc_inventory_fixture');
+  url.searchParams.set('options','-c search_path='+schema);
+  const repo=createPostgresRepository({databaseUrl:url.toString(),isVercel:false} as ServerRuntimeConfig);
+  try{
+    await pool.query('CREATE SCHEMA '+schema);
+    await pool.query('CREATE TABLE '+schema+'.tlc_properties (id text PRIMARY KEY, property_code text NOT NULL, verification_status text NOT NULL, availability_status text NOT NULL, payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT NOW())');
+    const initial={...priced,id:'runtime-synthetic',propertyCode:'RUNTIME-SYNTHETIC',tab:InventoryTab.OFFICE_LEASE,transactionType:'Lease',availabilityStatus:AvailabilityStatus.AVAILABLE,verificationStatus:VerificationStatus.PENDING} as unknown as PropertyItem;
+    await pool.query('INSERT INTO '+schema+'.tlc_properties(id,property_code,verification_status,availability_status,payload) VALUES ($1,$2,$3,$4,$5)',[initial.id,initial.propertyCode,initial.verificationStatus,initial.availabilityStatus,JSON.stringify(initial)]);
+    const read=await repo.getPropertyByIdOrCode(initial.id);assert.ok(read);
+    await assert.rejects(()=>repo.compareAndSetProperty(read,{...read,propertyCode:'REPLACEMENT'}),/Immutable property identity/);
+    await assert.rejects(()=>repo.compareAndSetProperty(read,{...read,id:'other-id'}),/Immutable property identity/);
+    const a={...read,priceOrRent:45000,rent:45000,verificationStatus:VerificationStatus.VERIFIED};
+    const b={...read,priceOrRent:50000,rent:50000,verificationStatus:VerificationStatus.VERIFIED};
+    const outcomes=await Promise.all([repo.compareAndSetProperty(read,a),repo.compareAndSetProperty(read,b)]);
+    assert.equal(outcomes.filter(Boolean).length,1);assert.equal(outcomes.filter(x=>x===null).length,1);
+    const winner=outcomes.find(x=>x!==null);assert.ok(winner);
+    const persisted=await repo.getPropertyByIdOrCode(initial.id);
+    assert.deepEqual(persisted,winner);
+    assert.deepEqual(persisted,{...read,priceOrRent:winner.priceOrRent,rent:winner.rent,verificationStatus:VerificationStatus.VERIFIED});
+    const rows=await pool.query('SELECT id,property_code,verification_status,availability_status FROM '+schema+'.tlc_properties');
+    assert.deepEqual(rows.rows,[{id:initial.id,property_code:initial.propertyCode,verification_status:'Verified',availability_status:'Available'}]);
+  }finally{try{await repo.close();await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await pool.end();}}
+});
