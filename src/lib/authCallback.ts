@@ -32,3 +32,16 @@ export function parseAuthCallback(pathname: string, search: string, hash: string
   if (!tokenHash && accessToken && refreshToken) return {kind:'recovery',type:'recovery',accessToken,refreshToken};
   return rejected();
 }
+
+/** Separate opt-in confirmation command for a future explicit POST consumer.
+ * Never auto-exchange on page load (email scanners can prefetch links).
+ */
+export function parseEmailHashCallback(pathname: string, search: string, hash: string): {tokenHash:string;type:'email'|'signup'} | null {
+  if (pathname.replace(/\/+$/, '').toLowerCase() !== VERIFY_CALLBACK_PATH || hash) return null;
+  const params = new URLSearchParams(search);
+  if (Array.from(params.keys()).length !== 2 || params.getAll('token_hash').length !== 1 || params.getAll('type').length !== 1) return null;
+  const tokenHash = params.get('token_hash');
+  const type = params.get('type');
+  if (!tokenHash || !/^[A-Za-z0-9_-]{16,512}$/.test(tokenHash) || (type !== 'email' && type !== 'signup')) return null;
+  return {tokenHash,type};
+}
