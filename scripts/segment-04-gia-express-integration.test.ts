@@ -12,11 +12,13 @@ const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const media={id:'unit-photo',url:'data:image/png;base64,'+bytes.toString('base64'),scope:'UNIT',category:'Actual Office Interiors',propertyId:'fixture-1',approvedForPublic:true,approvalStatus:'Approved',isCover:true,sourceAttribution:'PRIVATE_ATTRIBUTION'};
 const row={id:'fixture-1',propertyCode:'WA-1',sourceRef:'Commercial Lease Inventory!R2',projectId:canonical,portfolio:'Commercial',tab:'Off Lease',transactionType:'Lease',propertyType:'Office Space',sourceMissingFromMasterSheet:false,verificationStatus:'Verified',approvalStatus:'Approved',availabilityStatus:'Available',archiveStatus:'Active',nonDummy:true,projectName:project.officialName,location:'Kharadi',priceOrRent:40000,rent:40000,carpetAreaSqFt:560,builtUpAreaSqFt:800,images:[],mediaItems:[media],ownerName:'PRIVATE_OWNER',ownerPhone:'PRIVATE_PHONE',unitNumber:'PRIVATE_UNIT',brokerName:'PRIVATE_BROKER',remarks:'PRIVATE_REMARKS'};
 const evidence={code:row.propertyCode,ref:row.sourceRef,projectId:'CP-0197',verification:'Confirmed / Verified',approval:'Approved for Publication',availability:'Available'};
+const sheetId='1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
+const trustedEvidence=()=>({sheetId,revision,currentRevision:revision,fetchedAt:new Date().toISOString(),complete:true,canonicalProjectCount:1,rows:[evidence]});
 const validRequest={contactConsent:true,requesterName:'Synthetic Visitor',requesterPhone:'0000000000',kind:'Site Visit'};
-async function fixture(t:any,inventory:any[]=[row],central:any[]=[]) {
+async function fixture(t:any,inventory:any[]=[row],central:any[]=[],sourceProvider:any=trustedEvidence,projects:any[]=[project]) {
  const enquiries:any[]=[],audit:any[]=[];
- const deps={config:{isProduction:true,isVercel:false,resolvedAllowedOrigins:[]},authService:{},db:{
- isConfigured:()=>true,listProjects:async()=>[project],applyProjectEdits:async(p:any)=>p,listCentralMedia:async()=>central,listProperties:async()=>inventory,
+ const deps={config:{isProduction:true,isVercel:false,resolvedAllowedOrigins:[]},authService:{},giaSourceEvidence:sourceProvider===null?undefined:async()=>sourceProvider(),db:{
+ isConfigured:()=>true,listProjects:async()=>projects,applyProjectEdits:async(p:any)=>p,listCentralMedia:async()=>central,listProperties:async()=>inventory,
  getPropertyByIdOrCode:async(id:string)=>inventory.find(p=>p.id===id||p.propertyCode.toLowerCase()===id.toLowerCase())??null,
  createEnquiry:async(record:any)=>{enquiries.push(record);return record;},recordAuditLog:async(record:any)=>{audit.push(record);}
  },masterSheet:{isConfigured:()=>false,isAuthorizedSheet:()=>false}} as unknown as TlcServerDeps;
@@ -79,7 +81,7 @@ test('KNOWN GAP: full-population duplicate includes ineligible cross-project cod
  const f=await fixture(t,[row,duplicate]);const r=await f.request(projectPath(canonical));observe(t,r.body.properties.length,0,1);
 });
 test('KNOWN GAP: source approval and revision evidence absent from actual selector',async t=>{
- const f=await fixture(t);
+ const f=await fixture(t,[row],[],()=>({...trustedEvidence(),currentRevision:'changed',rows:[{...evidence,approval:''}]}));
  const desired=Number(strictGiaPublication(row,{...evidence,approval:''},revision,'changed'));
  const r=await f.request(projectPath(canonical));observe(t,r.body.properties.length,desired,1);
 });
@@ -91,3 +93,42 @@ test('KNOWN GAP: project OG permits approved tower asset without independent per
  const f=await fixture(t,[row],[tower]);const r=await f.request('/api/og/image/project/'+canonical);
  observe(t,Buffer.isBuffer(r.body)&&r.body.equals(bytes),false,true);
 });
+
+if(enforce){
+ const verifyBlocked=async(f:any)=>{
+  assert.equal((await f.request(projectPath(canonical))).body.properties.length,0);
+  for(const key of [row.id,row.propertyCode])assert.equal((await f.request('/api/public/properties/'+key)).status,404);
+  assert.equal((await f.request(feed)).body.items.length,0);
+  assert.equal((await f.request(photo)).status,404);
+  assert.equal((await f.request('/api/enquiries/public',{...validRequest,propertyId:row.id})).status,404);
+  assert.equal(f.enquiries.length,0);
+ };
+ test('strict missing evidence provider fails closed',async t=>verifyBlocked(await fixture(t,[row],[],null)));
+ test('strict rejected evidence provider fails closed',async t=>verifyBlocked(await fixture(t,[row],[],()=>{throw Error('fixture unavailable');})));
+ test('strict stale snapshot fails closed',async t=>verifyBlocked(await fixture(t,[row],[],()=>({...trustedEvidence(),fetchedAt:new Date(Date.now()-16*60*1000).toISOString()}))));
+ test('strict wrong sheet and partial evidence fail closed',async t=>{
+  await verifyBlocked(await fixture(t,[row],[],()=>({...trustedEvidence(),sheetId:'wrong'})));
+  await verifyBlocked(await fixture(t,[row],[],()=>({...trustedEvidence(),complete:false})));
+ });
+ test('strict duplicate source evidence fails closed',async t=>verifyBlocked(await fixture(t,[row],[],()=>({...trustedEvidence(),rows:[evidence,{...evidence,code:' wa-1 ',ref:'Commercial Lease Inventory!R9',projectId:'CP-OTHER'}]}))));
+ test('strict source approval alone missing fails closed',async t=>verifyBlocked(await fixture(t,[row],[],()=>({...trustedEvidence(),rows:[{...evidence,approval:''}]}))));
+ test('strict canonical alias cannot select same-name unrelated project',async t=>{
+  const f=await fixture(t,[row],[],trustedEvidence,[{...project,id:'unrelated'},project]);
+  for(const a of aliases){const r=await f.request(projectPath(a));assert.equal(r.body.project.id,canonical);}
+ });
+ test('strict media grant must bind exact canonical project scope and asset URL',async t=>{
+  const m={...media,id:'project-photo',projectId:canonical,scope:'PROJECT',isProjectCover:true,propertyId:undefined};
+  const no=await fixture(t,[row],[m]);assert.equal((await no.request(projectPath(canonical))).body.centralMedia.length,0);
+  const yes=await fixture(t,[row],[m],()=>({...trustedEvidence(),projectMediaGrants:[{assetId:m.id,projectId:canonical,url:m.url,permissionEvidenceId:'synthetic-permission'}]}));
+  assert.equal((await yes.request(projectPath(canonical))).body.centralMedia.length,1);
+  assert.deepEqual((await yes.request('/api/og/image/project/'+canonical)).body,bytes);
+ });
+ test('strict non-GIA listing stays on ordinary public policy without provider',async t=>{
+  const other={...row,projectId:'other',projectName:'Fixture Other Building',propertyCode:'OTHER-1',sourceRef:'Commercial Lease Inventory!R10'};
+  const f=await fixture(t,[other],[],null);assert.equal((await f.request(feed)).body.items.length,1);assert.equal((await f.request(direct)).status,200);
+ });
+ test('strict ID/code namespace collision rejects direct lookup',async t=>{
+  const duplicate={...row,id:'other',propertyCode:row.id,projectId:'other',projectName:'Fixture Other Building',sourceRef:'Commercial Lease Inventory!R10',verificationStatus:'Pending'};
+  const f=await fixture(t,[row,duplicate]);assert.equal((await f.request(projectPath(canonical))).body.properties.length,0);assert.equal((await f.request(direct)).status,404);
+ });
+}
