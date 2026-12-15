@@ -35,7 +35,9 @@ import {
   LEASE_BUDGET_PRESETS,
   SALE_BUDGET_PRESETS,
   classifyLocationMatch,
+  canonicalizeLocation,
 } from '../utils/matching';
+import { matchesPublicSearch } from '../utils/publicPropertySearch';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -62,6 +64,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     toggleFavorite,
     canRevealPhones,
     setRoute,
+    openPropertyPage,
     activeAccount,
     isStaffSession,
     portalView,
@@ -185,12 +188,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       }
 
       const amt = primaryAmountForProperty(p);
+      // Missing asking amounts must not be represented as within a public budget.
+      if (!isStaff && (filter.minBudget != null || filter.maxBudget != null) && amt <= 0) return false;
       if (filter.minBudget != null && amt > 0 && amt < filter.minBudget) return false;
       if (filter.maxBudget != null && amt > 0 && amt > filter.maxBudget * toleranceFactor) {
         return false;
       }
 
-      if (q) {
+      if (q && !isStaff) {
+        if (!matchesPublicSearch(q, [p.propertyCode, p.projectName, p.location, canonicalizeLocation(p.location), p.propertyType, p.transactionType, p.furnishing].map(value => String(value ?? '')))) return false;
+      } else if (q) {
         const haystack = [
           p.propertyCode,
           p.projectName,
@@ -785,7 +792,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <td className="py-2 px-3 font-mono-num font-semibold whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => onOpenProperty(p)}
+                        onClick={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
                         className="hover:text-[#E96932]"
                       >
                         {p.propertyCode}
@@ -794,7 +801,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <td className="py-2 px-3 font-medium">
                       <button
                         type="button"
-                        onClick={() => onOpenProperty(p)}
+                        onClick={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
                         className="text-left hover:underline"
                       >
                         {p.projectName}
