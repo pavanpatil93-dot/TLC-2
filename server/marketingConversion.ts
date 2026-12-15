@@ -9,6 +9,7 @@ export interface AcceptedLeadEvidence {
   attributionConsent:boolean;
   consentVersion:string;
   consentRecordedAt:string;
+  consentRevokedAt?:string|null;
   capturedAt:string;
   // Derived from server-validated intake and verified broker attribution; not a request body.
   attribution:AttributionInput;
@@ -38,7 +39,7 @@ export async function recordLeadConversion(repository:ConversionRepository,enqui
     return await repository.transaction(async tx=>{
       const evidence=await tx.lockAcceptedLead(enquiryId);
       if(!evidence||evidence.enquiryId!==enquiryId||evidence.accepted!==true||evidence.commercial!==true||
-         evidence.attributionConsent!==true||evidence.consentVersion!=='tlc-marketing-attribution-v1')return 'not-eligible';
+         evidence.attributionConsent!==true||evidence.consentRevokedAt!=null||evidence.consentVersion!=='tlc-marketing-attribution-v1')return 'not-eligible';
       const consent=Date.parse(evidence.consentRecordedAt),captured=Date.parse(evidence.capturedAt),time=now.getTime();
       if(!Number.isFinite(consent)||!Number.isFinite(captured)||consent>captured||captured>time||time-captured>24*3600_000)return 'not-eligible';
       if(evidence.attribution.privacyOptOut||evidence.attribution.staff)return 'not-eligible';
