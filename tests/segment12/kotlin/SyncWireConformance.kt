@@ -90,8 +90,8 @@ private class StrictParser(private val text: String) {
                 val start = i
                 if (peek() == '-') i++
                 if (peek() == '0') i++ else {
-                    require(peek() in '1'..'9')
-                    while (peek() in '0'..'9') i++
+                    require(peek()?.let { it in '1'..'9' } == true)
+                    while (peek()?.let { it in '0'..'9' } == true) i++
                 }
                 val token = text.substring(start, i)
                 require(token != "-0")
@@ -155,7 +155,7 @@ fun main(args: Array<String>) {
                 val ack = parse(b64(fields[5]))
                 check(verifyAck(account, op, fields[3], ack))
                 check(!verifyAck("other-fixture-account", op, fields[3], ack))
-                val bad = (ack as Map<*, *>).toMutableMap()
+                val bad = (ack as Map<*, *>).entries.associate { it.key as String to it.value }.toMutableMap()
                 bad["resultingVersion"] = "4"
                 check(!verifyAck(account, op, fields[3], bad))
             }
