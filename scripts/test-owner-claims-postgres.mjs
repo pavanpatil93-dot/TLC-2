@@ -29,3 +29,36 @@ test('database uniqueness and foreign binding reject duplicate and unrelated res
 test('audit unique constraint failure rolls back reservation and CAS',async()=>{await seed();await pool.query('INSERT INTO owner_claim_fixture.audit VALUES($1,$2,$3,$4,$5,$6,$7)',['c1',5,'P','staff','Rejected',{},{}]);const before=await state();assert.deepEqual(await executeOwnerClaimDecision(repo,session,request()),{ok:false,code:'DECISION_UNCONFIRMED'});assert.deepEqual(await state(),before);});
 test('revoked actor, stale evidence and reviewer authority denied with no writes',async()=>{for(const [table,id,key,value] of [['sessions','staff-session','active',false],['evidence','c1','version',6],['authorities','reviewer','canReview',false],['authorities','A','status','Suspended']]){await seed();const column=table==='evidence'?'claim_id':'id';await pool.query(`UPDATE owner_claim_fixture.${table} SET payload=jsonb_set(payload,$2::text[],$3::jsonb) WHERE ${column}=$1`,[id,[key],JSON.stringify(value)]);const before=await state();assert.equal((await executeOwnerClaimDecision(repo,session,request())).ok,false);assert.deepEqual(await state(),before);}});
 test('committed acknowledgement loss reconciles exact decision without retry',async()=>{await seed();let commits=0;const wrapped={async connect(){const c=await pool.connect();return {async query(sql,params){const result=await c.query(sql,params);if(sql==='COMMIT'){commits++;throw Error('fixture acknowledgement lost');}return result;},release(destroy){c.release(destroy);}};}};assert.deepEqual(await executeOwnerClaimDecision(createFixtureClaimRepository(wrapped),session,request()),{ok:false,code:'DECISION_UNCONFIRMED'});assert.equal(commits,1);assert.equal(await reconcileFixtureDecision(pool,actor.id,request()),'committed');assert.equal(await reconcileFixtureDecision(pool,'wrong-actor',request()),'unconfirmed');assert.equal(await reconcileFixtureDecision(pool,actor.id,{...request(),reason:'other'}),'unconfirmed');assert.equal((await state()).audit.length,1);});
+
+// Hold the writer's row lock, then observe the decision connection blocked on it.
+// No timing-only assumption: pg_blocking_pids confirms the concurrent dependency.
+async function mutationWins(sql,params,lockFragment){
+  const writer=await pool.connect();let decision,open=false;
+  let signal;const started=new Promise(resolve=>{signal=resolve;});
+  try{
+    await writer.query('BEGIN');open=true;
+    await writer.query(sql,params);
+    const writerPid=(await writer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const observed={async connect(){const c=await pool.connect();const pid=(await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;return {query(sql,params){const result=c.query(sql,params);if(sql.includes(lockFragment)&&sql.includes('FOR UPDATE'))signal(pid);return result;},release(destroy){c.release(destroy);}};}};
+    decision=executeOwnerClaimDecision(createFixtureClaimRepository(observed),session,request());
+    let timer;
+    const pid=await Promise.race([started,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('decision did not reach dependency lock')),5000);})]).finally(()=>clearTimeout(timer));
+    let blocked=false;
+    for(let i=0;i<100;i++){
+      blocked=(await pool.query('SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS blocked',[writerPid,pid])).rows[0].blocked;
+      if(blocked)break;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.ok(blocked,'decision must be blocked by independent writer');
+    await writer.query('COMMIT');open=false;
+    const outcome=await decision;
+    assert.equal(outcome.ok,false);
+    const s=await state();assert.equal(s.reservations.length,0);assert.equal(s.audit.length,0);assert.ok(s.claims.every(c=>c.status==='Pending Review'));assert.equal(s.p.submittedById,'original-submitter');assert.deepEqual(s.p.activeOwnerIds,[]);
+  }finally{if(open)await writer.query('ROLLBACK');writer.release();if(decision)await decision;}
+}
+test('concurrent session revocation wins before approval lock; no decision or audit',async()=>{await seed();await mutationWins("UPDATE owner_claim_fixture.sessions SET payload=jsonb_set(payload,'{active}','false') WHERE id=$1",['staff-session'],'owner_claim_fixture.sessions');});
+test('concurrent reviewer permission removal wins before approval lock',async()=>{await seed();await mutationWins("UPDATE owner_claim_fixture.authorities SET payload=jsonb_set(jsonb_set(payload,'{canReview}','false'),'{version}','10') WHERE id=$1",['reviewer'],'owner_claim_fixture.authorities');});
+test('concurrent private evidence replacement invalidates the prior reviewed version',async()=>{await seed();await mutationWins("UPDATE owner_claim_fixture.evidence SET payload=jsonb_set(jsonb_set(payload,'{id}',to_jsonb($2::text)),'{version}','6') WHERE claim_id=$1",['c1','replacement-evidence'],'owner_claim_fixture.evidence');});
+test('concurrent canonical association invalidation prevents approval',async()=>{await seed();await mutationWins("UPDATE owner_claim_fixture.properties SET payload=jsonb_set(jsonb_set(payload,'{canonical}','false'),'{version}','4') WHERE id=$1",['P'],'owner_claim_fixture.properties');});
+test('durable audit visible on a separate database connection and append-only',async()=>{await seed();assert.equal((await executeOwnerClaimDecision(repo,session,request())).ok,true);const independent=new pg.Client({host:'127.0.0.1',port:5432,database:'tlc_owner_claim_fixture',user:'fixture',password:'fixture-only'});await independent.connect();try{const a=(await independent.query('SELECT * FROM owner_claim_fixture.audit WHERE claim_id=$1',['c1'])).rows;assert.equal(a.length,1);assert.equal(a[0].actor_id,'staff');assert.equal(a[0].status,'Approved');assert.equal(a[0].payload.evidenceId,'e-c1');assert.deepEqual(a[0].expected,{property:3,claim:4,claimant:2,evidence:5});await assert.rejects(independent.query('UPDATE owner_claim_fixture.audit SET status=$1 WHERE claim_id=$2',['Rejected','c1']),{code:'55000'});await assert.rejects(independent.query('DELETE FROM owner_claim_fixture.audit WHERE claim_id=$1',['c1']),{code:'55000'});}finally{await independent.end();}assert.equal(await reconcileFixtureDecision(pool,actor.id,request()),'committed');});
+test('reconciliation fails closed if canonical approval marker is inconsistent with audit',async()=>{await seed();assert.equal((await executeOwnerClaimDecision(repo,session,request())).ok,true);await pool.query("UPDATE owner_claim_fixture.properties SET payload=jsonb_set(payload,'{approvedClaimIds}','[]') WHERE id=$1",['P']);assert.equal(await reconcileFixtureDecision(pool,actor.id,request()),'unconfirmed');assert.equal((await state()).audit.length,1);});
