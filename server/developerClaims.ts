@@ -119,7 +119,7 @@ export async function changeDeveloperClaim(repo:ClaimLifecycleRepository,session
   return error(503,'Claim unavailable');
  }catch{return error(503,'Claim unavailable')}
 }
-const diagnostics=['missing','missing_verification','stale','revoked','verified'];
+const diagnostics=['missing','missing_verification','missing_provenance','stale','revoked','verified'];
 /** Project-scoped, bounded keyset page. Each request reauthorizes; no stable
  * multi-page snapshot or global counts. No applicant or evidence identifiers. */
 export async function readDeveloperClaimQueue(repo:ClaimLifecycleRepository,session:Session|null,input:{projectId?:unknown;limit?:unknown;after?:unknown}){
@@ -147,5 +147,47 @@ export async function readDeveloperClaimQueue(repo:ClaimLifecycleRepository,sess
   if(v.nextAfter!==null&&(!key(v.nextAfter)||v.nextAfter!==last||items.length!==limit||v.coverage!=='partial'))return error(503,'Claim unavailable');
   if(after===null&&v.nextAfter===null&&v.coverage!=='complete')return error(503,'Claim unavailable');
   return ok({projectId:project,items,nextAfter:v.nextAfter,coverage:v.coverage});
+ }catch{return error(503,'Claim unavailable')}
+}
+
+export interface ClaimProvenanceRepository {
+ intake(actor:string,account:string,project:string,kind:string,ref:string,namespace:string,source:string,digest:string,decision:string):Promise<unknown>;
+ decide(actor:string,ref:string,action:string,revision:string,decision:string):Promise<unknown>;
+}
+export function createClaimProvenanceRepository(db:ClaimQueryExecutor):ClaimProvenanceRepository {
+ const call=async(sql:string,params:readonly string[])=>{const result=await db.query(sql,params);if(result.rows.length!==1)throw Error('Unexpected evidence response');return result.rows[0].result};
+ return {
+  intake:(actor,account,project,kind,ref,namespace,source,digest,decision)=>call('SELECT tlc_developer_sales.intake_claim_evidence($1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::text,$8::text,$9::text) AS result',[actor,account,project,kind,ref,namespace,source,digest,decision]),
+  decide:(actor,ref,action,rev,decision)=>call('SELECT tlc_developer_sales.decide_claim_evidence($1::text,$2::text,$3::text,$4::bigint,$5::text) AS result',[actor,ref,action,rev,decision]),
+ };
+}
+/** Internal-only contract. Metadata must come from authorized intake after
+ * inspecting immutable source bytes, NOT directly from browser input. No upload
+ * or external evidence authentication is implemented here. */
+export async function intakeClaimEvidence(repo:ClaimProvenanceRepository,session:Session|null,metadata:{
+ accountId:unknown;projectId:unknown;kind:unknown;evidenceRef:unknown;sourceNamespace:unknown;sourceRef:unknown;contentSha256:unknown;decisionRef:unknown;
+}){
+ const denied=gate(session,true);if(denied)return denied;
+ const {accountId,projectId,kind,evidenceRef,sourceNamespace,sourceRef,contentSha256,decisionRef}=metadata;
+ if(!key(accountId)||!key(projectId)||!key(evidenceRef)||!key(sourceNamespace)||!key(sourceRef)||!key(decisionRef)||
+ (kind!=='organization'&&kind!=='authority')||typeof contentSha256!=='string'||!/^[a-f0-9]{64}$/.test(contentSha256))return error(400,'Invalid evidence metadata');
+ try{
+  const result=await repo.intake(session!.id,accountId,projectId,kind,evidenceRef,sourceNamespace,sourceRef,contentSha256,decisionRef);
+  if(result==='received'||result==='already_received')return ok({state:'received',ownershipApproved:false},result==='received'?201:200);
+  if(result==='conflict')return error(409,'Evidence conflicts with an existing record');
+  if(result==='denied')return error(404,'Claim unavailable');
+  return error(503,'Claim unavailable');
+ }catch{return error(503,'Claim unavailable')}
+}
+export async function decideClaimEvidence(repo:ClaimProvenanceRepository,session:Session|null,input:{evidenceRef:unknown;action:unknown;expectedRevision:unknown},serverDecisionRef:unknown){
+ const denied=gate(session,true);if(denied)return denied;
+ const {evidenceRef,action,expectedRevision}=input;
+ if(!key(evidenceRef)||!key(serverDecisionRef)||!revision(expectedRevision)||(action!=='verified'&&action!=='revoked'))return error(400,'Invalid evidence decision');
+ try{
+  const result=await repo.decide(session!.id,evidenceRef,action,expectedRevision,serverDecisionRef);
+  if(result===action)return ok({state:result,ownershipApproved:false});
+  if(result==='conflict'||result==='stale')return error(409,'Evidence changed; refresh before review');
+  if(result==='denied')return error(404,'Claim unavailable');
+  return error(503,'Claim unavailable');
  }catch{return error(503,'Claim unavailable')}
 }
