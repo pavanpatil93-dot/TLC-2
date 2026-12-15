@@ -1,0 +1,116 @@
+{
+  "contractVersion": 1,
+  "synthetic": true,
+  "oldSession": {
+    "accountId": "admin-1",
+    "epoch": "epoch-old"
+  },
+  "newSession": {
+    "accountId": "admin-1",
+    "epoch": "epoch-new"
+  },
+  "foreignSession": {
+    "accountId": "admin-2",
+    "epoch": "epoch-other"
+  },
+  "persisted": {
+    "accountId": "admin-1",
+    "revision": 5,
+    "entries": [
+      {
+        "command": {
+          "kind": "create",
+          "operationId": "done-op",
+          "description": "Earlier office",
+          "assignedToId": null,
+          "sourceId": "enq-1",
+          "transaction": "Lease"
+        },
+        "state": "acknowledged",
+        "attempt": 1,
+        "attemptEpoch": null,
+        "receipt": {
+          "requirementId": "2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+          "clientId": "2d4304e7-01b7-4be0-9b37-a4233b0f0001",
+          "version": 1
+        },
+        "reason": null
+      },
+      {
+        "command": {
+          "kind": "create",
+          "operationId": "pending-op",
+          "description": "Synthetic office",
+          "assignedToId": null,
+          "sourceId": "enq-2",
+          "transaction": "Lease"
+        },
+        "state": "sending",
+        "attempt": 1,
+        "attemptEpoch": "epoch-old",
+        "receipt": null,
+        "reason": null
+      }
+    ]
+  },
+  "recovered": {
+    "accountId": "admin-1",
+    "revision": 6,
+    "entries": [
+      {
+        "command": {
+          "kind": "create",
+          "operationId": "done-op",
+          "description": "Earlier office",
+          "assignedToId": null,
+          "sourceId": "enq-1",
+          "transaction": "Lease"
+        },
+        "state": "acknowledged",
+        "attempt": 1,
+        "attemptEpoch": null,
+        "receipt": {
+          "requirementId": "2d4304e7-01b7-4be0-9b37-a4233b0f0002",
+          "clientId": "2d4304e7-01b7-4be0-9b37-a4233b0f0001",
+          "version": 1
+        },
+        "reason": null
+      },
+      {
+        "command": {
+          "kind": "create",
+          "operationId": "pending-op",
+          "description": "Synthetic office",
+          "assignedToId": null,
+          "sourceId": "enq-2",
+          "transaction": "Lease"
+        },
+        "state": "retry",
+        "attempt": 1,
+        "attemptEpoch": null,
+        "receipt": null,
+        "reason": "UNCERTAIN_DELIVERY"
+      }
+    ]
+  },
+  "expectedDispatch": {
+    "accountId": "admin-1",
+    "epoch": "epoch-new",
+    "operationId": "pending-op",
+    "attempt": 2,
+    "method": "POST",
+    "path": "/requirements",
+    "body": {
+      "operationId": "pending-op",
+      "sourceId": "enq-2",
+      "transaction": "Lease",
+      "description": "Synthetic office",
+      "assignedToId": null
+    }
+  },
+  "notes": [
+    "All numbers must remain safe integers across JavaScript and Kotlin Long.",
+    "Never store session credentials or key material in these snapshots.",
+    "After process death, require a new verified session epoch; preserve original operation ID and acknowledged receipt."
+  ]
+}
