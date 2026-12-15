@@ -2,6 +2,10 @@ name: Segment 01 Modal Browser Regression
 on:
   pull_request:
     paths:
+      - 'src/lib/apiClient.ts'
+      - 'src/store/useTlcStore.ts'
+      - 'tests/fixtures/segment01-real-store.tsx'
+      - 'tests/segment01-real-store-browser.test.py'
       - 'src/components/AppShell.tsx'
       - 'src/components/StickyEnquiryBookingRail.tsx'
       - 'tests/fixtures/segment01-mounted-*'
@@ -44,3 +48,9 @@ jobs:
       - run: npx --no-install vite build
       - run: node tests/fixtures/segment01-mounted-bundle.mjs /tmp/tlc-modal-build/mounted.js
       - run: python tests/segment01-mounted-browser.test.py /tmp/tlc-modal-build/mounted.js "$(find dist/assets -maxdepth 1 -name 'index-*.css' | head -n 1)"
+      - run: >-
+          npx --no-install esbuild tests/fixtures/segment01-real-store.tsx
+          --bundle --platform=browser --format=iife --jsx=automatic
+          --define:process.env.NODE_ENV='"development"'
+          --outfile=/tmp/tlc-modal-build/real-store.js
+      - run: python tests/segment01-real-store-browser.test.py /tmp/tlc-modal-build/real-store.js
