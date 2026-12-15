@@ -134,6 +134,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
+  app.use(['/auth/verify-callback', '/auth/reset-callback'], (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    next();
+  });
+
   // Security headers for API responses (allow public cache on OG image routes)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
