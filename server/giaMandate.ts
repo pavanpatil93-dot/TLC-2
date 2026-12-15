@@ -29,3 +29,13 @@ export function selectGiaMandateInventory(items: readonly PropertyItem[], filter
     return code && counts.get(code) === 1 && (!filter || transaction(item) === filter);
   }).map(projectPublicProperty);
 }
+
+export function validateGiaShortlist(input: unknown, inventory: readonly PropertyItem[]): PropertyItem[] | null {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 20 ||
+      input.some(id => typeof id !== 'string' || !id.trim() || id.length > 128)) return null;
+  const ids = input.map(id => id.trim());
+  if (new Set(ids).size !== ids.length) return null;
+  const eligible = selectGiaMandateInventory(inventory);
+  const selected = ids.map(id => eligible.find(item => item.id === id));
+  return selected.every((item): item is PropertyItem => item !== undefined) ? selected : null;
+}
