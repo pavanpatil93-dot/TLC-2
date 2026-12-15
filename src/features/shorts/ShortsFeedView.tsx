@@ -16,9 +16,12 @@ export function ShortsFeedView({loadPage,onExplore}:ShortsFeedProps){
  const cards=useRef(new Map<string,HTMLElement>());
  useEffect(()=>{
    void controller.refresh();
-   const refreshOnReturn=()=>{if(document.visibilityState==='visible')void controller.refresh()};
+   const refreshOnReturn=()=>{if(document.visibilityState==='visible')void controller.refresh();else controller.cancel()};
    document.addEventListener('visibilitychange',refreshOnReturn);
-   return()=>{document.removeEventListener('visibilitychange',refreshOnReturn);controller.cancel()};
+   // Provisional visible-feed refresh policy; clear and reload rather than
+   // retain stale cards. Runtime approval and evidence TTL tuning still needed.
+   const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void controller.refresh()},60000);
+   return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refreshOnReturn);controller.cancel()};
  },[controller]);
  const busy=state.status==='loading'||state.status==='loading-more';
  const move=(index:number)=>{const item=state.items[index];if(item)cards.current.get(item.shortId)?.focus()};
@@ -35,7 +38,7 @@ export function ShortsFeedView({loadPage,onExplore}:ShortsFeedProps){
   </div>
   {state.status==='error'&&<div role="alert" className="tlc-shorts__notice"><p>{state.error}</p><button type="button" onClick={()=>void controller.refresh()}>Try again</button></div>}
   <div id={listId} className="tlc-shorts__list" role="region" aria-label="Commercial video feed" aria-busy={busy}>
-   {state.items.map((item,index)=><article key={item.shortId} ref={node=>{if(node)cards.current.set(item.shortId,node);else cards.current.delete(item.shortId)}} tabIndex={-1} aria-label={'Short '+(index+1)+' of '+state.items.length} className="tlc-shorts__card" onKeyDown={event=>{
+   {state.items.map((item,index)=><article key={item.shortId} ref={node=>{if(node)cards.current.set(item.shortId,node);else cards.current.delete(item.shortId)}} tabIndex={0} aria-label={'Short '+(index+1)+' of '+state.items.length} className="tlc-shorts__card" onKeyDown={event=>{
      if(event.target!==event.currentTarget)return;
      if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();move(index+(event.key==='ArrowDown'?1:-1))}
    }}>
