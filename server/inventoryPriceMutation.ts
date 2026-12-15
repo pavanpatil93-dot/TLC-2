@@ -14,7 +14,7 @@ export interface TrustedPriceContext {
   active:boolean; canEdit:boolean; canReverify:boolean;
   kind:CommercialPriceKind; explicitINR:boolean;
 }
-export type MutationResult={ok:true;price:Extract<PriceDecision,{ok:true}>;expectedVersion?:string;id?:string}|{ok:false;reason:string};
+export type MutationResult={ok:true;price:Extract<PriceDecision,{ok:true}>;expectedVersion?:string;id?:string;propertyCode?:string}|{ok:false;reason:string};
 const reject=(reason:string):MutationResult=>({ok:false,reason});
 function priceOnly(raw:unknown):raw is Input {
   return obj(raw)&&Object.keys(raw).every(k=>priceKeys.includes(k as typeof priceKeys[number]));
@@ -44,11 +44,11 @@ export function preparePricePatch(ctx:TrustedPriceContext,current:StoredPriceIde
   const secondary=ctx.kind==='lease'?'priceSale':'rent';
   next[secondary]=own(raw,secondary)?raw[secondary]:current[secondary];
   const price=validateCommercialAskingPrice(ctx.kind,next,'INR');
-  return price.ok?{ok:true,price,expectedVersion,id:current.id}:reject(price.reason);
+  return price.ok?{ok:true,price,expectedVersion,id:current.id,propertyCode:current.propertyCode}:reject(price.reason);
 }
 export function confirmsPersistedPrice(proposal:Extract<MutationResult,{ok:true}>,saved:StoredPriceIdentity,expectedKind:CommercialPriceKind):boolean{
   const a=proposal.price.amounts;
-  return (!proposal.id||saved.id===proposal.id)&&saved.kind===expectedKind&&
+  return (!proposal.id||saved.id===proposal.id)&&(!proposal.propertyCode||saved.propertyCode===proposal.propertyCode)&&saved.kind===expectedKind&&
     (!proposal.expectedVersion||Boolean(saved.version)&&saved.version!==proposal.expectedVersion)&&
     saved.priceOrRent===a.priceOrRent&&saved.priceSale===a.priceSale&&saved.rent===a.rent&&saved.askingPriceUnit==='INR';
 }
