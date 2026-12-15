@@ -1,5 +1,6 @@
+import type { User } from '@supabase/supabase-js';
 import type { Request, Response as ExpressResponse } from 'express';
-import { createAuthMiddlewares, type AuthService } from '../server/auth';
+import { buildPrincipalFromSupabaseUser, createAuthMiddlewares, type AuthService } from '../server/auth';
 import type { AuthenticatedPrincipal } from '../server/roles';
 import { UserRole } from '../src/types/tlc';
 import { test, afterEach } from 'node:test';
@@ -200,4 +201,61 @@ test('permission middleware allows an active authorized admin', () => {
   assert.deepEqual(permissionFixture('Active'), {
     statusCode: 200, code: undefined, nextCalls: 1, predicateCalls: 1,
   });
+});
+
+function syntheticAuthUser(userMetadata: Record<string, unknown> = {}, appMetadata: Record<string, unknown> = {}, email = 'synthetic@example.invalid'): User {
+  return {
+    id: 'synthetic-auth-uuid', aud: 'authenticated', email,
+    email_confirmed_at: '2026-12-15T00:00:00Z', created_at: '2026-12-15T00:00:00Z',
+    user_metadata: userMetadata, app_metadata: appMetadata,
+  };
+}
+
+test('editable metadata cannot assign external portal roles or approval', async () => {
+  for (const role of [UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER, UserRole.ADMIN]) {
+    const principal = await buildPrincipalFromSupabaseUser(syntheticAuthUser({role, account_status: 'Active'}), async () => null);
+    assert.equal(principal.role, UserRole.CLIENT);
+    assert.equal(principal.status, 'Active');
+  }
+});
+
+test('server-validated external registration preserves pending approval', async () => {
+  for (const role of [UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER]) {
+    const principal = await buildPrincipalFromSupabaseUser(syntheticAuthUser({role: UserRole.ADMIN, account_status: 'Active'}), async () => null, role);
+    assert.equal(principal.role, role);
+    assert.equal(principal.status, 'Pending Approval');
+  }
+});
+
+test('authoritative database role and suspension override both metadata sources', async () => {
+  const principal = await buildPrincipalFromSupabaseUser(
+    syntheticAuthUser({role: UserRole.DEVELOPER, account_status: 'Active'}, {role: UserRole.BROKER, status: 'Active'}),
+    async (id) => {
+      assert.equal(id, 'synthetic-auth-uuid');
+      return {role: UserRole.OWNER, status: 'Suspended'};
+    },
+    UserRole.BROKER,
+  );
+  assert.equal(principal.role, UserRole.OWNER);
+  assert.equal(principal.status, 'Suspended');
+});
+
+test('approved database profile retains legitimate portal access', async () => {
+  const principal = await buildPrincipalFromSupabaseUser(syntheticAuthUser({role: UserRole.CLIENT}), async () => ({role: UserRole.BROKER, status: 'Active'}));
+  assert.equal(principal.role, UserRole.BROKER);
+  assert.equal(principal.status, 'Active');
+});
+
+test('trusted app role without approval cannot inherit editable active status', async () => {
+  const principal = await buildPrincipalFromSupabaseUser(syntheticAuthUser({account_status: 'Active'}, {role: UserRole.DEVELOPER}), async () => null);
+  assert.equal(principal.role, UserRole.DEVELOPER);
+  assert.equal(principal.status, 'Pending Approval');
+});
+
+test('staff role with pending, missing or malformed trusted status fails closed', async () => {
+  for (const status of [undefined, 'Pending Approval', 'Invalid']) {
+    const principal = await buildPrincipalFromSupabaseUser(syntheticAuthUser({account_status: 'Active'}, {role: UserRole.ADMIN, status}, 'synthetic@theleasingcompany.in'), async () => null);
+    assert.equal(principal.role, UserRole.ADMIN);
+    assert.equal(principal.status, 'Suspended');
+  }
 });
