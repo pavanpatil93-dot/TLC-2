@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { isVerifiedPublicAvailable, isReverificationCandidate } from '../server/projections.js';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import { AvailabilityStatus, VerificationStatus, ArchiveStatus, UserRole, type PropertyItem } from '../src/types/tlc.js';
 
@@ -65,4 +66,33 @@ test('persisted unpublished record cannot report success', async () => {
 test('unauthenticated request cannot save', async () => {
   const r = await attempt(fixture, {}, 'unauthenticated');
   assert.equal(r.status,401); assert.equal(r.saves,0);
+});
+
+const wa = {...fixture, id:'wa-fixture', propertyCode:'WA-SYNTHETIC', sourceRef:'Commercial Lease Inventory!R2', approvalStatus:'Approved'} as PropertyItem;
+test('approved pending WhatsApp listing remains in reverification, never public', () => {
+  assert.equal(isVerifiedPublicAvailable(wa),false);
+  assert.equal(isReverificationCandidate(wa),true);
+  assert.equal(isVerifiedPublicAvailable({...wa, verificationStatus:VerificationStatus.VERIFIED}),true);
+  assert.equal(isVerifiedPublicAvailable({...wa, verificationStatus:VerificationStatus.VERIFIED, approvalStatus:'Pending Review'}),false);
+});
+test('public API excludes approved pending WA and preserves redaction', async () => {
+  const verified = {...fixture, id:'verified-fixture', verificationStatus:VerificationStatus.VERIFIED, approvalStatus:'Approved'} as PropertyItem;
+  const deps = {
+    config:{isProduction:false,resolvedAllowedOrigins:[]},
+    authService:{verifyAccessToken:async()=>null},
+    db:{listProperties:async()=>[wa,verified]},
+    masterSheet:{},
+  } as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try {
+    await once(server,'listening');
+    const address=server.address();
+    assert.ok(address && typeof address !== 'string');
+    const response=await fetch('http://127.0.0.1:'+address.port+'/api/properties/public');
+    assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.count,1);
+    assert.equal(body.items[0].id,verified.id);
+    assert.doesNotMatch(JSON.stringify(body),/WA-SYNTHETIC|PRIVATE_/);
+  } finally { await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve())); }
 });
