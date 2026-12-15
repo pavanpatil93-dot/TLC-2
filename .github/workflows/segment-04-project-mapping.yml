@@ -5,6 +5,7 @@ on:
       - 'scripts/segment-04-project-mapping-audit.test.mjs'
       - 'scripts/segment-04-gia-reconciliation.test.mjs'
       - 'scripts/segment-04-gia-mapping-proposal.test.mjs'
+      - 'scripts/segment-04-gia-transaction-contract.test.mjs'
       - '.github/workflows/segment-04-project-mapping.yml'
 permissions:
   contents: read
@@ -16,4 +17,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/segment-04-project-mapping-audit.test.mjs scripts/segment-04-gia-reconciliation.test.mjs scripts/segment-04-gia-mapping-proposal.test.mjs
+      - run: node --test scripts/segment-04-project-mapping-audit.test.mjs scripts/segment-04-gia-reconciliation.test.mjs scripts/segment-04-gia-mapping-proposal.test.mjs scripts/segment-04-gia-transaction-contract.test.mjs
