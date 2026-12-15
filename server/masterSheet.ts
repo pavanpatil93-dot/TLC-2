@@ -306,8 +306,24 @@ function inferBuildingGrade(
   return undefined;
 }
 
-function inferAvailability(raw: string | undefined): AvailabilityStatus {
-  const v = (raw || '').toLowerCase();
+function inferAvailability(raw: string | undefined, strictCommercial = false): AvailabilityStatus {
+  const v = (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (strictCommercial) {
+    // Canonical inventory status is a controlled field, not a free-text remark.
+    // Unknown, mixed and negated labels cannot establish availability or closure.
+    switch (v) {
+      case 'available': case 'active': case 'live': return AvailabilityStatus.AVAILABLE;
+      case 'sold': return AvailabilityStatus.SOLD;
+      case 'leased': case 'rented': return AvailabilityStatus.LEASED;
+      case 'withdrawn': case 'inactive': case 'closed': return AvailabilityStatus.WITHDRAWN;
+      case 'not available': case 'unavailable': return AvailabilityStatus.NOT_AVAILABLE;
+      case 'on hold': case 'hold': return AvailabilityStatus.ON_HOLD;
+      case 'token received': return AvailabilityStatus.TOKEN_RECEIVED;
+      case 'under negotiation': case 'negotiation': return AvailabilityStatus.UNDER_NEGOTIATION;
+      case 'verification pending': case 'pending verification': return AvailabilityStatus.VERIFICATION_PENDING;
+      default: return AvailabilityStatus.NOT_CONFIRMED;
+    }
+  }
   if (v.includes('sold')) return AvailabilityStatus.SOLD;
   if (v.includes('leased') || v.includes('rented')) return AvailabilityStatus.LEASED;
   if (v.includes('withdraw') || v.includes('inactive') || v.includes('closed')) {
@@ -646,7 +662,7 @@ interface ParsedInventoryAnalysis {
   newEligibleCount: number;
 }
 
-function parseInventoryTabRows(
+export function parseInventoryTabRows(
   sheetTitle: string,
   rows: string[][],
   meta: NonNullable<ReturnType<typeof inferTabFromSheetTitle>>,
@@ -692,6 +708,19 @@ function parseInventoryTabRows(
   }
 
   const headerMap = buildHeaderIndex(rows[0]);
+  const canonicalLease = sheetTitle === 'Commercial Lease Inventory';
+  const canonicalResale = sheetTitle === 'Commercial Resale Inventory';
+  const canonicalCommercial = canonicalLease || canonicalResale;
+  const exactCell = (row: string[], header: string): string => {
+    const index = headerMap.get(header);
+    return index === undefined ? '' : String(row[index] ?? '').trim();
+  };
+  const canonicalPositiveNumber = (row: string[], header: string): number => {
+    const value = exactCell(row, header).replace(/^₹\s*/, '').replace(/,/g, '').trim();
+    if (!/^\d+(?:\.\d+)?$/.test(value)) return 0;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
   const items: PropertyItem[] = [];
   const issues: MasterSheetDryRunSampleIssue[] = [];
   const incompleteRecords: IncompleteInventoryRecord[] = [];
@@ -754,8 +783,9 @@ function parseInventoryTabRows(
         'carpet',
       ])
     );
-    const builtUpAreaSqFt =
-      parseNumeric(
+    const builtUpAreaSqFt = canonicalCommercial
+      ? canonicalPositiveNumber(row, 'total built up area sq ft') || null
+      : parseNumeric(
         pickCell(row, headerMap, [
           'total built up area sq ft',
           'total built up area',
@@ -770,7 +800,7 @@ function parseInventoryTabRows(
       parseNumeric(pickCell(row, headerMap, ['saleable area', 'saleable', 'chargeable area'])) ||
       null;
 
-    const rawAvailability = pickCell(row, headerMap, [
+    const rawAvailability = canonicalCommercial ? exactCell(row, 'inventory status') : pickCell(row, headerMap, [
       'inventory status',
       'availability status',
       'available status',
@@ -779,7 +809,7 @@ function parseInventoryTabRows(
     ]);
     const availLabelKey = rawAvailability ? rawAvailability.trim().slice(0, 40) : '(blank)';
     availabilityLabels[availLabelKey] = (availabilityLabels[availLabelKey] || 0) + 1;
-    const availabilityStatus = inferAvailability(rawAvailability);
+    const availabilityStatus = inferAvailability(rawAvailability, canonicalCommercial);
 
     const earlyRemarks = pickCell(row, headerMap, ['remarks', 'notes', 'description']);
     if (
@@ -855,7 +885,9 @@ function parseInventoryTabRows(
       'unit type',
       'configuration',
     ]);
-    const rent = parseNumeric(
+    const rent = canonicalCommercial
+      ? canonicalPositiveNumber(row, canonicalLease ? 'asking rent month' : 'current monthly rent')
+      : parseNumeric(
       pickCell(row, headerMap, [
         'asking rent month',
         'monthly rent',
@@ -866,7 +898,9 @@ function parseInventoryTabRows(
         'rent',
       ])
     );
-    const salePrice = parseNumeric(
+    const salePrice = canonicalCommercial
+      ? canonicalResale ? canonicalPositiveNumber(row, 'base agreement value') : 0
+      : parseNumeric(
       pickCell(row, headerMap, [
         'base agreement value',
         'agreement value',
@@ -882,7 +916,9 @@ function parseInventoryTabRows(
 
     const rowMeta = resolveRowClassification(meta, rawTransaction, rawPropertyType, rent, salePrice);
     const isRental = isRentalTransactionTab(rowMeta.tab);
-    const priceOrRent = isRental ? rent || salePrice : salePrice || rent;
+    const priceOrRent = canonicalCommercial
+      ? (isRental ? rent : salePrice)
+      : (isRental ? rent || salePrice : salePrice || rent);
 
     const unitNumber = pickCell(row, headerMap, [
       'tower wing unit no',
@@ -1045,7 +1081,7 @@ function parseInventoryTabRows(
       inferredVer === VerificationStatus.VERIFIED &&
       availabilityStatus === AvailabilityStatus.AVAILABLE;
 
-    // Explicit approval in the authorized Master Sheet permits recent WhatsApp inventory to be listed without claiming owner verification.
+    // Preserve source approval independently; the public gate still requires verification.
     const canPublishWhatsApp =
       rowMeta.portfolio === 'Commercial' && /^WA-/i.test(code) &&
       missingFields.length === 0 && availabilityStatus === AvailabilityStatus.AVAILABLE &&
