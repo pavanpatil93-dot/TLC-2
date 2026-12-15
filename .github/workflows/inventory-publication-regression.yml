@@ -1,0 +1,17 @@
+name: Inventory Publication Regression
+on:
+  pull_request:
+  push:
+    branches:
+      - inventory/segment03-reverification-20261215
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx --no-install tsx --test tests/inventory-publication.test.ts
+      - run: npm run lint
