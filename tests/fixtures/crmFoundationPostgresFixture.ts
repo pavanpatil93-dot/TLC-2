@@ -13,6 +13,8 @@ export async function fixture() {
   const t=(name:string)=>q+'."'+name+'"';
   try {
     await pool.query(`CREATE SCHEMA ${q};
+      CREATE TABLE ${t('test_actors')} (account_id text PRIMARY KEY,role text NOT NULL,division text NOT NULL,active boolean NOT NULL);
+      INSERT INTO ${t('test_actors')} VALUES ('admin-1','Admin','Commercial',true),('admin-2','Admin','Commercial',true);
       CREATE TABLE ${t('verified_accounts')} (account_id text PRIMARY KEY, active boolean NOT NULL);
       CREATE TABLE ${t('assignees')} (account_id text PRIMARY KEY, active boolean NOT NULL, commercial boolean NOT NULL);
       CREATE TABLE ${t('source_evidence')} (
