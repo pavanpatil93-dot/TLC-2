@@ -38,7 +38,6 @@ import {
   calculateLoadingPercentage,
   computeDetailedCompleteness,
   formatIndianCurrency,
-  generateNextPropertyCode,
   isRentalTab,
   minimumRequiredMissingFields,
 } from '../utils/calculations';
@@ -64,6 +63,12 @@ import {
 import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminPanel';
 import { useTlcStore } from '../store/useTlcStore';
 
+function Choices({label,options,value,choose}:{label:string;options:readonly string[];value:string;choose:(choice:string)=>void}){
+  return <div role="group" aria-label={label} className="flex flex-wrap gap-2">{options.map(o=>
+    <button type="button" key={o} aria-pressed={value===o} onClick={()=>choose(o)}
+      className={'min-h-11 rounded-lg border px-3 text-sm font-medium '+(value===o?'border-orange-600 bg-orange-50 text-orange-900':'border-stone-300')}>{o}</button>
+  )}</div>;
+}
 type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
 
 interface PropertyUploadScreenProps {
@@ -94,15 +99,25 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   // Single Property Form State
   const [editingId, setEditingId] = useState<string | null>(null);
   const [tab, setTab] = useState<InventoryTab>(InventoryTab.OFFICE_LEASE);
+  const [offer,setOffer]=useState('');
+  const [terms,setTerms]=useState<Record<string,string>>({});
+  const [picked,setPicked]=useState(false);
+  const [kindPicked,setKindPicked]=useState(false);
+  const [localSearch,setLocalSearch]=useState(false);
+  const [preview,setPreview]=useState(false);
+  const clearOffer=()=>{setOffer('');setTerms({});setPreview(false)};
+  const term=(key:string,value:string)=>setTerms(prev=>({...prev,[key]:value}));
+  const secondAmount=Number(terms.amount);
+  const paired=!editingId && tab!==InventoryTab.PRE_LEASED && offer==='Yes';
   const [propertyCode, setPropertyCode] = useState(() =>
-    generateNextPropertyCode(InventoryTab.OFFICE_LEASE, properties)
+    'TLC-'+crypto.randomUUID()
   );
   const [projectSearch, setProjectSearch] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [projectName, setProjectName] = useState('');
   const [towerName, setTowerName] = useState('');
   const [developerName, setDeveloperName] = useState('');
-  const [location, setLocation] = useState('Kharadi');
+  const [location,setLocation]=useState('');
   const [unitNumber, setUnitNumber] = useState('');
   const [floor, setFloor] = useState('');
   const [propertyType, setPropertyType] = useState('Office');
@@ -216,6 +231,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setMode('single');
     setEditingId(item.id);
     setTab(item.tab);
+    clearOffer();setPicked(true);setKindPicked(true);
     setPropertyCode(item.propertyCode);
     setSelectedProjectId(item.projectId || '');
     setProjectName(item.projectName);
@@ -299,11 +315,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const resetForm = (nextTab: InventoryTab = InventoryTab.OFFICE_LEASE) => {
     requestId.current++;
+    clearOffer();setPicked(false);setKindPicked(false);setLocation('');setLocalSearch(false);
     setLoadingEdit(false);
     setResult('');
     setEditingId(null);
     setTab(nextTab);
-    setPropertyCode(generateNextPropertyCode(nextTab, properties));
+    setPropertyCode('TLC-'+crypto.randomUUID());
     setProjectSearch('');
     setSelectedProjectId('');
     setProjectName('');
@@ -360,7 +377,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const isRental = isRentalTab(tab);
   const meta = TAB_METADATA[tab];
-  const isShop = tab === InventoryTab.SHOP_LEASE || tab === InventoryTab.SHOP_OUTRIGHT;
+  const isShop = tab === InventoryTab.SHOP_LEASE || tab === InventoryTab.SHOP_OUTRIGHT || (tab===InventoryTab.PRE_LEASED && /shop|showroom/i.test(propertyType));
   const isResi = meta.portfolio === 'Residential';
   const canApprove = canApprovePublish(activeAccount.role);
 
@@ -445,7 +462,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         if (text === savedDepositText) return savedDeposit;
         return null;
       })(),
-      depositText: depositText.trim() || undefined,
+      depositText: (isRental||tab===InventoryTab.PRE_LEASED) && depositText.trim() || undefined,
       maintenanceText: maintenanceText.trim() || undefined,
       roiPercent: autoYield,
       tenantName: tenantName.trim() || undefined,
@@ -460,9 +477,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ownerPhone: ownerPhone.trim(),
       source: source.trim(),
       parking: parking.trim() || undefined,
-      workstations: workstations ? Number(workstations) || undefined : undefined,
-      cabins: cabins ? Number(cabins) || undefined : undefined,
-      conferenceRooms: conferenceRooms ? Number(conferenceRooms) || undefined : undefined,
+      workstations: !isShop && furnishing!==FurnishingType.BARE_SHELL && workstations ? Number(workstations) || undefined : undefined,
+      cabins: !isShop && furnishing!==FurnishingType.BARE_SHELL && cabins ? Number(cabins) || undefined : undefined,
+      conferenceRooms: !isShop && furnishing!==FurnishingType.BARE_SHELL && conferenceRooms ? Number(conferenceRooms) || undefined : undefined,
       frontageFt: frontageFt ? Number(frontageFt) || null : null,
       roadWidthFt: roadWidthFt ? Number(roadWidthFt) || null : null,
       powerLoadKw: powerLoadKw ? Number(powerLoadKw) || null : null,
@@ -471,7 +488,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       lockInMonths: lockInMonths ? Number(lockInMonths) || undefined : undefined,
       rentFreeDays: rentFreeDays ? Number(rentFreeDays) || null : null,
       escalationText: escalationText.trim() || undefined,
-      stampDutyPercent: stampDutyPct ? Number(stampDutyPct) || null : null,
+      stampDutyPercent: !isRental && stampDutyPct ? Number(stampDutyPct) || null : null,
       gstApplicable,
       bathrooms: bathrooms ? Number(bathrooms) || null : null,
       balconies: balconies ? Number(balconies) || null : null,
@@ -555,13 +572,27 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     remarks,
   ]);
 
-  const completeness = computeDetailedCompleteness(draftCandidate);
+  
   const missingForLive = minimumRequiredMissingFields(draftCandidate);
+  const transaction=tab===InventoryTab.PRE_LEASED?'Pre-Leased':isRental?'Lease':'Sale';
+  const progress=!picked?0:Math.round([picked,kindPicked,!!location.trim(),!!projectName.trim(),carpetNum>0,
+    amountNum>0,!!ownerName.trim(),/^\d{10}$/.test(ownerPhone.trim()),mediaItems.length>0,
+    !!floor.trim()].filter(Boolean).length*10);
+  const selectKind=(tx:string,kind:string)=>{
+    if(tx!==transaction){clearOffer();setAmountStr('');setPossession('');setDepositText('');setSavedDeposit(null);
+      setSavedDepositText('');setLeaseTenureMonths('');setLockInMonths('');setRentFreeDays('');
+      setEscalationText('');setTenantName('');setPreLeasedRent('');}
+    const office=kind==='Office';
+    handleTabChange(tx==='Pre-Leased'?InventoryTab.PRE_LEASED:tx==='Lease'?
+      office?InventoryTab.OFFICE_LEASE:InventoryTab.SHOP_LEASE:
+      office?InventoryTab.OFFICE_OUTRIGHT:InventoryTab.SHOP_OUTRIGHT);
+    setPropertyType(kind);
+  };
 
   const handleTabChange = (nextTab: InventoryTab) => {
     setTab(nextTab);
     if (!editingId) {
-      setPropertyCode(generateNextPropertyCode(nextTab, properties));
+      setPropertyCode('TLC-'+crypto.randomUUID());
     }
     if (nextTab === InventoryTab.SHOP_LEASE || nextTab === InventoryTab.SHOP_OUTRIGHT) {
       setPropertyType('Showroom / Retail Shop');
@@ -580,7 +611,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setProjectSearch(found.officialName);
     setDeveloperName(found.developerName);
     if ((CANONICAL_PUNE_LOCATIONS as readonly string[]).includes(found.locality)) {
-      setLocation(found.locality);
+      setLocation(found.locality);setLocalSearch(false);
     }
     notify(`Linked project ${found.officialName} (${found.reraNumber || 'Directory'})`, 'info');
   };
@@ -795,9 +826,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const saveListing = async (intent: 'draft' | 'review' | 'publish') => {
     if (saving || mediaUploading || loadingEdit) return;
-    if (!projectName.trim() || !propertyCode.trim() || exactCodeConflict) {
-      notify('Project Name and a unique Property Code are required.', 'warning');
+    if(!editingId && (!picked||!kindPicked)){notify('Choose transaction and property type first.','warning');return;}
+    if(paired && (intent!=='review'||!Number.isSafeInteger(secondAmount)||secondAmount<=(isRental?500:0)||amountNum<=0)){
+      notify('Enter both asking amounts in full rupees before submitting for review.','warning');return;
+    }
+    if (!location.trim() || !projectName.trim() || !propertyCode.trim() || exactCodeConflict) {
+      notify('Check the location, project and possible duplicates.', 'warning');
       return;
+    }
+    if(!editingId && intent!=='draft' && (progress<70||amountNum<=0||carpetNum<=0)){
+      notify('Complete 70% of the form, including carpet area and asking amount.','warning');return;
     }
     if (intent === 'publish') {
       if (!canApprove) {
@@ -832,14 +870,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setSaving(true);
     setResult('');
     try {
-      const saved = await upsertProperty(finalItem, !!editingId);
+      const request=paired?{...finalItem,secondListing:{...Object.fromEntries(Object.entries(terms).filter(([,v])=>v.trim())),amount:secondAmount}}:finalItem;
+      const saved = await upsertProperty(request, !!editingId);
       if (!saved) {
         setResult('Save not confirmed. Your entries are still here.');
         return;
       }
       const pending = saved.mediaItems?.filter(m => !m.approvedForPublic || m.approvalStatus !== 'Approved').length || 0;
       const status = intent === 'publish' ? 'published live' : saved.approvalStatus === 'Draft' ? 'saved as draft' : 'submitted for review';
-      const message = `${saved.propertyCode} ${status}.` + (pending ? ` ${pending} photos still need approval.` : '');
+      const message = paired?'Both listings submitted for separate review.':`${saved.propertyCode} ${status}.` + (pending ? ` ${pending} photos still need approval.` : '');
       if (!editingId) resetForm(tab);
       setResult(message);
       notify(message, 'success');
@@ -910,7 +949,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     resetForm(parsed.tab);
     setWaHighlights(parsed.detectedHighlights);
     setTab(parsed.tab);
-    setPropertyCode(generateNextPropertyCode(parsed.tab, properties));
+    clearOffer();setPicked(true);setKindPicked(true);
+    setPropertyCode('TLC-'+crypto.randomUUID());
     if (parsed.projectName) {
       setProjectName(parsed.projectName);
       setProjectSearch(parsed.projectName);
@@ -999,26 +1039,22 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
       {/* MODE 1: SINGLE PROPERTY FORM + MEDIA STUDIO */}
       {mode === 'single' && (
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 sm:gap-5">
-          <nav aria-label="Property form sections" className="xl:col-span-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3">
+        <div className="space-y-4 max-w-4xl mx-auto">
+          <div className="sticky top-0 z-20 rounded-xl border bg-white dark:bg-[#171C20] p-3 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <span className="text-sm font-semibold">Jump to a section</span>
-              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{completeness.percent}% details completed</span>
+              <strong>Listing completeness</strong>
+              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{progress}% details completed</span>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {[['tlc-upload-identity','1. Property'],['tlc-upload-pricing','2. Pricing'],['tlc-upload-media','3. Photos'],['tlc-upload-source','4. Private contact'],['tlc-upload-review','5. Review']].map(([id,label]) => (
-                <button key={id} type="button" onClick={() => document.getElementById(id)?.scrollIntoView({block:'start'})} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs font-medium hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]">{label}</button>
-              ))}
-            </div>
-          </nav>
+            <progress aria-label="Listing completeness" className="w-full h-2 accent-orange-600" max="100" value={progress}/></div>
+
           {/* Left 2 Columns: Dynamic Form */}
           <div className="min-w-0 xl:col-span-2 space-y-3 sm:space-y-5">
             {/* Category & Reference */}
-            <section id="tlc-upload-identity" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs">
+            <details open id="tlc-upload-identity" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Property and location</summary>
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <div>
                   <h3 className="text-sm font-bold">
-                    {editingId ? `Editing ${propertyCode}` : '1. Category & Project Identity'}
+                    {editingId ? `Editing ${propertyCode}` : '1. Transaction, property and location'}
                   </h3>
                   <p className="text-[#646D72] dark:text-[#9AA3A8]">
                     Form adapts automatically for Office, Retail and Pre-Leased listings
@@ -1035,23 +1071,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-1.5">
-                {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => handleTabChange(t)}
-                    aria-pressed={tab === t}
-                    className={`min-h-11 px-3 rounded-md font-medium border transition-colors ${
-                      tab === t
-                        ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                        : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4]'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
+              {!editingId && <div className="space-y-3">
+                <strong>Transaction type</strong>
+                <Choices label="Transaction type" options={['Lease','Sale','Pre-Leased']} value={picked?transaction:''}
+                  choose={tx=>{selectKind(tx,propertyType);setPicked(true)}}/>
+                {picked && <><strong>Property type</strong>
+                  <Choices label="Property type" options={['Office','Shop','Showroom']} value={kindPicked?propertyType:''}
+                    choose={kind=>{selectKind(transaction,kind);setKindPicked(true)}}/></>}
+              </div>}
 
               {/* Duplicate Warning Banner */}
               {duplicateMatches.length > 0 && (
@@ -1082,29 +1109,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium mb-1">Property Reference Code *</label>
-                  <input
-                    type="text"
-                    value={propertyCode}
-                    onChange={(e) => setPropertyCode(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
-                  />
-                </div>
 
                 <div>
                   <label className="block font-medium mb-1">Pune Micro-Market *</label>
-                  <select
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                  >
-                    {CANONICAL_PUNE_LOCATIONS.map((loc) => (
-                      <option key={loc} value={loc}>
-                        {loc}
-                      </option>
-                    ))}
-                  </select>
+                  <input type="search" aria-label="Pune locality" placeholder="Type a locality" className="min-h-11 w-full rounded-lg border bg-transparent px-3 text-base"
+                    value={location} onFocus={()=>setLocalSearch(true)} onChange={e=>{setLocation(e.target.value);setSelectedProjectId('');setLocalSearch(true)}}/>
+                  {localSearch && <Choices label="Matching localities" options={CANONICAL_PUNE_LOCATIONS.filter(x=>x.toLowerCase().includes(location.trim().toLowerCase())).slice(0,6)}
+                    value={location} choose={x=>{setLocation(x);setLocalSearch(false);setSelectedProjectId('')}}/>}
+
                 </div>
 
                 {/* Project Directory Search & Link */}
@@ -1230,10 +1242,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                 </div>
               </div>
-            </section>
+            </details>
 
             {/* Area, Pricing & Category Parameters */}
-            <section id="tlc-upload-pricing" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs">
+            <details open id="tlc-upload-pricing" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Area, pricing and specifications</summary>
               <div className="pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <h3 className="text-sm font-bold">2. Area, Pricing &amp; Category Specifications</h3>
               </div>
@@ -1294,43 +1306,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
                 <div>
                   <label className="block font-medium mb-1">Furnishing / Fit-out</label>
-                  <select
-                    value={furnishing}
-                    onChange={(e) => setFurnishing(e.target.value as FurnishingType)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                  >
-                    {Object.values(FurnishingType).map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
+                  <Choices label="Furnishing" options={Object.values(FurnishingType)} value={furnishing} choose={x=>setFurnishing(x as FurnishingType)}/>
+
                 </div>
 
-                <div>
-                  <label className="block font-medium mb-1">Availability</label>
-                  <select
-                    value={availability}
-                    onChange={(e) => setAvailability(e.target.value as AvailabilityStatus)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                  >
-                    {Object.values(AvailabilityStatus).map((a) => (
-                      <option key={a} value={a}>
-                        {a}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-medium mb-1">Possession</label>
-                  <input
-                    type="text"
-                    value={possession}
-                    onChange={(e) => setPossession(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                  />
-                </div>
+                {editingId && <div><p>Availability</p><Choices label="Availability" options={Object.values(AvailabilityStatus)} value={availability} choose={x=>setAvailability(x as AvailabilityStatus)}/></div>}
+                {isRental ? <div><p>Available from</p>
+                  <Choices label="Available from" options={['Immediately','Choose date']} value={possession==='Immediately'?'Immediately':possession?'Choose date':''}
+                    choose={x=>setPossession(x==='Immediately'?x:new Date().toISOString().slice(0,10))}/>
+                  {possession && possession!=='Immediately' && <input aria-label="Available from date" type="date" value={possession} className="min-h-11 rounded border bg-transparent" onChange={e=>setPossession(e.target.value)}/>}</div>
+                  : <label>Possession terms<input className="w-full min-h-11 rounded border bg-transparent px-3" value={possession} onChange={e=>setPossession(e.target.value)}/></label>}
 
                 <div>
                   <label className="block font-medium mb-1">Parking</label>
@@ -1402,17 +1387,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block font-medium mb-1">Building Grade</label>
-                    <select
-                      value={buildingGrade}
-                      onChange={(e) => setBuildingGrade(e.target.value as typeof buildingGrade)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    >
-                      <option value="Grade A+">Grade A+</option>
-                      <option value="Grade A">Grade A</option>
-                      <option value="Grade B">Grade B</option>
-                      <option value="Boutique">Boutique</option>
-                    </select>
+                    <Choices label="Building grade" options={['Grade A+','Grade A','Grade B','Boutique']} value={buildingGrade} choose={x=>setBuildingGrade(x as typeof buildingGrade)}/>
+
                   </div>
+                  {furnishing!==FurnishingType.BARE_SHELL && <>
                   <div>
                     <label className="block font-medium mb-1">Workstations</label>
                     <input
@@ -1440,6 +1418,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                     />
                   </div>
+                  </>}
                 </div>
               )}
 
@@ -1608,10 +1587,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </label>
                 </div>
               )}
-            </section>
+            </details>
 
             {/* Section 3: Photography & Media Studio */}
-            <section id="tlc-upload-media" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs">
+            <details open id="tlc-upload-media" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Photographs and media</summary>
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <div>
                   <h3 className="text-sm font-bold">3. Photography &amp; Media Upload</h3>
@@ -1633,46 +1612,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Photo Category (Auto-Suggests Scope)</label>
-                  <select
-                    value={defaultMediaCategory}
-                    onChange={(e) => handleDefaultCategoryChange(e.target.value as MediaCategory)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                  >
-                    <optgroup label="A. Project-Level Common Media (Reusable Across Project)">
-                      {PROJECT_MEDIA_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="B. Tower-Level Media (Reusable Across Same Tower)">
-                      {TOWER_MEDIA_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="C. Individual Property Media (Exclusive to This Unit)">
-                      {UNIT_MEDIA_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
+                  <details><summary className="cursor-pointer py-3">{defaultMediaCategory} · Change photo category</summary><Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={defaultMediaCategory} choose={x=>handleDefaultCategoryChange(x as MediaCategory)}/></details>
+
                 </div>
 
                 <div>
                   <label className="block font-medium mb-1">Media Scope Assignment</label>
-                  <select
-                    value={defaultMediaScope}
-                    onChange={(e) => setDefaultMediaScope(e.target.value as MediaScope)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-semibold"
-                  >
-                    <option value="UNIT">C. Exclusive Unit Media (Never Inherited)</option>
-                    <option value="TOWER">B. Tower-Level Media (Shared Across Same Tower)</option>
-                    <option value="PROJECT">A. Project-Level Media (Shared Across Project)</option>
-                  </select>
+                  <Choices label="Photo scope" options={['UNIT','TOWER','PROJECT']} value={defaultMediaScope} choose={x=>setDefaultMediaScope(x as MediaScope)}/>
+
                 </div>
 
                 <div>
@@ -1925,49 +1872,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px]"
                         />
                         <div className="grid grid-cols-2 gap-1.5">
-                          <select
-                            value={m.category}
-                            onChange={(e) => {
-                              const nextCat = e.target.value as MediaCategory;
-                              const nextScope = suggestScopeForCategory(nextCat);
-                              setMediaItems((prev) =>
-                                prev.map((x) =>
-                                  x.id === m.id
-                                    ? { ...x, category: nextCat, scope: nextScope }
-                                    : x
-                                )
-                              );
-                            }}
-                            className="rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-1.5 py-1 text-[11px]"
-                          >
-                            {ALL_CANONICAL_MEDIA_CATEGORIES.map((grp) => (
-                              <optgroup key={grp.scope} label={grp.scopeLabel}>
-                                {grp.categories.map((c) => (
-                                  <option key={c} value={c}>
-                                    {c}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            ))}
-                          </select>
+                          <details><summary className="cursor-pointer py-3">{m.category} · {m.scope||'UNIT'}</summary>
+                            <Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={m.category} choose={category=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,category:category as MediaCategory,scope:suggestScopeForCategory(category as MediaCategory)}:x))}/>
+                            <Choices label="Photo scope" options={['UNIT','TOWER','PROJECT']} value={m.scope||'UNIT'} choose={scope=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,scope:scope as MediaScope}:x))}/>
+                          </details>
 
-                          <select
-                            value={m.scope || 'UNIT'}
-                            onChange={(e) =>
-                              setMediaItems((prev) =>
-                                prev.map((x) =>
-                                  x.id === m.id
-                                    ? { ...x, scope: e.target.value as MediaScope }
-                                    : x
-                                )
-                              )
-                            }
-                            className="rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-1.5 py-1 text-[11px] font-semibold"
-                          >
-                            <option value="UNIT">Unit Only</option>
-                            <option value="TOWER">Tower Shared</option>
-                            <option value="PROJECT">Project Shared</option>
-                          </select>
                         </div>
 
                         <div className="flex items-center justify-between gap-1 text-[11px]">
@@ -2091,10 +2000,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   />
                 </div>
               </div>
-            </section>
+            </details>
 
             {/* Section 4: Confidential Source & Remarks */}
-            <section id="tlc-upload-source" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
+            <details open id="tlc-upload-source" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Private contact details</summary>
               <div className="pb-2 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <h3 className="text-sm font-bold">
                   4. Owner / Source Verification (Private — Excluded from Public &amp; WhatsApp Shares)
@@ -2121,12 +2030,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
                 <div>
                   <label className="block font-medium mb-1">Listing Source</label>
-                  <input
-                    type="text"
-                    value={source}
-                    onChange={(e) => setSource(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                  />
+                  {canApprove?<Choices label="Listing source" options={['Direct Owner','Broker','Developer','WhatsApp Group','Existing Database','Field Visit','Other']} value={source} choose={setSource}/>:<p>{activeAccount.role}</p>}
+
                 </div>
               </div>
               <div>
@@ -2138,7 +2043,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
               </div>
-            </section>
+            </details>
           </div>
 
           {/* Right Column: Live Calculations, Quality Gate & Submission Controls */}
@@ -2177,7 +2082,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       Completeness
                     </div>
                     <div className="text-sm font-bold font-mono-num mt-0.5">
-                      {completeness.percent}%
+                      {progress}%
                     </div>
                   </div>
                 </div>
@@ -2211,10 +2116,37 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 )}
               </section>
 
-              {/* Verification Gate */}
+              {!editingId && tab!==InventoryTab.PRE_LEASED && picked && kindPicked && <section className="rounded-xl border border-orange-300 p-4 space-y-3 text-sm">
+                <h3 className="font-bold">Is this property also available for {isRental?'sale':'lease'}?</h3>
+                <p>Reuse your property details and photos. Each listing is reviewed separately.</p>
+                <Choices label="Create a second listing" options={['Yes','No']} value={offer} choose={x=>{setOffer(x);setPreview(false);if(x==='No')setTerms({})}}/>
+                {paired && <>
+                  <label className="block">{isRental?'Expected selling price':'Monthly rent'} (₹) *
+                    <input inputMode="numeric" className="mt-1 block min-h-11 w-full rounded-lg border bg-transparent px-3 text-base" value={terms.amount||''}
+                      onChange={e=>{const val=e.target.value.replace(/,/g,'');if(/^\d{0,15}$/.test(val))term('amount',val)}}/></label>
+                  {secondAmount>0 && <p className="font-semibold">{formatIndianCurrency(secondAmount,!isRental)} {buaNum && buaNum>0?' · ₹'+(secondAmount/buaNum).toLocaleString('en-IN',{maximumFractionDigits:2})+' / built-up sq.ft.':''}</p>}
+                  {isRental && [['negotiable','Price negotiable'],['maintenanceIncluded','Maintenance included'],['parkingIncluded','Parking included']].map(([key,label])=>
+                    <div key={key}><p>{label}</p><Choices label={label} options={['Yes','No']} value={terms[key]||''} choose={x=>term(key,x)}/></div>)}
+                  {isRental?<div><p>Possession</p><Choices label="Sale possession" options={['Immediate','On transfer','Other']} value={terms.possession||''} choose={x=>term('possession',x)}/></div>:
+                    [['depositText','Deposit (amount or months)'],['lockInMonths','Lock-in (months)'],['escalationText','Escalation'],['possession','Available from (date or immediately)']].map(([key,label])=>
+                      <label key={key} className="block">{label}<input className="block w-full rounded border min-h-11 bg-transparent px-3" maxLength={400} value={terms[key]||''}
+                        onChange={e=>{if(key!=='lockInMonths'||/^\d{0,3}$/.test(e.target.value))term(key,e.target.value)}}/></label>)}
+                  <label className="block">Additional remarks for TLC<input className="block w-full min-h-11 rounded border px-3 bg-transparent" maxLength={400} value={terms.notes||''} onChange={e=>term('notes',e.target.value)}/></label>
+                </>}
+              </section>}
+              <button type="button" className="w-full min-h-11 border rounded-lg font-semibold" aria-expanded={preview} onClick={()=>setPreview(!preview)}>{preview?'Hide preview':paired?'Preview both listings':'Preview listing'}</button>
+              {preview && <div className="grid sm:grid-cols-2 gap-3">{(paired?[amountNum,secondAmount]:[amountNum]).map((amount,index)=>{
+                const lease=index?!isRental:isRental;
+                const cover=mediaItems.find(m=>m.isCover)??mediaItems[0];
+                return <article key={index} className="rounded-xl border p-3 space-y-2">
+                  {cover && <img src={cover.url} alt="Listing cover" className="w-full h-40 object-cover rounded-lg"/>}
+                  <b>{projectName} · {location}</b><p>{propertyType} · {index?(lease?'Lease':'Sale'):transaction}</p>
+                  <p>{carpetNum} sq.ft. carpet · {furnishing}</p>
+                  <strong>{amount>0?formatIndianCurrency(amount,lease):'Enter asking amount'}</strong>
+                </article>})}</div>}
               <section id="tlc-upload-review" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold">Publication Gate</h3>
+                  <h3 className="text-sm font-bold">Review and submit</h3>
                   <span
                     className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                       missingForLive.length === 0
@@ -2242,7 +2174,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <div className="space-y-2 pt-2">
                   {result && <p role="status" className="text-sm font-semibold">{result}</p>}
                   {(saving || loadingEdit) && <p role="status">{saving ? 'Saving listing…' : 'Loading listing…'}</p>}
-                  {canApprove && (
+                  {canApprove && !paired && (
                     <button
                       type="button"
                       disabled={saving || loadingEdit || mediaUploading || exactCodeConflict || missingForLive.length > 0}
@@ -2262,15 +2194,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         : 'bg-[#E96932] hover:bg-[#D85A24] text-[#121619]'
                     }`}
                   >
-                    Submit for Approval Review
+                    {paired?'Submit 2 listings for review':'Submit for approval review'}
                   </button>
                   <button
                     type="button"
-                    disabled={saving || loadingEdit || mediaUploading || exactCodeConflict}
+                    disabled={paired || saving || loadingEdit || mediaUploading || exactCodeConflict}
                     onClick={() => saveListing('draft')}
                     className="w-full min-h-11 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
                   >
-                    Save as Draft
+                    {paired?"Draft saving unavailable for paired listings":"Save as Draft"}
                   </button>
                 </div>
               </section>

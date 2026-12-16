@@ -1572,6 +1572,11 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ? await tlcApi.updateProperty(item.id, item, publish)
       : await tlcApi.createProperty(item, publish);
     const persisted = res.data?.item;
+    const companion = !exists && 'secondListing' in item ? (res.data as {companion?:PropertyItem}|undefined)?.companion : undefined;
+    if ('secondListing' in item && (!companion?.id || companion.id===persisted?.id)) {
+      notify('Both listings could not be confirmed. Check My Listings before retrying.','warning');
+      return null;
+    }
     if (!res.ok || !persisted || (exists && persisted.id !== item.id) ||
         (publish && (persisted.approvalStatus !== 'Approved' || persisted.verificationStatus !== VerificationStatus.VERIFIED))) {
       notify(res.message || 'Save was not confirmed. Check the listing before retrying.', 'warning');
@@ -1613,7 +1618,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      return { ...s, properties: nextList, centralMediaLibrary: nextCentral };
+      return { ...s, properties: companion ? [companion,...nextList.filter(p=>p.id!==companion.id)] : nextList, centralMediaLibrary: nextCentral };
     });
     void refreshAdminSummary();
     return persisted;

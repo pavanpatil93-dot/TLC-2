@@ -1,3 +1,4 @@
+import { pairedListing } from './pairedListing.js';
 import { directoryProjects, directoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
@@ -871,9 +872,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const isAdmin = isApprovalRole(principal.role);
         const today = new Date().toISOString().slice(0, 10);
         const generatedId = `prop-${crypto.randomUUID()}`;
-        const generatedCode =
+        const generatedCode = req.body?.secondListing !== undefined ? `TLC-${crypto.randomUUID()}-${payload.transactionType==="Lease"?"L":"S"}` :
           typeof payload.propertyCode==='string' && payload.propertyCode.trim() ? payload.propertyCode.trim() : `TLC-${crypto.randomUUID().slice(0,12)}`;
 
+        const form=payload as Partial<PropertyItem> & {secondListing?:unknown};
+        const terms=form.secondListing;
+        delete form.secondListing;
         const requestedApproval=payload.approvalStatus;
         // Do not import source provenance or client-owned identity/INR flags.
         delete payload.sourceRef;delete payload.sourceMissingFromMasterSheet;delete payload.sourceMissingDetectedAt;
@@ -901,6 +905,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           availabilityStatus: isAdmin
             ? payload.availabilityStatus ?? AvailabilityStatus.NOT_CONFIRMED
             : AvailabilityStatus.NOT_CONFIRMED,
+          source: isAdmin ? payload.source || 'TLC' : principal.role === 'Property Owner' ? 'Direct Owner' : principal.role,
           submittedById: principal.id,
           submittedByName: principal.name,
           submittedByRole: principal.role,
@@ -910,6 +915,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
           return;
         }
+        let companion:PropertyItem|undefined;
+        if(terms!==undefined){
+          if(requestedApproval!=='Pending Review'||req.get('X-TLC-Publish')==='1'){
+            res.status(422).json({ok:false,message:'Submit both listings for review.'});return;
+          }
+          sanitizedItem.verificationStatus=VerificationStatus.PENDING;
+          sanitizedItem.lastVerifiedDate='';
+          sanitizedItem.availabilityStatus=AvailabilityStatus.NOT_CONFIRMED;
+          companion=pairedListing(sanitizedItem,terms)??undefined;
+          if(!companion||!commercialFormPrice(companion)){
+            res.status(422).json({ok:false,message:'Check both asking amounts and terms.'});return;
+          }
+        }
         const saved = await db.createPropertyWithAudit(sanitizedItem,{
           actorId: principal.id,
           actorEmail: principal.email,
@@ -918,12 +936,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           resourceType: 'property',
           resourceId: sanitizedItem.id,
           metadata: { propertyCode: sanitizedItem.propertyCode, approvalStatus: sanitizedItem.approvalStatus },
-        });
+        },companion);
 
         if (!saved || !confirmPropertyPublication(sanitizedItem,saved).ok) {res.status(409).json({ok:false,message:'Property identity already exists or creation was not confirmed.'});return;}
         res.status(201).json({
           ok: true,
           item: isAdmin ? saved : projectPublicProperty(saved),
+          ...(companion ? {companion:isAdmin ? companion : projectPublicProperty(companion)} : {}),
         });
       } catch (err) {
         handleRouteError(res, err);

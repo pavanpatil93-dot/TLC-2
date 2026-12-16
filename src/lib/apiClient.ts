@@ -589,7 +589,7 @@ export const tlcApi = {
   },
 
   async createProperty(payload: Partial<PropertyItem>, publish = false) {
-    return apiRequest<{ ok: boolean; item: PropertyItem }>('/api/properties', {
+    return apiRequest<{ ok: boolean; item: PropertyItem; companion?:PropertyItem }>('/api/properties', {
       headers: publish ? {'X-TLC-Publish':'1'} : {},
       method: 'POST',
       body: JSON.stringify(payload),
