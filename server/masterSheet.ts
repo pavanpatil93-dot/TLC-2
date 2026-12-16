@@ -253,8 +253,16 @@ async function fetchGoogleAccessToken(
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Google OAuth token exchange failed (${response.status}): ${errText.slice(0, 180)}`);
+    const payload = await response.json().catch(() => null) as { error?: string; error_description?: string } | null;
+    const allowed = ['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_scope', 'invalid_request', 'access_denied'];
+    const code = allowed.includes(payload?.error ?? '') ? payload!.error : 'unknown';
+    const description = typeof payload?.error_description === 'string' ? payload.error_description : '';
+    const reason = /invalid jwt signature/i.test(description) ? 'signature_rejected'
+      : /account not found|account.*deleted|invalid email/i.test(description) ? 'account_unavailable'
+      : /short-lived|reasonable timeframe|iat|clock skew/i.test(description) ? 'token_time_rejected'
+      : 'unspecified';
+    console.warn('[google-oauth]', { status: response.status, code, reason });
+    throw new Error(`Google OAuth token exchange failed (${response.status})`);
   }
 
   const json = (await response.json()) as { access_token?: string };
