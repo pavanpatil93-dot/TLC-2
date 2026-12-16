@@ -43,3 +43,16 @@ export function cachedConfirmation(read:()=>Promise<ReadonlySet<string>>, now=Da
     return pending;
   };
 }
+
+/** Ambiguous canonical identities are withheld from every public surface. */
+export function uniqueInventoryIdentities<T extends {id:string; propertyCode:string}>(rows: readonly T[]): T[] {
+  const ids=new Map<string,number>(), codes=new Map<string,number>();
+  for (const row of rows) {
+    const id=String(row.id??'').trim(), code=codeKey(row.propertyCode);
+    ids.set(id,(ids.get(id)??0)+1); codes.set(code,(codes.get(code)??0)+1);
+  }
+  return rows.filter(row => {
+    const id=String(row.id??'').trim(), code=codeKey(row.propertyCode);
+    return !!id && id===row.id && !!code && ids.get(id)===1 && codes.get(code)===1;
+  });
+}

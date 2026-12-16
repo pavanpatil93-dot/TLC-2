@@ -1,4 +1,5 @@
 import { isPricePrivate } from './publicPrice';
+import { publicFloor } from './publicFloor';
 import { AreaRateBasis, DirectoryProject, InventoryTab, PropertyItem } from '../types/tlc';
 import {
   formatIndianCurrency,
@@ -87,8 +88,9 @@ export function formatPropertyForWhatsApp(
   lines.push(`*Building:* ${property.projectName || 'Not recorded'}`);
   lines.push(`*Micro-Market:* ${property.location}, Pune`);
 
-  if (property.floor && property.floor !== '-') {
-    lines.push(`*Floor:* ${property.floor}`);
+  const floor = publicFloor(property.floor);
+  if (floor) {
+    lines.push(`*Floor:* ${floor}`);
   }
   if (property.bhk) {
     lines.push(`*Configuration:* ${property.bhk}`);

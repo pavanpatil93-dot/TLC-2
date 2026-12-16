@@ -19,7 +19,7 @@ export function directoryMedia(rows: PropertyMediaItem[], staff: boolean) {
   const approved = rows.filter(row => row.approvedForPublic === true && row.approvalStatus === 'Approved');
   return staff ? approved : approved.map(row => select(row, [
     'id','url','category','caption','displayOrder','scope','projectId','projectName',
-    'propertyId','propertyCode','isCover','isProjectCover','approvedForPublic','approvalStatus',
+    'propertyId','propertyCode','towerName','isCover','isProjectCover','approvedForPublic','approvalStatus',
     'watermarked','sizeBytes','usageRights','addedAt','approvedAt',
   ]));
 }

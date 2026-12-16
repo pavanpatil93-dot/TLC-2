@@ -129,6 +129,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [builtUpArea, setBuiltUpArea] = useState('');
   const [saleableArea, setSaleableArea] = useState('');
   const [amountStr, setAmountStr] = useState('');
+  const [priceMode, setPriceMode] = useState<'public'|'on-request'>('on-request');
   const [depositText, setDepositText] = useState('');
   const [maintenanceText, setMaintenanceText] = useState('');
   const [leaseTenureMonths, setLeaseTenureMonths] = useState('');
@@ -253,6 +254,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ? item.rent ?? item.priceOrRent
       : item.priceSale ?? item.priceOrRent;
     setAmountStr(amt ? String(amt) : '');
+    setPriceMode(item.priceMode === undefined || item.priceMode === 'public' ? 'public' : 'on-request');
     setDepositText(item.depositText || '');
     setSavedDeposit(item.deposit ?? null);
     setSavedDepositText(item.depositText || '');
@@ -348,6 +350,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setBuiltUpArea('');
     setSaleableArea('');
     setAmountStr('');
+    setPriceMode('on-request');
     setRoiStr('');
     setTenantName('');
     setWorkstations('');
@@ -453,6 +456,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       carpetAreaSqFt: carpetNum,
       builtUpAreaSqFt: buaNum,
       saleableAreaSqFt: saleableArea ? Number(saleableArea) || null : null,
+      ...(canApprove ? {priceMode} : {}),
       priceOrRent: amountNum,
       priceSale: isRental ? null : amountNum,
       rent: isRental ? amountNum : tab === InventoryTab.PRE_LEASED && Number(preLeasedRent) > 0 ? Number(preLeasedRent) : null,
@@ -1306,6 +1310,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     </div>
                   )}
                 </div>
+
+                {canApprove && <div>
+                  <p className="block font-medium mb-1">Public price visibility</p>
+                  <Choices label="Public price visibility" options={['Public price','Price on request']}
+                    value={priceMode === 'public' ? 'Public price' : 'Price on request'}
+                    choose={value=>setPriceMode(value === 'Public price' ? 'public' : 'on-request')}/>
+                </div>}
 
                 <div>
                   <label className="block font-medium mb-1">Furnishing / Fit-out</label>

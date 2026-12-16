@@ -347,8 +347,8 @@ class MountedTests(unittest.TestCase):
         self.page.wait_for_function('fixture.calls().length===1')
         payload = self.page.evaluate('fixture.calls()[0]')
         self.assertEqual(payload['kind'],'public')
-        self.assertEqual(payload['payload']['projectId'],'prj-cp-0197')
-        self.assertEqual(payload['payload']['giaShortlistIds'],[str(i) for i in range(2,22)])
+        self.assertEqual(payload['payload']['projectId'],'project-fixture-1')
+        self.assertEqual(payload['payload']['projectShortlistIds'],[str(i) for i in range(2,22)])
         self.assertTrue(payload['payload']['contactConsent'])
         self.assertTrue(self.gia_unit('2').is_disabled())
         self.page.evaluate('fixture.complete(0)')
@@ -373,7 +373,7 @@ class MountedTests(unittest.TestCase):
         payload = self.page.evaluate('fixture.calls()[0]')
         self.assertEqual(payload['kind'],'auth')
         self.assertEqual(payload['payload']['requesterId'],'A')
-        self.assertEqual(payload['payload']['giaShortlistIds'],['2'])
+        self.assertEqual(payload['payload']['projectShortlistIds'],['2'])
 
     def test_gia_account_reset_and_non_gia_no_shortlist(self):
         self.page.evaluate("fixture.gia(['1','2'])")
@@ -386,7 +386,7 @@ class MountedTests(unittest.TestCase):
         self.fill('Synthetic B')
         self.submit().click()
         self.page.wait_for_function('fixture.calls().length===1')
-        self.assertNotIn('giaShortlistIds', self.page.evaluate('fixture.calls()[0].payload'))
+        self.assertNotIn('projectShortlistIds', self.page.evaluate('fixture.calls()[0].payload'))
 
     def test_nullable_map_and_evidence_label(self):
         self.page.get_by_role('link',name='Google Maps',exact=True).wait_for()
@@ -408,7 +408,7 @@ class MountedTests(unittest.TestCase):
         self.fill('Synthetic Guest')
         self.submit().click()
         self.page.wait_for_function('fixture.calls().length===1')
-        self.assertEqual(self.page.evaluate('fixture.calls()[0].payload.giaShortlistIds'),['null-area','zero-area','negative-area','invalid-area'])
+        self.assertEqual(self.page.evaluate('fixture.calls()[0].payload.projectShortlistIds'),['null-area','zero-area','negative-area','invalid-area'])
 
 
     def check_posting(self,width,role):

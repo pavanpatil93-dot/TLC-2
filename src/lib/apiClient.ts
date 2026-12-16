@@ -1006,6 +1006,7 @@ export const tlcApi = {
   },
 
   async submitPublicEnquiry(payload: {
+    projectShortlistIds?: string[];
     giaShortlistIds?: string[];
     contactConsent: boolean;
     kind: 'Site Visit' | 'Property Enquiry';

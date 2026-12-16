@@ -10,7 +10,7 @@ const db = { isConfigured: () => true, listProjects: async () => [project], list
 const sheet = { isConfigured: () => false } as unknown as Parameters<typeof buildOgMetadataForRoutePath>[4];
 const req = {} as Parameters<typeof buildOgMetadataForRoutePath>[1];
 const config = {} as Parameters<typeof buildOgMetadataForRoutePath>[2];
-const listing = { id: 'fixture', propertyCode: 'CP-FIXTURE', projectName: project.officialName, location: 'Kharadi', portfolio: 'Commercial', tab: 'Commercial Lease', approvalStatus: 'Approved', verificationStatus: VerificationStatus.VERIFIED, availabilityStatus: AvailabilityStatus.AVAILABLE, builtUpAreaSqFt: 800, priceOrRent: 40000, ownerName: 'PRIVATE_OWNER', ownerPhone: 'PRIVATE_PHONE', brokerName: 'PRIVATE_BROKER', brokerPhone: 'PRIVATE_BROKER_PHONE', unitNumber: 'PRIVATE_UNIT', remarks: 'PRIVATE_REMARKS' } as PropertyItem;
+const listing = { id: 'fixture', propertyCode: 'CP-FIXTURE', projectName: project.officialName, location: 'Kharadi', portfolio: 'Commercial', tab: 'Off Lease', archiveStatus: ArchiveStatus.ACTIVE, approvalStatus: 'Approved', verificationStatus: VerificationStatus.VERIFIED, availabilityStatus: AvailabilityStatus.AVAILABLE, builtUpAreaSqFt: 800, priceOrRent: 40000, ownerName: 'PRIVATE_OWNER', ownerPhone: 'PRIVATE_PHONE', brokerName: 'PRIVATE_BROKER', brokerPhone: 'PRIVATE_BROKER_PHONE', unitNumber: 'PRIVATE_UNIT', remarks: 'PRIVATE_REMARKS' } as PropertyItem;
 
 for (const alias of [project.id, 'gera-imperium-alpha', 'gera-imperium-alpha-kharadi']) {
   test('canonical lookup: ' + alias, () => assert.equal(findProjectBySlugOrId([project], alias)?.id, project.id));

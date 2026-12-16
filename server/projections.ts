@@ -2,6 +2,7 @@ import {isPricePrivate,publicPrice} from '../src/utils/publicPrice.js';
 import { publicFloor } from './inventoryLocation.js';
 import {
   ArchiveStatus,
+  InventoryTab,
   AvailabilityStatus,
   BrokerProfile,
   BrokerRequirement,
@@ -26,6 +27,11 @@ export function isClosedProperty(item: PropertyItem): boolean {
   return CLOSED_AVAILABILITY.has(item.availabilityStatus);
 }
 
+const COMMERCIAL_TABS = new Set<InventoryTab>([
+  InventoryTab.OFFICE_LEASE, InventoryTab.OFFICE_OUTRIGHT, InventoryTab.SHOP_LEASE,
+  InventoryTab.SHOP_OUTRIGHT, InventoryTab.PRE_LEASED,
+]);
+
 const CONFIRMED_LIVE_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.AVAILABLE,
   AvailabilityStatus.UNDER_NEGOTIATION,
@@ -46,7 +52,8 @@ export function isTestOrDummyListing(
 }
 
 export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
-  if (item.portfolio !== 'Commercial' || ['Resi Rent', 'Resi Resale', 'Und Const'].includes(item.tab)) return false;
+  if (item.portfolio !== 'Commercial' || !COMMERCIAL_TABS.has(item.tab) ||
+      item.archiveStatus !== ArchiveStatus.ACTIVE || !item.id?.trim() || !item.propertyCode?.trim()) return false;
   if (isTestOrDummyListing(item)) return false;
   if (isClosedProperty(item)) return false;
   if (item.sourceMissingFromMasterSheet) return false;
@@ -60,7 +67,7 @@ export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
     Number(item.carpetAreaSqFt || 0) > 0 ||
     Number(item.builtUpAreaSqFt || 0) > 0 ||
     Number(item.saleableAreaSqFt || 0) > 0;
-  if (!hasArea || !Number.isFinite(item.priceOrRent) || item.priceOrRent <= 0 || primaryAmountForProperty(item) !== item.priceOrRent) return false;
+  if (!hasArea || !Number.isFinite(item.priceOrRent) || item.priceOrRent <= 0 || primaryAmountForProperty({...item,priceMode:'public'}) !== item.priceOrRent) return false;
   return true;
 }
 
@@ -93,6 +100,11 @@ export function isApprovedPropertyMedia(property: PropertyItem, media: PropertyM
   } else if (!media.propertyId && !media.propertyCode) return false;
   return media.approvedForPublic === true && media.approvalStatus === 'Approved' &&
     typeof media.url === 'string' && media.url.trim().length > 0 &&
+    (media.scope === 'PROJECT' || media.scope === 'TOWER'
+      ? !!property.projectId && media.projectId === property.projectId &&
+        (media.scope !== 'TOWER' || (!!property.towerName && media.towerName?.trim().toLowerCase() === property.towerName.trim().toLowerCase()))
+      : (media.scope === 'UNIT' || !media.scope) &&
+        ((!!media.propertyId && media.propertyId === property.id) || (!!media.propertyCode && media.propertyCode === property.propertyCode))) &&
     (!media.propertyId || media.propertyId === property.id) &&
     (!media.propertyCode || media.propertyCode === property.propertyCode) &&
     (!media.projectId || media.projectId === property.projectId);
@@ -103,7 +115,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   const hidden = price?.priceMode==='on-request';
   const publicMedia = (item.mediaItems ?? []).filter(m => isApprovedPropertyMedia(item,m)).map(m => ({
     id:m.id, url:m.url.startsWith('data:image/') ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id) : m.url,
-    category:m.category,caption:hidden?undefined:m.caption,displayOrder:m.displayOrder,scope:m.scope,
+    category:m.category,caption:hidden?undefined:m.caption,displayOrder:m.displayOrder,scope:m.scope,towerName:m.towerName,
     projectId:m.projectId,projectName:m.projectName,
     propertyId:m.propertyId,propertyCode:m.propertyCode,isCover:m.isCover,isProjectCover:m.isProjectCover,
     approvedForPublic:true,approvalStatus:'Approved' as const,watermarked:m.watermarked,
@@ -111,6 +123,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   }));
   const fields=Object.fromEntries(publicPropertyFields.map(key => [key,item[key]]));
   // The public JSON response uses null for withheld amounts. Never mutate the stored row.
+  fields.priceMode = hidden ? 'on-request' : 'public';
   if (hidden) Object.assign(fields, {
       priceMode:'on-request',priceOrRent:null,rent:null,priceSale:null,
       deposit:null,depositText:undefined,roiPercent:null,agreementValue:null,

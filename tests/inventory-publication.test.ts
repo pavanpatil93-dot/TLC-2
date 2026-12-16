@@ -536,7 +536,7 @@ test('public inventory projection never exposes unknown persisted fields, unrevi
 test('actual public property photo endpoint rejects unrelated approved media and pending listings',async()=>{
   const valid={id:'media-valid',url:'data:image/png;base64,YQ==',category:'Cover',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,approvedForPublic:true,approvalStatus:'Approved',watermarked:true,addedAt:'2026-01-01'};
   let p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',mediaItems:[valid,{...valid,id:'media-other',propertyId:'unrelated'}]} as unknown as PropertyItem;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>null},db:{getPropertyByIdOrCode:async()=>p},masterSheet:{confirmedInventoryCodes:async()=>new Set([fixture.propertyCode])}} as unknown as TlcServerDeps;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>null},db:{getPropertyByIdOrCode:async()=>p,listProperties:async()=>[p]},masterSheet:{confirmedInventoryCodes:async()=>new Set([fixture.propertyCode])}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const url='http://127.0.0.1:'+a.port+'/api/public/photos/'+fixture.id+'/';
     const approved=await fetch(url+'media-valid');assert.equal(approved.status,200);assert.equal(approved.headers.get('cache-control'),'private, no-store');await approved.arrayBuffer();
@@ -549,7 +549,7 @@ test('actual public property detail blocks pending inventory even for active sta
   let p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved' as const,projectId:'prj-cp-0197'};
   const media={id:'good',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,url:'https://fixture.invalid/reviewed.png',category:'Cover',approvedForPublic:true,approvalStatus:'Approved'};
   const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'staff',role:UserRole.SUPER_ADMIN,status:'Active'})},
-    db:{getPropertyByIdOrCode:async()=>p,listProjects:async()=>[],listCentralMedia:async()=>[media,{...media,id:'other',propertyId:'another',url:'https://fixture.invalid/PRIVATE_OTHER'}]},masterSheet:{confirmedInventoryCodes:async()=>new Set([fixture.propertyCode])}} as unknown as TlcServerDeps;
+    db:{getPropertyByIdOrCode:async()=>p,listProperties:async()=>[p],listProjects:async()=>[],listCentralMedia:async()=>[media,{...media,id:'other',propertyId:'another',url:'https://fixture.invalid/PRIVATE_OTHER'}]},masterSheet:{confirmedInventoryCodes:async()=>new Set([fixture.propertyCode])}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const url='http://127.0.0.1:'+a.port+'/api/public/properties/'+fixture.id;
     const ok=await fetch(url);assert.equal(ok.status,200);const body=await ok.json();assert.equal(body.centralMediaLibrary.length,1);assert.doesNotMatch(JSON.stringify(body),/PRIVATE_/);
@@ -702,4 +702,17 @@ test('public inventory and detail HTTP responses redact every price mirror',asyn
       assert.doesNotMatch(JSON.stringify(body),/40000|PRIVATE_/);
     }
   }finally{server.close()}
+});
+
+test('price visibility is controlled by approval staff and defaults to private on creation',async()=>{
+  const input={...fixture,rent:40000,priceSale:null,priceMode:'public'};
+  const owner=await inventoryMutationHttp('POST','/api/properties',input,UserRole.OWNER);
+  assert.equal(owner.status,201);assert.equal(owner.candidate?.priceMode,'on-request');
+  const admin=await inventoryMutationHttp('POST','/api/properties',input,UserRole.ADMIN);
+  assert.equal(admin.status,201);assert.equal(admin.candidate?.priceMode,'public');
+  const existing={...fixture,submittedById:'actor-fixture',priceMode:'on-request' as const};
+  const forged=await inventoryMutationHttp('PATCH','/api/properties/'+fixture.id,{priceMode:'public'},UserRole.OWNER,'Active',existing);
+  assert.equal(forged.candidate?.priceMode,'on-request');
+  const invalid=await inventoryMutationHttp('PATCH','/api/properties/'+fixture.id,{priceMode:'invalid'},UserRole.ADMIN);
+  assert.equal(invalid.status,400);assert.equal(invalid.writes,0);
 });

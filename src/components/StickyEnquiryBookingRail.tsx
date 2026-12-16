@@ -21,7 +21,7 @@ interface StickyEnquiryBookingRailProps {
   onShareWhatsApp?: () => void;
   mapsUrl: string | null;
   mapsLabel?: string;
-  giaEligibleUnits?: PropertyItem[];
+  eligibleProjectUnits?: PropertyItem[];
   canonicalUrl: string;
   onBeforePostProperty?: () => void;
 }
@@ -42,7 +42,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   onShareWhatsApp,
   mapsUrl,
   mapsLabel,
-  giaEligibleUnits,
+  eligibleProjectUnits,
   canonicalUrl,
   onBeforePostProperty,
   sessionGeneration,
@@ -70,17 +70,16 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   const dateField = accessibleField(fieldScope, 'date');
   const timeField = accessibleField(fieldScope, 'time');
   const messageField = accessibleField(fieldScope, 'message');
-  // Only the canonical GIA project may consume the server-projected visit list.
-  // The server still revalidates all selected IDs when a request is submitted.
+  // The server revalidates every selected unit against the requested project.
   const eligibleUnits = React.useMemo(() => {
-    if (mode !== 'project' || project?.id !== 'prj-cp-0197') return [];
-    const units = (giaEligibleUnits ?? []).filter(unit =>
-      unit.projectId === 'prj-cp-0197' && typeof unit.id === 'string' &&
+    if (mode !== 'project' || !project?.id) return [];
+    const units = (eligibleProjectUnits ?? []).filter(unit =>
+      unit.projectId === project.id && typeof unit.id === 'string' &&
       unit.id.trim() === unit.id && unit.id.length > 0 && unit.id.length <= 128);
     const counts = new Map<string, number>();
     for (const unit of units) counts.set(unit.id, (counts.get(unit.id) ?? 0) + 1);
     return units.filter(unit => counts.get(unit.id) === 1);
-  }, [mode, project?.id, giaEligibleUnits]);
+  }, [mode, project?.id, eligibleProjectUnits]);
   const eligibleUnitIds = React.useMemo(() => new Set(eligibleUnits.map(unit => unit.id)), [eligibleUnits]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const eligibleIds = selectedIds.filter(id => eligibleUnitIds.has(id)).slice(0, 20);
@@ -225,7 +224,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
 
     // The server enquiry receipt is authoritative. Do not create a second local CRM record.
     const payload = {
-      ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
+      ...(eligibleIds.length ? { projectShortlistIds: eligibleIds } : {}),
       contactConsent,
       partnerConsent: partnerConsentFor(partnerOffer, partnerAccepted),
       kind: enquiryMode,

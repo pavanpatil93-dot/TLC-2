@@ -138,7 +138,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
   const allUnits = useMemo(() => {
     if (!project) return [];
-    if (project.id === 'prj-cp-0197' && !isStaff) return fetchedUnits;
+    if (!isStaff) return fetchedUnits;
     const map = new Map<string, PropertyItem>();
     const eligible = (p: PropertyItem) => !p.sourceMissingFromMasterSheet &&
       !isClosedOrArchived(p) && (isStaff || p.verificationStatus === VerificationStatus.VERIFIED);
@@ -462,7 +462,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <StickyEnquiryBookingRail
             mode="project"
             project={project}
-            giaEligibleUnits={project.id === "prj-cp-0197" ? fetchedUnits : undefined}
+            eligibleProjectUnits={fetchedUnits}
             sticky={false}
             onShareWhatsApp={() => onShareProject(project, verifiedCount)}
             mapsUrl={mapsUrl}

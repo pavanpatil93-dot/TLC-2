@@ -1,6 +1,6 @@
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
-import { codeKey } from './confirmedInventory.js';
+import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
@@ -11,7 +11,7 @@ import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } fr
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
 import { canReceivePartnerLead, enquiryRetryIdentity, validRetryKey, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { createPartnerOffer, deliveryFromOffer, StalePartnerConsent } from './enquiryPartnerOffer.js';
-import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
+import { validateProjectShortlist } from './projectShortlist.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -195,11 +195,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     ...db,
     async listProperties() {
       const [rows, codes] = await Promise.all([db.listProperties(), confirmation()]);
-      return rows.filter(item=>codes.has(codeKey(item.propertyCode)));
+      return uniqueInventoryIdentities(rows).filter(item=>codes.has(codeKey(item.propertyCode)));
     },
     async getPropertyByIdOrCode(id) {
-      const item = await db.getPropertyByIdOrCode(id);
-      return item && (await confirmation()).has(codeKey(item.propertyCode)) ? item : null;
+      const [rows, codes] = await Promise.all([db.listProperties(), confirmation()]);
+      const key=String(id).trim().toLowerCase();
+      const matches=uniqueInventoryIdentities(rows).filter(item =>
+        (item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key) && codes.has(codeKey(item.propertyCode)));
+      return matches.length===1 ? matches[0] : null;
     },
   };
   const app = express();
@@ -901,6 +904,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const isAdmin = isApprovalRole(principal.role);
+        if (isAdmin && payload.priceMode !== undefined && !['public','on-request'].includes(payload.priceMode)) {
+          res.status(400).json({ok:false,message:'Invalid price visibility.'}); return;
+        }
+        const priceMode = isAdmin && payload.priceMode === 'public' ? 'public' : 'on-request';
         const today = new Date().toISOString().slice(0, 10);
         const generatedId = `prop-${crypto.randomUUID()}`;
         const generatedCode = req.body?.secondListing !== undefined ? `TLC-${crypto.randomUUID()}-${payload.transactionType==="Lease"?"L":"S"}` :
@@ -923,6 +930,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const sanitizedItem: PropertyItem = {
           ...(payload as PropertyItem),
           ...pricing,
+          priceMode,
           id: generatedId,
           propertyCode: generatedCode,
           dateAdded: payload.dateAdded || today,
@@ -1011,6 +1019,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         let patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
         if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId)) {
           res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
+        }
+        if (isAdmin && patch.priceMode !== undefined && !['public','on-request'].includes(patch.priceMode)) {
+          res.status(400).json({ok:false,message:'Invalid price visibility.'}); return;
         }
         // These fields are never assigned by the general edit body.
         delete patch.sourceRef; delete patch.sourceMissingFromMasterSheet; delete patch.sourceMissingDetectedAt;
@@ -1809,13 +1820,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
       const matchingProject = projects.find(item => item.id === project.id) ?? project;
-      const publicUnits = project.id === GIA_PROJECT_ID ? selectGiaMandateInventory(allProps) : allProps
-        .filter((p) => {
-          if (!isVerifiedPublicAvailable(p)) return false;
-          const m = matchProjectForProperty(p, [matchingProject]);
-          return m !== null;
-        })
-        .map(projectPublicProperty);
+      const publicUnits = allProps.filter(p => {
+        if (!isVerifiedPublicAvailable(p) || (p.projectId && p.projectId !== project.id)) return false;
+        return matchProjectForProperty(p, projects.filter(row => row.division === 'Commercial'))?.id === matchingProject.id;
+      }).map(projectPublicProperty);
 
       const approvedCentral = mediaAll.filter((m) => {
         if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
@@ -2593,16 +2601,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
-      const shortlist = (req.body as { giaShortlistIds?: unknown })?.giaShortlistIds;
+      const shortlistBody = req.body as { projectShortlistIds?: unknown; giaShortlistIds?: unknown };
+      if (shortlistBody?.projectShortlistIds !== undefined && shortlistBody?.giaShortlistIds !== undefined) {
+        res.status(400).json({ok:false,message:'Provide one project shortlist.'}); return;
+      }
+      const shortlist = shortlistBody?.projectShortlistIds ?? shortlistBody?.giaShortlistIds;
       let shortlistNote = '';
       if (shortlist !== undefined) {
-        const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
-          ? validateGiaShortlist(shortlist, await publicDb.listProperties()) : null;
+        const selected = !resolvedProperty && resolvedProject
+          ? validateProjectShortlist(shortlist, resolvedProject.id, await publicDb.listProperties()) : null;
         if (!selected) {
-          res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
+          res.status(400).json({ ok: false, message: 'Select currently available properties from this project only.' });
           return;
         }
-        shortlistNote = '\nGIA shortlist: ' + selected.map(item => item.propertyCode).join(', ');
+        shortlistNote = '\nProject shortlist: ' + selected.map(item => item.propertyCode).join(', ');
       }
       const today = new Date().toISOString().slice(0, 10);
       const enquiry: PropertyEnquiry = {
@@ -2754,16 +2766,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
       }
 
-      const shortlist = (req.body as { giaShortlistIds?: unknown })?.giaShortlistIds;
+      const shortlistBody = req.body as { projectShortlistIds?: unknown; giaShortlistIds?: unknown };
+      if (shortlistBody?.projectShortlistIds !== undefined && shortlistBody?.giaShortlistIds !== undefined) {
+        res.status(400).json({ok:false,message:'Provide one project shortlist.'}); return;
+      }
+      const shortlist = shortlistBody?.projectShortlistIds ?? shortlistBody?.giaShortlistIds;
       let shortlistNote = '';
       if (shortlist !== undefined) {
-        const selected = !resolvedProperty && resolvedProject?.id === GIA_PROJECT_ID
-          ? validateGiaShortlist(shortlist, await publicDb.listProperties()) : null;
+        const selected = !resolvedProperty && resolvedProject
+          ? validateProjectShortlist(shortlist, resolvedProject.id, await publicDb.listProperties()) : null;
         if (!selected) {
-          res.status(400).json({ ok: false, message: 'Select currently available GIA properties only.' });
+          res.status(400).json({ ok: false, message: 'Select currently available properties from this project only.' });
           return;
         }
-        shortlistNote = '\nGIA shortlist: ' + selected.map(item => item.propertyCode).join(', ');
+        shortlistNote = '\nProject shortlist: ' + selected.map(item => item.propertyCode).join(', ');
       }
 
       const verifiedReferral = body.refToken?.trim()

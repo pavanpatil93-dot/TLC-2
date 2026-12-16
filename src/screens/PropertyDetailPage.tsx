@@ -1,3 +1,4 @@
+import { isPricePrivate } from '../utils/publicPrice';
 import { useTraffic } from '../lib/traffic';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -233,7 +234,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     );
   }
 
-  const computedYield =
+  const computedYield = isPricePrivate(property) ? null :
     property.rent && property.priceSale
       ? calculateGrossYield(property.rent, property.priceSale)
       : property.roiPercent;
@@ -270,7 +271,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   if (property.floor && property.floor !== '-') specRows.push({ label: 'Floor', value: property.floor });
   if (property.possession) specRows.push({ label: 'Possession', value: property.possession });
   if (property.parking) specRows.push({ label: 'Parking', value: property.parking });
-  if (property.depositText || property.deposit) {
+  if (!isPricePrivate(property) && (property.depositText || property.deposit)) {
     specRows.push({
       label: 'Security Deposit',
       value: property.depositText || formatIndianCurrency(property.deposit || 0),

@@ -1,3 +1,4 @@
+import { isPricePrivate } from './publicPrice.js';
 import {
   ArchiveStatus,
   AreaRateBasis,
@@ -89,6 +90,7 @@ export function normalizeSalePriceInr(raw: number | null | undefined): number {
 }
 
 export function primaryAmountForProperty(property: PropertyItem): number {
+  if (isPricePrivate(property)) return 0;
   const stdTx = resolveStandardTransactionType(property.transactionType, property.tab);
   if (property.portfolio === 'Commercial') {
     // The canonical asking amount is INR; reject contradictory or invalid

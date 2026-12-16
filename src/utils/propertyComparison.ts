@@ -1,3 +1,4 @@
+import { isPricePrivate } from './publicPrice.js';
 import { InventoryTab, VerificationStatus, AvailabilityStatus, type PropertyItem } from '../types/tlc.js';
 import { calculateGrossYield, formatIndianCurrencyFull, formatNumber, formatRateValue, primaryAmountForProperty } from './calculations.js';
 import { isPublicDiscoveryRow } from './publicPropertySearch.js';
@@ -49,11 +50,11 @@ export function comparisonEconomics(p:PropertyItem){
   const builtUp=positive(p.builtUpAreaSqFt)?p.builtUpAreaSqFt:null;
   const leasePsf=askingRent&&builtUp?askingRent/builtUp:null;
   const salePsf=askingSale&&builtUp?askingSale/builtUp:null;
-  const rentalIncome=transaction==='Pre-Leased'&&positive(p.rent)?p.rent:null;
+  const rentalIncome=!isPricePrivate(p)&&transaction==='Pre-Leased'&&positive(p.rent)?p.rent:null;
   // No independent rent-roll or yield evidence field exists in PropertyItem.
   // Only show an indicative gross calculation on a verified available listing
   // with explicit recorded rent AND sale price; never trust roiPercent as verified.
-  const explicitSale=positive(p.priceSale)&&p.priceSale===askingSale?p.priceSale:null;
+  const explicitSale=!isPricePrivate(p)&&positive(p.priceSale)&&p.priceSale===askingSale?p.priceSale:null;
   const indicativeGrossYield=transaction==='Pre-Leased'&&isPublicDiscoveryRow(p)&&p.verificationStatus===VerificationStatus.VERIFIED&&p.availabilityStatus===AvailabilityStatus.AVAILABLE&&positive(rentalIncome)&&positive(explicitSale)
     ?calculateGrossYield(rentalIncome,explicitSale):null;
   return {transaction,askingRent,askingSale,leasePsf,salePsf,rentalIncome,indicativeGrossYield};
@@ -83,9 +84,9 @@ export function comparisonRows(items:readonly PropertyItem[]):ComparisonRow[]{
     row('Parking',p=>textCell(p.parking)),
     row('Building grade',p=>textCell(p.buildingGrade)),
     row('Power load',p=>numberCell(p.powerLoadKw,' kW')),
-    row('Maintenance / CAM',p=>textCell(p.maintenanceText)),
+    row('Maintenance / CAM',p=>isPricePrivate(p)?missing():textCell(p.maintenanceText)),
     row('GST applicability',p=>typeof p.gstApplicable==='boolean'?recorded(p.gstApplicable?'Applicable; inclusion not confirmed':'Recorded as not applicable'):missing()),
-    row('Security deposit',(p,e)=>lease(e)||investment(e)?positive(p.deposit)?moneyCell(p.deposit):textCell(p.depositText):na()),
+    row('Security deposit',(p,e)=>isPricePrivate(p)?missing():lease(e)||investment(e)?positive(p.deposit)?moneyCell(p.deposit):textCell(p.depositText):na()),
     row('Lease tenure',(p,e)=>lease(e)||investment(e)?numberCell(p.leaseTenureMonths,' months'):na()),
     row('Lock-in',(p,e)=>lease(e)||investment(e)?numberCell(p.lockInMonths,' months'):na()),
     row('Escalation',(p,e)=>lease(e)||investment(e)?textCell(p.escalationText):na()),

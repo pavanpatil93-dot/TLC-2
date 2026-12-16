@@ -415,6 +415,7 @@ interface TlcContextValue {
   enquiries: PropertyEnquiry[];
   addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus; partnerConsent?: import('../utils/enquiryAttempt').PartnerConsent }, retryKey?: string) => Promise<{ ok: boolean; enquiryId?: string }>;
   submitPublicEnquiry: (payload: {
+    projectShortlistIds?: string[];
     giaShortlistIds?: string[];
     contactConsent: boolean;
     kind: 'Site Visit' | 'Property Enquiry';
