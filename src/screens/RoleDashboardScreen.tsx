@@ -1816,7 +1816,14 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </section>
       </div>
 
-      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics />}
+      {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics enquiryChannels={{
+        total: enquiries.length,
+        publicShare: enquiries.filter(e => e.submissionChannel === 'Public Share Link').length,
+        portal: enquiries.filter(e => e.submissionChannel === 'Authenticated Portal').length,
+        unknown: enquiries.filter(e => e.submissionChannel !== 'Public Share Link' && e.submissionChannel !== 'Authenticated Portal').length,
+        brokerAttributed: enquiries.filter(e => Boolean(e.referringBrokerId)).length,
+        serverTotal: adminSummary?.stats.enquiriesTotal,
+      }} />}
     </div>
   );
 };
