@@ -353,7 +353,7 @@ export function loadServerConfig(): ServerRuntimeConfig {
     supabaseUrlSource,
     supabaseKeySource,
     supabaseAnonKey,
-    databaseUrl,
+    databaseUrl: previewDatabaseUrl(databaseUrl),
     authJwksUrl: (
       cleanEnvValue(process.env.TLC_AUTH_JWKS_URL) || `${supabaseUrl}/auth/v1/.well-known/jwks.json`
     ).trim(),
@@ -538,4 +538,22 @@ export function getSafeIntegrationStatus(config: ServerRuntimeConfig) {
     deploymentTarget: config.isVercel ? 'vercel-serverless' : 'node-express',
     environment: config.nodeEnv,
   };
+}
+
+/** Branch-scoped, read-only inventory validation. Never use another project's credentials. */
+export function previewDatabaseUrl(raw:string):string {
+  if(process.env.VERCEL_ENV!=='preview'||process.env.TLC_READ_ONLY_INVENTORY!=='true') return raw;
+  if(!raw) return '';
+  try {
+    const u=new URL(raw);
+    const user=decodeURIComponent(u.username);
+    if(!/^postgres(ql)?:$/.test(u.protocol)||!u.password||u.hash||u.pathname!=='/postgres') return '';
+    if(u.hostname.endsWith('.pooler.supabase.com')){
+      if(!user.endsWith('.'+EXPECTED_SUPABASE_PROJECT_REF)) return '';
+    } else if(u.hostname!=='db.'+EXPECTED_SUPABASE_PROJECT_REF+'.supabase.co') return '';
+    // Restrict libpq settings and ensure startup cannot enable writes.
+    u.search='';
+    u.searchParams.set('options','-c default_transaction_read_only=on');
+    return u.toString();
+  } catch { return ''; }
 }
