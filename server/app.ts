@@ -1,4 +1,6 @@
 import { confirmRegistrationProfile } from './authRegistration.js';
+import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
+import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
@@ -108,6 +110,8 @@ export interface TlcServerDeps {
   authService: AuthService;
   db: TlcDataRepository;
   masterSheet: MasterSheetService;
+  // Trusted server capability only; absent until canonical evidence readers are approved.
+  operationalSourceReader?: OperationalSourceReader;
 }
 
 function handleRouteError(res: Response, err: unknown) {
@@ -213,6 +217,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  if (deps.operationalSourceReader) {
+    app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(deps.operationalSourceReader));
+  }
   app.post('/api/traffic', async (req,res) => {
     const values = parseTraffic(req);
     if (!values || (req.principal && isStaffRole(req.principal.role))) { res.sendStatus(204); return; }
