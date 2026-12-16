@@ -229,13 +229,31 @@ export function projectBrokerRequirement(
  * Ownership-scoped Enquiry Projection.
  * Clients see only their own enquiries; Owners see enquiries on their listings or their own; Admins see all.
  */
+function maskThirdPartyEnquiry(enq: PropertyEnquiry): PropertyEnquiry {
+  const { id, kind, propertyId, propertyCode, projectId, projectName, location,
+    requesterId, requesterName, requesterRole, requesterCompany, ownerAccountId,
+    preferredDate, preferredTime, message, status, createdAt, updatedAt } = enq;
+  return { id, kind, propertyId, propertyCode, projectId, projectName, location,
+    requesterId, requesterName, requesterRole, requesterCompany, ownerAccountId,
+    preferredDate, preferredTime, message, status, createdAt, updatedAt };
+}
+
 export function filterEnquiriesForPrincipal(
   enquiries: PropertyEnquiry[],
   principal: AuthenticatedPrincipal
 ): PropertyEnquiry[] {
   if (principal.status !== 'Active') return [];
-  if (isStaffRole(principal.role)) {
+  if (isStaffRole(principal.role) && principal.role !== UserRole.READ_ONLY) {
     return enquiries;
+  }
+  // Read-only staff may view enquiry records, but must not receive other
+  // requesters' direct contact fields in the server response.
+  if (principal.role === UserRole.READ_ONLY) {
+    return enquiries.map((enq) =>
+      enq.requesterId === principal.id
+        ? enq
+        : maskThirdPartyEnquiry(enq)
+    );
   }
   return enquiries
     .filter((enq) => {
@@ -251,10 +269,6 @@ export function filterEnquiriesForPrincipal(
     .map((enq) =>
       enq.requesterId === principal.id
         ? enq
-        : {
-            ...enq,
-            requesterPhone: undefined,
-            requesterEmail: undefined,
-          }
+        : maskThirdPartyEnquiry(enq)
     );
 }
