@@ -1,3 +1,4 @@
+import { createAuthSessionLookup } from './authSessionRepository.js';
 import { recordTraffic, trafficReport } from './traffic.js';
 import dns from 'dns';
 import { Pool } from 'pg';
@@ -99,6 +100,7 @@ export interface TlcDataRepository {
   }>;
   inspectSchemaReadOnly(): Promise<SchemaInspectionResult>;
   getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null>;
+  isAuthSessionLive(sessionId: string, userId: string): Promise<boolean>;
   getUserProfileById(userId: string): Promise<UserProfileRecord | null>;
   listUserProfiles(): Promise<UserProfileRecord[]>;
   updateUserProfileAccess(
@@ -474,6 +476,10 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           missingByFeature: emptyMissing,
         };
       }
+    },
+
+    async isAuthSessionLive(sessionId: string, userId: string): Promise<boolean> {
+      return createAuthSessionLookup((sql, params) => safeQuery<{live: boolean}>(sql, params))(sessionId, userId);
     },
 
     async getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null> {
