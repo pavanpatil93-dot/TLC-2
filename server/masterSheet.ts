@@ -2013,16 +2013,30 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
     isConfigured,
     isAuthorizedSheet,
     confirmedInventoryCodes: cachedConfirmation(async () => {
-      if (!isConfigured() || !isAuthorizedSheet()) throw Error('Inventory source unavailable');
-      const token = await fetchGoogleAccessToken(config.googleServiceAccountEmail, config.googlePrivateKey, false);
-      const query = verificationRanges.map(range => 'ranges=' + encodeURIComponent(range)).join('&');
-      const response = await fetch(GOOGLE_SHEETS_API_BASE+'/'+encodeURIComponent(config.masterSheetId)+'/values:batchGet?'+query,{
-        headers:{Authorization:'Bearer '+token}, signal:AbortSignal.timeout(8000), redirect:'error'
-      });
-      if (!response.ok) throw Error('Inventory confirmation unavailable');
-      const data = await response.json() as {spreadsheetId:string;valueRanges:{values?:string[][]}[]};
-      if (data.spreadsheetId!==AUTHORIZED_MASTER_SHEET_ID) throw Error('Inventory source mismatch');
-      return confirmedCodes(data.valueRanges);
+      let stage = 'configuration';
+      let status: number | undefined;
+      try {
+        if (!isConfigured() || !isAuthorizedSheet()) throw Error('Inventory source unavailable');
+        stage = 'oauth';
+        const token = await fetchGoogleAccessToken(config.googleServiceAccountEmail, config.googlePrivateKey, false);
+        stage = 'sheets_request';
+        const query = verificationRanges.map(range => 'ranges=' + encodeURIComponent(range)).join('&');
+        const response = await fetch(GOOGLE_SHEETS_API_BASE+'/'+encodeURIComponent(config.masterSheetId)+'/values:batchGet?'+query,{
+          headers:{Authorization:'Bearer '+token}, signal:AbortSignal.timeout(8000), redirect:'error'
+        });
+        status = response.status;
+        if (!response.ok) throw Error('Inventory confirmation unavailable');
+        stage = 'response_validation';
+        const data = await response.json() as {spreadsheetId:string;valueRanges:{values?:string[][]}[]};
+        if (data.spreadsheetId!==AUTHORIZED_MASTER_SHEET_ID) throw Error('Inventory source mismatch');
+        stage = 'header_validation';
+        return confirmedCodes(data.valueRanges);
+      } catch (error) {
+        const oauthStatus = stage === 'oauth' && error instanceof Error
+          ? /^Google OAuth token exchange failed \((\d{3})\)/.exec(error.message)?.[1] : undefined;
+        console.warn('[inventory-confirmation]', { stage, status: status ?? (oauthStatus ? Number(oauthStatus) : undefined) });
+        throw Error('Inventory confirmation unavailable');
+      }
     }),
 
     async fetchActiveProjects(forceRefresh = false): Promise<MasterSheetProjectsPayload> {
