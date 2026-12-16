@@ -103,5 +103,19 @@ class StoreSessionTests(unittest.TestCase):
         self.result('old')
         self.assertFalse(any('Enquiry status updated' in t or 'Unable to update enquiry status' in t for t in self.read()['toasts']))
 
+    def test_selection_reset_on_account_switch_and_logout(self):
+        self.login('a')
+        self.js("fixture.select('synthetic-a')")
+        self.wait("fixture.read().shortlist.includes('synthetic-a') && fixture.read().compare.includes('synthetic-a')")
+        self.login('b')
+        self.assertEqual(self.read()['shortlist'], [])
+        self.assertEqual(self.read()['compare'], [])
+        self.js("fixture.select('synthetic-b')")
+        self.wait("fixture.read().shortlist.includes('synthetic-b')")
+        self.js("fixture.logout()")
+        self.wait("fixture.read().account==='GUEST'")
+        self.assertEqual(self.read()['shortlist'], [])
+        self.assertEqual(self.read()['compare'], [])
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
