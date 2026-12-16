@@ -81,3 +81,12 @@ test('GIA excludes missing, padded and overlong listing IDs', () => {
   const rows = [{ ...gia, id: '' }, { ...gia, id: ' padded ', propertyCode: 'CP-PAD' }, { ...gia, id: 'x'.repeat(129), propertyCode: 'CP-LONG' }];
   assert.deepEqual(selectGiaMandateInventory(rows), []);
 });
+
+test('legacy combined unit and area columns stay out of public GIA listings', () => {
+  const raw = { ...gia, towerName: 'West | 999', floor: '181.59', unitNumber: '999' };
+  const projected = projectPublicProperty(raw);
+  assert.equal(projected.towerName, undefined);
+  assert.equal(projected.floor, '');
+  assert.equal(projected.unitNumber, '');
+  assert.equal(raw.unitNumber, '999');
+});

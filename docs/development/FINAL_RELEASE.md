@@ -20,6 +20,10 @@
 |12 PWA P1|#123 successor assets and service worker, Android build|Verify install and offline privacy on devices. Live worker and manifest return HTML.|
 |13 Shorts P2|#120 merged foundation|Keep #127 detached pending account and media consent acceptance|
 
+## Follow-up findings
+
+8e30746 passed 10 GitHub workflows. Vercel preview homepage, manifest and worker 200, anonymous session, enquiries and admin users 401 private no-store. Preview inventory 503, database connection failed and Auth and Sheet credentials missing. Live desktop GIA search and detail loaded. Combined resale tower/unit data appeared on the detail page. Suppress legacy tower labels, restrict floors and use exact sheet headers. Retest final version before promotion. Run all HTTP fixtures with Node 24 or Node 22.13+ with type stripping.
+
 ## Release control
 
 - [x] Review 53 open and 72 merged PR search results, branch inventory and #128 integration notes. File overlap is insufficient to close work. Preserve earlier stacks and separate Android work.

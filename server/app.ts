@@ -1722,8 +1722,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.json({
         ok: true,
         property: projectPublicProperty(prop),
-        project: matchedProject ? { ...matchedProject, builderPocName: undefined, builderPocPhone: undefined } : matchedProject,
-        centralMediaLibrary: approvedCentral.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
+        project: matchedProject ? directoryProjects([matchedProject], false)[0] : matchedProject,
+        centralMediaLibrary: directoryMedia(approvedCentral, false),
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -1741,7 +1741,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const edited = await db.applyProjectEdits(projects).catch(() => projects);
       const original = findProjectBySlugOrId(projects, idOrSlug);
       const project = original ? edited.find(item => item.id === original.id) : findProjectBySlugOrId(edited, idOrSlug);
-      if (!project) {
+      if (!project || project.division !== 'Commercial') {
         res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
       }
@@ -1771,8 +1771,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       res.json({
         ok: true,
-        project: { ...project, builderPocName: undefined, builderPocPhone: undefined },
-        centralMedia: approvedCentral.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
+        project: directoryProjects([project], false)[0],
+        centralMedia: directoryMedia(approvedCentral, false),
         properties: publicUnits,
       });
     } catch (err) {

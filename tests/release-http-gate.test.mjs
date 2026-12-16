@@ -515,3 +515,17 @@ test('HTTP gate rejects raw directory records and accepts projections',()=>{
   assert.equal(check(safe,[media]),false);
   assert.equal(check(safe,directoryMedia([media],false)),true);
 });
+
+import { inventoryLocation, publicFloor } from '../server/inventoryLocation.ts';
+test('sheet location ignores mixed private unit and floor area headers',()=>{
+  const headers=new Map([['tower wing unit no',0],['ground floor carpet sq ft',1]]);
+  assert.deepEqual(inventoryLocation(['Tower X | 999','181.59'],headers),{towerName:undefined,floor:''});
+  headers.set('tower wing',2); headers.set('floor number',3);
+  assert.deepEqual(inventoryLocation(['private','100','East','9'],headers),{towerName:'East',floor:'9'});
+});
+test('legacy areas and composite addresses never become public floor labels',()=>{
+  for(const raw of ['181.59','999','Level 2 | 222',null]) assert.equal(publicFloor(raw),'');
+  for(const raw of ['9','Ground','9th Floor']) assert.equal(publicFloor(raw),raw);
+  assert.deepEqual(directoryProjects([{...project,towers:['private']}],false),[{id:'p',division:'Commercial'}]);
+  assert.equal('towerName' in directoryMedia([{...media,towerName:'private'}],false)[0],false);
+});

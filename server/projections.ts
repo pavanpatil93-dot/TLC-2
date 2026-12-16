@@ -1,3 +1,4 @@
+import { publicFloor } from './inventoryLocation.js';
 import {
   ArchiveStatus,
   AvailabilityStatus,
@@ -76,7 +77,7 @@ const publicPropertyFields = [
   'priceOrRent','askingPriceUnit','priceSale','rent','deposit','depositText','roiPercent','possession',
   'furnishing','availabilityStatus','verificationStatus','archiveStatus','lastVerifiedDate',
   'parking','workstations','cabins','conferenceRooms','lockInMonths','escalationText','maintenanceText',
-  'googleMapsUrl','brochureName','videoUrl','projectId','towerName','developerName','buildingGrade',
+  'googleMapsUrl','brochureName','videoUrl','projectId','developerName','buildingGrade',
   'frontageFt','roadWidthFt','powerLoadKw','ceilingHeightFt','leaseTenureMonths','noticePeriodMonths',
   'rentFreeDays','agreementValue','stampDutyPercent','gstApplicable','bathrooms','balconies','facing',
   'landAreaGuntha','landAreaAcres','fsiPotential','zoningType','approvalStatus','lastUpdated','isBuilderStock'
@@ -94,7 +95,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   const publicMedia = (item.mediaItems ?? []).filter(m => isApprovedPropertyMedia(item,m)).map(m => ({
     id:m.id, url:m.url.startsWith('data:image/') ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id) : m.url,
     category:m.category,caption:m.caption,displayOrder:m.displayOrder,scope:m.scope,
-    projectId:m.projectId,projectName:m.projectName,towerName:m.towerName,
+    projectId:m.projectId,projectName:m.projectName,
     propertyId:m.propertyId,propertyCode:m.propertyCode,isCover:m.isCover,isProjectCover:m.isProjectCover,
     approvedForPublic:true,approvalStatus:'Approved' as const,watermarked:m.watermarked,
     usageRights:m.usageRights,addedAt:m.addedAt
@@ -102,6 +103,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   const fields=Object.fromEntries(publicPropertyFields.map(key => [key,item[key]]));
   return {
     ...fields,
+    floor: publicFloor(item.floor),
     verifiedBy: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC' : '',
     unitNumber: '', ownerName: 'TLC Protected Owner', ownerPhone: '', remarks: '',
     source: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC Verified Inventory' : 'Availability subject to confirmation',

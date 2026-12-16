@@ -17,8 +17,8 @@ export function validateEndpoint(path, status, headers, body) {
   if(!Array.isArray(items)||items.length===0||items.length!==body.count)return fail("empty or inconsistent inventory");
   if(items.some(x=>!x||typeof x.id!=="string"||!x.id.trim())||new Set(items.map(x=>x.id)).size!==items.length)return fail("missing or duplicate inventory ID");
   if(path==="/api/properties/public"){
-    const keys=["ownerPhone","brokerName","brokerPhone","unitNumber","remarks","sourceRef","adminFollowUpAt","submittedByName","submittedById","submittedByRole","approvalNote","tenantName","sourceMissingDetectedAt"];
-    const mediaKeys=["uploadedBy","uploadedByRole","approvedBy","sourceAttribution","fileName","checksum"];
+    const keys=["towerName","ownerPhone","brokerName","brokerPhone","unitNumber","remarks","sourceRef","adminFollowUpAt","submittedByName","submittedById","submittedByRole","approvalNote","tenantName","sourceMissingDetectedAt"];
+    const mediaKeys=["towerName","uploadedBy","uploadedByRole","approvedBy","sourceAttribution","fileName","checksum"];
     const present=(o,k)=>o[k]!=null&&String(o[k]).trim()!=="";
     if(items.some(p=>p.portfolio!=="Commercial"||p.ownerName!=="TLC Protected Owner"||!["TLC","",undefined].includes(p.verifiedBy)||keys.some(k=>present(p,k))|| (p.mediaItems!=null&&(!Array.isArray(p.mediaItems)||p.mediaItems.some(m=>!m||m.approvalStatus!=="Approved"||m.approvedForPublic!==true||mediaKeys.some(k=>present(m,k)))))))return fail("commercial or private-field projection violation");
   } else if(path==="/api/projects"){

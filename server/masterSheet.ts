@@ -1,3 +1,4 @@
+import { inventoryLocation } from './inventoryLocation.js';
 import crypto from 'node:crypto';
 import {
   ArchiveStatus,
@@ -995,8 +996,7 @@ export function parseInventoryTabRows(
     const brokerPhone = normalizePhone(
       pickCell(row, headerMap, ['broker phone', 'cp phone', 'cp mobile'])
     );
-    const towerName = pickCell(row, headerMap, ['tower wing', 'tower', 'wing', 'building wing']) || undefined;
-    const floor = pickCell(row, headerMap, ['floor number', 'floor', 'level']) || 'Mid Floor';
+    const { towerName, floor } = inventoryLocation(row, headerMap);
     const depositText = pickCell(row, headerMap, [
       'total security deposit',
       'security deposit',
