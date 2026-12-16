@@ -3,6 +3,8 @@ import type {PlayerReadinessEvents} from '../../src/features/shorts/shortsPlayer
 function SyntheticReady({events,label}:{events:PlayerReadinessEvents;label:string}){useEffect(()=>{events.ready()},[events]);return <div data-synthetic-player={label}>Synthetic player</div>}
 import {createRoot} from 'react-dom/client';
 import {ShortsFeed} from '../../src/features/shorts/ShortsFeed';
+import {ShortsLibrary} from '../../src/features/shorts/ShortsLibrary';
+import {createShortsWebLibraryTransport} from '../../src/features/shorts/shortsWebLibraryTransport';
 import {ShortsVisitForm} from '../../src/features/shorts/ShortsVisitForm';
 import {createShortsWebVisitTransport} from '../../src/features/shorts/shortsWebVisitTransport';
 import type {VisitSession} from '../../src/features/shorts/shortsVisitController.mjs';
@@ -112,6 +114,27 @@ async function run(){
  changeSession({generation:'g2',csrfToken:'csrf-fixture-token-2'});await wait(()=>button('Submit site visit enquiry'));check(!document.body.textContent?.includes('receipt-1'),'old receipt cleared');
  selectVisit();await wait(()=>!button('Submit site visit enquiry')?.disabled);click('Submit site visit enquiry');await wait(()=>commands.length===3);const late=finish!;changeSession(null);await wait(()=>document.body.textContent?.includes('Sign in to request a site visit'));late(response(201,{receiptId:'late-private',status:'accepted'}));
  await new Promise(r=>setTimeout(r,30));check(!document.body.textContent?.includes('late-private'),'logout suppresses stale receipt');check(commands.length===3,'no automatic resubmission');
+ // Private library with synthetic same-origin transport, no provider requests.
+ changeSession({generation:'library-g1',csrfToken:'csrf-fixture-token-1'});
+ let libRevision=0,libItems:ShortsItem[]=[],libWrites=0,libConflict=false,libEnabled=false,libCategories:string[]=[];
+ const libTransport=createShortsWebLibraryTransport(async(url,init)=>{
+  check(String(url).startsWith('/api/shorts/account-library'),'fixed library route');
+  if(init?.method==='GET')return response(200,{revision:libRevision,items:libItems,unavailableCount:0,preferences:{enabled:libEnabled,categories:libCategories}});
+  const q=JSON.parse(String(init?.body));libWrites++;
+  if(libConflict){libConflict=false;libRevision++;return response(409,{status:'conflict',revision:libRevision})}
+  check(q.expectedRevision===libRevision,'current revision');libRevision++;
+  if(q.action==='save')libItems=[detail];if(q.action==='clear-library'){libItems=[];libEnabled=false;libCategories=[]}
+  if(q.action==='set-preferences'){check(q.consent===true,'explicit preference consent');libEnabled=true;libCategories=q.categories}
+  return response(200,{status:'updated',revision:libRevision});
+ });
+ root.render(<ShortsLibrary session={session} transport={libTransport} candidate={detail}/>);
+ await wait(()=>button('Save video'));click('Save video');await wait(()=>button('Remove bookmark'));check(libWrites===1,'bookmark saved once');
+ libConflict=true;click('Remove bookmark');await wait(()=>document.body.textContent?.includes('Library changed')&&button('Remove bookmark'));check(libWrites===2,'no automatic conflict mutation retry');
+ check(button('Save preferences')?.disabled,'preference consent gate');
+ const prefs=[...document.querySelectorAll<HTMLInputElement>('fieldset input[type=checkbox]')];prefs[0].click();prefs[prefs.length-1].click();await wait(()=>!button('Save preferences')?.disabled);click('Save preferences');await wait(()=>document.body.textContent?.includes('Personalization is enabled'));
+ click('Clear library');await wait(()=>button('Confirm clear library'));click('Cancel deletion');await wait(()=>button('Clear library'));check(libWrites===3,'cancel deletion no write');
+ click('Clear library');await wait(()=>button('Confirm clear library'));click('Confirm clear library');await wait(()=>button('Save video'));check(libWrites===4,'explicit deletion');
+ changeSession(null);await wait(()=>document.body.textContent?.includes('Sign in to view your saved videos'));check(!button('Save video')&&!button('Clear library'),'logout hides private controls');
  document.getElementById('result')!.textContent='PASS';
 }
 run().catch(e=>{document.getElementById('result')!.textContent='FAIL: '+String(e)});

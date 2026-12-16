@@ -24,7 +24,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --test tests/tlc-shorts-client-controller.test.mjs
       - run: npx --no-install tsx --test tests/tlc-shorts-client-view.test.tsx
-      - run: node --test tests/tlc-shorts-http.test.mjs tests/tlc-shorts-client-actions.test.mjs tests/tlc-shorts-client-conversion.test.mjs tests/tlc-shorts-client-referral.test.mjs tests/tlc-shorts-client-visit-controller.test.mjs tests/tlc-shorts-client-playback-coordinator.test.mjs tests/tlc-shorts-client-player-readiness.test.mjs
-      - run: npx --no-install tsx --test tests/tlc-shorts-client-http.test.ts tests/tlc-shorts-client-action-loader.test.ts tests/tlc-shorts-client-collection.test.tsx tests/tlc-shorts-client-detail.test.tsx tests/tlc-shorts-client-visit-transport.test.ts tests/tlc-shorts-client-library-contract.test.ts
+      - run: node --test tests/tlc-shorts-http.test.mjs tests/tlc-shorts-client-actions.test.mjs tests/tlc-shorts-client-conversion.test.mjs tests/tlc-shorts-client-referral.test.mjs tests/tlc-shorts-client-visit-controller.test.mjs tests/tlc-shorts-client-playback-coordinator.test.mjs tests/tlc-shorts-client-player-readiness.test.mjs tests/tlc-shorts-client-library-controller.test.mjs
+      - run: npx --no-install tsx --test tests/tlc-shorts-client-http.test.ts tests/tlc-shorts-client-action-loader.test.ts tests/tlc-shorts-client-collection.test.tsx tests/tlc-shorts-client-detail.test.tsx tests/tlc-shorts-client-visit-transport.test.ts tests/tlc-shorts-client-library-contract.test.ts tests/tlc-shorts-client-library-transport.test.ts
       - run: node --test tests/tlc-shorts-client-browser.test.mjs
       - run: npm run lint
