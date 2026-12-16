@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import type { NextFunction, Request, Response } from 'express';
+import { authCallbackUrl } from './authRedirect.js';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
 import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
 import {
@@ -448,17 +449,9 @@ export function createSupabaseAuthService(
       const client = createStatelessClient();
       if (!client) return notConfiguredResult();
 
-      const candidateOrigin = (redirectOrigin || '').trim().toLowerCase().replace(/\/+$/, '');
-      const isAllowedRedirectOrigin =
-        Boolean(candidateOrigin) &&
-        (config.resolvedAllowedOrigins.includes(candidateOrigin) ||
-          (!config.isProduction &&
-            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(candidateOrigin)));
-      const safeOrigin = isAllowedRedirectOrigin ? candidateOrigin : config.publicHostname;
-
-      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${safeOrigin}/auth/reset-callback`,
-      });
+      const redirectTo = authCallbackUrl(config, 'recovery', redirectOrigin);
+      if (!redirectTo) return { ok: false, statusCode: 503, code: 'AUTH_REDIRECT_UNAVAILABLE', message: 'Password recovery is temporarily unavailable.' };
+      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
 
       if (error) {
         return {
