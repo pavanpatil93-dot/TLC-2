@@ -26,10 +26,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AppRoute, PrimaryRoleCategory, VerificationStatus, InventoryTab } from '../types/tlc';
+import { AppRoute, PrimaryRoleCategory, VerificationStatus, InventoryTab, UserRole } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import {
   canAccessRoute,
+  canApprovePublish,
   getDefaultRouteForRole,
   getPrimaryRoleCategory,
 } from '../utils/permissions';
@@ -444,187 +445,32 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       ? 'Schedule Visit'
       : isAdminView
         ? 'Add Listing'
-        : 'Post Property';
+        : 'List Property Free';
 
-  // Role-adapted 5-slot Mobile Bottom Navigation
-  const mobileSlots: MobileNavSlot[] = useMemo(() => {
+  // Only mounted, permitted destinations; posting remains a separate action.
+  const mobileSlots: MobileNavSlot[] = (() => {
+    const item = (id: AppRoute, label: string, icon: MobileNavSlot['icon']): MobileNavSlot => ({
+      id, label, icon, onClick: () => id === 'explore' && publicNavigation ? openPublicInventory() : handleNav(id),
+      active: route === id || (id === 'explore' && route === 'property-detail') || (id === 'projects' && route === 'project-detail'),
+    });
+    const home = item('dashboard', 'Home', LayoutDashboard);
+    const explore = item('explore', 'Explore', Compass);
+    const account: MobileNavSlot = { id: 'auth', label: 'Account', icon: Menu, onClick: () => setMobileOpen(true), active: mobileOpen };
+    const enquiries = item('enquiries', 'Enquiries', MessageSquare);
+    let slots: MobileNavSlot[];
     switch (effectiveRole) {
-      case 'client':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'explore',
-            label: 'Explore',
-            icon: Compass,
-            onClick: () => handleNav('explore'),
-            active: route === 'explore' || route === 'dashboard',
-          },
-          {
-            id: 'projects',
-            label: 'Projects',
-            icon: Building2,
-            onClick: () => handleNav('projects'),
-            active: route === 'projects',
-          },
-          {
-            id: 'saved',
-            label: 'Shortlist',
-            icon: Bookmark,
-            onClick: () => handleNav('saved'),
-            active: route === 'saved',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: Calendar,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-        ];
-
-      case 'broker':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'explore',
-            label: 'Inventory',
-            icon: Compass,
-            onClick: () => handleNav('explore'),
-            active: route === 'explore',
-          },
-          {
-            id: 'upload',
-            label: 'Post',
-            icon: Upload,
-            onClick: () => {
-              closeMobileDrawer();
-              startUploadProperty(null);
-            },
-            active: route === 'upload',
-          },
-          {
-            id: 'tlc-connect',
-            label: 'Connect',
-            icon: Users,
-            onClick: () => handleNav('tlc-connect'),
-            active: route === 'tlc-connect',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: MessageSquare,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-        ];
-
-      case 'owner':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'upload',
-            label: 'Post',
-            icon: Upload,
-            onClick: () => {
-              closeMobileDrawer();
-              startUploadProperty(null);
-            },
-            active: route === 'upload',
-          },
-          {
-            id: 'my-listings',
-            label: 'Listings',
-            icon: ListChecks,
-            onClick: () => handleNav('my-listings'),
-            active: route === 'my-listings',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: MessageSquare,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-          {
-            id: 'auth',
-            label: 'Account',
-            icon: UserCheck,
-            onClick: () => {
-              closeMobileDrawer();
-              openAuthModal('signin');
-            },
-            active: false,
-          },
-        ];
-
-      case 'admin':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'explore',
-            label: 'Inventory',
-            icon: Compass,
-            onClick: () => handleNav('explore'),
-            active: route === 'explore',
-          },
-          {
-            id: 'upload',
-            label: 'Verify',
-            icon: ShieldCheck,
-            onClick: () => handleNav('upload'),
-            active: route === 'upload',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: MessageSquare,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-          {
-            id: 'settings',
-            label: 'Users',
-            icon: Settings,
-            onClick: () => handleNav('settings'),
-            active: route === 'settings',
-          },
-        ];
-
-      case 'guest':
-      default:
-        return [
-          { id: 'dashboard', label: 'Home', icon: LayoutDashboard, onClick: () => handleNav('dashboard'), active: route === 'dashboard' },
-          { id: 'explore', label: 'Properties', icon: Compass, onClick: () => openPublicInventory(), active: route === 'property-detail' || (route === 'explore' && filter.tab !== InventoryTab.PRE_LEASED) },
-          { id: 'projects', label: 'Projects', icon: Building2, onClick: () => handleNav('projects'), active: route === 'projects' || route === 'project-detail' },
-          { id: 'explore', label: 'Pre-Leased', icon: Handshake, onClick: () => openPublicInventory(true), active: route === 'explore' && filter.tab === InventoryTab.PRE_LEASED },
-          { id: 'auth', label: 'More', icon: Menu, onClick: () => setMobileOpen(true), active: mobileOpen },
-        ];
+      case 'client': slots = [home, explore, item('saved', 'Saved', Bookmark), enquiries]; break;
+      case 'broker': slots = [home, explore, item('my-listings', 'Inventory', ListChecks), enquiries]; break;
+      case 'owner': slots = activeAccount.role === UserRole.DEVELOPER
+        ? [home, item('projects', 'Projects', Building2), item('my-listings', 'Listings', ListChecks), enquiries]
+        : [home, explore, item('my-listings', 'My Properties', ListChecks), enquiries]; break;
+      case 'admin': slots = [home, item('explore', 'Inventory', Compass), enquiries,
+        ...(canApprovePublish(activeAccount.role) ? [item('reverification', 'Review', ShieldCheck)] : []),
+        item('role-dashboard', 'Dashboard', LayoutDashboard)]; break;
+      default: slots = [home, explore, item('projects', 'Projects', Building2), item('saved', 'Saved', Bookmark), account];
     }
-  }, [effectiveRole, route, filter.tab, mobileOpen]);
+    return slots.filter(slot => slot.id === 'auth' || canAccessRoute(activeAccount.role, slot.id));
+  })();
 
   const SidebarContent = (
     <div className="flex h-full flex-col justify-between bg-white dark:bg-[#171C20] border-r border-[#E6E3DD] dark:border-[#272E34]">
@@ -933,7 +779,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <button
               type="button"
               onClick={handlePrimaryAction}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${publicNavigation ? "min-h-11 px-2 sm:px-3.5" : "px-3.5 py-2"}`}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-11 ${publicNavigation ? "px-2 sm:px-3.5" : "px-3.5 py-2"}`}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{primaryActionLabel}</span>
@@ -951,7 +797,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       {/* Role-Based Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] pb-[env(safe-area-inset-bottom,0px)] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid grid-cols-5 no-print"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] pb-[env(safe-area-inset-bottom,0px)] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid no-print"
+        style={{ gridTemplateColumns: `repeat(${mobileSlots.length}, minmax(0, 1fr))` }}
       >
         {mobileSlots.map((slot) => {
           const Icon = slot.icon;
@@ -961,10 +808,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               type="button"
               onClick={slot.onClick}
               aria-current={slot.active && slot.id !== "auth" ? "page" : undefined}
-              aria-expanded={slot.id === "auth" && slot.label === "More" ? mobileOpen : undefined}
-              aria-haspopup={slot.id === "auth" && slot.label === "More" ? "dialog" : undefined}
-              aria-controls={slot.id === "auth" && slot.label === "More" && mobileOpen ? drawerId : undefined}
-              className={`flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
+              aria-expanded={slot.id === "auth" && slot.label === "Account" ? mobileOpen : undefined}
+              aria-haspopup={slot.id === "auth" && slot.label === "Account" ? "dialog" : undefined}
+              aria-controls={slot.id === "auth" && slot.label === "Account" && mobileOpen ? drawerId : undefined}
+              className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
                 slot.active
                   ? 'text-[#E96932] font-semibold'
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
