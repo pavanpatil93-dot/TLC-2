@@ -1,3 +1,4 @@
+import {hasLockedReviewReceipt} from './ownerClaimsReviewReceipt.ts';
 import { planOwnerClaimDecision, type ClaimDecisionRequest, type ClaimSnapshot } from '../../server/ownerClaimsPolicy.ts';
 import type { ClaimActorSession, ClaimAuthority, ClaimTransaction, GuardedClaimDecision, LockedClaimState, TransactionalClaimRepository } from '../../server/ownerClaimsTransaction.ts';
 
@@ -58,6 +59,7 @@ export function createFixtureClaimRepository(pool: FixturePool): TransactionalCl
           const s=await load(c,d.plan.propertyId,d.plan.claimId,session);
           if (!s || !validLocked(s,d)) return false;
           const p=d.plan;
+          if(p.status==='Approved'&&!await hasLockedReviewReceipt(c,s))return false;
           const property=await c.query("UPDATE owner_claim_fixture.properties SET payload=jsonb_set(jsonb_set(payload,'{version}',to_jsonb($3::int)),'{approvedClaimIds}',CASE WHEN $4::boolean THEN (payload->'approvedClaimIds') || jsonb_build_array($5::text) ELSE payload->'approvedClaimIds' END) WHERE id=$1 AND (payload->>'version')::int=$2",[p.propertyId,p.expected.property,p.nextPropertyVersion,p.status==='Approved',p.claimId]);
           if(property.rowCount!==1)return false;
           const claim=await c.query("UPDATE owner_claim_fixture.claims SET payload=jsonb_set(jsonb_set(payload,'{version}',to_jsonb($3::int)),'{status}',to_jsonb($4::text)) WHERE id=$1 AND (payload->>'version')::int=$2 AND property_id=$5 AND claimant_id=$6 AND payload->>'status'='Pending Review'",[p.claimId,p.expected.claim,p.nextClaimVersion,p.status,p.propertyId,p.claimantId]);
