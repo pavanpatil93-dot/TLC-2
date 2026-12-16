@@ -42,7 +42,8 @@ function Probe() {
 const publicPayload = { kind:'Site Visit' as const, contactConsent:true, projectId:'synthetic-project', projectName:'Synthetic Project', requesterName:'Synthetic Person', requesterPhone:'9999999999' };
 const run = (id:string, operation:Promise<unknown>) => {operation.then(result=>outcomes.set(id,result??{completed:true}),()=>outcomes.set(id,{rejected:true}));};
 Object.assign(window,{fixture:{
-  read:()=>({account:store.activeAccount.id, enquiries:store.enquiries.map(e=>e.id), toasts:store.toasts.map(t=>t.title), summary:store.adminSummary?.projectsSource??null}),
+  select:(id:string)=>{store.toggleShortlist(id);store.toggleCompare(id);},
+  read:()=>({shortlist:store.shortlistIds,compare:store.compareIds,account:store.activeAccount.id, enquiries:store.enquiries.map(e=>e.id), toasts:store.toasts.map(t=>t.title), summary:store.adminSummary?.projectsSource??null}),
   count:(key:string)=>requests.filter(r=>r===key).length,
   hold:(key:string)=>{holds.push({key});return holds.length-1;},
   pending:(index:number)=>!!holds[index]?.resolve,
