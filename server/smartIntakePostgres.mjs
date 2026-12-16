@@ -1,7 +1,7 @@
 // PostgreSQL review queue candidate. Schema is installed only by disposable test fixture.
 // Never creates tables, writes to Master Sheet/Drive or publishes.
 import {IntakeSubmissionError} from './smartIntakeSubmission.mjs';
-const receipt=(r)=>({id:r.id,status:'pending_review',mediaCount:r.media_count,duplicateReview:r.duplicate_review,createdAt:Number(r.created_ms),sync:{database:'queued',masterSheet:'blocked_review',drive:'blocked_review',publication:'blocked_review'}});
+const receipt=(r)=>({id:r.id,status:'pending_review',mediaCount:r.media_count,createdAt:Number(r.created_ms),sync:{database:'queued',masterSheet:'blocked_review',drive:'blocked_review',publication:'blocked_review'}});
 export function createIntakePostgresStore(pool){
  return {
   async find(actor,key){
