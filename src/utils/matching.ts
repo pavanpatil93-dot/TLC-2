@@ -303,20 +303,26 @@ export function matchPropertiesForRequirement(
     }
 
     // 4. Possession weight: 10
-    if (prop.possession.toLowerCase().includes('immediate') || prop.possession.toLowerCase().includes('ready')) {
+    const possession = typeof prop.possession === 'string' ? prop.possession.trim().toLowerCase() : '';
+    if (possession.includes('immediate') || possession.includes('ready')) {
       score += 10;
       reasons.push('Ready / Immediate possession');
-    } else {
+    } else if (possession) {
       score += 5;
+    } else {
+      mismatchNotes.push('Possession unknown');
     }
 
     // 5. Furnishing & Parking weight: 10
     if (req.furnishingHint) {
-      if (prop.furnishing.toLowerCase().includes(req.furnishingHint.toLowerCase())) {
+      const furnishing = typeof prop.furnishing === 'string' ? prop.furnishing.trim().toLowerCase() : '';
+      if (furnishing.includes(req.furnishingHint.toLowerCase())) {
         score += 10;
         reasons.push(`Matches ${req.furnishingHint}`);
-      } else {
+      } else if (furnishing) {
         score += 3;
+      } else {
+        mismatchNotes.push('Furnishing unknown');
       }
     } else {
       score += 8;
