@@ -95,6 +95,9 @@ import {
   VerifiedReferralAttribution,
   tlcApi,
   restoreSession,
+  getSessionGeneration,
+  isSessionContextCurrent,
+  SESSION_INVALIDATED_EVENT,
 } from '../lib/apiClient';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
@@ -442,6 +445,7 @@ interface TlcContextValue {
   enquiries: PropertyEnquiry[];
   addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => Promise<{ ok: boolean; enquiryId?: string }>;
   submitPublicEnquiry: (payload: {
+    giaShortlistIds?: string[];
     contactConsent: boolean;
     kind: 'Site Visit' | 'Property Enquiry';
     propertyId?: string;
@@ -727,9 +731,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     else root.classList.remove('dark');
   }, [state.theme]);
 
-  const notify = (title: string, tone: ToastMessage['tone'] = 'info') => {
+  const notify = (title: string, tone: ToastMessage['tone'] = 'info', current?: () => boolean) => {
+    if (current && !current()) return;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, title, tone }]);
+    setToasts((prev) => current && !current() ? prev : [...prev.slice(-3), { id, title, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
@@ -750,6 +755,13 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isAuthenticated = activeAccount.role !== UserRole.GUEST;
   const isStaffSession = isInternalStaffRole(activeAccount.role);
+  // Bind enquiry callbacks to the rendered account as well as its session epoch.
+  // A retained callback cannot dispatch using a later account's credentials.
+  const enquiryGeneration = getSessionGeneration();
+  const enquiryPrincipal = isAuthenticated
+    ? { id: activeAccount.id, role: activeAccount.role, status: activeAccount.status }
+    : null;
+  const enquiryCurrent = () => isSessionContextCurrent(enquiryGeneration, enquiryPrincipal);
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
@@ -918,9 +930,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       fetchedAt?: string;
       projects: DirectoryProject[];
       centralMediaLibrary: PropertyMediaItem[];
-    } | undefined
+    } | undefined,
+    current: () => boolean
   ) => {
-    if (!projData || !Array.isArray(projData.projects)) return;
+    if (!current() || !projData || !Array.isArray(projData.projects)) return;
     const list = projData.projects;
     const commercial =
       typeof projData.commercialCount === 'number'
@@ -930,13 +943,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       typeof projData.residentialCount === 'number'
         ? projData.residentialCount
         : list.filter((p) => p.division === 'Residential').length;
-    setProjectStats({
+    const stats = {
       total: typeof projData.count === 'number' ? projData.count : list.length,
       commercial,
       residential,
       source: projData.source || 'supabase-postgres',
       fetchedAt: projData.fetchedAt || null,
-    });
+    };
+    setProjectStats(previous => current() ? stats : previous);
   };
 
   const managedUserToAccount = (u: AdminManagedUserRecord): UserAccount => {
@@ -957,15 +971,16 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  const refreshAdminSummary = async () => {
-    if (!isInternalStaffRole(activeAccount.role)) return;
+  const refreshAdminSummary = async (current = enquiryCurrent) => {
+    if (!isInternalStaffRole(activeAccount.role) || !current()) return;
     const summaryRes = await tlcApi.getAdminDashboardSummary();
-    if (summaryRes.ok && summaryRes.data) {
-      setAdminSummary({
+    if (current() && summaryRes.ok && summaryRes.data) {
+      const summary = {
         stats: summaryRes.data.stats,
         projectsSource: summaryRes.data.projectsSource,
         masterSheetSync: summaryRes.data.masterSheetSync,
-      });
+      };
+      setAdminSummary(previous => current() ? summary : previous);
     }
   };
 
@@ -1067,7 +1082,29 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, message: 'Updated.' };
   };
 
-  const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
+  const resetSessionCaches = () => {
+    setAdminSummary(null);
+    setEditingUploadProperty(null);
+    setSourceMissingProperties([]);
+    setMyReferralToken(null);
+    setDryRunPreview(null);
+    setIncompleteInventory([]);
+    setDuplicateExclusions([]);
+    setIncompleteResolvedCount(0);
+    setIncompleteSyncedAt(null);
+    setInventoryLoadError(null);
+    setProjectStats({ total: 0, commercial: 0, residential: 0, source: 'pending', fetchedAt: null });
+    setToasts([]);
+  };
+  const emptySessionData = {
+    properties: [], projects: [], centralMediaLibrary: [],
+    brokerProfiles: [], brokerRequirements: [], reverificationRequests: [],
+    enquiries: [], leads: [],
+  };
+
+  const hydrateAuthenticatedData = async (principal: ServerPrincipal, generation = getSessionGeneration()) => {
+    const current = () => isSessionContextCurrent(generation, principal);
+    if (!current()) return false;
     const canSeeBrokerData =
       canAccessReverificationInventory(principal.role) ||
       canAccessTlcConnect(principal.role, principal.status);
@@ -1105,41 +1142,48 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
     ]);
 
+    // Discard private workspace responses from an account that has since changed.
+    if (!current()) return false;
+
     if (pubRes.ok) {
-      setInventoryLoadError(null);
+      setInventoryLoadError(previous => current() ? null : previous);
     } else {
-      setInventoryLoadError(
-        pubRes.message ||
-          'Unable to load live verified inventory from the TLC2-Staging database right now.'
-      );
+      setInventoryLoadError(previous => current()
+        ? pubRes.message || 'Unable to load live verified inventory from the TLC2-Staging database right now.'
+        : previous);
     }
 
     if (projRes.ok) {
-      applyProjectsResponse(projRes.data);
+      applyProjectsResponse(projRes.data, current);
     }
     if (summaryRes?.ok && summaryRes.data) {
-      setAdminSummary({
+      const summary = {
         stats: summaryRes.data.stats,
         projectsSource: summaryRes.data.projectsSource,
         masterSheetSync: summaryRes.data.masterSheetSync,
-      });
+      };
+      setAdminSummary(previous => current() ? summary : previous);
     }
     if (incRes?.ok && incRes.data) {
-      setIncompleteInventory(incRes.data.incompleteRecords || []);
-      setDuplicateExclusions(incRes.data.duplicateRecords || []);
-      setIncompleteResolvedCount(incRes.data.resolvedCount || 0);
-      setIncompleteSyncedAt(incRes.data.syncedAt || null);
+      const incomplete = incRes.data;
+      setIncompleteInventory(previous => current() ? incomplete.incompleteRecords || [] : previous);
+      setDuplicateExclusions(previous => current() ? incomplete.duplicateRecords || [] : previous);
+      setIncompleteResolvedCount(previous => current() ? incomplete.resolvedCount || 0 : previous);
+      setIncompleteSyncedAt(previous => current() ? incomplete.syncedAt || null : previous);
     }
     if (sourceMissingRes?.ok && Array.isArray(sourceMissingRes.data?.items)) {
-      setSourceMissingProperties(sourceMissingRes.data.items);
+      const items = sourceMissingRes.data.items;
+      setSourceMissingProperties(previous => current() ? items : previous);
     }
     if (refTokenRes?.ok && refTokenRes.data?.refToken) {
-      setMyReferralToken(refTokenRes.data.refToken);
+      const token = refTokenRes.data.refToken;
+      setMyReferralToken(previous => current() ? token : previous);
     } else {
-      setMyReferralToken(null);
+      setMyReferralToken(previous => current() ? null : previous);
     }
 
     setState((s) => {
+      if (!current() || s.activeAccountId !== principal.id) return s;
       const mergedPropsMap = new Map<string, PropertyItem>();
       if (pubRes.ok && Array.isArray(pubRes.data?.items)) {
         for (const p of pubRes.data.items) mergedPropsMap.set(p.id, p);
@@ -1177,25 +1221,27 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : [],
       };
     });
+    return current();
   };
 
-  const refreshLiveWorkspace = async (forceRefreshProjects = false) => {
+  const refreshLiveWorkspace = async (forceRefreshProjects = false, current = enquiryCurrent) => {
+    if (!current()) return;
     const [pubRes, projRes] = await Promise.all([
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(forceRefreshProjects),
     ]);
+    if (!current()) return;
     if (pubRes.ok) {
-      setInventoryLoadError(null);
+      setInventoryLoadError(previous => current() ? null : previous);
     } else {
-      setInventoryLoadError(
-        pubRes.message ||
-          'Unable to load live verified inventory from the TLC2-Staging database right now.'
-      );
+      setInventoryLoadError(previous => current()
+        ? pubRes.message || 'Unable to load live verified inventory from the TLC2-Staging database right now.'
+        : previous);
     }
     if (projRes.ok) {
-      applyProjectsResponse(projRes.data);
+      applyProjectsResponse(projRes.data, current);
     }
-    setState((s) => ({
+    setState((s) => current() ? ({
       ...s,
       properties:
         pubRes.ok && Array.isArray(pubRes.data?.items) ? pubRes.data.items : s.properties,
@@ -1205,30 +1251,36 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         projRes.ok && Array.isArray(projRes.data?.centralMediaLibrary)
           ? projRes.data.centralMediaLibrary
           : s.centralMediaLibrary,
-    }));
+    }) : s);
   };
 
-  const applyAuthenticatedPrincipal = async (principal: ServerPrincipal, preservePublicRoute = false) => {
+  const applyAuthenticatedPrincipal = async (principal: ServerPrincipal, preservePublicRoute = false, generation = getSessionGeneration()) => {
+    const current = () => isSessionContextCurrent(generation, principal);
+    if (!current()) return false;
     const acc = principalToUserAccount(principal);
-    setState((s) => ({
+    resetSessionCaches();
+    setState((s) => current() ? ({
       ...s,
+      ...emptySessionData,
       activeAccountId: acc.id,
-      currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : s.currentEmployeeId,
-      accounts: [acc, ...s.accounts.filter((a) => a.id !== acc.id)],
-    }));
+      currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : 'GUEST',
+      accounts: [acc],
+    }) : s);
     const keepRoute = preservePublicRoute && (initialLocation.route === 'property-detail' || initialLocation.route === 'project-detail');
     setPortalViewRaw(isInternalStaffRole(acc.role) && !keepRoute ? 'admin' : 'public');
     if (!keepRoute) setRouteRaw(getDefaultRouteForRole(acc.role));
     setAuthModalOpen(false);
-    await hydrateAuthenticatedData(principal);
+    await hydrateAuthenticatedData(principal, generation);
+    return current();
   };
 
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
       if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
+      const sessionGeneration = getSessionGeneration();
       const restored = await restoreSession();
-      if (!active) return;
+      if (!active || sessionGeneration !== getSessionGeneration()) return;
       const principal = restored.data?.data?.principal;
       if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
       else await refreshLiveWorkspace(false);
@@ -1242,13 +1294,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     passwordOrPin: string,
     requireStaff = false
   ): Promise<{ ok: boolean; message: string }> => {
-    const res = await tlcApi.login(email, passwordOrPin, requireStaff);
+    const pending = tlcApi.login(email, passwordOrPin, requireStaff);
+    const generation = getSessionGeneration();
+    const res = await pending;
     const principal = res.data?.data?.principal;
     if (!res.ok || !principal) {
       return { ok: false, message: res.message || 'Sign-in failed. Verify your credentials.' };
     }
-    await applyAuthenticatedPrincipal(principal);
-    notify(`Signed in as ${principal.name} (${principal.role})`, 'success');
+    if (!await applyAuthenticatedPrincipal(principal, false, generation)) {
+      return { ok: false, message: 'Session changed.' };
+    }
+    notify(`Signed in as ${principal.name} (${principal.role})`, 'success', () => isSessionContextCurrent(generation, principal));
     return { ok: true, message: res.message || 'Signed in successfully.' };
   };
 
@@ -1265,18 +1321,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     phone: string,
     otp: string
   ): Promise<{ ok: boolean; message: string }> => {
-    const res = await tlcApi.verifyPhoneOtp(phone, otp);
+    const pending = tlcApi.verifyPhoneOtp(phone, otp);
+    const generation = getSessionGeneration();
+    const res = await pending;
     const principal = res.data?.data?.principal;
     if (!res.ok || !principal) {
       return { ok: false, message: res.message || 'Invalid or expired OTP.' };
     }
-    await applyAuthenticatedPrincipal(principal);
-    notify(`Signed in via SMS OTP as ${principal.name}`, 'success');
+    if (!await applyAuthenticatedPrincipal(principal, false, generation)) {
+      return { ok: false, message: 'Session changed.' };
+    }
+    notify(`Signed in via SMS OTP as ${principal.name}`, 'success', () => isSessionContextCurrent(generation, principal));
     return { ok: true, message: res.message || 'Signed in via OTP.' };
   };
 
   const registerAccount: TlcContextValue['registerAccount'] = async (payload) => {
-    const res = await tlcApi.register({
+    const pending = tlcApi.register({
       name: payload.name,
       email: payload.email,
       phone: payload.phone,
@@ -1285,14 +1345,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       company: payload.company,
       reraNumber: payload.reraNumber,
     });
+    const generation = getSessionGeneration();
+    const res = await pending;
     if (!res.ok) {
       return { ok: false, message: res.message || 'Unable to create account.' };
     }
     const principal = res.data?.data?.principal;
     if (principal && res.data?.data?.accessToken) {
-      await applyAuthenticatedPrincipal(principal);
+      if (!await applyAuthenticatedPrincipal(principal, false, generation)) {
+        return { ok: false, message: 'Session changed.' };
+      }
     }
-    notify(res.message || 'Account registered.', 'success');
+    const current = () => principal && res.data?.data?.accessToken
+      ? isSessionContextCurrent(generation, principal)
+      : generation === getSessionGeneration();
+    if (!current()) return { ok: false, message: 'Session changed.' };
+    notify(res.message || 'Account registered.', 'success', current);
     return { ok: true, message: res.message || 'Account registered.' };
   };
 
@@ -1389,31 +1457,42 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`Account role updated to ${role}`, 'success');
   };
 
-  const signOut = async () => {
-    await tlcApi.logout();
-    setAdminSummary(null);
-    setSourceMissingProperties([]);
-    setMyReferralToken(null);
-    setDryRunPreview(null);
-    setIncompleteInventory([]);
-    setDuplicateExclusions([]);
-    setIncompleteResolvedCount(0);
-    setIncompleteSyncedAt(null);
+  const clearAuthenticatedWorkspace = () => {
+    resetSessionCaches();
     setState((s) => ({
       ...s,
       activeAccountId: 'GUEST',
       currentEmployeeId: 'GUEST',
       accounts: [],
-      brokerProfiles: [],
-      brokerRequirements: [],
-      reverificationRequests: [],
-      enquiries: [],
+      ...emptySessionData,
     }));
     setPortalViewRaw('public');
     resetRootBrowserPathIfDetail();
     setRouteRaw('dashboard');
-    notify('Signed out', 'info');
-    void refreshLiveWorkspace(false);
+  };
+
+  useEffect(() => {
+    const onInvalidated = () => {
+      clearAuthenticatedWorkspace();
+      openAuthModal('signin');
+      notify('Session or account permissions changed. Please sign in again.', 'warning');
+      const generation = getSessionGeneration();
+      void refreshLiveWorkspace(false, () => isSessionContextCurrent(generation, null));
+    };
+    window.addEventListener(SESSION_INVALIDATED_EVENT, onInvalidated);
+    return () => window.removeEventListener(SESSION_INVALIDATED_EVENT, onInvalidated);
+  }, []);
+
+  const signOut = async () => {
+    const pending = tlcApi.logout();
+    const generation = getSessionGeneration();
+    clearAuthenticatedWorkspace();
+    const logoutResult = await pending;
+    const current = () => isSessionContextCurrent(generation, null);
+    if (!current()) return;
+    if (logoutResult.ok) notify('Signed out', 'info', current);
+    else notify('Local session cleared, but server sign-out was not confirmed. Reconnect and sign out before leaving this device.', 'warning', current);
+    void refreshLiveWorkspace(false, current);
   };
 
   const runMasterSheetDryRun = async (): Promise<{
@@ -2674,6 +2753,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addEnquiry: TlcContextValue['addEnquiry'] = async (payload) => {
+    const current = enquiryCurrent;
+    if (!current()) return { ok: false };
     const today = new Date().toISOString().slice(0, 10);
     let saved: PropertyEnquiry = {
       ...payload,
@@ -2684,47 +2765,52 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     if (isAuthenticated) {
       const res = await tlcApi.createEnquiry({ ...payload, status: payload.status ?? 'New' });
+      if (!current()) return { ok: false };
       if (!res.ok || !res.data?.enquiry) {
-        notify(res.message || 'Unable to save enquiry.', 'warning');
+        notify(res.message || 'Unable to save enquiry.', 'warning', current);
         return { ok: false };
       }
       saved = res.data.enquiry;
     }
-    setState((s) => ({
+    setState((s) => current() ? ({
       ...s,
       enquiries: [saved, ...s.enquiries],
-    }));
+    }) : s);
     notify(
       payload.kind === 'Site Visit'
         ? `Site visit request submitted for ${payload.projectName}`
         : `Enquiry submitted for ${payload.projectName}`,
-      'success'
+      'success', current
     );
-    void refreshAdminSummary();
+    void refreshAdminSummary(current);
     return { ok: true, enquiryId: saved.id };
   };
 
   const submitPublicEnquiry: TlcContextValue['submitPublicEnquiry'] = async (payload) => {
+    const current = enquiryCurrent;
+    if (!current()) return { ok: false, message: 'Session changed. Review your request before retrying.' };
     const res = await tlcApi.submitPublicEnquiry({
       ...payload,
       refToken: activeReferral?.refToken,
     });
+    if (!current()) return { ok: false, message: 'Session changed. Review your request before retrying.' };
     if (!res.ok || !res.data?.ok) {
       const msg = res.message || 'Unable to submit enquiry. Please try again.';
-      notify(msg, 'warning');
+      notify(msg, 'warning', current);
       return { ok: false, message: msg };
     }
     notify(
       payload.kind === 'Site Visit'
         ? 'Site visit request submitted — TLC Advisory Desk will coordinate shortly.'
         : 'Enquiry submitted — TLC Advisory Desk will respond shortly.',
-      'success'
+      'success', current
     );
-    if (isInternalStaffRole(activeAccount.role)) {
-      void refreshAdminSummary();
+    if (current() && isInternalStaffRole(activeAccount.role)) {
+      void refreshAdminSummary(current);
       void tlcApi.getEnquiries().then((enqRes) => {
-        if (enqRes.ok && enqRes.data?.items) {
-          setState((s) => ({ ...s, enquiries: enqRes.data!.items }));
+        if (current() && enqRes.ok && enqRes.data?.items) {
+          const items = enqRes.data.items;
+          setState((s) => current() ? ({ ...s, enquiries: items }) : s);
         }
       });
     }
@@ -2736,28 +2822,31 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateEnquiryStatus = async (id: string, status: EnquiryStatus) => {
+    const current = enquiryCurrent;
+    if (!current()) return;
     const today = new Date().toISOString().slice(0, 10);
     if (isAuthenticated) {
       const res = await tlcApi.updateEnquiryStatus(id, status);
+      if (!current()) return;
       if (!res.ok || !res.data?.enquiry) {
-        notify(res.message || 'Unable to update enquiry status.', 'warning');
+        notify(res.message || 'Unable to update enquiry status.', 'warning', current);
         return;
       }
       const saved = res.data.enquiry;
-      setState((s) => ({
+      setState((s) => current() ? ({
         ...s,
         enquiries: s.enquiries.map((e) => (e.id === id ? saved : e)),
-      }));
+      }) : s);
     } else {
-      setState((s) => ({
+      setState((s) => current() ? ({
         ...s,
         enquiries: s.enquiries.map((e) =>
           e.id === id ? { ...e, status, updatedAt: today } : e
         ),
-      }));
+      }) : s);
     }
-    notify(`Enquiry status updated to ${status}`, 'success');
-    void refreshAdminSummary();
+    notify(`Enquiry status updated to ${status}`, 'success', current);
+    void refreshAdminSummary(current);
   };
 
   const upsertProject = (project: DirectoryProject) => {

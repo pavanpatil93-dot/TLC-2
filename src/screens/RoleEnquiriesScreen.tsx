@@ -17,6 +17,7 @@ import {
   EnquiryKind,
   EnquiryStatus,
   PropertyItem,
+  UserRole,
 } from '../types/tlc';
 import { EnquiryCoordinationPayload, tlcApi } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
@@ -53,6 +54,9 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
   const canOpenCoordination = roleCategory === 'admin' && isStaffSession;
   const [statusFilter, setStatusFilter] = useState<'All' | EnquiryStatus>('All');
   const [query, setQuery] = useState('');
+  const [projectFilter, setProjectFilter] = useState('All');
+  const [kindFilter, setKindFilter] = useState<'All' | EnquiryKind>('All');
+  const [sourceFilter, setSourceFilter] = useState<'All' | 'Public Share Link' | 'Authenticated Portal' | 'Unknown' | 'Broker attributed'>('All');
   const [composerOpen, setComposerOpen] = useState(false);
 
   const [kind, setKind] = useState<EnquiryKind>(
@@ -108,10 +112,17 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
           : enquiries.filter((e) => e.requesterId === activeAccount.id);
 
   }, [enquiries, roleCategory, activeAccount.id, ownerListingIds]);
+  const projectKey = (e: { projectId?: string; projectName: string; location: string }) => e.projectId?.trim() ? 'id:' + e.projectId.trim() : 'label:' + JSON.stringify([e.projectName.trim().toLowerCase(), e.location.trim().toLowerCase()]);
+  const projectOptions = Array.from(new Map(accountEnquiries.map(e => [projectKey(e), { key: projectKey(e), label: `${e.projectName || 'Project not recorded'}${e.location ? ' · ' + e.location : ''}` }])).values()).sort((a, b) => a.label.localeCompare(b.label));
   const statusCounts = Object.fromEntries(STATUS_OPTIONS.map(status => [status, status === 'All' ? accountEnquiries.length : accountEnquiries.filter(e => e.status === status).length]));
   const scopedEnquiries = useMemo(() => {
     return accountEnquiries.filter((e) => {
       if (statusFilter !== 'All' && e.status !== statusFilter) return false;
+      if (projectFilter !== 'All' && projectKey(e) !== projectFilter) return false;
+      if (kindFilter !== 'All' && e.kind !== kindFilter) return false;
+      if (sourceFilter === 'Broker attributed' && !e.referringBrokerId) return false;
+      if (sourceFilter === 'Unknown' && (e.submissionChannel === 'Public Share Link' || e.submissionChannel === 'Authenticated Portal')) return false;
+      if ((sourceFilter === 'Public Share Link' || sourceFilter === 'Authenticated Portal') && e.submissionChannel !== sourceFilter) return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
         const hay = `${e.projectName} ${e.location} ${e.propertyCode ?? ''} ${e.requesterName} ${e.message}`.toLowerCase();
@@ -119,7 +130,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
       }
       return true;
     });
-  }, [accountEnquiries, statusFilter, query]);
+  }, [accountEnquiries, statusFilter, query, projectFilter, kindFilter, sourceFilter]);
   const propertyMatches = useMemo(() => {
     const q = propertyQuery.trim().toLowerCase();
     return activeProperties.filter(p => p.id === selectedPropertyId || !q || [p.propertyCode, p.projectName, p.location].join(' ').toLowerCase().includes(q));
@@ -167,7 +178,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
 
   const titleByRole =
     roleCategory === 'owner'
-      ? 'Enquiries Received'
+      ? activeAccount.role === UserRole.DEVELOPER ? 'Developer Project Enquiries' : 'Enquiries Received'
       : roleCategory === 'admin'
         ? 'All Platform Enquiries'
         : roleCategory === 'broker'
@@ -351,7 +362,14 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span role="status" aria-live="polite">{scopedEnquiries.length} of {accountEnquiries.length} enquiries</span>{(query || statusFilter !== 'All') && <button type="button" onClick={() => { setQuery(''); setStatusFilter('All'); }} className="min-h-11 px-3 font-semibold text-[#B84514] dark:text-[#F48A5D]">Clear filters</button>}</div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+        <label className="space-y-1"><span>Project</span><select value={projectFilter} onChange={e => setProjectFilter(e.target.value)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2"><option value="All">All projects</option>{projectOptions.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}</select></label>
+        <label className="space-y-1"><span>Request type</span><select value={kindFilter} onChange={e => setKindFilter(e.target.value as typeof kindFilter)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2"><option>All</option><option>Property Enquiry</option><option>Site Visit</option><option>Co-Brokerage</option></select></label>
+        <label className="space-y-1"><span>Recorded source</span><select value={sourceFilter} onChange={e => setSourceFilter(e.target.value as typeof sourceFilter)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2"><option>All</option><option>Public Share Link</option><option>Authenticated Portal</option><option value="Unknown">Channel not recorded</option><option>Broker attributed</option></select></label>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">{[['Matching records', scopedEnquiries.length], ['Visit requests', scopedEnquiries.filter(e => e.kind === 'Site Visit').length], ['Scheduled status', scopedEnquiries.filter(e => e.status === 'Site Visit Scheduled').length], ['Broker attributed', scopedEnquiries.filter(e => Boolean(e.referringBrokerId)).length]].map(([label, count]) => <div key={label} className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3"><p className="text-[#646D72] dark:text-[#9AA3A8]">{label}</p><p className="mt-1 text-base font-semibold tabular-nums">{count}</p></div>)}</div>
+      <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Counts reflect loaded, role-scoped records and selected filters. Scheduled status does not confirm a completed visit. Recorded attribution is read-only here; no billing or commission is calculated.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span role="status" aria-live="polite">{scopedEnquiries.length} of {accountEnquiries.length} enquiries</span>{(query || statusFilter !== 'All' || projectFilter !== 'All' || kindFilter !== 'All' || sourceFilter !== 'All') && <button type="button" onClick={() => { setQuery(''); setStatusFilter('All'); setProjectFilter('All'); setKindFilter('All'); setSourceFilter('All'); }} className="min-h-11 px-3 font-semibold text-[#B84514] dark:text-[#F48A5D]">Clear filters</button>}</div>
       {/* Enquiries List */}
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
         {scopedEnquiries.length === 0 ? (
@@ -386,9 +404,9 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                           · {enq.propertyCode}
                         </span>
                       )}
-                      {enq.submissionChannel && (
+                      {(
                         <span className="px-2 py-0.5 rounded bg-[#F4F2EE] dark:bg-[#20272C] text-[10px] font-semibold text-[#525A5F] dark:text-[#C5CDD2]">
-                          {enq.submissionChannel}
+                          {enq.submissionChannel || 'Channel not recorded'}
                         </span>
                       )}
                     </div>
@@ -398,17 +416,17 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       {roleCategory === 'admin'
                         ? ` · ${enq.requesterName} (${enq.requesterRole})${enq.requesterPhone ? ` · ${enq.requesterPhone}` : ''}`
                         : roleCategory === 'owner'
-                          ? ` · Verified ${enq.requesterRole}`
+                          ? ` · ${enq.requesterRole}`
                           : ''}
                       {enq.preferredDate ? ` · Visit ${enq.preferredDate}` : ''}
                       {enq.preferredTime ? ` at ${enq.preferredTime}` : ''}
                     </div>
 
-                    {enq.referringBrokerName && (
+                    {(enq.referringBrokerName || enq.referringBrokerId) && (
                       <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#B84514] dark:text-[#F48A5D]">
                         <Award className="w-3.5 h-3.5 shrink-0" />
                         <span>
-                          Referred by Partner: {enq.referringBrokerName}
+                          Recorded partner attribution{enq.referringBrokerName ? ': ' + enq.referringBrokerName : ''}
                           {enq.referringBrokerCompany ? ` (${enq.referringBrokerCompany})` : ''}
                           {enq.referringBrokerRera ? ` · RERA ${enq.referringBrokerRera}` : ''}
                         </span>
@@ -447,7 +465,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       </button>
                     )}
 
-                    {roleCategory === 'admin' || roleCategory === 'owner' ? (
+                    {roleCategory === 'admin' || (roleCategory === 'owner' && enq.ownerAccountId === activeAccount.id) ? (
                       <select
                         aria-label={`Status for enquiry ${enq.id}`}
                         value={enq.status}

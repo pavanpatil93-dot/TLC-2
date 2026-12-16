@@ -202,6 +202,8 @@ export interface PropertyItem {
   carpetAreaSqFt: number;
   builtUpAreaSqFt: number | null;
   priceOrRent: number;
+  /** Explicit source unit for the primary asking amount; absent on legacy records. */
+  askingPriceUnit?: 'INR';
   priceSale: number | null;
   rent: number | null;
   deposit: number | null;

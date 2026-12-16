@@ -32,3 +32,34 @@
     display: none !important;
   }
 }
+
+/* Shared keyboard and reduced-motion defaults; keep existing component styling. */
+:root {
+  --tlc-focus-ring: #1d4ed8;
+}
+
+.dark {
+  --tlc-focus-ring: #93c5fd;
+}
+
+/* Unlayered intentionally: utility-level outline resets must not hide keyboard focus. */
+:where(a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex], [contenteditable="true"]):focus-visible {
+  outline: 2px solid var(--tlc-focus-ring);
+  outline-offset: 3px;
+}
+
+@media (forced-colors: active) {
+  :where(a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex], [contenteditable="true"]):focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+  }
+
+  .animate-pulse, .animate-bounce, .animate-ping {
+    animation: none !important;
+  }
+}

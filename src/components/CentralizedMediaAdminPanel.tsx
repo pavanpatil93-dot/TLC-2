@@ -81,39 +81,55 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
 
   // Centralized Multi-Photo Upload State
   const [showCentralUploader, setShowCentralUploader] = useState(false);
-  const [uploadProjectName, setUploadProjectName] = useState(
-    projects[0]?.officialName || 'World Trade Center Pune'
-  );
+  const [uploadProjectName, setUploadProjectName] = useState('');
   const [uploadCategory, setUploadCategory] = useState<MediaCategory>('Building Elevation');
   const [uploadScope, setUploadScope] = useState<MediaScope>('PROJECT');
   const [uploadTowerName, setUploadTowerName] = useState('');
   const [uploadCaption, setUploadCaption] = useState('');
-  const [uploadApproveNow, setUploadApproveNow] = useState(true);
+  const [uploadApproveNow, setUploadApproveNow] = useState(false);
   const [centralUploading, setCentralUploading] = useState(false);
   const [uploadDragActive, setUploadDragActive] = useState(false);
   const centralFileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadBusyRef = useRef(false);
+  const [uploadProgress, setUploadProgress] = useState<{ processed: number; total: number; saved: number; skipped: number; failed: number } | null>(null);
+  const [previewMedia, setPreviewMedia] = useState<PropertyMediaItem | null>(null);
+  const [mediaSearch, setMediaSearch] = useState('');
+  const [approvalFilter, setApprovalFilter] = useState<'All' | 'Approved' | 'Pending Review' | 'Rejected'>('All');
+  const matchesMedia = (m: PropertyMediaItem, projectName?: string, propertyCode?: string) => {
+    const status = m.approvalStatus || (m.approvedForPublic ? 'Approved' : 'Pending Review');
+    return (selectedProjectFilter === 'ALL' || normalizeProjectKey(projectName || m.projectName) === normalizeProjectKey(selectedProjectFilter)) && (approvalFilter === 'All' || status === approvalFilter) && `${projectName || m.projectName || ''} ${propertyCode || m.propertyCode || ''} ${m.towerName || ''} ${m.category} ${m.caption || ''} ${m.fileName || ''}`.toLowerCase().includes(mediaSearch.trim().toLowerCase());
+  };
 
   const handleCentralUploadFiles = async (files: FileList | File[]) => {
     const fileList = Array.from(files);
-    if (!fileList.length) return;
-    if (!uploadProjectName.trim()) {
+    if (!fileList.length || uploadBusyRef.current) return;
+    const matchedProj = projects.find((p) => normalizeProjectKey(p.officialName) === normalizeProjectKey(uploadProjectName));
+    if (!uploadProjectName.trim() || !matchedProj) {
       notify('Select a canonical project before uploading common photos.', 'warning');
       return;
     }
 
+    if (uploadScope === 'TOWER' && !uploadTowerName.trim()) {
+      notify('Enter the actual tower name before uploading tower photos.', 'warning');
+      return;
+    }
+    if (uploadScope === 'UNIT') return;
+    uploadBusyRef.current = true;
     setCentralUploading(true);
-    const matchedProj = projects.find(
-      (p) => normalizeProjectKey(p.officialName) === normalizeProjectKey(uploadProjectName)
-    );
+    setUploadProgress({ processed: 0, total: fileList.length, saved: 0, skipped: 0, failed: 0 });
     const today = new Date().toISOString().slice(0, 10);
     let addedCount = 0;
     let duplicateCount = 0;
     let totalSavedKb = 0;
+    let failedCount = 0;
+    let processedCount = 0;
+    const knownMedia = [...centralMediaLibrary];
 
     for (const file of fileList) {
       try {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error(`Unsupported image format: ${file.name}`);
         const compressed = await compressImageFileToDataUrl(file, 1280, 0.78);
-        const isDuplicate = centralMediaLibrary.some(
+        const isDuplicate = knownMedia.some(
           (m) =>
             (m.checksum && m.checksum === compressed.checksum) ||
             (m.fileName && m.fileName.toLowerCase() === file.name.toLowerCase() && normalizeProjectKey(m.projectName) === normalizeProjectKey(uploadProjectName)) ||
@@ -134,7 +150,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
           scope: uploadScope,
           projectId: matchedProj?.id,
           projectName: matchedProj?.officialName || uploadProjectName.trim(),
-          towerName: uploadScope === 'TOWER' ? uploadTowerName.trim() || 'Tower 1' : undefined,
+          towerName: uploadScope === 'TOWER' ? uploadTowerName.trim() : undefined,
           isProjectCover: false,
           approvedForPublic: shouldApprove,
           approvalStatus: shouldApprove ? 'Approved' : 'Pending Review',
@@ -150,24 +166,32 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
           approvedAt: shouldApprove ? today : undefined,
           approvedBy: shouldApprove ? activeAccount.name : undefined,
         };
-        await upsertCentralMedia(newMedia);
+        const saved = await upsertCentralMedia(newMedia);
+        if (!saved) { failedCount += 1; continue; }
+        knownMedia.push(newMedia);
         addedCount += 1;
         totalSavedKb += Math.max(0, Math.round((compressed.originalSizeBytes - compressed.sizeBytes) / 1024));
       } catch (err) {
+        failedCount += 1;
         notify(err instanceof Error ? err.message : `Failed to process ${file.name}`, 'warning');
+      } finally {
+        processedCount += 1;
+        setUploadProgress({ processed: processedCount, total: fileList.length, saved: addedCount, skipped: duplicateCount, failed: failedCount });
       }
     }
 
+    uploadBusyRef.current = false;
     setCentralUploading(false);
     if (addedCount > 0) {
       notify(
         `Uploaded ${addedCount} optimized photo(s) to ${uploadProjectName}${totalSavedKb > 0 ? ` (saved ${totalSavedKb} KB)` : ''}${duplicateCount > 0 ? ` · ${duplicateCount} duplicate(s) skipped` : ''}`,
-        'success'
+        failedCount > 0 ? 'warning' : 'success'
       );
       setUploadCaption('');
     } else if (duplicateCount > 0) {
-      notify(`Skipped ${duplicateCount} duplicate photograph(s) already in library.`, 'warning');
+      notify(`Skipped ${duplicateCount} possible duplicate photograph(s) already in library.`, 'warning');
     }
+    if (failedCount > 0) notify(`${failedCount} photo(s) could not be saved. Review the errors and retry.`, 'warning');
   };
 
   // Gather all UNIT-scoped photographs from individual properties
@@ -183,6 +207,8 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
     }
     return list;
   }, [properties]);
+
+  const visibleUnitMedia = unitMediaItems.filter(({ item, property }) => matchesMedia(item, property.projectName, property.propertyCode));
 
   // Project-level library items
   const projectScopeMedia = useMemo(() => {
@@ -233,7 +259,11 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
     return Array.from(map.values());
   }, [centralMediaLibrary, unitMediaItems]);
 
-  // Duplicate detection across all media items (by URL or fileName)
+  const visibleProjectMedia = projectScopeMedia.filter((m) => matchesMedia(m));
+  const visibleTowerMedia = towerScopeMedia.filter((m) => matchesMedia(m));
+  const visiblePendingMedia = pendingApprovalMedia.filter((m) => matchesMedia(m));
+
+  // Duplicate detection across all media items (checksum or exact URL)
   const duplicateGroups = useMemo(() => {
     const allItems: { media: PropertyMediaItem; contextLabel: string }[] = [
       ...centralMediaLibrary.map((m) => ({
@@ -248,7 +278,8 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
 
     const byKey = new Map<string, { media: PropertyMediaItem; contextLabel: string }[]>();
     for (const entry of allItems) {
-      const key = (entry.media.fileName || entry.media.url.slice(0, 120)).toLowerCase();
+      const key = entry.media.checksum ? `checksum:${entry.media.checksum}` : entry.media.url ? `url:${entry.media.url}` : '';
+      if (!key) continue;
       const bucket = byKey.get(key) || [];
       bucket.push(entry);
       byKey.set(key, bucket);
@@ -271,7 +302,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
     for (const m of centralMediaLibrary) {
       if (m.projectName) set.add(m.projectName);
     }
-    return Array.from(set);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [projects, centralMediaLibrary]);
 
   const renderMediaManageCard = (m: PropertyMediaItem) => {
@@ -279,21 +310,23 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
     const isExpanded = expandedInheritorsId === m.id;
     const status = m.approvalStatus || (m.approvedForPublic ? 'Approved' : 'Pending Review');
     const currentScope: MediaScope = m.scope || suggestScopeForCategory(m.category);
+    const isCentral = centralMediaLibrary.some((item) => item.id === m.id);
+    const canSetCover = canApprove && isCentral && currentScope === 'PROJECT' && Boolean(m.projectName) && status === 'Approved' && m.approvedForPublic && !m.isProjectCover;
 
     return (
       <div
         key={m.id}
-        draggable={canApprove && currentScope !== 'UNIT'}
+        draggable={canApprove && isCentral && currentScope !== 'UNIT'}
         onDragStart={() => setDraggedMediaId(m.id)}
         onDragOver={(e) => {
-          if (!draggedMediaId || draggedMediaId === m.id) return;
+          if (!canApprove || !isCentral || !draggedMediaId || draggedMediaId === m.id) return;
           e.preventDefault();
           setDragOverMediaId(m.id);
         }}
         onDragLeave={() => setDragOverMediaId((cur) => (cur === m.id ? null : cur))}
         onDrop={(e) => {
           e.preventDefault();
-          if (draggedMediaId && draggedMediaId !== m.id) {
+          if (canApprove && isCentral && draggedMediaId && draggedMediaId !== m.id) {
             reorderCentralMedia(draggedMediaId, m.id);
           }
           setDraggedMediaId(null);
@@ -319,7 +352,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
               className="w-full h-full object-cover"
             />
             <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
-              {canApprove && currentScope !== 'UNIT' && (
+              {canApprove && isCentral && currentScope !== 'UNIT' && (
                 <span
                   title="Drag card to reorder gallery"
                   className="p-1 rounded bg-black/75 text-white cursor-grab active:cursor-grabbing"
@@ -337,6 +370,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                 </span>
               )}
             </div>
+            <button type="button" onClick={() => setPreviewMedia(m)} className="absolute bottom-2 right-2 min-h-11 rounded-lg bg-black/75 px-3 font-medium text-white">Preview photo</button>
             <span
               className={`absolute top-2 right-2 px-2 py-0.5 rounded text-[10px] font-bold ${
                 status === 'Approved'
@@ -370,14 +404,15 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
               </label>
               <input
                 type="text"
-                value={m.caption || ''}
+                disabled={!canApprove || !isCentral}
+                  value={m.caption || ''}
                 placeholder={`${m.projectName || 'Building'} — ${m.category}`}
                 onChange={(e) =>
                   reclassifyCentralMedia(m.id, {
                     caption: e.target.value,
                   })
                 }
-                className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px]"
+                className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] min-h-11 px-2 text-[11px]"
               />
             </div>
 
@@ -388,13 +423,14 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                   Media Scope
                 </label>
                 <select
+                  disabled={!canApprove || !isCentral}
                   value={currentScope}
                   onChange={(e) =>
                     reclassifyCentralMedia(m.id, {
                       scope: e.target.value as MediaScope,
                     })
                   }
-                  className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px] font-medium"
+                  className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] min-h-11 px-2 text-[11px] font-medium"
                 >
                   <option value="PROJECT">PROJECT (All Project Units)</option>
                   <option value="TOWER">TOWER (Matching Tower Units)</option>
@@ -407,6 +443,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                   Category
                 </label>
                 <select
+                  disabled={!canApprove || !isCentral}
                   value={m.category}
                   onChange={(e) => {
                     const nextCat = e.target.value as MediaCategory;
@@ -415,7 +452,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                       scope: suggestScopeForCategory(nextCat),
                     });
                   }}
-                  className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px] font-medium"
+                  className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] min-h-11 px-2 text-[11px] font-medium"
                 >
                   {ALL_CANONICAL_MEDIA_CATEGORIES.map((group) => (
                     <optgroup key={group.scope} label={group.scopeLabel}>
@@ -437,13 +474,14 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                   Canonical Project
                 </label>
                 <select
+                  disabled={!canApprove || !isCentral}
                   value={m.projectName || ''}
                   onChange={(e) =>
                     reclassifyCentralMedia(m.id, {
                       projectName: e.target.value,
                     })
                   }
-                  className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px]"
+                  className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] min-h-11 px-2 text-[11px]"
                 >
                   {distinctProjectNames.map((pName) => (
                     <option key={pName} value={pName}>
@@ -461,23 +499,25 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                   <input
                     type="text"
                     placeholder="e.g. Tower 1"
-                    value={m.towerName || ''}
+                    disabled={!canApprove || !isCentral}
+                  value={m.towerName || ''}
                     onChange={(e) =>
                       reclassifyCentralMedia(m.id, {
                         towerName: e.target.value,
                       })
                     }
-                    className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px]"
+                    className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] min-h-11 px-2 text-[11px]"
                   />
                 ) : (
                   <select
-                    value={m.usageRights || 'TLC Field Team Verified'}
+                    disabled={!canApprove || !isCentral}
+                  value={m.usageRights || 'TLC Field Team Verified'}
                     onChange={(e) =>
                       reclassifyCentralMedia(m.id, {
                         usageRights: e.target.value as MediaUsageRights,
                       })
                     }
-                    className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px]"
+                    className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] min-h-11 px-2 text-[11px]"
                   >
                     {USAGE_RIGHTS_OPTIONS.map((ur) => (
                       <option key={ur} value={ur}>
@@ -556,19 +596,19 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
           </div>
 
           <div className="flex items-center gap-2">
-            {currentScope === 'PROJECT' && m.projectName && !m.isProjectCover && (
+            {canSetCover && (
               <button
                 type="button"
                 onClick={() => setProjectCoverMedia(m.id, m.projectId || m.projectName || '')}
                 className="text-[11px] font-semibold text-[#E96932] hover:underline"
               >
-                Set Cover
+                Set approved cover
               </button>
             )}
-            {canApprove && (
+            {canApprove && isCentral && (
               <button
                 type="button"
-                onClick={() => deleteCentralMedia(m.id)}
+                onClick={() => { if (window.confirm('Delete this central photograph from the library and linked listings?')) deleteCentralMedia(m.id); }}
                 aria-label="Delete photograph"
                 title="Delete from central library & all linked listings"
                 className="p-1 rounded text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#2F1515]"
@@ -583,7 +623,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
   };
 
   return (
-    <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-5 text-xs">
+    <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-5 text-xs">
       {/* Header & Sub-Navigation */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-[#F0EDE7] dark:border-[#232A30]">
         <div>
@@ -612,8 +652,9 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
 
           <button
             type="button"
+            disabled={centralUploading}
             onClick={() => setShowCentralUploader((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+            className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>{showCentralUploader ? 'Hide Project Uploader' : '+ Upload Common Project Photos'}</span>
@@ -621,6 +662,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-2"><input aria-label="Search media" type="search" value={mediaSearch} onChange={(e) => setMediaSearch(e.target.value)} placeholder="Search project, property code, category or file" className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm" /><select aria-label="Media approval filter" value={approvalFilter} onChange={(e) => setApprovalFilter(e.target.value as typeof approvalFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2"><option value="All">All approval states</option><option value="Approved">Approved</option><option value="Pending Review">Pending review</option><option value="Rejected">Rejected</option></select></div>
       {/* Centralized Project & Tower Multi-Photo Uploader */}
       {showCentralUploader && (
         <div className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#1E1917] p-4 space-y-3">
@@ -637,6 +679,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
               <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
                 <input
                   type="checkbox"
+                  disabled={centralUploading}
                   checked={uploadApproveNow}
                   onChange={(e) => setUploadApproveNow(e.target.checked)}
                   className="accent-[#16A34A]"
@@ -650,28 +693,27 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
             <div>
               <label className="block font-medium mb-1">Canonical Project *</label>
               <select
-                value={uploadProjectName}
+                disabled={centralUploading}
+                  value={uploadProjectName}
                 onChange={(e) => setUploadProjectName(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 py-1.5"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] min-h-11 px-2.5"
               >
-                {distinctProjectNames.map((pName) => (
-                  <option key={pName} value={pName}>
-                    {pName}
-                  </option>
-                ))}
+                <option value="">Choose project</option>
+                {projects.map((project) => <option key={project.id} value={project.officialName}>{project.officialName}</option>)}
               </select>
             </div>
 
             <div>
               <label className="block font-medium mb-1">Photo Category *</label>
               <select
-                value={uploadCategory}
+                disabled={centralUploading}
+                  value={uploadCategory}
                 onChange={(e) => {
                   const cat = e.target.value as MediaCategory;
                   setUploadCategory(cat);
                   setUploadScope(suggestScopeForCategory(cat));
                 }}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 py-1.5"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] min-h-11 px-2.5"
               >
                 <optgroup label="Project-Level Common Media">
                   {PROJECT_MEDIA_CATEGORIES.map((c) => (
@@ -698,17 +740,19 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                 <input
                   type="text"
                   placeholder="e.g. Tower 1, Tower 2"
+                  disabled={centralUploading}
                   value={uploadTowerName}
                   onChange={(e) => setUploadTowerName(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 py-1.5"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] min-h-11 px-2.5"
                 />
               ) : (
                 <input
                   type="text"
                   placeholder="e.g. Main Glass Elevation & Drop-Off"
+                  disabled={centralUploading}
                   value={uploadCaption}
                   onChange={(e) => setUploadCaption(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 py-1.5"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] min-h-11 px-2.5"
                 />
               )}
             </div>
@@ -718,7 +762,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                 type="button"
                 onClick={() => centralFileInputRef.current?.click()}
                 disabled={centralUploading}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                className="w-full inline-flex items-center justify-center gap-1.5 min-h-11 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
               >
                 <Camera className="w-3.5 h-3.5" />
                 <span>{centralUploading ? 'Compressing WebP...' : 'Select Multiple Photos'}</span>
@@ -735,9 +779,9 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
             onDrop={(e) => {
               e.preventDefault();
               setUploadDragActive(false);
-              if (e.dataTransfer.files) handleCentralUploadFiles(e.dataTransfer.files);
+              if (!centralUploading && e.dataTransfer.files) void handleCentralUploadFiles(e.dataTransfer.files);
             }}
-            onClick={() => centralFileInputRef.current?.click()}
+            onClick={() => { if (!centralUploading) centralFileInputRef.current?.click(); }}
             className={`cursor-pointer rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
               uploadDragActive
                 ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
@@ -748,9 +792,10 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
               Drop multiple project elevation, lobby, lift, amenity or parking photos here
             </div>
             <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
-              Auto-compressed to WebP/JPEG · SHA-256 duplicate prevention · Drag any card below to reorder
+              Auto-compressed images · Duplicate checks · Review upload results below
             </div>
             <input
+              disabled={centralUploading}
               ref={centralFileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp"
@@ -762,6 +807,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
               className="hidden"
             />
           </div>
+          {uploadProgress && <div role="status" className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2"><progress className="w-full" value={uploadProgress.processed} max={uploadProgress.total} /><p>{uploadProgress.processed}/{uploadProgress.total} processed · {uploadProgress.saved} saved · {uploadProgress.skipped} skipped · {uploadProgress.failed} failed</p></div>}
         </div>
       )}
 
@@ -769,10 +815,10 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
       <div className="flex flex-wrap items-center gap-1.5">
         {(
           [
-            ['project-library', `Project-Level Library (${projectScopeMedia.length})`, Building2],
-            ['tower-library', `Tower-Level Library (${towerScopeMedia.length})`, Layers],
-            ['unit-library', `Individual Unit Photos (${unitMediaItems.length})`, ShieldCheck],
-            ['pending-queue', `Pending Approval (${pendingApprovalMedia.length})`, CheckCircle2],
+            ['project-library', `Project-Level Library (${visibleProjectMedia.length})`, Building2],
+            ['tower-library', `Tower-Level Library (${visibleTowerMedia.length})`, Layers],
+            ['unit-library', `Individual Unit Photos (${visibleUnitMedia.length})`, ShieldCheck],
+            ['pending-queue', `Pending Approval (${visiblePendingMedia.length})`, CheckCircle2],
             ['duplicates', `Duplicate Detection (${duplicateGroups.length})`, AlertTriangle],
             [
               'recovery',
@@ -784,8 +830,9 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
           <button
             key={id}
             type="button"
+            aria-pressed={subTab === id}
             onClick={() => setSubTab(id)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium border transition-colors ${
+            className={`inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg font-medium border transition-colors ${
               subTab === id
                 ? 'border-[#202629] bg-[#202629] text-white dark:border-[#F5F5F2] dark:bg-[#F5F5F2] dark:text-[#121619]'
                 : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
@@ -800,19 +847,20 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
       {/* SUB-TAB 1: PROJECT-LEVEL LIBRARY */}
       {subTab === 'project-library' && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {projectScopeMedia.map((m) => renderMediaManageCard(m))}
+          {visibleProjectMedia.length === 0 && <p className="col-span-full p-4 text-[#646D72]">No project photos match these filters.</p>}
+          {visibleProjectMedia.map((m) => renderMediaManageCard(m))}
         </div>
       )}
 
       {/* SUB-TAB 2: TOWER-LEVEL LIBRARY */}
       {subTab === 'tower-library' && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {towerScopeMedia.length === 0 ? (
+          {visibleTowerMedia.length === 0 ? (
             <div className="col-span-full py-8 text-center text-[#646D72]">
               No Tower-scoped photographs match the selected project filter. Use the Recovery tab or upload a Tower Lobby / Tower Exterior photo.
             </div>
           ) : (
-            towerScopeMedia.map((m) => renderMediaManageCard(m))
+            visibleTowerMedia.map((m) => renderMediaManageCard(m))
           )}
         </div>
       )}
@@ -825,7 +873,8 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {unitMediaItems.map(({ item, property }) => (
+            {visibleUnitMedia.length === 0 && <p className="col-span-full p-4 text-[#646D72]">No unit photos match these filters.</p>}
+            {visibleUnitMedia.map(({ item, property }) => (
               <div
                 key={item.id}
                 className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] overflow-hidden flex flex-col justify-between"
@@ -836,6 +885,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                     alt={`${property.propertyCode} — ${item.category}`}
                     className="w-full h-full object-cover"
                   />
+                  <button type="button" onClick={() => setPreviewMedia(item)} className="absolute bottom-2 right-2 min-h-11 rounded-lg bg-black/75 px-3 text-white">Preview photo</button>
                   <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#16A34A] text-white text-[10px] font-bold">
                     UNIT EXCLUSIVE · {property.propertyCode}
                   </span>
@@ -866,13 +916,13 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
       {/* SUB-TAB 4: PENDING APPROVAL QUEUE */}
       {subTab === 'pending-queue' && (
         <div>
-          {pendingApprovalMedia.length === 0 ? (
+          {visiblePendingMedia.length === 0 ? (
             <div className="py-10 text-center text-[#646D72]">
-              All uploaded Project, Tower, and Unit photographs have been reviewed.
+              No media requiring review match these filters.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {pendingApprovalMedia.map((m) => renderMediaManageCard(m))}
+              {visiblePendingMedia.map((m) => renderMediaManageCard(m))}
             </div>
           )}
         </div>
@@ -883,7 +933,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
         <div className="space-y-3">
           {duplicateGroups.length === 0 ? (
             <div className="py-10 text-center text-[#16A34A] font-medium">
-              Zero duplicate photographs detected across Project, Tower, and Unit libraries.
+              No matching duplicate groups detected in the available libraries.
             </div>
           ) : (
             duplicateGroups.map(({ key, group }) => (
@@ -893,7 +943,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
               >
                 <div className="flex items-center gap-2 font-bold text-[#B45309] dark:text-[#FCD34D]">
                   <AlertTriangle className="w-4 h-4" />
-                  <span>Duplicate Asset Detected ({group.length} occurrences)</span>
+                  <span>Matching asset reference ({group.length} occurrences)</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {group.map((g, idx) => (
@@ -929,7 +979,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
 
           {recoverableCandidates.length === 0 ? (
             <div className="py-10 text-center text-[#16A34A] font-semibold">
-              All unit-attached exterior photographs have been recovered into the Centralized Project &amp; Tower Media Library!
+              No recoverable exterior photographs detected in the available inventory.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -967,6 +1017,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E6E3DD] dark:border-[#272E34]">
                       <button
                         type="button"
+                        disabled={!canApprove}
                         onClick={() =>
                           recoverUnitExteriorToCentralLibrary(
                             cand.mediaItem,
@@ -975,25 +1026,26 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
                             'Building Exterior'
                           )
                         }
-                        className="px-3 py-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                        className="min-h-11 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
                       >
                         Recover to Project-Level Library
                       </button>
 
                       <button
                         type="button"
+                        disabled={!canApprove || !cand.mediaItem.towerName?.trim()}
                         onClick={() =>
                           recoverUnitExteriorToCentralLibrary(
                             cand.mediaItem,
                             cand.sourceProperty,
                             'TOWER',
                             'Tower Exterior',
-                            cand.mediaItem.towerName || 'Tower 2'
+                            cand.mediaItem.towerName
                           )
                         }
-                        className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold hover:bg-[#F4F2EE]"
+                        className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold hover:bg-[#F4F2EE]"
                       >
-                        Recover to Tower Library ({cand.mediaItem.towerName || 'Tower 2'})
+                        Recover to Tower Library ({cand.mediaItem.towerName || 'Tower not recorded'})
                       </button>
                     </div>
                   </div>
@@ -1003,6 +1055,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
           )}
         </div>
       )}
+      {previewMedia && <div className="fixed inset-0 z-50 flex items-center justify-center p-3" onClick={() => setPreviewMedia(null)}><div className="absolute inset-0 bg-black/80" /><div role="dialog" aria-modal="true" aria-label="Photo preview" className="relative w-full max-w-4xl max-h-[90dvh] overflow-y-auto rounded-xl bg-white dark:bg-[#171C20] p-3 space-y-2" onClick={(e) => e.stopPropagation()}><div className="flex items-center justify-between gap-2"><span className="font-semibold break-words">{previewMedia.caption || previewMedia.category}</span><button type="button" autoFocus onClick={() => setPreviewMedia(null)} onKeyDown={(e) => { if (e.key === 'Escape') setPreviewMedia(null); }} className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D]">Close</button></div><img src={previewMedia.url} alt={previewMedia.caption || previewMedia.category} className="w-full max-h-[70dvh] object-contain" /></div></div>}
     </section>
   );
 };

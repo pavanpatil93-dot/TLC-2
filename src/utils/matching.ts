@@ -1,5 +1,5 @@
-import { CrmLead, InventoryTab, PropertyItem } from '../types/tlc';
-import { isClosedOrArchived, parseCurrencyInput, primaryAmountForProperty } from './calculations';
+import { CrmLead, InventoryTab, PropertyItem, StandardTransactionType } from '../types/tlc';
+import { isClosedOrArchived, parseCurrencyInput, primaryAmountForProperty, resolveStandardTransactionType } from './calculations';
 
 export type LocationMatchType = 'EXACT' | 'NEARBY' | 'OTHER' | 'MISSING';
 
@@ -265,6 +265,8 @@ export function matchPropertiesForRequirement(
       }
     } else if (amount > 0) {
       score += 18;
+    } else if (req.targetBudget && req.targetBudget > 0) {
+      mismatchNotes.push('Asking price unverified; budget fit unknown');
     }
 
     // 2. Area / Size weight: 25
@@ -301,20 +303,26 @@ export function matchPropertiesForRequirement(
     }
 
     // 4. Possession weight: 10
-    if (prop.possession.toLowerCase().includes('immediate') || prop.possession.toLowerCase().includes('ready')) {
+    const possession = typeof prop.possession === 'string' ? prop.possession.trim().toLowerCase() : '';
+    if (possession.includes('immediate') || possession.includes('ready')) {
       score += 10;
       reasons.push('Ready / Immediate possession');
-    } else {
+    } else if (possession) {
       score += 5;
+    } else {
+      mismatchNotes.push('Possession unknown');
     }
 
     // 5. Furnishing & Parking weight: 10
     if (req.furnishingHint) {
-      if (prop.furnishing.toLowerCase().includes(req.furnishingHint.toLowerCase())) {
+      const furnishing = typeof prop.furnishing === 'string' ? prop.furnishing.trim().toLowerCase() : '';
+      if (furnishing.includes(req.furnishingHint.toLowerCase())) {
         score += 10;
         reasons.push(`Matches ${req.furnishingHint}`);
-      } else {
+      } else if (furnishing) {
         score += 3;
+      } else {
+        mismatchNotes.push('Furnishing unknown');
       }
     } else {
       score += 8;
@@ -354,7 +362,13 @@ export function matchPropertiesForLead(properties: PropertyItem[], lead: CrmLead
     parsed.locations = leadLocs;
   }
 
-  return matchPropertiesForRequirement(properties, parsed, 25, true);
+  // A pre-leased investment requirement must never shortlist vacant sale stock.
+  const candidates = lead.transaction === 'Pre-Leased'
+    ? properties.filter((property) =>
+        resolveStandardTransactionType(property.transactionType, property.tab) === StandardTransactionType.PRE_LEASED_SALE
+      )
+    : properties;
+  return matchPropertiesForRequirement(candidates, parsed, 25, true);
 }
 
 export const LEASE_BUDGET_PRESETS = [

@@ -71,6 +71,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     let active = true;
     const slug = (selectedProjectSlug || '').trim();
     setNotFound(false);
+    setFetchedProject(null);
+    setFetchedUnits([]);
+    setFetchedCentralMedia([]);
 
     if (!slug) {
       setLoading(false);
@@ -135,6 +138,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
   const allUnits = useMemo(() => {
     if (!project) return [];
+    if (project.id === 'prj-cp-0197' && !isStaff) return fetchedUnits;
     const map = new Map<string, PropertyItem>();
     const eligible = (p: PropertyItem) => !p.sourceMissingFromMasterSheet &&
       !isClosedOrArchived(p) && (isStaff || p.verificationStatus === VerificationStatus.VERIFIED);
@@ -188,10 +192,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   const preLeasedCount = allUnits.filter((u) => u.tab === InventoryTab.PRE_LEASED).length;
   const leaseCount = allUnits.filter((u) => isRentalTab(u.tab)).length;
   const saleCount = allUnits.length - leaseCount - preLeasedCount;
-  const carpets = allUnits.map((u) => u.carpetAreaSqFt).filter((c) => c > 0);
-  const leaseRatesCarpet = leaseUnits
-    .map((u) => calculateRateForBasis(u, AreaRateBasis.CARPET))
-    .filter((r): r is number => r != null && r > 0);
+  const carpets = allUnits.map((u) => u.carpetAreaSqFt).filter((c) => Number.isFinite(c) && c > 0);
+  const builtUpAreas = allUnits.map((u) => u.builtUpAreaSqFt).filter((a): a is number => a != null && Number.isFinite(a) && a > 0);
+  const leaseRatesBuiltUp = leaseUnits
+    .map((u) => calculateRateForBasis(u, AreaRateBasis.BUILT_UP))
+    .filter((r): r is number => r != null && Number.isFinite(r) && r > 0);
   const salePrices = saleUnits.map((u) => primaryAmountForProperty(u));
 
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
@@ -212,13 +217,13 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <div className="max-w-6xl mx-auto space-y-3 sm:space-y-5">
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => setRoute('projects')}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+          className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Back to Project Directory</span>
@@ -228,7 +233,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <button
             type="button"
             onClick={handleCopyCanonicalUrl}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copiedLink ? 'Link Copied' : 'Copy Share Link'}</span>
@@ -236,7 +241,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <button
             type="button"
             onClick={() => onShareProject(project, verifiedCount)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold"
           >
             <WhatsAppIcon className="w-3.5 h-3.5" />
             <span>Share on WhatsApp</span>
@@ -272,7 +277,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           {activeReferral.contactSharingEnabled && activeReferral.phone && (
             <a
               href={`tel:+91${activeReferral.phone.replace(/\D/g, '').slice(-10)}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E96932]/40 bg-white dark:bg-[#171C20] font-mono-num font-semibold"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#E96932]/40 bg-white dark:bg-[#171C20] font-mono-num font-semibold"
             >
               <Phone className="w-3.5 h-3.5 text-[#E96932]" />
               <span>+91 {activeReferral.phone.replace(/\D/g, '').slice(-10)}</span>
@@ -282,11 +287,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
       )}
 
       {/* Editorial 2-Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-8 space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-5 items-start">
+        <div className="min-w-0 lg:col-span-8 space-y-3 sm:space-y-5">
           {/* Project Masthead & Structured Telemetry */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
-            <div className="p-5 space-y-2">
+            <div className="p-3.5 sm:p-5 space-y-2">
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
                   {project.division}
@@ -305,7 +310,8 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 )}
               </div>
 
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
+              {project.id === 'prj-cp-0197' && <p className="text-xs font-bold uppercase tracking-wide text-[#B84514] dark:text-[#F48A5D]">TLC Leasing Mandate</p>}
+              <h1 className="text-xl sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
                 {project.officialName}
               </h1>
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] flex flex-wrap items-center gap-1.5">
@@ -317,20 +323,24 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   {' · '}Developed by <strong>{project.developerName}</strong>
                 </span>
               </p>
+              <div className="flex flex-wrap gap-2 text-xs font-medium">
+                {project.constructionStatus && <span className="rounded-md bg-[#F4F2EE] dark:bg-[#20272C] px-2.5 py-1.5">{project.constructionStatus}</span>}
+                {project.expectedPossession && <span className="rounded-md border border-[#E6E3DD] dark:border-[#343D44] px-2.5 py-1.5">Possession: {project.expectedPossession}</span>}
+              </div>
             </div>
 
-            <div className="border-t border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#ECE9E3] dark:divide-[#252C32] text-xs">
-              <div className="p-4">
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Live Units</div>
+            <div className="border-t border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] grid grid-cols-2 sm:grid-cols-3 gap-px text-xs">
+              <div className="min-w-0 border-t border-[#ECE9E3] dark:border-[#252C32] p-3 sm:p-4">
+                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Verified listings</div>
                 <div className="mt-0.5 text-lg font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
                   {verifiedCount}
                 </div>
                 <div className="text-[11px] text-[#15803D] dark:text-[#4ADE80]">
-                  Verified listings
+                  Subject to availability
                 </div>
               </div>
 
-              <div className="p-4">
+              <div className="min-w-0 border-t border-[#ECE9E3] dark:border-[#252C32] p-3 sm:p-4">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Carpet Range</div>
                 <div className="mt-0.5 text-sm font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
                   {carpets.length > 0
@@ -339,25 +349,29 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 </div>
               </div>
 
-              <div className="p-4">
+              <div className="min-w-0 border-t border-[#ECE9E3] dark:border-[#252C32] p-3 sm:p-4">
+                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Built-up range</div>
+                <div className="mt-0.5 text-sm font-bold font-mono-num break-words text-[#202629] dark:text-[#F5F5F2]">{builtUpAreas.length > 0 ? `${formatNumber(Math.min(...builtUpAreas))}–${formatNumber(Math.max(...builtUpAreas))} sq.ft` : 'On request'}</div>
+              </div>
+              <div className="min-w-0 border-t border-[#ECE9E3] dark:border-[#252C32] p-3 sm:p-4">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  Lease Rate (Carpet)
+                  Lease rate (Built-up)
                 </div>
                 <div className="mt-0.5 text-sm font-bold font-mono-num text-[#15803D] dark:text-[#4ADE80]">
-                  {leaseRatesCarpet.length > 0
-                    ? `₹${Math.round(Math.min(...leaseRatesCarpet))}–₹${Math.round(Math.max(...leaseRatesCarpet))}/sq.ft`
-                    : '—'}
+                  {leaseRatesBuiltUp.length > 0
+                    ? `₹${Math.round(Math.min(...leaseRatesBuiltUp))}–₹${Math.round(Math.max(...leaseRatesBuiltUp))}/sq.ft/mo`
+                    : 'On request'}
                 </div>
               </div>
 
-              <div className="p-4">
+              <div className="min-w-0 border-t border-[#ECE9E3] dark:border-[#252C32] p-3 sm:p-4">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  {salePrices.length > 0 ? 'Sale Range' : 'Status'}
+                  Asking sale range
                 </div>
                 <div className="mt-0.5 text-sm font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
                   {salePrices.length > 0
                     ? `${formatIndianCurrency(Math.min(...salePrices), false)}–${formatIndianCurrency(Math.max(...salePrices), false)}`
-                    : project.constructionStatus}
+                    : 'On request'}
                 </div>
               </div>
             </div>
@@ -370,11 +384,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               ))}
             </div>
             <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{isStaff ? 'Active listings, including pending verification.' : 'Verified listings; availability subject to confirmation.'}</p>
-            <div className="flex flex-wrap gap-2">
-              <a href="#tlc-project-units" className="inline-flex items-center justify-center min-h-10 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold">View available properties</a>
-              <a href="#tlc-project-enquiry" className="inline-flex items-center justify-center min-h-10 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold">Enquire / site visit</a>
-              <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"><MapPin className="w-4 h-4"/> Location</a>
-              <a href={`https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, please share the brochure for ${project.officialName} (${project.locality}).\n${canonicalUrl}`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/> Request brochure</a>
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+              <a href="#tlc-project-units" className="inline-flex items-center justify-center min-h-11 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold">View properties</a>
+              <a href="#tlc-project-enquiry" className="inline-flex items-center justify-center min-h-11 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold">Enquire / site visit</a>
+              <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"><MapPin className="w-4 h-4"/> Location</a>
+              <a href={`https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, please share the brochure for ${project.officialName} (${project.locality}).\n${canonicalUrl}`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/> Request brochure</a>
             </div>
           </section>
           {/* Centralized Project & Tower Gallery with Lightbox */}
@@ -388,38 +402,38 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           />
 
           {/* Structured Building Specifications */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3">
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3">
             <h2 className="text-sm font-bold flex items-center gap-1.5 text-[#202629] dark:text-[#F5F5F2]">
               <Building2 className="w-4 h-4 text-[#E96932]" />
               <span>Building Specifications &amp; Campus Profile</span>
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 text-xs">
+              <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Developer</div>
                 <div className="mt-0.5 font-semibold">{project.developerName}</div>
               </div>
-              <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
+              <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Asset Subtype</div>
                 <div className="mt-0.5 font-semibold">{project.subcategory || project.category}</div>
               </div>
-              <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
+              <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Construction Status</div>
                 <div className="mt-0.5 font-semibold">{project.constructionStatus}</div>
               </div>
               {project.expectedPossession && (
-                <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
+                <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words">
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Possession</div>
                   <div className="mt-0.5 font-semibold">{project.expectedPossession}</div>
                 </div>
               )}
               {project.totalFloors != null && project.totalFloors > 0 && (
-                <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
+                <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words">
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Total Floors</div>
                   <div className="mt-0.5 font-mono-num font-semibold">{project.totalFloors}</div>
                 </div>
               )}
               {project.configurationsSummary && (
-                <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
+                <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words">
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Configurations</div>
                   <div className="mt-0.5 font-semibold">{project.configurationsSummary}</div>
                 </div>
@@ -444,10 +458,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
         </div>
 
         {/* Sticky Right Enquiry & Site-Visit Column */}
-        <div id="tlc-project-enquiry" className="lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
+        <div id="tlc-project-enquiry" className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
           <StickyEnquiryBookingRail
             mode="project"
             project={project}
+            giaEligibleUnits={project.id === "prj-cp-0197" ? fetchedUnits : undefined}
             sticky={false}
             onShareWhatsApp={() => onShareProject(project, verifiedCount)}
             mapsUrl={mapsUrl}
