@@ -476,7 +476,7 @@ test('runtime recovery interlock refuses unsafe incomplete imports without acces
   }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
 
-async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'='Active',existing:PropertyItem=fixture,publish=false){
+async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'|'Suspended'='Active',existing:PropertyItem=fixture,publish=false){
   let writes=0;let candidate:PropertyItem|undefined;
   const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',email:'actor@example.invalid',name:'Fixture Actor',role,status})},
     db:{getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem)=>{writes++;candidate=p;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{}} as unknown as TlcServerDeps;
@@ -556,4 +556,33 @@ test('actual public property detail blocks pending inventory even for active sta
     p={...p,verificationStatus:VerificationStatus.PENDING};
     const denied=await fetch(url,{headers:{Authorization:'Bearer synthetic'}});assert.equal(denied.status,404);await denied.json();
   }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+});
+
+import { confirmPropertyPublication } from '../server/superAdminPublicationPolicy.js';
+test('publication confirmation rejects changed canonical identity and commercial values even if eligibility remains unchanged',()=>{
+  const intended:PropertyItem={...fixture,projectId:'canonical-project',submittedById:'actor-fixture',sourceRef:'Commercial Lease Inventory!R12',verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',askingPriceUnit:'INR',rent:40000,priceSale:null,carpetAreaSqFt:550};
+  assert.deepEqual(confirmPropertyPublication(intended,{...intended}),{ok:true,publicEligible:true});
+  for(const patch of [
+    {projectId:'another-project'},{submittedById:'another-actor'},{sourceRef:'Commercial Lease Inventory!R99'},
+    {transactionType:'Sale'},{askingPriceUnit:undefined},{priceOrRent:45000,rent:45000},
+    {rent:42000},{priceSale:10000000},{carpetAreaSqFt:600},{builtUpAreaSqFt:900},{saleableAreaSqFt:950},
+  ]) {
+    assert.equal(confirmPropertyPublication(intended,{...intended,...patch} as PropertyItem).ok,false,JSON.stringify(patch));
+  }
+  const hidden:PropertyItem={...intended,approvalStatus:'Pending Review'};
+  assert.deepEqual(confirmPropertyPublication(hidden,{...hidden}),{ok:true,publicEligible:false});
+  assert.equal(confirmPropertyPublication(hidden,{...hidden,projectId:'other'}).ok,false);
+});
+test('actual inventory create and edit deny read-only, suspended and pending staff without persistence',async()=>{
+  for(const [role,status] of [
+    [UserRole.READ_ONLY,'Active'],[UserRole.ADMIN,'Suspended'],
+    [UserRole.SUPER_ADMIN,'Pending Approval'],[UserRole.SALES_EXECUTIVE,'Pending Approval'],
+  ] as const) {
+    for(const method of ['POST','PATCH']) {
+      const route=method==='POST'?'/api/properties':'/api/properties/'+fixture.id;
+      const result=await inventoryMutationHttp(method,route,{...fixture,rent:40000,priceSale:null},role,status);
+      assert.equal(result.status,403,method+' '+role+' '+status);
+      assert.equal(result.writes,0);
+    }
+  }
 });
