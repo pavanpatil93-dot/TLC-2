@@ -174,3 +174,34 @@ test('actual DEV1 app mounts operational route only with explicit trusted reader
   }
   assert.equal(reads,1);
 });
+
+test('actual DEV1 logout route enforces cookie request marker, forwards cookie and clears local cookie even on unconfirmed revocation',async()=>{
+  const calls:Array<[string|undefined,string|undefined]>=[];
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{
+    verifyAccessToken:async()=>null,
+    signOut:async(bearer?:string,cookie?:string)=>{calls.push([bearer,cookie]);return {ok:false,statusCode:503,code:'LOGOUT_UNCONFIRMED',message:'Unconfirmed'};},
+  },db:{},masterSheet:{}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try{
+    await once(server,'listening');const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+    const url='http://127.0.0.1:'+addr.port+'/api/auth/logout';
+    const denied=await fetch(url,{method:'POST',headers:{Cookie:'tlc_refresh=SYNTHETIC_COOKIE',Authorization:'Bearer STALE_ACCESS'}});
+    assert.equal(denied.status,403);await denied.json();assert.equal(calls.length,0);
+    const result=await fetch(url,{method:'POST',headers:{Cookie:'tlc_refresh=SYNTHETIC_COOKIE',Authorization:'Bearer STALE_ACCESS','X-Requested-With':'TLC-Session'}});
+    assert.equal(result.status,503);assert.deepEqual(calls,[['STALE_ACCESS','SYNTHETIC_COOKIE']]);
+    assert.match(result.headers.get('set-cookie')??'',/tlc_refresh=;/);
+    assert.match(result.headers.get('cache-control')??'',/no-store/);
+    assert.doesNotMatch(JSON.stringify(await result.json()),/SYNTHETIC_COOKIE|STALE_ACCESS/);
+  }finally{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+});
+test('generic permission middleware denies suspended principal even when route-specific predicate permits it',async()=>{
+  const app=express();
+  const auth=createAuthMiddlewares({verifyAccessToken:async()=>({...admin,status:'Suspended'})} as unknown as AuthService);
+  let writes=0;app.use(auth.attachPrincipal);app.post('/fixture',auth.requirePermission(()=>true),(_req,res)=>{writes++;res.json({ok:true});});
+  const server=app.listen(0,'127.0.0.1');
+  try{
+    await once(server,'listening');const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+    const res=await fetch('http://127.0.0.1:'+addr.port+'/fixture',{method:'POST',headers:{Authorization:'Bearer synthetic'}});
+    assert.equal(res.status,403);await res.json();assert.equal(writes,0);
+  }finally{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+});
