@@ -1,3 +1,5 @@
+import { mountSmartIntake } from './smartIntakeRoutes.js';
+import { canUseIntake } from './smartIntakeRuntime.mjs';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey } from './confirmedInventory.js';
@@ -253,6 +255,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  mountSmartIntake(app, requirePermission(canUseIntake, 'Active commercial intake account required.'));
   if (deps.publicationCandidate) {
     if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
       throw new Error('Publication candidate requires isolated non-production configuration');
