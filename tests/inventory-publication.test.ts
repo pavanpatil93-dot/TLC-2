@@ -672,3 +672,34 @@ test('owner and broker paired posting keeps both listings private and submits on
     assert.equal(bad.status,422);assert.equal(bad.writes,0);
   }
 });
+
+import {isPublicDiscoveryRow} from '../src/utils/publicPropertySearch.js';
+import {formatPropertyForWhatsApp,formatShortlistForWhatsApp} from '../src/utils/whatsapp.js';
+import {matchesBudget,publicPrice} from '../src/utils/publicPrice.js';
+test('private prices stay searchable without budget and remain private in direct and shortlist shares',()=>{
+  const raw:PropertyItem={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',
+    priceMode:'on-request',rent:40000,deposit:120000,depositText:'PRIVATE_DEPOSIT',maintenanceText:'PRIVATE_COST',agreementValue:8000000,roiPercent:11};
+  const row=projectPublicProperty(raw);
+  assert.equal(isPublicDiscoveryRow(row),true);
+  assert.equal(isPublicDiscoveryRow({...row,priceOrRent:40000}),false);
+  assert.equal(primaryAmountForProperty(row),0);
+  assert.equal(matchesBudget(publicPrice(raw.priceOrRent,800,raw.priceMode),null,80000),false);
+  assert.equal(projectPublicProperty({...raw,priceMode:'invalid' as any}).priceOrRent,null);
+  for(const output of [JSON.stringify(row),formatPropertyForWhatsApp(raw),formatShortlistForWhatsApp([raw])]){
+    assert.doesNotMatch(output,/PRIVATE_|40,?000|120000|8000000|₹|Indicative Rate/);
+  }
+});
+test('public inventory and detail HTTP responses redact every price mirror',async()=>{
+  const p:PropertyItem={...fixture,approvalStatus:'Approved',verificationStatus:VerificationStatus.VERIFIED,priceMode:'on-request',rent:40000,depositText:'PRIVATE_DEPOSIT'};
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},db:{listProperties:async()=>[p],getPropertyByIdOrCode:async()=>p,listProjects:async()=>[],listCentralMedia:async()=>[]},masterSheet:{confirmedInventoryCodes:async()=>new Set([p.propertyCode])}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try{
+    await once(server,'listening');const addr=server.address();assert.ok(addr&&typeof addr==='object');
+    for(const path of ['/api/properties/public','/api/public/properties/'+p.id]){
+      const res=await fetch('http://127.0.0.1:'+addr.port+path);assert.equal(res.status,200);
+      const body=await res.json();const row=body.property??body.items[0];
+      assert.equal(row.priceMode,'on-request');assert.equal(row.priceOrRent,null);
+      assert.doesNotMatch(JSON.stringify(body),/40000|PRIVATE_/);
+    }
+  }finally{server.close()}
+});

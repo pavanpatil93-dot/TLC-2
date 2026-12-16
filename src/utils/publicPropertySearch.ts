@@ -19,7 +19,9 @@ export function isPublicDiscoveryRow(p: PropertyItem): boolean {
   if (p.archiveStatus !== ArchiveStatus.ACTIVE || p.sourceMissingFromMasterSheet || p.approvalStatus !== 'Approved') return false;
   if (!PUBLIC_AVAILABILITY.has(p.availabilityStatus)) return false;
   if (!p.projectName?.trim() || !p.location?.trim()) return false;
-  if (!Number.isFinite(p.priceOrRent) || p.priceOrRent <= 0) return false;
+  if (p.priceMode==='on-request') {
+    if ([p.priceOrRent,p.rent,p.priceSale,p.roiPercent,p.deposit,p.agreementValue].some(v=>v!=null) || p.depositText) return false;
+  } else if ((p.priceMode!==undefined && p.priceMode!=='public') || !Number.isFinite(p.priceOrRent) || p.priceOrRent<=0) return false;
   if (![p.carpetAreaSqFt, p.builtUpAreaSqFt, p.saleableAreaSqFt].some(area => typeof area === 'number' && Number.isFinite(area) && area > 0)) return false;
   if (/^TEST[-_\s]/i.test(p.propertyCode.trim()) || /^\s*TEST\s+SAMPLE\b/i.test(p.projectName)) return false;
   // Public projection shape: reject raw/privileged rows instead of attempting

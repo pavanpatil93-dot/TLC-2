@@ -184,7 +184,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
                 {property.projectName || property.propertyType}
               </h3>
               <span className={`font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] ${compact ? "block text-lg leading-snug [overflow-wrap:anywhere]" : "text-[16px] min-w-0 max-w-full [overflow-wrap:anywhere]"}`}>
-                {amount > 0 ? formatIndianCurrency(amount, isRental) : 'On Request'}
+                {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
               </span>
             </div>
 

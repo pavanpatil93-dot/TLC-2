@@ -1,3 +1,4 @@
+import {isPricePrivate,publicPrice} from '../src/utils/publicPrice.js';
 import { publicFloor } from './inventoryLocation.js';
 import {
   ArchiveStatus,
@@ -84,6 +85,12 @@ const publicPropertyFields = [
 ] as const satisfies readonly (keyof PropertyItem)[];
 
 export function isApprovedPropertyMedia(property: PropertyItem, media: PropertyMediaItem): boolean {
+  if (!media?.id?.trim() || !property.id || !property.propertyCode) return false;
+  if (media.scope && !['UNIT','PROJECT','TOWER'].includes(media.scope)) return false;
+  if (media.scope==='TOWER' && (!media.towerName?.trim() || media.towerName.trim()!==property.towerName?.trim())) return false;
+  if (media.scope==='PROJECT'||media.scope==='TOWER') {
+    if(!property.projectId || media.projectId!==property.projectId) return false;
+  } else if (!media.propertyId && !media.propertyCode) return false;
   return media.approvedForPublic === true && media.approvalStatus === 'Approved' &&
     typeof media.url === 'string' && media.url.trim().length > 0 &&
     (!media.propertyId || media.propertyId === property.id) &&
@@ -92,9 +99,11 @@ export function isApprovedPropertyMedia(property: PropertyItem, media: PropertyM
 }
 
 export function projectPublicProperty(item: PropertyItem): PropertyItem {
+  const price = publicPrice(item.priceOrRent,item.builtUpAreaSqFt,isPricePrivate(item)?'on-request':'public');
+  const hidden = price?.priceMode==='on-request';
   const publicMedia = (item.mediaItems ?? []).filter(m => isApprovedPropertyMedia(item,m)).map(m => ({
     id:m.id, url:m.url.startsWith('data:image/') ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id) : m.url,
-    category:m.category,caption:m.caption,displayOrder:m.displayOrder,scope:m.scope,
+    category:m.category,caption:hidden?undefined:m.caption,displayOrder:m.displayOrder,scope:m.scope,
     projectId:m.projectId,projectName:m.projectName,
     propertyId:m.propertyId,propertyCode:m.propertyCode,isCover:m.isCover,isProjectCover:m.isProjectCover,
     approvedForPublic:true,approvalStatus:'Approved' as const,watermarked:m.watermarked,
@@ -103,6 +112,10 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   const fields=Object.fromEntries(publicPropertyFields.map(key => [key,item[key]]));
   return {
     ...fields,
+    ...(hidden ? { priceMode:'on-request',priceOrRent:null,rent:null,priceSale:null,
+      deposit:null,depositText:undefined,roiPercent:null,agreementValue:null,
+      escalationText:undefined,maintenanceText:undefined,stampDutyPercent:null,
+      askingPriceUnit:undefined,brochureName:undefined } : {}),
     floor: publicFloor(item.floor),
     verifiedBy: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC' : '',
     unitNumber: '', ownerName: 'TLC Protected Owner', ownerPhone: '', remarks: '',

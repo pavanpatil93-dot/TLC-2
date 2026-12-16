@@ -871,7 +871,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap">{p.furnishing || '—'}</td>
                     <td className="py-2 px-3 text-right font-mono-num font-semibold whitespace-nowrap">
-                      {amount > 0 ? formatIndianCurrency(amount, isRental) : 'On Request'}
+                      {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
                     </td>
                     <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap">
                       {formatRateForBasis(p, AreaRateBasis.BUILT_UP, false)}

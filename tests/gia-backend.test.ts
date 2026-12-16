@@ -14,11 +14,11 @@ const listing = { id: 'fixture', propertyCode: 'CP-FIXTURE', projectName: projec
 
 for (const alias of [project.id, 'gera-imperium-alpha', 'gera-imperium-alpha-kharadi']) {
   test('canonical lookup: ' + alias, () => assert.equal(findProjectBySlugOrId([project], alias)?.id, project.id));
-  test('leasing metadata: ' + alias, async () => {
+  test('standard commercial project metadata: ' + alias, async () => {
     const meta = await buildOgMetadataForRoutePath('/projects/' + alias, req, config, db, sheet);
     assert.equal(meta?.canonicalUrl, 'https://www.theleasingcompany.in/projects/' + project.id);
-    assert.match(meta?.title ?? '', /Leasing Mandate/);
-    assert.doesNotMatch(meta?.title + ' ' + meta?.description, /exclusive|sale mandate/i);
+    assert.match(meta?.title ?? '', /Gera Imperium Alpha/);
+    assert.doesNotMatch(meta?.title + ' ' + meta?.description, /exclusive|mandate/i);
     assert.ok(meta?.imageUrl.endsWith('/' + project.id));
   });
 }
@@ -178,3 +178,15 @@ test('release customer discovery, direct links, enquiry and visit all enforce co
   assert.deepEqual(leads,['Property Enquiry','Site Visit']);
   assert.deepEqual(audit,['PUBLIC_ENQUIRY_SUBMITTED','PUBLIC_ENQUIRY_SUBMITTED']);
 }));
+
+test('private listing metadata omits amounts and rates while preserving the public link',async()=>{
+  const privateRow:PropertyItem={...listing,priceMode:'on-request',rent:40000};
+  const repo={...db,getPropertyByIdOrCode:async()=>privateRow};
+  const meta=await buildOgMetadataForRoutePath('/properties/cp-fixture',req,config,repo,sheet);
+  assert.match(meta?.description??'',/Price on Request/);
+  assert.doesNotMatch(JSON.stringify(meta),/40,?000|PRIVATE_/);
+});
+test('conflicting canonical project id cannot supply the sharing cover',async()=>{
+  const repo={...db,listCentralMedia:async()=>[{scope:'PROJECT',projectId:'other',projectName:project.officialName,approvedForPublic:true,approvalStatus:'Approved',url:'data:image/png;base64,YQ=='}]} as unknown as typeof db;
+  assert.equal((await resolveBinaryCoverImage('project',project.id,repo,sheet)).isBrandFallback,true);
+});

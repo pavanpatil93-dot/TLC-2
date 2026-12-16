@@ -1769,7 +1769,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const approvedCentral = mediaAll.filter(m => {
         if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
         if (m.scope === 'UNIT') return m.propertyId === prop.id && isApprovedPropertyMedia(prop,m);
-        return !!matchedProject && m.projectId === matchedProject.id && (m.scope === 'PROJECT' || m.scope === 'TOWER');
+        return !!matchedProject && m.projectId === matchedProject.id && !m.propertyId && !m.propertyCode &&
+          (m.scope === 'PROJECT' || (m.scope === 'TOWER' && !!prop.towerName && m.towerName===prop.towerName));
       });
 
       res.json({
@@ -1817,9 +1818,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       const approvedCentral = mediaAll.filter((m) => {
         if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
-        if ((m.scope || 'PROJECT') === 'UNIT') return false;
-        if (m.projectId && m.projectId === project.id) return true;
-        return matchProjectForProperty({ projectId: m.projectId, projectName: m.projectName || '' }, [matchingProject]) !== null;
+        return (m.scope==='PROJECT'||m.scope==='TOWER') && m.projectId===project.id && !m.propertyId && !m.propertyCode;
       });
 
       res.json({

@@ -1,3 +1,4 @@
+import { isPricePrivate } from './publicPrice';
 import { AreaRateBasis, DirectoryProject, InventoryTab, PropertyItem } from '../types/tlc';
 import {
   formatIndianCurrency,
@@ -33,7 +34,7 @@ export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: strin
   const origin = resolveShareOrigin();
   const slug = encodeURIComponent(property.propertyCode.toLowerCase());
   const base = `${origin}/properties/${slug}`;
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
   return base;
@@ -43,7 +44,7 @@ export function getCanonicalProjectUrl(project: DirectoryProject, refToken?: str
   const origin = resolveShareOrigin();
   const identifier = encodeURIComponent(project.id);
   const base = `${origin}/projects/${identifier}`;
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
   return base;
@@ -65,7 +66,8 @@ export function formatPropertyForWhatsApp(
     sender,
   } = options;
   const isRental = isRentalTab(property.tab);
-  const amount = primaryAmountForProperty(property);
+  const hidden = isPricePrivate(property);
+  const amount = hidden ? 0 : primaryAmountForProperty(property);
   // Commercial asking rates use the recorded built-up area, with no carpet fallback.
   const effectiveBasis = property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
   const lines: string[] = [];
@@ -103,17 +105,18 @@ export function formatPropertyForWhatsApp(
     lines.push(`*${label}:* ${`₹${amount.toLocaleString('en-IN')}${isRental ? '/month' : ''}`}`);
   }
 
-  const rateText = formatRateForBasis(property, effectiveBasis, true);
+  if (hidden) lines.push('Price on Request');
+  const rateText = hidden ? 'Not Available' : formatRateForBasis(property, effectiveBasis, true);
   if (rateText !== 'Not Available') {
     lines.push(`*Indicative Rate:* ${rateText}${isRental ? ' / month' : ''}`);
   }
 
-  if (isRental && (property.deposit || property.depositText)) {
+  if (!hidden && isRental && (property.deposit || property.depositText)) {
     const dep = property.deposit && property.deposit > 0 ? `₹${property.deposit.toLocaleString('en-IN')}` : property.depositText?.trim() || 'On request';
     lines.push(`*Security Deposit:* ${dep}`);
   }
 
-  if (property.tab === InventoryTab.PRE_LEASED) {
+  if (!hidden && property.tab === InventoryTab.PRE_LEASED) {
     if (property.rent && property.rent > 0) {
       lines.push(`*Monthly Rental Income:* ${formatIndianCurrency(property.rent, true)}`);
     }
@@ -140,7 +143,7 @@ export function formatPropertyForWhatsApp(
 
   lines.push(`*View Details & Schedule Visit:* ${getCanonicalPropertyUrl(property, sender?.refToken)}`);
 
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     lines.push('');
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
@@ -198,7 +201,7 @@ export function formatProjectForWhatsApp(
 
   lines.push(`*Project Overview & Units:* ${getCanonicalProjectUrl(project, sender?.refToken)}`);
 
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     lines.push('');
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
@@ -224,9 +227,9 @@ export function formatShortlistForWhatsApp(
   const intro = `*Curated Shortlist (${properties.length} ${properties.length === 1 ? 'Option' : 'Options'}) — The Leasing Company*`;
   const blocks = properties.map((p, idx) => {
     const isRental = isRentalTab(p.tab);
-    const amount = primaryAmountForProperty(p);
+    const amount = isPricePrivate(p)?0:primaryAmountForProperty(p);
     const effectiveBasis = p.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
-    const rate = formatRateForBasis(p, effectiveBasis, true);
+    const rate = isPricePrivate(p)?'Not Available':formatRateForBasis(p, effectiveBasis, true);
     const parts = [
       `*${idx + 1}. ${p.projectName || p.propertyType}* (${p.location}) · Ref: ${p.propertyCode}`,
       `   Area: ${p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft. Carpet` : 'Carpet not recorded'}${p.builtUpAreaSqFt && p.builtUpAreaSqFt > 0 ? ` / ${formatNumber(p.builtUpAreaSqFt)} sq.ft. BUA` : ''}`,
@@ -238,7 +241,7 @@ export function formatShortlistForWhatsApp(
   });
 
   const footerLines: string[] = [];
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     const orgLine = sender.company ? ` (${sender.company})` : '';
     footerLines.push(`*Shared by:* ${sender.name}${orgLine}`);
   }

@@ -175,10 +175,7 @@ export function matchProjectForProperty(
 }
 
 export function isMediaApproved(item: PropertyMediaItem): boolean {
-  if (item.approvalStatus) {
-    return item.approvalStatus === 'Approved' && item.approvedForPublic;
-  }
-  return item.approvedForPublic;
+  return item.approvedForPublic === true && item.approvalStatus === 'Approved';
 }
 
 export interface ResolvedDisplayPhoto {
@@ -231,7 +228,7 @@ export function resolvePropertyMedia(
   const ownMediaItems: PropertyMediaItem[] =
     property.mediaItems && property.mediaItems.length > 0
       ? property.mediaItems
-      : (property.images || []).map((url, idx) => ({
+      : (includePendingForStaff ? property.images || [] : []).map((url, idx) => ({
           id: `${property.id}-img-${idx}`,
           url,
           category: idx === 0 ? 'Actual Office Interiors' : 'Workstations',
@@ -249,6 +246,9 @@ export function resolvePropertyMedia(
   const eligibleOwnUnit = [...ownMediaItems, ...cardUploads].filter((m) => {
     const okApproval = includePendingForStaff || isMediaApproved(m);
     if (!okApproval) return false;
+    if (!includePendingForStaff && ((!m.propertyId && !m.propertyCode) ||
+      (m.propertyId && m.propertyId!==property.id) || (m.propertyCode && m.propertyCode!==property.propertyCode) ||
+      (m.projectId && m.projectId!==(property.projectId || matchedProject?.id)))) return false;
     const effectiveScope = m.scope || suggestScopeForCategory(m.category);
     return effectiveScope === 'UNIT';
   });
@@ -296,6 +296,8 @@ export function resolvePropertyMedia(
         : itemProjectKey === projectKey && (!m.projectId || projects.length === 0);
 
       if (!sameProject) continue;
+      if (!includePendingForStaff && (!m.projectId || m.projectId!==(property.projectId || matchedProject?.id) ||
+        (m.propertyId && m.propertyId!==property.id) || (m.propertyCode && m.propertyCode!==property.propertyCode))) continue;
 
       const scope = m.scope || suggestScopeForCategory(m.category);
       if (scope === 'TOWER') {
@@ -398,6 +400,7 @@ export function resolveProjectPageMedia(
       : !!itemKey && (itemKey === projectKey || itemKey === altKey);
 
     if (!matchesProject) continue;
+    if(!includePendingForStaff && (m.projectId!==project.id || m.propertyId || m.propertyCode)) continue;
     if (seenUrls.has(m.url)) continue;
     seenUrls.add(m.url);
 

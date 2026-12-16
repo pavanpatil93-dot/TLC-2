@@ -310,7 +310,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 )}
               </div>
 
-              {project.id === 'prj-cp-0197' && <p className="text-xs font-bold uppercase tracking-wide text-[#B84514] dark:text-[#F48A5D]">TLC Leasing Mandate</p>}
+
               <h1 className="text-xl sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
                 {project.officialName}
               </h1>

@@ -201,6 +201,8 @@ export interface PropertyItem {
   subType: string;
   carpetAreaSqFt: number;
   builtUpAreaSqFt: number | null;
+  /** Persisted publication policy. Missing on legacy listings with public amounts. */
+  priceMode?: 'public' | 'on-request';
   priceOrRent: number;
   /** Explicit source unit for the primary asking amount; absent on legacy records. */
   askingPriceUnit?: 'INR';

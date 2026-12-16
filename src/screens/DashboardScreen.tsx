@@ -600,7 +600,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           {formatNumber(p.carpetAreaSqFt)} sq.ft
                         </td>
                         <td className="py-3 text-right font-mono-num font-semibold whitespace-nowrap">
-                          {formatIndianCurrency(amount, isRental)}
+                          {amount>0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
                         </td>
                       </tr>
                     );
