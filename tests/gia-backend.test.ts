@@ -97,7 +97,7 @@ import { UserRole } from '../src/types/tlc.js';
 
 async function withReleaseApi(check:(base:string, audit:string[], leads:string[])=>Promise<void>) {
   const audit:string[]=[], leads:string[]=[];
-  const active=(role:string)=>({id:'fixture-user',role,status:'Active',tokenVerified:true,email:'test@example.invalid'});
+  const active=(role:string)=>({id:'fixture-user',role,status:'Active',tokenVerified:true,email:'test@example.invalid',name:'Synthetic client',phone:'9000000000'});
   const tokens:Record<string,string>={client:UserRole.CLIENT,owner:UserRole.OWNER,broker:UserRole.BROKER,
     developer:UserRole.DEVELOPER,admin:UserRole.ADMIN,super:UserRole.SUPER_ADMIN,readonly:UserRole.READ_ONLY};
   let signedOut=false;
@@ -163,8 +163,11 @@ test('release customer discovery, direct links, enquiry and visit all enforce co
   assert.ok(!JSON.stringify(body).includes('PRIVATE_'));
   assert.equal((await fetch(base+'/public/properties/held')).status,404);
   assert.equal((await fetch(base+'/public/properties/'+gia.id)).status,200);
-  const submit=(propertyId:string,kind:string,contactConsent=true)=>post(base+'/enquiries/public',{
-    requesterName:'Synthetic visitor',requesterPhone:'9000000000',contactConsent,propertyId,kind});
+  const submit=(propertyId:string,kind:string,contactConsent=true,token='client')=>post(base+'/enquiries/public',{
+    requesterName:'Untrusted visitor',requesterPhone:'9999999999',contactConsent,propertyId,kind},token?{Authorization:'Bearer '+token}:{});
+  assert.equal((await submit(gia.id,'Site Visit',true,'')).status,401);
+  for(const token of ['readonly','suspended'])assert.equal((await submit(gia.id,'Site Visit',true,token)).status,403);
+  assert.deepEqual(leads,[]);
   assert.equal((await submit('held','Site Visit')).status,404);
   assert.equal((await submit(gia.id,'Site Visit',false)).status,400);
   for(const kind of ['Property Enquiry','Site Visit']){

@@ -1,4 +1,5 @@
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
+import { sameEnquiryReplay, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { isStaffRole, resolveAuthoritativeRole, type AuthenticatedPrincipal } from './roles.js';
 import { createAuthSessionLookup } from './authSessionRepository.js';
 import { recordTraffic, trafficReport } from './traffic.js';
@@ -1431,18 +1432,21 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry> {
-      await safeQuery(
+      const args = [enquiry.id, enquiry.propertyId || enquiry.projectId || 'GENERAL', enquiry.requesterId, enquiry.status, JSON.stringify(enquiry)];
+      if (!enquiry.retryFingerprint) {
+        await safeQuery(`INSERT INTO tlc_enquiries (id, property_id, requester_id, status, payload, created_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, NOW())`, args);
+        return enquiry;
+      }
+      // PostgreSQL primary key serializes concurrent retries without a migration.
+      const inserted = await safeQuery<{payload: PropertyEnquiry}>(
         `INSERT INTO tlc_enquiries (id, property_id, requester_id, status, payload, created_at)
-         VALUES ($1, $2, $3, $4, $5::jsonb, NOW())`,
-        [
-          enquiry.id,
-          enquiry.propertyId || enquiry.projectId || 'GENERAL',
-          enquiry.requesterId,
-          enquiry.status,
-          JSON.stringify(enquiry),
-        ]
-      );
-      return enquiry;
+         VALUES ($1, $2, $3, $4, $5::jsonb, NOW()) ON CONFLICT (id) DO NOTHING RETURNING payload`, args);
+      if (inserted[0]) return inserted[0].payload;
+      // Separate statement observes the committed winner under normal read-committed isolation.
+      const existing = await safeQuery<{payload: PropertyEnquiry}>(`SELECT payload FROM tlc_enquiries WHERE id = $1 AND requester_id = $2`, [enquiry.id, enquiry.requesterId]);
+      if (!existing[0] || !sameEnquiryReplay(existing[0].payload, enquiry)) throw new EnquiryRetryConflict();
+      return existing[0].payload;
     },
 
     async updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null> {

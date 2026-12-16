@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { getSessionGeneration } from '../lib/apiClient';
+import { getSessionGeneration, tlcApi } from '../lib/apiClient';
+import { canStartEnquiry, createEnquiryAttempt, partnerConsentFor, type PartnerOffer } from '../utils/enquiryAttempt';
 import { accessibleField } from '../utils/formAccessibility';
 import { Calendar, CheckCircle2, ExternalLink, MessageSquare } from 'lucide-react';
 import { CrmLead, DirectoryProject, InventoryTab, PropertyItem, TLC_ENQUIRY_CONTACT_CONSENT_TEXT } from '../types/tlc';
@@ -55,7 +56,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
     startUploadProperty,
     setRoute,
     activeReferral,
-    upsertLead,
+    openAuthModal,
     addEnquiry,
     submitPublicEnquiry,
     notify,
@@ -98,6 +99,20 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [contactConsent, setContactConsent] = useState(false);
+  const [partnerOffer, setPartnerOffer] = useState<PartnerOffer | null>(null);
+  const [partnerAccepted, setPartnerAccepted] = useState(false);
+  const [offerRevision, setOfferRevision] = useState(0);
+  const attempt = useRef(createEnquiryAttempt());
+  const mayEnquire = canStartEnquiry(isAuthenticated, activeAccount.status, activeAccount.role);
+  useEffect(() => {
+    let live = true;
+    setPartnerOffer(null);
+    setPartnerAccepted(false);
+    if (mayEnquire && property?.id) void tlcApi.getEnquiryRecipient(property.id).then(r => {
+      if (live && sessionGeneration === getSessionGeneration() && r.ok) setPartnerOffer(r.data?.offer ?? null);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [mayEnquire, property?.id, sessionGeneration, offerRevision]);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState('');
   const [showPartners, setShowPartners] = useState(false);
@@ -183,6 +198,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
     if (!mounted.current || sessionGeneration !== getSessionGeneration() || pendingRequest.current || receivedRequest.current || submitting) return;
     setSubmitError('');
     setFieldErrors({});
+    if (!mayEnquire) { if (!isAuthenticated) openAuthModal('signin'); else setSubmitError('An active authorized account is required.'); return; }
     if (!contactConsent) { setSubmitError('Please confirm that TLC may contact you about this request.'); return; }
     const rawDigits = requesterPhone.replace(/\D/g, '');
     const digits = rawDigits.length === 12 && rawDigits.startsWith('91') ? rawDigits.slice(2) : rawDigits;
@@ -207,114 +223,32 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
     setSubmitting(true);
     try {
 
-    // Sync local CRM lead state cleanly for immediate desk responsiveness
-    const lead: CrmLead = {
-      id: `CRM-WEB-${Date.now().toString().slice(-5)}`,
-      name: requesterName.trim(),
-      phone: digits,
-      clientType: 'Direct Client',
-      segment: mode === 'property' ? property?.portfolio || 'Commercial' : project?.division || 'Commercial',
-      requirement:
-        mode === 'property' && property
-          ? `${enquiryMode} for ${property.propertyCode} (${property.projectName})`
-          : `${enquiryMode} for ${title} (${location})`,
-      propertyType:
-        mode === 'property'
-          ? property?.propertyType || property?.tab || 'Commercial'
-          : project?.subcategory || project?.category || 'Commercial',
-      transaction:
-        mode === 'property' && property
-          ? property.tab === InventoryTab.PRE_LEASED
-            ? 'Pre-Leased'
-            : isRental
-              ? 'Lease'
-              : 'Sale'
-          : 'Lease',
+    // The server enquiry receipt is authoritative. Do not create a second local CRM record.
+    const payload = {
+      ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
+      contactConsent,
+      partnerConsent: partnerConsentFor(partnerOffer, partnerAccepted),
+      kind: enquiryMode,
+      propertyId: property?.id,
+      propertyCode: property?.propertyCode,
+      projectId: project?.id || property?.projectId,
+      projectName: title,
       location,
-      budget: amount > 0 ? String(amount) : project?.priceRange || '',
-      budgetNumeric: amount > 0 ? amount : undefined,
-      carpetSqFt: property && property.carpetAreaSqFt > 0 ? property.carpetAreaSqFt : undefined,
-      status: enquiryMode === 'Site Visit' ? 'Site Visit Pending' : 'New',
-      nextFollowUp: preferredDate || today,
-      notes: [
-        `${enquiryMode} submitted for ${mode === 'property' ? property?.propertyCode : title}.`,
-        preferredDate ? `Preferred visit date: ${preferredDate} (${preferredTime}).` : '',
-        message.trim() ? `Client note: ${message.trim()}` : '',
-      ]
-        .filter(Boolean)
-        .join(' '),
-      assignedTo: 'TLC Advisory Desk',
-      source: mode === 'property' ? 'Website Property Enquiry' : 'Website Project Page',
-      priority: 'High',
-      createdAt: today,
-      shortlistedPropertyIds: property ? [property.id] : eligibleIds,
-      activities: [
-        {
-          id: `act-${Date.now()}`,
-          timestamp: today,
-          type: enquiryMode === 'Site Visit' ? 'Site Visit' : 'Note',
-          summary: `${enquiryMode} received for ${mode === 'property' ? property?.propertyCode : title} (${location}).`,
-          actor: requesterName.trim(),
-        },
-      ],
+      requesterName: activeAccount.name,
+      requesterPhone: digits,
+      requesterEmail: activeAccount.email || undefined,
+      preferredDate: preferredDate || undefined,
+      preferredTime: preferredDate ? preferredTime : undefined,
+      message: message.trim() || `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
     };
-    let savedEnquiryId: string | undefined;
-    if (isAuthenticated) {
-      const res = await addEnquiry({
-        ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
-        contactConsent,
-        kind: enquiryMode,
-        propertyId: property?.id,
-        propertyCode: property?.propertyCode,
-        projectId: project?.id || property?.projectId,
-        projectName: title,
-        location,
-        requesterId: activeAccount.id,
-        requesterName: requesterName.trim(),
-        requesterPhone: digits,
-        requesterEmail: requesterEmail.trim() || undefined,
-        requesterRole: activeAccount.role,
-        requesterCompany: activeAccount.company,
-        ownerAccountId: property?.submittedById,
-        preferredDate: preferredDate || undefined,
-        preferredTime: preferredDate ? preferredTime : undefined,
-        message:
-          message.trim() ||
-          `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
-      });
-      if (!current()) return;
-      if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
-      savedEnquiryId = res.enquiryId;
-      receivedRequest.current = true;
-      setConfirmedId(res.enquiryId || 'RECEIVED');
-    } else {
-      const res = await submitPublicEnquiry({
-        ...(eligibleIds.length ? { giaShortlistIds: eligibleIds } : {}),
-        contactConsent,
-        kind: enquiryMode,
-        propertyId: property?.id,
-        propertyCode: property?.propertyCode,
-        projectId: project?.id || property?.projectId,
-        projectName: title,
-        location,
-        requesterName: requesterName.trim(),
-        requesterPhone: digits,
-        requesterEmail: requesterEmail.trim() || undefined,
-        preferredDate: preferredDate || undefined,
-        preferredTime: preferredDate ? preferredTime : undefined,
-        message:
-          message.trim() ||
-          `${enquiryMode} requested for ${mode === 'property' ? property?.propertyCode : title}`,
-      });
-      if (!current()) return;
-      if (!res.ok) { setSubmitError('Your request could not be saved. Please retry or contact TLC on WhatsApp.'); return; }
-      savedEnquiryId = res.enquiryId;
-      receivedRequest.current = true;
-      setConfirmedId(res.enquiryId || 'RECEIVED');
-    }
-    if (current() && savedEnquiryId) {
-      upsertLead({ ...lead, id: `CRM-WEB-${savedEnquiryId}`, notes: `${lead.notes} Enquiry reference: ${savedEnquiryId}.` });
-    }
+    const key = attempt.current.key(JSON.stringify([sessionGeneration, activeAccount.id, entityKey, activeReferral?.refToken]), payload);
+    const res = activeReferral
+      ? await submitPublicEnquiry(payload, key)
+      : await addEnquiry({...payload, requesterId:activeAccount.id, requesterRole:activeAccount.role, requesterCompany:activeAccount.company}, key);
+    if (!current()) return;
+    if (!res.ok || !res.enquiryId) { setSubmitError('Your request could not be confirmed. Retry the same details, or refresh the partner option if it changed.'); return; }
+    receivedRequest.current = true;
+    setConfirmedId(res.enquiryId);
     } catch {
       if (current()) setSubmitError('Unable to submit your request. Please retry or contact TLC on WhatsApp.');
     } finally {
@@ -378,6 +312,8 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
                 receivedRequest.current = false;
                 focusNewRequest.current = true;
                 setContactConsent(false);
+                setPartnerAccepted(false);
+                attempt.current.clear();
                 setSelectedIds([]);
                 setPreferredDate('');
                 setPreferredTime('11:30 AM');
@@ -390,6 +326,11 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
             >
               Submit another request
             </button>
+          </div>
+        ) : !mayEnquire ? (
+          <div className="space-y-2 text-xs">
+            <p>{isAuthenticated ? 'An active authorized account is required to enquire.' : 'Sign in to submit an enquiry or arrange a site visit.'}</p>
+            {!isAuthenticated && <button type="button" onClick={() => openAuthModal('signin')} className="min-h-11 w-full rounded-lg bg-[#E96932] font-semibold">Sign in to continue</button>}
           </div>
         ) : (
           <form onSubmit={handleSubmit} aria-busy={submitting} className="space-y-2.5 text-xs">
@@ -532,6 +473,11 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
               <input type="checkbox" required disabled={submitting} checked={contactConsent} onChange={e => setContactConsent(e.target.checked)} className="mt-0.5 shrink-0" />
               <span>{TLC_ENQUIRY_CONTACT_CONSENT_TEXT}</span>
             </label>
+            {partnerOffer && <label className="flex items-start gap-2 text-xs">
+              <input type="checkbox" disabled={submitting} checked={partnerAccepted} onChange={e => setPartnerAccepted(e.target.checked)} className="mt-0.5 shrink-0" />
+              <span>Optional: I also agree that TLC may share my contact details with the {partnerOffer.role.toLowerCase()} responsible for property {property?.propertyCode || property?.id}, only for this enquiry. Without this consent, TLC will coordinate directly.</span>
+            </label>}
+            {partnerOffer && <button type="button" disabled={submitting} className="text-xs underline" onClick={() => setOfferRevision(v=>v+1)}>Refresh listing partner option</button>}
             {submitError && <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">{submitError}</p>}
             <button
               type="submit"
@@ -555,15 +501,17 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
         )}
 
         <div className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2">
-          <a
+          {mayEnquire && confirmedId ? <a
             href={directDeskWhatsAppUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-11 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold transition-colors"
           >
             <WhatsAppIcon className="w-4 h-4" />
-            <span>WhatsApp TLC Desk (+91 9766880099)</span>
-          </a>
+            <span>Continue on WhatsApp with TLC Desk</span>
+          </a> : <button type="button" className="min-h-11 w-full rounded-lg border text-xs font-semibold" onClick={() => {
+            if (!isAuthenticated) openAuthModal('signin'); else notify('Submit and confirm the enquiry before continuing on WhatsApp.', 'info');
+          }}> {isAuthenticated ? 'Submit enquiry before WhatsApp' : 'Sign in to enquire on WhatsApp'}</button>}
 
           <div className="grid grid-cols-2 gap-2">
             {onShareWhatsApp && (

@@ -33,6 +33,7 @@ jobs:
       - run: npx --no-install tsx --test tests/inventory-postgres.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
+      - run: npx --no-install tsx --test tests/enquiry-ingress-policy.test.ts tests/enquiry-delivery-policy.test.ts tests/auth-liveness-exact-source.test.ts
       - run: npx --no-install tsx --test tests/crm-enquiry-privacy.test.ts tests/segment01-crm-enquiry-integration.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'

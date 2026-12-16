@@ -413,7 +413,7 @@ interface TlcContextValue {
   ) => Promise<void>;
   dailyReports: DailyReportRecord[];
   enquiries: PropertyEnquiry[];
-  addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus }) => Promise<{ ok: boolean; enquiryId?: string }>;
+  addEnquiry: (payload: Omit<PropertyEnquiry, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: EnquiryStatus; partnerConsent?: import('../utils/enquiryAttempt').PartnerConsent }, retryKey?: string) => Promise<{ ok: boolean; enquiryId?: string }>;
   submitPublicEnquiry: (payload: {
     giaShortlistIds?: string[];
     contactConsent: boolean;
@@ -429,7 +429,8 @@ interface TlcContextValue {
     preferredDate?: string;
     preferredTime?: string;
     message?: string;
-  }) => Promise<{ ok: boolean; message: string; enquiryId?: string }>;
+    partnerConsent?: import('../utils/enquiryAttempt').PartnerConsent;
+  }, retryKey?: string) => Promise<{ ok: boolean; message: string; enquiryId?: string }>;
   updateEnquiryStatus: (id: string, status: EnquiryStatus) => Promise<void>;
   reverificationRequests: ReverificationRequest[];
   requestPropertyReverification: (
@@ -1197,16 +1198,30 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const applyAuthenticatedPrincipal = async (principal: ServerPrincipal, preservePublicRoute = false) => {
     const acc = principalToUserAccount(principal);
+    setAdminSummary(null);
+    setSourceMissingProperties([]);
+    setIncompleteInventory([]);
+    setDuplicateExclusions([]);
+    setIncompleteResolvedCount(0);
+    setIncompleteSyncedAt(null);
+    setMyReferralToken(null);
+    setDryRunPreview(null);
+    setEditingUploadProperty(null);
     setState((s) => ({
       ...s,
       activeAccountId: acc.id,
       compareIds: [],
       shortlistIds: [],
-      properties: s.properties.map(p => ({...p, isFavorite: false})),
-      currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : s.currentEmployeeId,
-      accounts: [acc, ...s.accounts.filter((a) => a.id !== acc.id)],
+      properties: [],
+      centralMediaLibrary: [],
+      enquiries: [],
+      reverificationRequests: [],
+      brokerProfiles: [],
+      brokerRequirements: [],
+      currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : 'GUEST',
+      accounts: [acc],
     }));
-    const keepRoute = preservePublicRoute && (initialLocation.route === 'property-detail' || initialLocation.route === 'project-detail');
+    const keepRoute = preservePublicRoute && (route === 'property-detail' || route === 'project-detail');
     setPortalViewRaw(isInternalStaffRole(acc.role) && !keepRoute ? 'admin' : 'public');
     if (!keepRoute) setRouteRaw(getDefaultRouteForRole(acc.role));
     setAuthModalOpen(false);
@@ -1238,7 +1253,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!res.ok || !principal) {
       return { ok: false, message: res.message || 'Sign-in failed. Verify your credentials.' };
     }
-    await applyAuthenticatedPrincipal(principal);
+    await applyAuthenticatedPrincipal(principal, !requireStaff);
     notify(`Signed in as ${principal.name} (${principal.role})`, 'success');
     return { ok: true, message: res.message || 'Signed in successfully.' };
   };
@@ -1261,7 +1276,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!res.ok || !principal) {
       return { ok: false, message: res.message || 'Invalid or expired OTP.' };
     }
-    await applyAuthenticatedPrincipal(principal);
+    await applyAuthenticatedPrincipal(principal, true);
     notify(`Signed in via SMS OTP as ${principal.name}`, 'success');
     return { ok: true, message: res.message || 'Signed in via OTP.' };
   };
@@ -1281,7 +1296,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const principal = res.data?.data?.principal;
     if (principal && res.data?.data?.accessToken) {
-      await applyAuthenticatedPrincipal(principal);
+      await applyAuthenticatedPrincipal(principal, true);
     }
     notify(res.message || 'Account registered.', 'success');
     return { ok: true, message: res.message || 'Account registered.' };
@@ -2690,29 +2705,19 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`${report.type} daily report submitted`, 'success');
   };
 
-  const addEnquiry: TlcContextValue['addEnquiry'] = async (payload) => {
+  const addEnquiry: TlcContextValue['addEnquiry'] = async (payload, retryKey) => {
     const current = enquiryCurrent;
+    if (!current() || !isAuthenticated || activeAccount.status !== 'Active' || activeAccount.role === UserRole.READ_ONLY) return { ok: false };
+    const res = await tlcApi.createEnquiry({ ...payload, status: payload.status ?? 'New' }, retryKey);
     if (!current()) return { ok: false };
-    const today = new Date().toISOString().slice(0, 10);
-    let saved: PropertyEnquiry = {
-      ...payload,
-      id: `ENQ-${Date.now().toString().slice(-5)}`,
-      status: payload.status ?? 'New',
-      createdAt: today,
-      updatedAt: today,
-    };
-    if (isAuthenticated) {
-      const res = await tlcApi.createEnquiry({ ...payload, status: payload.status ?? 'New' });
-      if (!current()) return { ok: false };
-      if (!res.ok || !res.data?.enquiry) {
-        notify(res.message || 'Unable to save enquiry.', 'warning', current);
-        return { ok: false };
-      }
-      saved = res.data.enquiry;
+    if (!res.ok || !res.data?.enquiry?.id) {
+      notify(res.message || 'Unable to save enquiry.', 'warning', current);
+      return { ok: false };
     }
+    const saved = res.data.enquiry;
     setState((s) => current() ? ({
       ...s,
-      enquiries: [saved, ...s.enquiries],
+      enquiries: [saved, ...s.enquiries.filter(item => item.id !== saved.id)],
     }) : s);
     notify(
       payload.kind === 'Site Visit'
@@ -2724,15 +2729,15 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, enquiryId: saved.id };
   };
 
-  const submitPublicEnquiry: TlcContextValue['submitPublicEnquiry'] = async (payload) => {
+  const submitPublicEnquiry: TlcContextValue['submitPublicEnquiry'] = async (payload, retryKey) => {
     const current = enquiryCurrent;
-    if (!current()) return { ok: false, message: 'Session changed. Review your request before retrying.' };
+    if (!current() || !isAuthenticated || activeAccount.status !== 'Active' || activeAccount.role === UserRole.READ_ONLY) return { ok: false, message: 'An active authenticated account is required.' };
     const res = await tlcApi.submitPublicEnquiry({
       ...payload,
       refToken: activeReferral?.refToken,
-    });
+    }, retryKey);
     if (!current()) return { ok: false, message: 'Session changed. Review your request before retrying.' };
-    if (!res.ok || !res.data?.ok) {
+    if (!res.ok || !res.data?.ok || !res.data.enquiryId) {
       const msg = res.message || 'Unable to submit enquiry. Please try again.';
       notify(msg, 'warning', current);
       return { ok: false, message: msg };

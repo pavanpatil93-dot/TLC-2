@@ -21,7 +21,8 @@ class MountedTests(unittest.TestCase):
         self.errors = []
         self.page.on('pageerror', lambda e: self.errors.append(str(e)))
         self.page.route('**/*',lambda route: route.abort())
-        self.page.set_content('<div id="root"></div>')
+        self.page.route('https://localhost/fixture',lambda route: route.fulfill(status=200,content_type='text/html',body='<div id="root"></div>'))
+        self.page.goto('https://localhost/fixture')
         self.page.add_style_tag(content=CSS)
         self.page.add_script_tag(content=BUNDLE)
         self.page.get_by_role('button',name='Open menu',exact=True).wait_for()
@@ -72,13 +73,16 @@ class MountedTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('document.body.style.overflow'),'')
         self.assertEqual(self.page.evaluate('document.activeElement.tagName'),'MAIN')
     def test_account_and_route_reset(self):
-        self.fill('Guest Draft'); self.account('A','CLIENT')
+        self.assertEqual(self.name().count(),0)
+        self.account('A','CLIENT')
         self.name().wait_for(); self.assertEqual(self.name().input_value(),'Synthetic A'); self.assertFalse(self.consent().is_checked())
         self.name().fill('Private A draft'); self.account('B','CLIENT')
         self.assertEqual(self.name().input_value(),'Synthetic B')
         self.page.evaluate("fixture.route('projects')")
         self.assertEqual(self.name().input_value(),'Synthetic B'); self.assertFalse(self.consent().is_checked())
-        self.account('guest','GUEST'); self.assertEqual(self.name().input_value(),''); self.assertEqual(self.phone().input_value(),'')
+        self.account('guest','GUEST')
+        self.page.get_by_role('button',name='Sign in to continue',exact=True).wait_for()
+        self.assertEqual(self.name().count(),0); self.assertEqual(self.phone().count(),0)
     def test_stale_completion_and_duplicate_guard(self):
         self.account('A','CLIENT'); self.fill('Synthetic A')
         self.page.evaluate("() => {const f=document.querySelector('form');f.requestSubmit();f.requestSubmit();}")
@@ -90,10 +94,12 @@ class MountedTests(unittest.TestCase):
         self.assertTrue(self.page.get_by_role('button',name='Submitting...').is_disabled())
         self.page.evaluate('fixture.complete(1)')
         self.page.get_by_text('Site Visit request received (SYNTH-1)',exact=True).wait_for()
-        self.assertEqual(self.page.evaluate('fixture.leads().length'),1)
+        self.assertEqual(self.page.evaluate('fixture.leads().length'),0)
         self.assertEqual(self.page.evaluate('fixture.calls()[1].payload.requesterId'),'B')
-    def test_consent_label_mode_and_guest_payload(self):
-        self.name().fill('Synthetic Guest'); self.phone().fill('9999999999')
+    def test_consent_label_mode_and_authenticated_share_payload(self):
+        self.account('A','CLIENT')
+        self.page.evaluate('fixture.referral(true)')
+        self.name().fill('Synthetic A'); self.phone().fill('9999999999')
         self.assertTrue(self.submit().is_disabled())
         self.consent().check()
         self.page.get_by_role('button',name='Commercial Enquiry',exact=True).click()
@@ -112,17 +118,19 @@ class MountedTests(unittest.TestCase):
         self.drawer().wait_for(state='detached')
         self.assertEqual(self.page.evaluate('document.activeElement.tagName'),'MAIN')
         self.assertEqual(self.page.evaluate('document.body.style.overflow'),'')
-    def test_guest_completion_after_signin_is_ignored(self):
-        self.fill('Guest Draft'); self.submit().click()
+    def test_guest_signin_required_and_no_dispatch(self):
+        self.assertEqual(self.name().count(),0)
+        self.assertEqual(self.page.evaluate('fixture.calls().length'),0)
+        self.page.get_by_role('button',name='Sign in to continue',exact=True).click()
+        self.page.get_by_role('heading',name='Sign In to The Leasing Company',exact=True).wait_for()
+        self.assertEqual(self.page.evaluate('fixture.calls().length'),0)
+        self.account('A','CLIENT')
+        self.fill('Synthetic A')
+        self.submit().click()
         self.page.wait_for_function('fixture.calls().length===1')
-        self.account('A','CLIENT'); self.fill('Synthetic A'); self.submit().click()
-        self.page.wait_for_function('fixture.calls().length===2')
-        self.page.evaluate('fixture.complete(0,false)')
-        self.assertTrue(self.page.get_by_role('button',name='Submitting...').is_disabled())
+        self.page.evaluate('fixture.complete(0)')
+        self.page.get_by_text('Site Visit request received (SYNTH-0)',exact=True).wait_for()
         self.assertEqual(self.page.evaluate('fixture.leads().length'),0)
-        self.page.evaluate('fixture.complete(1)')
-        self.page.get_by_text('Site Visit request received (SYNTH-1)',exact=True).wait_for()
-        self.assertEqual(self.page.evaluate('fixture.leads().length'),1)
     def test_same_account_return_invalidates_prior_request(self):
         self.account('A','CLIENT'); self.fill('Synthetic A'); self.submit().click()
         self.page.wait_for_function('fixture.calls().length===1')
@@ -135,8 +143,9 @@ class MountedTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('fixture.leads().length'),0)
         self.page.evaluate('fixture.complete(1)')
         self.page.get_by_text('Site Visit request received (SYNTH-1)',exact=True).wait_for()
-        self.assertEqual(self.page.evaluate('fixture.leads().length'),1)
+        self.assertEqual(self.page.evaluate('fixture.leads().length'),0)
     def test_receipt_does_not_assert_unverified_partner_attribution(self):
+        self.account('A','CLIENT')
         self.fill('Synthetic Guest'); self.submit().click()
         self.page.wait_for_function('fixture.calls().length===1')
         self.page.evaluate('fixture.complete(0)')
@@ -244,6 +253,7 @@ class MountedTests(unittest.TestCase):
         self.assertEqual(dialog.get_by_placeholder('6-digit OTP',exact=True).input_value(),'')
 
     def test_enquiry_inline_validation_focus_and_error_link(self):
+        self.account('A','CLIENT')
         self.fill('Synthetic Guest')
         self.phone().fill('12345')
         self.submit().click()
@@ -259,6 +269,7 @@ class MountedTests(unittest.TestCase):
         self.page.get_by_text('Site Visit request received (SYNTH-0)',exact=True).wait_for()
 
     def test_enquiry_pending_fields_freeze_and_retry(self):
+        self.account('A','CLIENT')
         self.fill('Synthetic Guest')
         self.submit().click()
         self.page.wait_for_function('fixture.calls().length===1')
@@ -271,10 +282,13 @@ class MountedTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('fixture.leads().length'),0)
         self.submit().click()
         self.page.wait_for_function('fixture.calls().length===2')
+        self.assertEqual(self.page.evaluate('fixture.calls()[0].retryKey'),self.page.evaluate('fixture.calls()[1].retryKey'))
+        self.assertTrue(self.page.evaluate('fixture.calls()[0].retryKey.length>=16'))
         self.page.evaluate('fixture.complete(1)')
         self.page.get_by_text('Site Visit request received (SYNTH-1)',exact=True).wait_for()
 
     def test_enquiry_receipt_focus_and_fresh_request(self):
+        self.account('A','CLIENT')
         self.fill('Synthetic Guest')
         message = self.page.get_by_label('Requirement / Area Needed')
         message.fill('First request only')
@@ -298,7 +312,9 @@ class MountedTests(unittest.TestCase):
     def gia_unit(self, ident):
         return self.page.get_by_role('checkbox', name='SYN-'+ident+' · Office · Off Lease · 1,000 sq.ft. built-up', exact=True)
 
-    def test_gia_guest_shortlist_limit_pending_and_fresh_request(self):
+    def test_gia_authenticated_share_shortlist_limit_pending_and_fresh_request(self):
+        self.account('A','CLIENT')
+        self.page.evaluate('fixture.referral(true)')
         self.page.evaluate("fixture.gia(Array.from({length:21},(_,i)=>String(i+1)))")
         self.fill('Synthetic Guest')
         for i in range(1,21):
@@ -361,6 +377,7 @@ class MountedTests(unittest.TestCase):
         self.assertEqual(link.get_attribute('href'),'https://www.google.com/maps/search/?api=1&query=Pune')
 
     def test_gia_unknown_area_omits_unverified_measurement(self):
+        self.account('A','CLIENT')
         self.page.evaluate("fixture.gia(['null-area','zero-area','negative-area','invalid-area','valid-area'])")
         for ident in ('null-area','zero-area','negative-area','invalid-area'):
             unit = self.page.get_by_role('checkbox',name='SYN-'+ident+' · Office · Off Lease',exact=True)

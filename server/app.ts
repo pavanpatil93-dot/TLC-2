@@ -7,6 +7,9 @@ import { confirmRegistrationProfile } from './authRegistration.js';
 import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
+import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
+import { canReceivePartnerLead, enquiryRetryIdentity, validRetryKey, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
+import { createPartnerOffer, deliveryFromOffer, StalePartnerConsent } from './enquiryPartnerOffer.js';
 import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
@@ -229,7 +232,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       },
       credentials: false,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-TLC-Publish'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-TLC-Publish', 'Idempotency-Key'],
     })
   );
 
@@ -2504,23 +2507,69 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 7. OWNERSHIP-SCOPED ENQUIRIES
   // =========================================================================
+  const stripEnquiryInternal = (e: PropertyEnquiry): PropertyEnquiry => {
+    const { leadDelivery, retryFingerprint, ...safe } = e;
+    return safe;
+  };
+  async function currentEnquiryPartner(listing: PropertyItem | null) {
+    const profile = listing?.submittedById && (listing.submittedByRole === UserRole.BROKER || listing.submittedByRole === UserRole.DEVELOPER)
+      ? await db.getUserProfileById(listing.submittedById) : null;
+    return profile ? { userId: profile.userId, status: profile.status, role: resolveAuthoritativeRole(profile.role, profile.email) } : null;
+  }
+  app.get('/api/enquiries/recipient', requirePermission(canSubmitEnquiry, 'An active authenticated account is required.'), async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const id = typeof req.query.propertyId === 'string' ? req.query.propertyId.trim() : '';
+      if (!id || id.length > 128) { res.status(400).json({ok:false,message:'Valid property ID required.'}); return; }
+      const listing = await publicDb.getPropertyByIdOrCode(id);
+      if (!listing || !isVerifiedPublicAvailable(listing)) { res.status(404).json({ok:false,message:'Property unavailable.'}); return; }
+      res.json({ok:true,offer:createPartnerOffer(listing, await currentEnquiryPartner(listing))});
+    } catch (err) { handleRouteError(res, err); }
+  });
+  async function prepareEnquiryDelivery(record: PropertyEnquiry, req: Request, listing: PropertyItem | null): Promise<PropertyEnquiry> {
+    const raw = req.body?.partnerConsent;
+    const account = raw === undefined ? null : await currentEnquiryPartner(listing);
+    const leadDelivery = deliveryFromOffer(listing, account, raw, new Date().toISOString());
+    const prepared = { ...record, ownerAccountId: undefined, leadDelivery };
+    return { ...prepared, ...enquiryRetryIdentity(prepared, req.get('Idempotency-Key'), record.createdAt) };
+  }
   app.get('/api/enquiries', requireAuth, async (req, res) => {
     try {
       res.setHeader('Cache-Control', 'private, no-store');
       const principal = req.principal!;
       const all = await db.listEnquiries();
-      res.json({
-        ok: true,
-        items: filterEnquiriesForPrincipal(all, principal),
-      });
+      const items = filterEnquiriesForPrincipal(all, principal).map(stripEnquiryInternal);
+      if (principal.tokenVerified === true && principal.status === 'Active' && (principal.role === UserRole.BROKER || principal.role === UserRole.DEVELOPER)) {
+        const listings = new Map<string, PropertyItem | null>();
+        for (const enq of all) {
+          if (enq.requesterId === principal.id || !enq.propertyId || enq.leadDelivery?.recipient?.accountId !== principal.id) continue;
+          if (!listings.has(enq.propertyId)) listings.set(enq.propertyId, await publicDb.getPropertyByIdOrCode(enq.propertyId));
+          const listing = listings.get(enq.propertyId) ?? null;
+          if (!listing || !isVerifiedPublicAvailable(listing) || !canReceivePartnerLead(enq.leadDelivery, principal, listing)) continue;
+          if (items.some(item => item.id === enq.id)) continue;
+          // Explicit recipient consent permits contact details; never forward free-text or internal account IDs.
+          items.push({ id: enq.id, kind: enq.kind, propertyId: enq.propertyId, propertyCode: enq.propertyCode,
+            projectId: enq.projectId, projectName: enq.projectName, location: enq.location,
+            requesterId: '', requesterName: enq.requesterName, requesterRole: enq.requesterRole,
+            requesterPhone: enq.requesterPhone, requesterEmail: enq.requesterEmail, message: '',
+            status: enq.status, createdAt: enq.createdAt, updatedAt: enq.updatedAt });
+        }
+      }
+      res.json({ ok: true, items });
     } catch (err) {
       handleRouteError(res, err);
     }
   });
 
-  app.post('/api/enquiries', requireAuth, async (req, res) => {
+  app.post('/api/enquiries',
+    (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); },
+    requirePermission(canSubmitEnquiry, 'An active authenticated account is required.'), async (req, res) => {
     try {
       const principal = req.principal!;
+      if (!validEnquiryInput(req.body, false) || (req.get('Idempotency-Key') !== undefined && !validRetryKey(req.get('Idempotency-Key')))) {
+        res.status(400).json({ ok: false, code: 'INVALID_ENQUIRY_INPUT', message: 'Valid property or project and enquiry details are required.' });
+        return;
+      }
       const body = (req.body ?? {}) as Partial<PropertyEnquiry>;
       if (body.contactConsent !== true) {
         res.status(400).json({ ok: false, code: 'CONTACT_CONSENT_REQUIRED', message: 'Explicit consent for TLC to respond to this request is required.' });
@@ -2571,7 +2620,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         requesterName: principal.name,
         requesterRole: principal.role,
         requesterCompany: principal.company,
-        ownerAccountId: resolvedProperty?.submittedById,
+        requesterPhone: principal.phone || undefined,
+        requesterEmail: principal.email || undefined,
         preferredDate: body.preferredDate,
         preferredTime: body.preferredTime,
         message: body.message.trim() + shortlistNote,
@@ -2579,9 +2629,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         createdAt: today,
         updatedAt: today,
       };
-      const saved = await db.createEnquiry(enquiry);
-      res.status(201).json({ ok: true, enquiry: saved });
+      const saved = await db.createEnquiry(await prepareEnquiryDelivery(enquiry, req, resolvedProperty));
+      res.status(201).json({ ok: true, enquiry: stripEnquiryInternal(saved) });
     } catch (err) {
+      if (err instanceof StalePartnerConsent) { res.status(409).json({ok:false,code:'STALE_PARTNER_CONSENT',message:err.message}); return; }
+      if (err instanceof EnquiryRetryConflict) { res.status(409).json({ok:false,code:'ENQUIRY_RETRY_CONFLICT',message:err.message}); return; }
       handleRouteError(res, err);
     }
   });
@@ -2619,14 +2671,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
-  // Unauthenticated Public Site Visit / Enquiry Endpoint (with IP rate limiting + server-verified referral)
+  // Authenticated share-link enquiry endpoint; preserve server-verified referral attribution.
   const publicEnquiryRateBuckets = new Map<string, number[]>();
-  app.post('/api/enquiries/public', async (req, res) => {
+  app.post('/api/enquiries/public',
+    (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); },
+    requirePermission(canSubmitEnquiry, 'An active authenticated account is required.'), async (req, res) => {
     try {
-      const clientIp =
-        String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
-        req.ip ||
-        'unknown';
+      const principal = req.principal!;
+      if (!validEnquiryInput(req.body, true) || (req.get('Idempotency-Key') !== undefined && !validRetryKey(req.get('Idempotency-Key')))) {
+        res.status(400).json({ ok: false, code: 'INVALID_ENQUIRY_INPUT', message: 'Valid property or project and enquiry details are required.' });
+        return;
+      }
+      const clientIp = principal.id;
       const nowMs = Date.now();
       const windowMs = 10 * 60 * 1000;
       const recentHits = (publicEnquiryRateBuckets.get(clientIp) || []).filter(
@@ -2663,20 +2719,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(400).json({ ok: false, code: 'CONTACT_CONSENT_REQUIRED', message: 'Explicit consent for TLC to respond to this request is required.' });
         return;
       }
-      const requesterName = String(body.requesterName || '').trim();
-      const rawPhoneDigits = String(body.requesterPhone || '').replace(/\D/g, '');
+      const requesterName = String(principal.name || '').trim();
+      const rawPhoneDigits = String(principal.phone || '').replace(/\D/g, '');
       const requesterPhoneDigits = rawPhoneDigits.length === 12 && rawPhoneDigits.startsWith('91') ? rawPhoneDigits.slice(2) : rawPhoneDigits;
       if (requesterName.length < 2) {
-        res.status(400).json({ ok: false, message: 'Please enter your full name.' });
+        res.status(400).json({ ok: false, message: 'Please complete your account name.' });
         return;
       }
       if (requesterPhoneDigits.length !== 10) {
-        res.status(400).json({ ok: false, message: 'Please provide a valid 10-digit mobile number.' });
+        res.status(400).json({ ok: false, message: 'Please add a valid 10-digit mobile number to your account.' });
         return;
       }
 
       let resolvedProperty: PropertyItem | null = null;
-      const lookupCodeOrId = (body.propertyId || body.propertyCode || '').trim();
+      const lookupCodeOrId = body.propertyId?.trim() || body.propertyCode?.trim() || '';
       if (lookupCodeOrId) {
         resolvedProperty = await publicDb.getPropertyByIdOrCode(lookupCodeOrId);
         if (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty)) {
@@ -2719,12 +2775,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const projectName =
         resolvedProperty?.projectName ||
         resolvedProject?.officialName ||
-        body.projectName?.trim() ||
         'TLC Pune Portfolio';
       const location =
         resolvedProperty?.location ||
         resolvedProject?.locality ||
-        body.location?.trim() ||
         'Pune';
 
       const kind: PropertyEnquiry['kind'] =
@@ -2743,16 +2797,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         kind,
         propertyId: resolvedProperty?.id,
         propertyCode: resolvedProperty?.propertyCode,
-        projectId: resolvedProperty?.projectId || resolvedProject?.id || body.projectId?.trim() || undefined,
+        projectId: resolvedProperty?.projectId || resolvedProject?.id || undefined,
         projectName,
         location,
-        requesterId: verifiedReferral ? `REF:${verifiedReferral.brokerId}` : 'PUBLIC-WEB',
+        requesterId: principal.id,
         requesterName,
         requesterPhone: requesterPhoneDigits,
-        requesterEmail: body.requesterEmail?.trim() || undefined,
-        requesterRole: UserRole.GUEST,
-        requesterCompany: undefined,
-        ownerAccountId: resolvedProperty?.submittedById,
+        requesterEmail: principal.email?.trim() || undefined,
+        requesterRole: principal.role,
+        requesterCompany: principal.company,
         referringBrokerId: verifiedReferral?.brokerId,
         referringBrokerName: verifiedReferral?.name,
         referringBrokerCompany: verifiedReferral?.company,
@@ -2766,11 +2819,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         updatedAt: today,
       };
 
-      const saved = await db.createEnquiry(record);
+      const saved = await db.createEnquiry(await prepareEnquiryDelivery(record, req, resolvedProperty));
       await db.recordAuditLog({
-        actorId: verifiedReferral?.brokerId || 'PUBLIC-WEB',
-        actorEmail: body.requesterEmail?.trim() || 'public-visitor',
-        actorRole: 'Public Visitor',
+        actorId: principal.id,
+        actorEmail: principal.email,
+        actorRole: principal.role,
         action: 'PUBLIC_ENQUIRY_SUBMITTED',
         resourceType: 'enquiry',
         resourceId: saved.id,
@@ -2799,6 +2852,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           : null,
       });
     } catch (err) {
+      if (err instanceof StalePartnerConsent) { res.status(409).json({ok:false,code:'STALE_PARTNER_CONSENT',message:err.message}); return; }
+      if (err instanceof EnquiryRetryConflict) { res.status(409).json({ok:false,code:'ENQUIRY_RETRY_CONFLICT',message:err.message}); return; }
       handleRouteError(res, err);
     }
   });

@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import { createPostgresRepository } from '../server/db.js';
 import { isEnquiryStatus, InvalidEnquiryStatusError } from '../server/enquiryStatus.js';
+import { enquiryRetryIdentity, EnquiryRetryConflict } from '../server/enquiryDeliveryPolicy.js';
 import { filterEnquiriesForPrincipal } from '../server/projections.js';
 import { matchPropertiesForLead } from '../src/utils/matching.js';
 import { UserRole, InventoryTab, AvailabilityStatus, ArchiveStatus, type EnquiryStatus, type PropertyEnquiry, type CrmLead, type PropertyItem } from '../src/types/tlc.js';
@@ -90,9 +91,9 @@ async function fixture(fn:(repo:ReturnType<typeof createPostgresRepository>,pool
   try{
     await root.query('CREATE SCHEMA '+schema);
     await pool.query('CREATE TABLE tlc_user_profiles(user_id TEXT PRIMARY KEY,email TEXT NOT NULL,role TEXT NOT NULL,status TEXT NOT NULL)');
-    await pool.query('CREATE TABLE tlc_enquiries(id TEXT PRIMARY KEY,status TEXT NOT NULL,payload JSONB NOT NULL)');
+    await pool.query('CREATE TABLE tlc_enquiries(id TEXT PRIMARY KEY,status TEXT NOT NULL,payload JSONB NOT NULL,property_id TEXT,requester_id TEXT,created_at TIMESTAMPTZ)');
     await pool.query('INSERT INTO tlc_user_profiles VALUES ($1,$2,$3,$4)',[owner.id,owner.email,owner.role,owner.status]);
-    await pool.query('INSERT INTO tlc_enquiries VALUES ($1,$2,$3::jsonb)',[row.id,row.status,JSON.stringify(row)]);
+    await pool.query('INSERT INTO tlc_enquiries(id,status,payload) VALUES ($1,$2,$3::jsonb)',[row.id,row.status,JSON.stringify(row)]);
     await fn(repo,pool,owner);
   }finally{await repo.close();await pool.end();try{await root.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await root.end();}}
 }
@@ -159,4 +160,21 @@ test('PostgreSQL persisted actor revocation committed before mutation denies wri
     assert.equal(await pending,null);
     assert.equal((await pool.query('SELECT status FROM tlc_enquiries')).rows[0].status,'New');
   }finally{await client.query('ROLLBACK').catch(()=>{});client.release();await pending?.catch(()=>{});}
+}));
+
+
+test('PostgreSQL concurrent retries persist exactly one receipt; conflicting replay is rejected',()=>fixture(async(repo,pool)=>{
+  const incoming={...row,propertyId:'p-retry',contactConsent:true,contactConsentVersion:'tlc-enquiry-contact-v1',message:'Synthetic retry'};
+  const key='fixture_retry_123456';
+  const record={...incoming,...enquiryRetryIdentity(incoming,key,'2026-12-16')};
+  const saved=await Promise.all(Array.from({length:8},()=>repo.createEnquiry(record)));
+  assert.ok(saved.every(item=>item.id===record.id));
+  assert.equal((await pool.query('SELECT id FROM tlc_enquiries WHERE id=$1',[record.id])).rowCount,1);
+  const changed={...incoming,message:'Changed request'};
+  await assert.rejects(repo.createEnquiry({...changed,...enquiryRetryIdentity(changed,key,'2026-12-16')}),EnquiryRetryConflict);
+  const second={...incoming,requesterId:'client-b'};
+  const other=await repo.createEnquiry({...second,...enquiryRetryIdentity(second,key,'2026-12-16')});
+  assert.notEqual(other.id,record.id);
+  assert.equal((await pool.query('SELECT id FROM tlc_enquiries WHERE id=$1',[other.id])).rowCount,1);
+  assert.equal((await repo.getEnquiryById(record.id))?.message,'Synthetic retry');
 }));

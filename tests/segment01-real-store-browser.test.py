@@ -43,11 +43,12 @@ class StoreSessionTests(unittest.TestCase):
         return self.js("id=>fixture.result(id)",id)
     def read(self):
         return self.js("fixture.read()")
-    def test_guest_late_public_response_after_login_silent(self):
+    def test_authenticated_share_response_after_account_switch_silent(self):
+        self.login('a')
         i=self.hold('POST /api/enquiries/public')
         self.js("fixture.public('old')")
         self.pending(i)
-        self.login('a')
+        self.login('b')
         self.complete(i,{'ok':True,'enquiryId':'OLD'},201)
         self.assertFalse(self.result('old')['ok'])
         self.assertNotIn('OLD',self.read()['enquiries'])
@@ -88,7 +89,19 @@ class StoreSessionTests(unittest.TestCase):
         self.js("fixture.retained('old')")
         self.assertFalse(self.result('old')['ok'])
         self.assertEqual(self.js("fixture.count('POST /api/enquiries/public')"),before)
-    def test_current_guest_success_not_suppressed(self):
+    def test_guest_cannot_submit_either_enquiry_route(self):
+        before_public=self.js("fixture.count('POST /api/enquiries/public')")
+        before_auth=self.js("fixture.count('POST /api/enquiries')")
+        self.js("fixture.public('guest-public')")
+        self.js("fixture.auth('guest-auth')")
+        self.assertFalse(self.result('guest-public')['ok'])
+        self.assertFalse(self.result('guest-auth')['ok'])
+        self.assertEqual(self.js("fixture.count('POST /api/enquiries/public')"),before_public)
+        self.assertEqual(self.js("fixture.count('POST /api/enquiries')"),before_auth)
+        self.assertEqual(self.read()['enquiries'],[])
+
+    def test_current_authenticated_share_success_not_suppressed(self):
+        self.login('a')
         self.js("fixture.public('current')")
         self.assertTrue(self.result('current')['ok'])
         self.wait("fixture.read().toasts.some(t=>t.includes('Advisory Desk'))")

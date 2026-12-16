@@ -530,6 +530,9 @@ export const TLC_ENQUIRY_CONTACT_CONSENT_TEXT = 'I agree that TLC may use my con
 export const TLC_ENQUIRY_CONTACT_CONSENT_VERSION = 'tlc-enquiry-contact-v1';
 
 export interface PropertyEnquiry {
+  /** Server-only routing receipt; do not expose on client projections. */
+  leadDelivery?: { version: 1; mode: 'TLC_FIRST' | 'FREE_PARTNER' | 'EXCLUSIVE_PARTNER'; recipient?: { accountId: string; role: 'Broker' | 'Developer' }; consentVersion?: 'tlc-enquiry-partner-v1'; consentAt?: string };
+  retryFingerprint?: string;
   /** Optional on historical records; new submissions require affirmative consent. */
   contactConsent?: boolean;
   contactConsentAt?: string;

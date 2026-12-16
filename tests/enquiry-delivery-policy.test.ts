@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {planLeadDelivery, canReceivePartnerLead, PARTNER_CONSENT_VERSION, enquiryRetryIdentity, sameEnquiryReplay, validRetryKey, parsePartnerConsent} from '../server/enquiryDeliveryPolicy.ts';
+const now='2026-12-16T12:00:00Z';
+const consent=(accountId='partner')=>({accepted:true,version:PARTNER_CONSENT_VERSION,accountId});
+const listing=(role='Broker',id='partner')=>({id:'property',submittedById:id,submittedByRole:role});
+const account=(role='Broker',status='Active',userId='partner')=>({role,status,userId});
+const principal=(role='Broker',status='Active',id='partner',tokenVerified=true)=>({role,status,id,tokenVerified});
+for(const role of ['Broker','Developer']){
+ test(`${role}: no partner consent means TLC only`,()=>assert.equal(planLeadDelivery(listing(role),account(role),undefined,now).mode,'TLC_FIRST'));
+ test(`${role}: matching consent and authoritative listing`,()=>{const d=planLeadDelivery(listing(role),account(role),consent(),now);assert.equal(d.mode,'FREE_PARTNER');assert.equal(canReceivePartnerLead(d,principal(role),listing(role)),true);});
+ test(`${role}: wrong consent recipient blocked`,()=>assert.equal(planLeadDelivery(listing(role),account(role),consent('other'),now).mode,'TLC_FIRST'));
+ test(`${role}: suspended and pending accounts blocked`,()=>{for(const s of ['Suspended','Pending Approval'])assert.equal(planLeadDelivery(listing(role),account(role,s),consent(),now).mode,'TLC_FIRST');});
+ test(`${role}: stale listing attribution denied`,()=>{const d=planLeadDelivery(listing(role),account(role),consent(),now);assert.equal(canReceivePartnerLead(d,principal(role),listing(role,'other')),false);assert.equal(canReceivePartnerLead(d,principal(role),null),false);});
+ test(`${role}: stale principal denied`,()=>{const d=planLeadDelivery(listing(role),account(role),consent(),now);for(const p of [principal(role,'Suspended'),principal(role,'Active','other'),principal(role,'Active','partner',false),principal('Registered Client')])assert.equal(canReceivePartnerLead(d,p,listing(role)),false);});
+}
+for(const role of ['Property Owner','Registered Client','Admin','Super Administrator','Guest Visitor','Read-Only'])test(`${role}: no free third-party routing`,()=>assert.equal(planLeadDelivery(listing(role),account(role),consent(),now).mode,'TLC_FIRST'));
+test('unattributed project and missing profile fail closed',()=>{assert.equal(planLeadDelivery(null,account(),consent(),now).mode,'TLC_FIRST');assert.equal(planLeadDelivery(listing(),null,consent(),now).mode,'TLC_FIRST');});
+test('TLC consent is not partner consent',()=>{for(const v of [true,{},null,{accepted:true,version:'tlc-enquiry-contact-v1',accountId:'partner'},{...consent(),accepted:false}])assert.equal(parsePartnerConsent(v),undefined);});
+test('legacy record and forged consent metadata denied',()=>{assert.equal(canReceivePartnerLead(undefined,principal(),listing()),false);const d=planLeadDelivery(listing(),account(),consent(),now);assert.equal(canReceivePartnerLead({...d,consentAt:'invalid'},principal(),listing()),false);});
+test('exclusive requires verified current entitlement and exact recipient; free adapter never exposes exclusive',()=>{const x={verified:true as const,active:true as const,propertyId:'property',recipientAccountId:'partner',recipientRole:'Broker' as const};const d=planLeadDelivery(listing('Property Owner'),account(),consent(),now,x);assert.equal(d.mode,'EXCLUSIVE_PARTNER');assert.equal(canReceivePartnerLead(d,principal(),listing()),false);for(const e of [{...x,propertyId:'other'},{...x,recipientAccountId:'other'}])assert.equal(planLeadDelivery(listing(),account(),consent(),now,e).mode,'TLC_FIRST');});
+const base={requesterId:'client-a',propertyId:'p-1',projectId:'project',kind:'Site Visit',message:'visit',preferredDate:'2026-12-17',contactConsentVersion:'tlc-enquiry-contact-v1'};
+const key='synthetic_retry_12345';
+const make=(e=base,k:string|undefined=key,day='2026-12-16')=>({...e,...enquiryRetryIdentity(e,k,day)});
+test('same explicit retry across midnight preserves ID and fingerprint',()=>assert.deepEqual(make(),make(base,key,'2026-12-17')));
+test('same key across accounts cannot collide',()=>assert.notEqual(make().id,make({...base,requesterId:'client-b'}).id));
+test('same key changed target, kind, message or appointment conflicts',()=>{for(const p of [{propertyId:'p-2'},{kind:'Property Enquiry'},{message:'changed'},{preferredDate:'2026-12-18'}]){const a=make(),b=make({...base,...p});assert.equal(a.id,b.id);assert.equal(sameEnquiryReplay(a,b),false);}});
+test('identical replay returns stored receipt',()=>assert.equal(sameEnquiryReplay(make(),make()),true));
+test('changed partner consent or referral conflicts',()=>{const a=make();for(const e of [{...base,leadDelivery:planLeadDelivery(listing(),account(),consent(),now)},{...base,referringBrokerId:'ref-1'}]){const b={...e,...enquiryRetryIdentity(e,key,'2026-12-16')};assert.equal(sameEnquiryReplay(a,b),false);}});
+test('legacy exact duplicate within day, distinct request not deduped',()=>{const a=enquiryRetryIdentity(base,undefined,'2026-12-16');assert.deepEqual(a,enquiryRetryIdentity(base,undefined,'2026-12-16'));assert.notEqual(a.id,enquiryRetryIdentity({...base,message:'new'},undefined,'2026-12-16').id);assert.notEqual(a.id,enquiryRetryIdentity(base,undefined,'2026-12-17').id);});
+test('malformed key rejected, missing requester or target denied',()=>{for(const k of ['','short','spaces in the key','a'.repeat(129)]){assert.equal(validRetryKey(k),false);assert.throws(()=>enquiryRetryIdentity(base,k,'2026-12-16'));}assert.throws(()=>enquiryRetryIdentity({...base,requesterId:''},key,'2026-12-16'));assert.throws(()=>enquiryRetryIdentity({...base,propertyId:undefined,projectId:undefined},key,'2026-12-16'));});
+test('old records with no fingerprint cannot be treated as replays',()=>assert.equal(sameEnquiryReplay({id:make().id,requesterId:base.requesterId},make()),false));

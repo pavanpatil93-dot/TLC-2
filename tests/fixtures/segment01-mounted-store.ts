@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { UserRole } from '../../src/types/tlc';
 let generation = 0;
 const listeners = new Set<() => void>();
-const calls: { payload: unknown; kind: string; resolve: (value: {ok:boolean; enquiryId?:string})=>void }[] = [];
+const calls: { payload: unknown; kind: string; retryKey?: string; resolve: (value: {ok:boolean; enquiryId?:string})=>void }[] = [];
 const leads: unknown[] = [];
 const pendingLogins: ((result: {ok:boolean; message:string})=>void)[] = [];
 const authEvents: { mode: string; openDialogs: number }[] = [];
@@ -12,7 +12,7 @@ let state = {
   route:'dashboard', filter:{tab:'All'}, theme:'light',
   activeAccount:account('guest',UserRole.GUEST), isAuthenticated:false, isStaffSession:false,
   portalView:'public', properties:[], enquiries:[], shortlistIds:[], brokerProfiles:[], toasts:[],
-  activeReferral:{name:'Fixture Partner', company:'Fixture Company', refToken:'synthetic-only'},
+  activeReferral:null as {name:string;company:string;refToken:string}|null,
   authMode:'', authModalOpen:false, authModalTab:'signin', accounts:[], passwordRecoverySession:false,
   giaIds: [] as string[], giaEnabled:false, mapUrl:'#maps' as string | null, mapLabel:undefined as string | undefined
 };
@@ -20,7 +20,8 @@ function update(patch: Partial<typeof state>) { state={...state,...patch}; liste
 export function snapshot(){return state;}
 export function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn);};}
 export function getSessionGeneration(){return generation;}
-function submit(kind:string,payload:unknown){return new Promise<{ok:boolean;enquiryId?:string}>(resolve=>calls.push({kind,payload,resolve}));}
+function submit(kind:string,payload:unknown,retryKey?:string){return new Promise<{ok:boolean;enquiryId?:string}>(resolve=>calls.push({kind,payload,retryKey,resolve}));}
+export const tlcApi = {getEnquiryRecipient: async (_propertyId:string)=>({ok:true,data:{offer:null}})};
 const actions = {
   clearEditingUploadProperty:()=>{},
   setRoute:(route:string)=>update({route}), setFilter:()=>{}, resetFilter:()=>{}, toggleTheme:()=>{},
@@ -34,8 +35,8 @@ const actions = {
   resetPassword:async()=>({ok:false,message:'Synthetic reset disabled'}),
   confirmPasswordReset:async()=>({ok:false,message:'Synthetic reset disabled'}),
   signOut:()=>fixture.account('guest',UserRole.GUEST), dismissToast:()=>{}, notify:()=>{},
-  upsertLead:(lead:unknown)=>leads.push(lead), addEnquiry:(payload:unknown)=>submit('auth',payload),
-  submitPublicEnquiry:(payload:unknown)=>submit('public',payload)
+  upsertLead:(lead:unknown)=>leads.push(lead), addEnquiry:(payload:unknown,retryKey?:string)=>submit('auth',payload,retryKey),
+  submitPublicEnquiry:(payload:unknown,retryKey?:string)=>submit('public',payload,retryKey)
 };
 export function useTlcStore(){return {...useSyncExternalStore(subscribe,snapshot),...actions};}
 export const fixture = {
@@ -44,7 +45,8 @@ export const fixture = {
   gia:(ids:string[],enabled=true)=>update({giaIds:ids,giaEnabled:enabled}),
   map:(mapUrl:string|null,mapLabel?:string)=>update({mapUrl,mapLabel}),
   complete:(index:number,ok=true)=>calls[index].resolve({ok,enquiryId:ok?'SYNTH-'+index:undefined}),
-  calls:()=>calls.map(({kind,payload})=>({kind,payload})), leads:()=>leads, authEvents:()=>authEvents,
+  referral:(enabled:boolean)=>update({activeReferral:enabled?{name:'Fixture Partner',company:'Fixture Company',refToken:'synthetic-only'}:null}),
+  calls:()=>calls.map(({kind,payload,retryKey})=>({kind,payload,retryKey})), leads:()=>leads, authEvents:()=>authEvents,
   loginCount:()=>pendingLogins.length,
   completeLogin:(index:number)=>pendingLogins[index]({ok:false,message:'Synthetic previous sign-in failed'})
 };

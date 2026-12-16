@@ -236,8 +236,8 @@ function maskThirdPartyEnquiry(enq: PropertyEnquiry): PropertyEnquiry {
     requesterId, requesterName, requesterRole, requesterCompany, ownerAccountId,
     preferredDate, preferredTime, message, status, createdAt, updatedAt } = enq;
   return { id, kind, propertyId, propertyCode, projectId, projectName, location,
-    requesterId, requesterName, requesterRole, requesterCompany, ownerAccountId,
-    preferredDate, preferredTime, message, status, createdAt, updatedAt };
+    requesterId: '', requesterName: 'TLC Protected Client', requesterRole, ownerAccountId,
+    message: '', status, createdAt, updatedAt };
 }
 
 export function filterEnquiriesForPrincipal(

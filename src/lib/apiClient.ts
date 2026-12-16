@@ -770,9 +770,13 @@ export const tlcApi = {
     return apiRequest<{ ok: boolean; items: PropertyEnquiry[] }>('/api/enquiries');
   },
 
-  async createEnquiry(payload: Partial<PropertyEnquiry>) {
+  async getEnquiryRecipient(propertyId: string) {
+    return apiRequest<{ok: boolean; offer: import('../utils/enquiryAttempt').PartnerOffer | null}>(`/api/enquiries/recipient?propertyId=${encodeURIComponent(propertyId)}`);
+  },
+  async createEnquiry(payload: Partial<PropertyEnquiry> & {partnerConsent?: import('../utils/enquiryAttempt').PartnerConsent}, retryKey?: string) {
     return apiRequest<{ ok: boolean; enquiry: PropertyEnquiry }>('/api/enquiries', {
       method: 'POST',
+      headers: retryKey ? {'Idempotency-Key': retryKey} : undefined,
       body: JSON.stringify(payload),
     });
   },
@@ -1017,7 +1021,8 @@ export const tlcApi = {
     preferredTime?: string;
     message?: string;
     refToken?: string;
-  }) {
+    partnerConsent?: import('../utils/enquiryAttempt').PartnerConsent;
+  }, retryKey?: string) {
     return apiRequest<{
       ok: boolean;
       enquiryId: string;
@@ -1029,6 +1034,7 @@ export const tlcApi = {
       } | null;
     }>('/api/enquiries/public', {
       method: 'POST',
+      headers: retryKey ? {'Idempotency-Key': retryKey} : undefined,
       body: JSON.stringify(payload),
     });
   },
