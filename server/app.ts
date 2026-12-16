@@ -1,3 +1,4 @@
+import { confirmRegistrationProfile } from './authRegistration.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
@@ -577,7 +578,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         reraNumber?: string;
       };
       const requestedRole = normalizeRole(body.role);
-      const result = await authService.registerUser({
+      const signupResult = await authService.registerUser({
         name: String(body.name ?? ''),
         email: String(body.email ?? ''),
         phone: String(body.phone ?? ''),
@@ -586,18 +587,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         company: body.company ? String(body.company) : undefined,
         reraNumber: body.reraNumber ? String(body.reraNumber) : undefined,
       });
+      const result = await confirmRegistrationProfile(signupResult, async profile => {
+        const saved = await db.upsertUserProfile(profile);
+        return saved ? db.getUserProfileById(profile.userId) : null;
+      });
       if (result.ok && result.data?.principal) {
         const p = result.data.principal;
-        await db.upsertUserProfile({
-          userId: p.id,
-          email: p.email,
-          name: p.name,
-          phone: p.phone,
-          role: p.role,
-          status: p.status,
-          company: p.company,
-          reraNumber: p.reraNumber,
-        });
         await db.recordAuditLog({
           actorId: p.id,
           actorEmail: p.email,
