@@ -690,9 +690,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.post('/api/auth/logout', async (req, res) => {
     if (req.headers['sec-fetch-site'] === 'cross-site') { res.status(403).json({ ok: false }); return; }
+    const refreshToken = readRefreshCookie(req);
+    if (refreshToken && req.headers['x-requested-with'] !== 'TLC-Session') {
+      res.status(403).json({ok:false,message:'Invalid session request.'}); return;
+    }
     res.clearCookie(refreshCookieName, refreshCookieOptions);
-    await authService.signOut(req.accessToken);
-    res.json({ ok: true, message: 'Signed out.' });
+    try {
+      const result = await authService.signOut(req.accessToken,refreshToken);
+      res.status(result.statusCode).json(result);
+    } catch {
+      res.status(503).json({ok:false,code:'LOGOUT_UNCONFIRMED',message:'Local session cleared, but server sign-out could not be confirmed.'});
+    }
   });
 
   // =========================================================================
