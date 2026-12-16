@@ -361,3 +361,34 @@ test('email confirmation cleans up credentials even if exchange includes malform
     assert.doesNotMatch(JSON.stringify(result),/PRIVATE_PROVIDER_ERROR/);
   }
 });
+
+import { confirmRegistrationProfile } from '../server/authRegistration';
+import { UserRole } from '../src/types/tlc';
+import type { AuthenticatedPrincipal } from '../server/roles';
+import type { UserProfileRecord } from '../server/db';
+
+test('registration profile confirmation never releases credentials after missing or mismatched persistence',async()=>{
+  const principal:AuthenticatedPrincipal={id:fixtureUser,email:'new@example.invalid',name:'Synthetic',phone:'9000000000',role:UserRole.OWNER,status:'Pending Approval',division:'External Portal',authProvider:'email',tokenVerified:true};
+  const signup={ok:true,statusCode:201,message:'Synthetic',data:{principal,accessToken:'PRIVATE_ACCESS',refreshToken:'PRIVATE_REFRESH'}};
+  for(const persist of [
+    async(_p:UserProfileRecord)=>null,
+    async(p:UserProfileRecord)=>({...p,userId:fixtureSession}),
+    async(p:UserProfileRecord)=>({...p,email:'other@example.invalid'}),
+    async(p:UserProfileRecord)=>({...p,role:UserRole.ADMIN}),
+    async(p:UserProfileRecord)=>({...p,status:'Active' as const}),
+    async(p:UserProfileRecord)=>({...p,status:'Suspended' as const}),
+    async(_p:UserProfileRecord)=>{throw Error('PRIVATE_DB_ERROR');},
+  ]) {
+    const failed=await confirmRegistrationProfile(signup,persist);
+    assert.equal(failed.statusCode,503);
+    assert.equal(failed.data,undefined);
+    assert.doesNotMatch(JSON.stringify(failed),/PRIVATE_/);
+  }
+  assert.deepEqual(await confirmRegistrationProfile(signup,async p=>p),signup);
+});
+test('duplicate signup without credentials does not mutate a profile',async()=>{
+  const result={ok:true,statusCode:200,message:'Check email'};
+  assert.deepEqual(await confirmRegistrationProfile(result,async()=>{throw Error('unexpected write');}),result);
+  const malformed={...result,data:{accessToken:'PRIVATE_ACCESS'}};
+  assert.equal((await confirmRegistrationProfile(malformed,async()=>null)).statusCode,503);
+});
