@@ -1,0 +1,17 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {classifyAttribution,attributionForLead,type AttributionInput,type CampaignDefinition} from '../server/marketingAttribution.js';
+const registry:CampaignDefinition[]=[{id:'kharadi-office',source:'google',medium:'cpc'},{id:'gia-share',source:'whatsapp',medium:'messaging'}];
+const base:AttributionInput={search:'',referrer:'',privacyOptOut:false,staff:false,verifiedBrokerReferral:false};
+const run=(x:Partial<AttributionInput>={},r=registry)=>classifyAttribution({...base,...x},r);
+test('registered paid campaign returns fixed campaign ID',()=>assert.deepEqual(run({search:'?utm_source=google&utm_medium=cpc&utm_campaign=kharadi-office'}),{channel:'paid-search',source:'google',campaignId:'kharadi-office'}));
+test('organic and social referrers do not retain URLs',()=>{assert.deepEqual(run({referrer:'https://www.google.co.in/search?q=private'}),{channel:'organic-search',source:'google'});assert.deepEqual(run({referrer:'https://l.instagram.com/?private=123'}),{channel:'social',source:'instagram'});});
+test('unregistered campaign and contact values discarded',()=>{const a=run({search:'?utm_source=google&utm_medium=cpc&utm_campaign=owner@example.com&utm_content=9999999999'});assert.deepEqual(a,{channel:'direct-or-unknown',source:'direct'});assert.doesNotMatch(JSON.stringify(a),/example|9999999999/);});
+test('duplicate query and registry entries fail closed',()=>{const q='?utm_source=google&utm_medium=cpc&utm_campaign=kharadi-office';assert.equal(run({search:q+'&utm_source=google'})?.campaignId,undefined);assert.equal(run({search:q},[...registry,registry[0]])?.campaignId,undefined);});
+test('campaign medium and source must match registry',()=>assert.equal(run({search:'?utm_source=google&utm_medium=organic&utm_campaign=kharadi-office'})?.campaignId,undefined));
+test('verified broker precedence; raw ref token not trusted',()=>{assert.deepEqual(run({verifiedBrokerReferral:true,search:'?utm_source=google&utm_medium=cpc&utm_campaign=kharadi-office'}),{channel:'broker-link',source:'broker'});assert.equal(run({search:'?ref=secret-token'})?.channel,'direct-or-unknown');});
+test('staff and privacy opt-out suppress attribution',()=>{assert.equal(run({staff:true,verifiedBrokerReferral:true}),null);assert.equal(run({privacyOptOut:true,verifiedBrokerReferral:true}),null);});
+test('spoofed host and malformed referrer not organic',()=>{assert.equal(run({referrer:'https://google.com.evil.example/path'})?.channel,'referral');assert.equal(run({referrer:'bad'})?.channel,'direct-or-unknown');assert.equal(run({referrer:'https://google.com@evil.example'})?.channel,'direct-or-unknown');});
+test('same-site navigation and oversized query not campaign',()=>{assert.equal(run({referrer:'https://www.theleasingcompany.in/properties'})?.channel,'direct-or-unknown');assert.equal(run({search:'x'.repeat(5000)})?.campaignId,undefined);});
+test('lead attribution requires separate consent',()=>{const x={...base,referrer:'https://www.google.com/'};assert.equal(attributionForLead(x,registry,false),null);assert.equal(attributionForLead(x,registry,true)?.channel,'organic-search');});
+test('WhatsApp campaign excludes raw query data',()=>assert.deepEqual(run({search:'?utm_source=whatsapp&utm_medium=messaging&utm_campaign=gia-share&ref=private&phone=9999999999'}),{source:'whatsapp',channel:'whatsapp',campaignId:'gia-share'}));

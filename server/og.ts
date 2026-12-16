@@ -8,6 +8,7 @@ import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
 import { MasterSheetService } from './masterSheet.js';
 import { isVerifiedPublicAvailable } from './projections.js';
+import { indexableProjectRecords } from './projectSeoPolicy.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -263,7 +264,7 @@ export async function resolveBinaryCoverImage(
       }
     } else {
       const prj = findProjectBySlugOrId(projects, identifier);
-      if (prj) {
+      if (prj && indexableProjectRecords(projects).some(p => p.id === prj.id)) {
         const fakeProp = {
           projectId: prj.id,
           projectName: prj.officialName,
@@ -387,35 +388,32 @@ export async function buildOgMetadataForRoutePath(
 
   const projMatch = pathname.match(/^\/projects\/([^/?#]+)\/?$/i);
   if (projMatch && projMatch[1]) {
-    const slugOrId = decodeURIComponent(projMatch[1]).trim();
-    const canonicalUrl = `${origin}/projects/${encodeURIComponent(slugOrId)}`;
-    const imageUrl = `${origin}/api/og/image/project/${encodeURIComponent(slugOrId)}`;
-
+    const brandImage = origin + '/assets/aistudio/6959.png_f92cc478.png';
     try {
-      let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
-      if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
-        const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
-        if (live) projects = live.projects;
-      }
+      const slugOrId = decodeURIComponent(projMatch[1]).trim();
+      // Use the same persisted source and policy as the sitemap. A source
+      // failure or absent approval must not manufacture an indexable page.
+      const projects = db.isConfigured() ? await db.listProjects() : [];
       const prj = findProjectBySlugOrId(projects, slugOrId);
-      if (prj) {
+      const safe = prj && indexableProjectRecords(projects).find(p => p.id === prj.id);
+      if (safe) {
         return {
-          title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
-          description: [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '),
-          imageUrl,
-          canonicalUrl: origin + "/projects/" + encodeURIComponent(prj.id),
+          title: `${safe.officialName} (${safe.locality}, Pune) | The Leasing Company`,
+          description: `Explore commercial property at ${safe.officialName}, ${safe.locality}, Pune with The Leasing Company. Enquire for current availability.`,
+          imageUrl: origin + '/api/og/image/project/' + encodeURIComponent(safe.id),
+          canonicalUrl: origin + '/projects/' + encodeURIComponent(safe.id),
           type: 'website',
         };
       }
     } catch {
-      // Fallback cleanly
+      // Generic noindex fallback without echoing request input or private fields.
     }
 
     return {
-      title: `Pune Project Directory | The Leasing Company (TLC)`,
-      description: 'Discover active commercial projects in Pune curated by The Leasing Company.',
-      imageUrl,
-      canonicalUrl,
+      title: 'Pune Project Directory | The Leasing Company (TLC)',
+      description: 'Explore commercial projects in Pune with The Leasing Company.',
+      imageUrl: brandImage,
+      canonicalUrl: origin + '/projects',
       noIndex: true,
       type: 'website',
     };

@@ -45,6 +45,24 @@
           "value": "no-store, max-age=0"
         }
       ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "<https://www.theleasingcompany.in/>; rel=\"canonical\""
+        }
+      ]
+    },
+    {
+      "source": "/((?!(?:properties|projects)(?:/[^/]+)?/?$|(?:assets|pwa|project-media)/|robots\\.txt$|sitemap\\.xml$|favicon\\.ico$|manifest\\.webmanifest$|sw\\.js$).+)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
     }
   ],
   "rewrites": [
