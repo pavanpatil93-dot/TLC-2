@@ -50,7 +50,7 @@ async function startServer() {
     );
 
     // SPA fallback with server-side Open Graph injection for shareable property/project pages
-    app.get('*', async (req, res, next) => {
+    app.get('/{*splat}', async (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
