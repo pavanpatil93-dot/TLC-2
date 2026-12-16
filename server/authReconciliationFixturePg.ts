@@ -1,4 +1,6 @@
 import type { Pool } from 'pg';
+import { UserRole } from '../src/types/tlc.js';
+import { isAllowedPublicRegistrationRole } from './roles.js';
 import type { ReconciliationRepository, ReconciliationTransaction, RegistrationEvidence, ReconciledProfile } from './authReconciliation.js';
 
 // Candidate adapter for disposable CI fixture tables only. No production runtime mounting.
@@ -24,6 +26,7 @@ export function createReconciliationFixtureRepository(pool: Pool): Reconciliatio
         },
         async insertIfAbsentWithAudit(profile,evidenceId,expectedVersion) {
           if(profile.userId!==userId) throw Error('Scope mismatch');
+          if(!isAllowedPublicRegistrationRole(profile.role) || profile.status !== (profile.role===UserRole.CLIENT?'Active':'Pending Approval')) throw Error('Invalid enrollment policy');
           const q=await c.query(
             `INSERT INTO auth_fixture_profiles(user_id,email,role,status)
              SELECT user_id,email,role,$4 FROM auth_fixture_evidence
