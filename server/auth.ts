@@ -1,4 +1,8 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import { revokeCurrentSession } from './authLogout.js';
+import { authCallbackUrl } from './authRedirect.js';
+import { confirmEmailTokenHash } from './authEmailVerification.js';
+import { verifyLiveSession, type SessionLookup } from './sessionLiveness.js';
 import type { NextFunction, Request, Response } from 'express';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
 import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
@@ -6,8 +10,6 @@ import {
   AuthenticatedPrincipal,
   isAllowedPublicRegistrationRole,
   isStaffRole,
-  normalizeAccountStatus,
-  normalizeRole,
   resolveAuthoritativeRole,
 } from './roles.js';
 
@@ -57,6 +59,7 @@ export interface AuthService {
   }): Promise<AuthServiceResult<Partial<SessionPayload>>>;
   sendPhoneOtp(phone: string): Promise<AuthServiceResult>;
   verifyPhoneOtp(phone: string, token: string): Promise<AuthServiceResult<SessionPayload>>;
+  confirmEmailVerification(input: unknown): Promise<AuthServiceResult>;
   requestPasswordReset(email: string, redirectOrigin?: string): Promise<AuthServiceResult>;
   completePasswordReset(payload: {
     accessToken?: string;
@@ -65,7 +68,7 @@ export interface AuthService {
     type?: string;
     newPassword: string;
   }): Promise<AuthServiceResult<{ email?: string }>>;
-  signOut(token?: string): Promise<void>;
+  signOut(token?: string, refreshToken?: string): Promise<AuthServiceResult>;
 }
 
 declare global {
@@ -86,23 +89,32 @@ function normalizeIndianPhoneE164(phone: string): { digits: string; e164: string
   return { digits, e164: `+91${digits}` };
 }
 
-async function buildPrincipalFromSupabaseUser(
+export async function buildPrincipalFromSupabaseUser(
   user: User,
-  profileLookup?: ProfileLookupFn
+  profileLookup?: ProfileLookupFn,
+  registrationRole?: UserRole
 ): Promise<AuthenticatedPrincipal> {
   const email = (user.email || '').trim().toLowerCase();
   const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
   const userMeta = (user.user_metadata ?? {}) as Record<string, unknown>;
   const dbProfile = profileLookup ? await profileLookup(user.id, email) : null;
 
-  // Role precedence: DB authoritative profile > Supabase app_metadata (server-managed) > restricted user_metadata
-  // Never allow a non-@theleasingcompany.in user to receive an internal staff/admin role.
-  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? (isStaffRole(normalizeRole(userMeta.role)) ? UserRole.CLIENT : userMeta.role) ?? UserRole.CLIENT;
+  // User metadata is editable by the user and never establishes authorization.
+  // The registration role is supplied only by the validated server signup flow.
+  const enrollmentRole = registrationRole && isAllowedPublicRegistrationRole(registrationRole)
+    ? registrationRole : UserRole.CLIENT;
+  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? enrollmentRole;
   const resolvedRole = resolveAuthoritativeRole(rawRoleCandidate, email);
   const authoritativeRole = isStaffRole(resolvedRole) && (!user.email_confirmed_at || (!dbProfile && !appMeta.role)) ? UserRole.CLIENT : resolvedRole;
 
-  const statusCandidate = dbProfile?.status ?? appMeta.status ?? userMeta.account_status ?? 'Active';
-  const status = normalizeAccountStatus(statusCandidate);
+  const statusCandidate = dbProfile?.status ?? appMeta.status;
+  // Incomplete or malformed authoritative status cannot grant staff access.
+  // External applicants retain the established pending-approval workflow.
+  const status: AccountStatus =
+    statusCandidate === 'Active' || statusCandidate === 'Pending Approval' || statusCandidate === 'Suspended'
+      ? (isStaffRole(authoritativeRole) && statusCandidate === 'Pending Approval' ? 'Suspended' : statusCandidate)
+      : statusCandidate != null || isStaffRole(authoritativeRole) ? 'Suspended'
+      : authoritativeRole === UserRole.CLIENT ? 'Active' : 'Pending Approval';
 
   const phoneRaw = dbProfile?.phone || user.phone || String(userMeta.phone || '');
   const phoneDigits = phoneRaw.replace(/\D/g, '').slice(-10);
@@ -138,7 +150,9 @@ async function buildPrincipalFromSupabaseUser(
 
 export function createSupabaseAuthService(
   config: ServerRuntimeConfig,
-  profileLookup?: ProfileLookupFn
+  profileLookup?: ProfileLookupFn,
+  sessionLookup?: SessionLookup,
+  createProviderClient?: () => SupabaseClient
 ): AuthService {
   const configured = Boolean(
     config.supabaseUrl && config.supabaseAnonKey && config.supabaseProjectMatchesExpected
@@ -146,6 +160,8 @@ export function createSupabaseAuthService(
 
   function createStatelessClient(): SupabaseClient | null {
     if (!configured) return null;
+    // Server-owned dependency injection for synthetic service tests; never request-controlled.
+    if (createProviderClient) return createProviderClient();
     return createClient(config.supabaseUrl, config.supabaseAnonKey, {
       auth: {
         persistSession: false,
@@ -153,6 +169,20 @@ export function createSupabaseAuthService(
         detectSessionInUrl: false,
       },
     });
+  }
+
+  // Session issuance must use the same provider-verified liveness boundary as API access.
+  async function issuedSessionIsLive(client: SupabaseClient, token: string, userId: string): Promise<boolean> {
+    if (!sessionLookup) return false;
+    return verifyLiveSession(token, async candidate => {
+      const { data, error } = await client.auth.getUser(candidate);
+      return !error && data.user?.id === userId ? data.user : null;
+    }, sessionLookup);
+  }
+
+  function sessionNotConfirmed(): AuthServiceResult<never> {
+    return { ok: false, statusCode: 503, code: 'SESSION_LIVENESS_UNCONFIRMED',
+      message: 'Session could not be confirmed. Please sign in again.' };
   }
 
   function notConfiguredResult(): AuthServiceResult<never> {
@@ -189,7 +219,13 @@ export function createSupabaseAuthService(
       if (error || !data.user) {
         return null;
       }
-      return buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      // getUser authenticated this exact token against the configured Auth project.
+      // Missing lookup, invalid claims, revoked row or DB error all deny access.
+      if (!sessionLookup || !await verifyLiveSession(cleanToken, async candidate =>
+        candidate === cleanToken ? data.user : null, sessionLookup)) return null;
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      if (isStaffRole(principal.role) && !config.staffSignInEnabled) return null;
+      return principal;
     },
 
     async refreshSession(refreshToken: string) {
@@ -201,6 +237,7 @@ export function createSupabaseAuthService(
         const invalid = status === 400 || status === 401 || status === 403;
         return { ok: false, statusCode: invalid ? 401 : status === 429 ? 429 : 503, message: invalid ? 'Session expired. Please sign in again.' : 'Session renewal temporarily unavailable.' };
       }
+      if (!await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
       const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
       if (principal.status === 'Suspended' || (isStaffRole(principal.role) && !config.staffSignInEnabled)) {
         return { ok: false, statusCode: 403, message: 'Account access is restricted.' };
@@ -241,9 +278,10 @@ export function createSupabaseAuthService(
         };
       }
 
+      if (!await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
       const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
 
-      if (principal.status === 'Suspended') {
+      if (principal.status === 'Suspended' || (isStaffRole(principal.role) && !config.staffSignInEnabled)) {
         return {
           ok: false,
           statusCode: 403,
@@ -302,10 +340,13 @@ export function createSupabaseAuthService(
         payload.role === UserRole.OWNER ||
         payload.role === UserRole.DEVELOPER;
 
+      const emailRedirectTo = authCallbackUrl(config, 'verify');
+      if (!emailRedirectTo) return { ok: false, statusCode: 503, code: 'AUTH_REDIRECT_UNAVAILABLE', message: 'Email verification is temporarily unavailable.' };
       const { data, error } = await client.auth.signUp({
         email: cleanEmail,
         password: payload.password,
         options: {
+          emailRedirectTo,
           data: {
             full_name: payload.name.trim(),
             phone: phoneInfo.digits,
@@ -325,7 +366,13 @@ export function createSupabaseAuthService(
         };
       }
 
-      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      // Supabase may return an obfuscated user for an existing email. Do not
+      // create or update a TLC profile from that response.
+      if (!data.session && (!Array.isArray(data.user.identities) || data.user.identities.length === 0)) {
+        return { ok: true, statusCode: 201, message: 'If registration is available, check your email for verification instructions.' };
+      }
+      if (data.session && !await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup, payload.role);
 
       if (!data.session) {
         return {
@@ -413,8 +460,9 @@ export function createSupabaseAuthService(
         };
       }
 
+      if (!await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return sessionNotConfirmed();
       const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
-      if (principal.status === 'Suspended') {
+      if (principal.status === 'Suspended' || (isStaffRole(principal.role) && !config.staffSignInEnabled)) {
         return {
           ok: false,
           statusCode: 403,
@@ -435,6 +483,24 @@ export function createSupabaseAuthService(
       };
     },
 
+    async confirmEmailVerification(input: unknown) {
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+      return confirmEmailTokenHash(input, {
+        async exchange(tokenHash, type) {
+          const { data, error } = await client.auth.verifyOtp({ token_hash: tokenHash, type });
+          return { user: data.user, accessToken: data.session?.access_token, error };
+        },
+        async verifyUser(token) {
+          const { data, error } = await client.auth.getUser(token);
+          return error ? null : data.user;
+        },
+        async revoke(token) {
+          return client.auth.admin.signOut(token, 'local');
+        },
+      }, sessionLookup);
+    },
+
     async requestPasswordReset(email: string, redirectOrigin?: string) {
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -448,17 +514,9 @@ export function createSupabaseAuthService(
       const client = createStatelessClient();
       if (!client) return notConfiguredResult();
 
-      const candidateOrigin = (redirectOrigin || '').trim().toLowerCase().replace(/\/+$/, '');
-      const isAllowedRedirectOrigin =
-        Boolean(candidateOrigin) &&
-        (config.resolvedAllowedOrigins.includes(candidateOrigin) ||
-          (!config.isProduction &&
-            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(candidateOrigin)));
-      const safeOrigin = isAllowedRedirectOrigin ? candidateOrigin : config.publicHostname;
-
-      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${safeOrigin}/auth/reset-callback`,
-      });
+      const redirectTo = authCallbackUrl(config, 'recovery', redirectOrigin);
+      if (!redirectTo) return { ok: false, statusCode: 503, code: 'AUTH_REDIRECT_UNAVAILABLE', message: 'Password recovery is temporarily unavailable.' };
+      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
 
       if (error) {
         return {
@@ -489,117 +547,44 @@ export function createSupabaseAuthService(
       const cleanAccessToken = String(payload.accessToken || '').trim();
       const cleanRefreshToken = String(payload.refreshToken || '').trim();
       const cleanTokenHash = String(payload.tokenHash || '').trim();
-      const cleanType = String(payload.type || 'recovery').trim().toLowerCase();
-
-      if (cleanType && cleanType !== 'recovery') {
-        return {
-          ok: false,
-          statusCode: 400,
-          code: 'INVALID_RECOVERY_TYPE',
-          message: 'Invalid recovery link type. Please request a new password reset email.',
-        };
-      }
-
-      if (!cleanAccessToken && !cleanTokenHash) {
-        return {
-          ok: false,
-          statusCode: 400,
-          code: 'MISSING_RECOVERY_TOKEN',
-          message: 'Recovery token is missing or expired. Please request a new password reset link.',
-        };
-      }
-
+      const cleanType = String(payload.type || '').trim().toLowerCase();
+      const invalidRecovery = (): AuthServiceResult<never> => ({
+        ok: false, statusCode: 401, code: 'INVALID_RECOVERY_SESSION',
+        message: 'Recovery session could not be verified. Please request a new reset link.',
+      });
+      if (cleanType !== 'recovery' ||
+          (cleanTokenHash && (cleanAccessToken || cleanRefreshToken)) ||
+          (!cleanTokenHash && (!cleanAccessToken || !cleanRefreshToken))) return invalidRecovery();
+      if ([cleanAccessToken, cleanRefreshToken, cleanTokenHash].some(x => x.length > 16384)) return invalidRecovery();
       const client = createStatelessClient();
       if (!client) return notConfiguredResult();
-
       let verifiedEmail: string | undefined;
-
-      if (cleanTokenHash) {
-        const { data: verifyData, error: verifyError } = await client.auth.verifyOtp({
-          token_hash: cleanTokenHash,
-          type: 'recovery',
-        });
-        if (verifyError || !verifyData.user || !verifyData.session) {
-          return {
-            ok: false,
-            statusCode: 401,
-            code: 'INVALID_RECOVERY_TOKEN',
-            message: 'This password reset link is invalid or has expired. Please request a new reset link.',
-          };
-        }
-        verifiedEmail = verifyData.user.email || undefined;
-        const { error: updateErr } = await client.auth.updateUser({ password: newPassword });
-        if (updateErr) {
-          return {
-            ok: false,
-            statusCode: 400,
-            code: 'PASSWORD_UPDATE_FAILED',
-            message: updateErr.message || 'Unable to update password. Please choose a different strong password.',
-          };
-        }
-      } else {
-        const { data: userData, error: userErr } = await client.auth.getUser(cleanAccessToken);
-        if (userErr || !userData.user) {
-          return {
-            ok: false,
-            statusCode: 401,
-            code: 'INVALID_RECOVERY_TOKEN',
-            message: 'This password reset link is invalid or has expired. Please request a new reset link.',
-          };
-        }
-        verifiedEmail = userData.user.email || undefined;
-
-        if (cleanRefreshToken) {
-          const { error: sessionErr } = await client.auth.setSession({
-            access_token: cleanAccessToken,
+      try {
+        if (cleanTokenHash) {
+          const { data, error } = await client.auth.verifyOtp({ token_hash: cleanTokenHash, type: 'recovery' });
+          if (error || !data.user || !data.session ||
+              !await issuedSessionIsLive(client, data.session.access_token, data.user.id)) return invalidRecovery();
+          verifiedEmail = data.user.email || undefined;
+        } else {
+          // Legacy implicit callback: require BOTH provider credentials and bind the
+          // restored session to the same provider-authenticated account and session.
+          const { data: before, error: beforeError } = await client.auth.getUser(cleanAccessToken);
+          if (beforeError || !before.user ||
+              !await issuedSessionIsLive(client, cleanAccessToken, before.user.id)) return invalidRecovery();
+          const { data: after, error: afterError } = await client.auth.refreshSession({
             refresh_token: cleanRefreshToken,
           });
-          if (sessionErr) {
-            return {
-              ok: false,
-              statusCode: 401,
-              code: 'INVALID_RECOVERY_SESSION',
-              message: 'Recovery session could not be verified. Please request a new reset link.',
-            };
-          }
-          const { error: updateErr } = await client.auth.updateUser({ password: newPassword });
-          if (updateErr) {
-            return {
-              ok: false,
-              statusCode: 400,
-              code: 'PASSWORD_UPDATE_FAILED',
-              message: updateErr.message || 'Unable to update password. Please choose a different strong password.',
-            };
-          }
-        } else {
-          // Fallback when Supabase delivers only an access_token without a refresh_token
-          const goTrueRes = await fetch(`${config.supabaseUrl}/auth/v1/user`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              apikey: config.supabaseAnonKey,
-              Authorization: `Bearer ${cleanAccessToken}`,
-            },
-            body: JSON.stringify({ password: newPassword }),
-          });
-          if (!goTrueRes.ok) {
-            const body = (await goTrueRes.json().catch(() => ({}))) as {
-              msg?: string;
-              message?: string;
-              error_description?: string;
-            };
-            return {
-              ok: false,
-              statusCode: goTrueRes.status === 401 ? 401 : 400,
-              code: 'PASSWORD_UPDATE_FAILED',
-              message:
-                body.msg ||
-                body.message ||
-                body.error_description ||
-                'Unable to update password with this recovery link.',
-            };
-          }
+          if (afterError || !after.user || !after.session || after.user.id !== before.user.id ||
+              !await issuedSessionIsLive(client, after.session.access_token, before.user.id)) return invalidRecovery();
+          // Do not authorize with decoded claims; both JWTs have passed provider and liveness checks above.
+          const sessionId = (token: string) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).session_id;
+          if (sessionId(cleanAccessToken) !== sessionId(after.session.access_token)) return invalidRecovery();
+          verifiedEmail = before.user.email || undefined;
         }
+        const { error } = await client.auth.updateUser({ password: newPassword });
+        if (error) return { ok: false, statusCode: 400, code: 'PASSWORD_UPDATE_FAILED', message: 'Unable to update password. Please request a new reset link.' };
+      } catch {
+        return invalidRecovery();
       }
 
       return {
@@ -610,15 +595,17 @@ export function createSupabaseAuthService(
       };
     },
 
-    async signOut(token?: string) {
-      if (!token) return;
+    async signOut(token?: string, refreshToken?: string) {
       const client = createStatelessClient();
-      if (!client) return;
-      try {
-        await client.auth.admin.signOut(token);
-      } catch {
-        // Anon client cannot call admin.signOut; client clears in-memory Bearer token immediately
-      }
+      return revokeCurrentSession(client ? {
+        async refresh(cookie) {
+          const { data, error } = await client.auth.refreshSession({ refresh_token: cookie });
+          return { accessToken: data.session?.access_token, error };
+        },
+        async revoke(accessToken, scope) {
+          return client.auth.admin.signOut(accessToken, scope);
+        },
+      } : null, token, refreshToken);
     },
   };
 }
@@ -678,6 +665,16 @@ export function createAuthMiddlewares(authService: AuthService) {
           ok: false,
           code: 'UNAUTHORIZED',
           message: 'Authentication required.',
+        });
+        return;
+      }
+      // All permission-gated routes must reject suspended principals, even when
+      // their route-specific predicate checks role only.
+      if (req.principal.status === 'Suspended') {
+        res.status(403).json({
+          ok: false,
+          code: 'ACCOUNT_SUSPENDED',
+          message: 'Your account is suspended. Contact TLC Administration.',
         });
         return;
       }

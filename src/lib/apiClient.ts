@@ -1,3 +1,4 @@
+import { withAuthCookieLock } from './authCookieLock';
 import {
   AccountStatus,
   AvailabilityStatus,
@@ -236,18 +237,118 @@ export interface ApiResponse<T = Record<string, unknown>> {
 let inMemoryAccessToken: string | null = null;
 let renewal: Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> | null = null;
 let signingOut = false;
-export function restoreSession() {
+let sessionGeneration = 0;
+let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;
+export const SESSION_INVALIDATED_EVENT = 'tlc:session-invalidated';
+export const CROSS_TAB_SESSION_KEY = 'tlc_auth_transition_v1';
+let remoteGeneration = 0;
+let remoteSessionBlocked = false;
+let ownTransitionMarker: string | null = null;
+function readTransitionMarker(): string | null {
+  if (typeof window === 'undefined') return null;
+  try { return window.localStorage.getItem(CROSS_TAB_SESSION_KEY); } catch { return null; }
+}
+function observeQueuedRemoteTransition(previous: string | null) {
+  const current = readTransitionMarker();
+  if (current !== previous && current !== ownTransitionMarker) handleCrossTabSessionSignal(CROSS_TAB_SESSION_KEY, current);
+}
+
+// Store only a non-secret invalidation marker, never identity or session tokens.
+function announceAccountTransition() {
+  if (typeof window === 'undefined') return;
+  try {
+    ownTransitionMarker = 'v1:' + Date.now() + ':' + Math.random().toString(36).slice(2);
+    window.localStorage.setItem(CROSS_TAB_SESSION_KEY, ownTransitionMarker);
+  }
+  catch { /* Storage may be unavailable; same-tab protections remain active. */ }
+}
+export function handleCrossTabSessionSignal(key: string | null, value: string | null): boolean {
+  if (key !== CROSS_TAB_SESSION_KEY || !value || !/^v1:\d+:\w+$/.test(value)) return false;
+  remoteGeneration += 1;
+  remoteSessionBlocked = true;
+  invalidateLocalSession();
+  return true;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => { handleCrossTabSessionSignal(event.key, event.newValue); });
+}
+
+function invalidateLocalSession() {
+  sessionGeneration += 1;
+  setInMemoryAccessToken(null);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+}
+
+function acceptSession(accessToken: string, principal: ServerPrincipal) {
+  setInMemoryAccessToken(accessToken);
+  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status };
+}
+
+let authTransition: Promise<unknown> | null = null;
+export function getSessionGeneration(): number { return sessionGeneration; }
+
+// Serialize explicit account changes with refresh-cookie rotation.
+function runAuthTransition<T>(operation: (isCurrent: () => boolean) => Promise<ApiResponse<T>>): Promise<ApiResponse<T>> {
+  const generation = ++sessionGeneration;
+  const remote = remoteGeneration;
+  const marker = readTransitionMarker();
+  const previous = authTransition;
+  const pendingRefresh = renewal;
+  const next = (async () => {
+    if (previous) await previous.catch(() => {});
+    if (pendingRefresh) await pendingRefresh;
+    try {
+      return await withAuthCookieLock(async (): Promise<ApiResponse<T>> => {
+        observeQueuedRemoteTransition(marker);
+        if (remote !== remoteGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+        announceAccountTransition();
+        try {
+          const result = await operation(() => generation === sessionGeneration);
+          return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+        } finally {
+          announceAccountTransition();
+        }
+      });
+    } catch {
+      return { ok: false, status: 503, code: 'AUTH_LOCK_UNAVAILABLE' };
+    }
+  })();
+  authTransition = next;
+  void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});
+  return next;
+}
+
+export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> {
+  if (signingOut || authTransition) return Promise.resolve({ ok: false, status: 0, code: 'AUTH_TRANSITION' });
+  if (remoteSessionBlocked) return Promise.resolve({ ok: false, status: 401, code: 'SESSION_IDENTITY_CHANGED', message: 'Account changed in another tab. Please sign in again.' });
   if (renewal) return renewal;
-  renewal = apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false)
-    .then(result => {
-      if (!signingOut && result.ok && result.data?.data?.accessToken) setInMemoryAccessToken(result.data.data.accessToken);
+  const generation = sessionGeneration;
+  const marker = readTransitionMarker();
+  renewal = withAuthCookieLock(async (): Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> => {
+      observeQueuedRemoteTransition(marker);
+      if (signingOut || generation !== sessionGeneration || remoteSessionBlocked) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+      const result = await apiRequest<{ data?: { accessToken: string; principal: ServerPrincipal } }>('/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false);
+      if (signingOut || generation !== sessionGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+      const restored = result.data?.data;
+      if (result.ok && restored?.accessToken && restored.principal) {
+        if (sessionPrincipal && (sessionPrincipal.id !== restored.principal.id || sessionPrincipal.role !== restored.principal.role || sessionPrincipal.status !== restored.principal.status)) {
+          invalidateLocalSession();
+          return { ok: false, status: 401, code: 'SESSION_IDENTITY_CHANGED', message: 'Account or permissions changed. Please sign in again.' };
+        }
+        acceptSession(restored.accessToken, restored.principal);
+      } else if (sessionPrincipal && (result.status === 401 || result.status === 403)) {
+        invalidateLocalSession();
+      } else if (result.ok) {
+        return { ok: false, status: 503, code: 'INVALID_SESSION_RESPONSE' };
+      }
       return result;
-    }).finally(() => { renewal = null; });
+    }).catch(() => ({ ok: false, status: 503, code: 'AUTH_LOCK_UNAVAILABLE' })).finally(() => { renewal = null; });
   return renewal;
 }
 
 export function setInMemoryAccessToken(token: string | null): void {
   inMemoryAccessToken = token && token.trim() ? token.trim() : null;
+  if (!inMemoryAccessToken) sessionPrincipal = null;
 }
 
 export function getInMemoryAccessToken(): string | null {
@@ -264,22 +365,30 @@ export async function apiRequest<T>(
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (inMemoryAccessToken) {
-    headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+  const requestToken = inMemoryAccessToken;
+  const generation = sessionGeneration;
+  const targetedCleanup = url === '/api/auth/logout/superseded';
+  if (requestToken && !targetedCleanup) {
+    headers.set('Authorization', `Bearer ${requestToken}`);
   }
 
   try {
     const response = await fetch(url, {
       ...options,
       headers,
-      credentials: 'same-origin',
+      credentials: targetedCleanup ? 'omit' : 'same-origin',
     });
 
-    if (response.status === 401 && allowRenewal && inMemoryAccessToken && !signingOut && !url.startsWith('/api/auth/')) {
+    if (response.status === 401 && allowRenewal && requestToken && inMemoryAccessToken && !signingOut && !authTransition && generation === sessionGeneration && !url.startsWith('/api/auth/')) {
+      // A different request may already have renewed this same session.
+      if (requestToken !== inMemoryAccessToken) return apiRequest<T>(url, options, false);
       const restored = await restoreSession();
-      if (restored.ok && restored.data?.data?.accessToken && !signingOut) return apiRequest<T>(url, options, false);
+      if (restored.ok && restored.data?.data?.accessToken && !signingOut && !authTransition && generation === sessionGeneration) return apiRequest<T>(url, options, false);
     }
     const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (requestToken && generation !== sessionGeneration && !url.startsWith('/api/auth/')) {
+      return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
+    }
     return {
       ok: response.ok && json.ok !== false,
       status: response.status,
@@ -302,19 +411,33 @@ export async function apiRequest<T>(
 
 export const tlcApi = {
   async login(email: string, password: string, requireStaff = false) {
-    const res = await apiRequest<{
-      ok: boolean;
-      message: string;
-      data?: { accessToken: string; principal: ServerPrincipal };
-    }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, requireStaff }),
+    return runAuthTransition(async (isCurrent) => {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        data?: { accessToken: string; principal: ServerPrincipal };
+      }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, requireStaff }),
+      });
+      const token = res.data?.data?.accessToken;
+      const principal = res.data?.data?.principal;
+      if (res.ok && token && principal) {
+        if (isCurrent()) {
+          remoteSessionBlocked = false;
+          acceptSession(token, principal);
+        } else {
+          // A late response must not restore a superseded account or revoke a
+          // different session currently represented by the browser cookie.
+          await apiRequest('/api/auth/logout/superseded', {
+            method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` },
+          }, false);
+          setInMemoryAccessToken(null);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
+      }
+      return res;
     });
-    const token = res.data?.data?.accessToken;
-    if (res.ok && token) {
-      setInMemoryAccessToken(token);
-    }
-    return res;
   },
 
   async register(payload: {
@@ -326,19 +449,33 @@ export const tlcApi = {
     company?: string;
     reraNumber?: string;
   }) {
-    const res = await apiRequest<{
-      ok: boolean;
-      message: string;
-      data?: { accessToken?: string; principal?: ServerPrincipal };
-    }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+    return runAuthTransition(async (isCurrent) => {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        data?: { accessToken?: string; principal?: ServerPrincipal };
+      }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const token = res.data?.data?.accessToken;
+      const principal = res.data?.data?.principal;
+      if (res.ok && token && principal) {
+        if (isCurrent()) {
+          remoteSessionBlocked = false;
+          acceptSession(token, principal);
+        } else {
+          // A late response must not restore a superseded account or revoke a
+          // different session currently represented by the browser cookie.
+          await apiRequest('/api/auth/logout/superseded', {
+            method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` },
+          }, false);
+          setInMemoryAccessToken(null);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
+      }
+      return res;
     });
-    const token = res.data?.data?.accessToken;
-    if (res.ok && token) {
-      setInMemoryAccessToken(token);
-    }
-    return res;
   },
 
   async sendPhoneOtp(phone: string) {
@@ -349,19 +486,33 @@ export const tlcApi = {
   },
 
   async verifyPhoneOtp(phone: string, otp: string) {
-    const res = await apiRequest<{
-      ok: boolean;
-      message: string;
-      data?: { accessToken: string; principal: ServerPrincipal };
-    }>('/api/auth/otp/verify', {
-      method: 'POST',
-      body: JSON.stringify({ phone, otp }),
+    return runAuthTransition(async (isCurrent) => {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        data?: { accessToken: string; principal: ServerPrincipal };
+      }>('/api/auth/otp/verify', {
+        method: 'POST',
+        body: JSON.stringify({ phone, otp }),
+      });
+      const token = res.data?.data?.accessToken;
+      const principal = res.data?.data?.principal;
+      if (res.ok && token && principal) {
+        if (isCurrent()) {
+          remoteSessionBlocked = false;
+          acceptSession(token, principal);
+        } else {
+          // A late response must not restore a superseded account or revoke a
+          // different session currently represented by the browser cookie.
+          await apiRequest('/api/auth/logout/superseded', {
+            method: 'POST', headers: { 'X-Requested-With': 'TLC-Session', Authorization: `Bearer ${token}` },
+          }, false);
+          setInMemoryAccessToken(null);
+          if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_INVALIDATED_EVENT));
+        }
+      }
+      return res;
     });
-    const token = res.data?.data?.accessToken;
-    if (res.ok && token) {
-      setInMemoryAccessToken(token);
-    }
-    return res;
   },
 
   async requestPasswordReset(email: string) {
@@ -388,14 +539,15 @@ export const tlcApi = {
   },
 
   async logout() {
-    signingOut = true;
-    try {
-      if (renewal) await renewal;
-      await apiRequest('/api/auth/logout', { method: 'POST' }, false);
-    } finally {
-      setInMemoryAccessToken(null);
-      signingOut = false;
-    }
+    return runAuthTransition(async () => {
+      signingOut = true;
+      try {
+        return await apiRequest('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'TLC-Session' } }, false);
+      } finally {
+        setInMemoryAccessToken(null);
+        signingOut = false;
+      }
+    });
   },
 
   async getPublicProperties() {

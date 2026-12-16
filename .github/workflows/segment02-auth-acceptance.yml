@@ -1,0 +1,40 @@
+name: Segment 02 disposable authentication acceptance
+on:
+  pull_request:
+    paths:
+      - 'server/auth*.ts'
+      - 'server/sessionLiveness.ts'
+      - 'src/lib/emailConfirmationFlow.ts'
+      - 'src/lib/authCallback.ts'
+      - 'src/components/EmailConfirmationPanel.tsx'
+      - 'tests/auth-*.test.ts'
+      - '.github/workflows/segment02-auth-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: tlc_auth_fixture
+          POSTGRES_USER: auth_fixture
+          POSTGRES_PASSWORD: fixture-only-password
+        ports:
+          - 55434:5432
+        options: >-
+          --health-cmd "pg_isready -U auth_fixture -d tlc_auth_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install tsx --test tests/auth-session.test.ts tests/auth-confirmation-http.test.ts tests/auth-reconciliation-postgres.test.ts tests/auth-confirmation-admission.test.ts
+        env:
+          TLC_AUTH_FIXTURE_PG: '1'

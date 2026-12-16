@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccountStatus,
   AppRoute,
@@ -36,6 +36,7 @@ import {
   UserRole,
   VerificationStatus,
 } from '../types/tlc';
+import { parseAuthCallback, VERIFY_CALLBACK_PATH, RECOVERY_CALLBACK_PATH } from '../lib/authCallback';
 import { buildSeedInventory } from '../data/seedInventory';
 import {
   buildInitialCentralMediaLibrary,
@@ -95,6 +96,8 @@ import {
   VerifiedReferralAttribution,
   tlcApi,
   restoreSession,
+  getSessionGeneration,
+  SESSION_INVALIDATED_EVENT,
 } from '../lib/apiClient';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
@@ -110,44 +113,9 @@ export interface PasswordRecoverySession {
 
 export type AuthModalTab = 'signin' | 'register' | 'otp' | 'reset' | 'reset-confirm' | 'team';
 
-function extractPasswordRecoveryFromWindow(): PasswordRecoverySession | null {
+function extractAuthCallbackFromWindow() {
   if (typeof window === 'undefined') return null;
-  const pathname = (window.location.pathname || '/').replace(/\/+$/, '');
-  const isResetPath = pathname.toLowerCase() === '/auth/reset-callback';
-  const hashRaw = (window.location.hash || '').replace(/^#/, '');
-  const hashParams = new URLSearchParams(hashRaw);
-  const queryParams = new URLSearchParams(window.location.search || '');
-
-  const accessToken = hashParams.get('access_token')?.trim() || undefined;
-  const refreshToken = hashParams.get('refresh_token')?.trim() || undefined;
-  const tokenHash =
-    queryParams.get('token_hash')?.trim() || hashParams.get('token_hash')?.trim() || undefined;
-  const type = (
-    hashParams.get('type') ||
-    queryParams.get('type') ||
-    (isResetPath ? 'recovery' : '')
-  )
-    .trim()
-    .toLowerCase();
-  const errorDescription =
-    hashParams.get('error_description')?.trim() ||
-    queryParams.get('error_description')?.trim() ||
-    hashParams.get('error')?.trim() ||
-    queryParams.get('error')?.trim() ||
-    undefined;
-
-  const hasRecoveryTokens = Boolean((accessToken && type === 'recovery') || (tokenHash && type === 'recovery'));
-  if (!isResetPath && !hasRecoveryTokens) {
-    return null;
-  }
-
-  return {
-    accessToken,
-    refreshToken,
-    tokenHash,
-    type: type || 'recovery',
-    errorDescription,
-  };
+  return parseAuthCallback(window.location.pathname, window.location.search, window.location.hash);
 }
 
 function parseBrowserLocationState(): {
@@ -635,17 +603,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [incompleteResolvedCount, setIncompleteResolvedCount] = useState<number>(0);
   const [incompleteSyncedAt, setIncompleteSyncedAt] = useState<string | null>(null);
 
-  // Detect Supabase password recovery callback (/auth/reset-callback or recovery hash/token_hash)
-  // Keep tokens strictly in memory and immediately scrub them from the browser URL bar.
+  // Keep callback credentials in memory only and remove them before normal navigation.
+  const callbackHandled = useRef(false);
   useEffect(() => {
-    const recovery = extractPasswordRecoveryFromWindow();
-    if (!recovery) return;
-    setPasswordRecoverySession(recovery);
+    if (callbackHandled.current) return;
+    const callback = extractAuthCallbackFromWindow();
+    if (!callback) return;
+    callbackHandled.current = true;
+    window.history.replaceState(null, '', callback.kind === 'verify' ? VERIFY_CALLBACK_PATH : RECOVERY_CALLBACK_PATH);
+    if (callback.kind === 'verify') {
+      setAuthModalTab('signin');
+      setAuthModalOpen(true);
+      notify(callback.errorDescription || 'Email verification link opened. Please sign in to confirm your account.', callback.errorDescription ? 'warning' : 'info');
+      return;
+    }
+    setPasswordRecoverySession(callback);
     setAuthModalTab('reset-confirm');
     setAuthModalOpen(true);
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '/auth/reset-callback');
-    }
   }, []);
 
   // Sync browser back/forward navigation for shareable property/project URLs
@@ -1068,6 +1042,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
+    const sessionGeneration = getSessionGeneration();
     const canSeeBrokerData =
       canAccessReverificationInventory(principal.role) ||
       canAccessTlcConnect(principal.role, principal.status);
@@ -1104,6 +1079,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isStaff ? tlcApi.getSourceMissingProperties() : Promise.resolve(null),
       canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
     ]);
+
+    // Discard private workspace responses from an account that has since changed.
+    if (sessionGeneration !== getSessionGeneration()) return;
 
     if (pubRes.ok) {
       setInventoryLoadError(null);
@@ -1180,10 +1158,12 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const refreshLiveWorkspace = async (forceRefreshProjects = false) => {
+    const sessionGeneration = getSessionGeneration();
     const [pubRes, projRes] = await Promise.all([
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(forceRefreshProjects),
     ]);
+    if (sessionGeneration !== getSessionGeneration()) return;
     if (pubRes.ok) {
       setInventoryLoadError(null);
     } else {
@@ -1226,9 +1206,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
-      if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
+      if (callbackHandled.current || extractAuthCallbackFromWindow()) { await refreshLiveWorkspace(false); return; }
+      const sessionGeneration = getSessionGeneration();
       const restored = await restoreSession();
-      if (!active) return;
+      if (!active || sessionGeneration !== getSessionGeneration()) return;
       const principal = restored.data?.data?.principal;
       if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
       else await refreshLiveWorkspace(false);
@@ -1389,9 +1370,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`Account role updated to ${role}`, 'success');
   };
 
-  const signOut = async () => {
-    await tlcApi.logout();
+  const clearAuthenticatedWorkspace = () => {
     setAdminSummary(null);
+    setEditingUploadProperty(null);
     setSourceMissingProperties([]);
     setMyReferralToken(null);
     setDryRunPreview(null);
@@ -1404,6 +1385,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeAccountId: 'GUEST',
       currentEmployeeId: 'GUEST',
       accounts: [],
+      properties: [],
+      centralMediaLibrary: [],
       brokerProfiles: [],
       brokerRequirements: [],
       reverificationRequests: [],
@@ -1412,7 +1395,24 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPortalViewRaw('public');
     resetRootBrowserPathIfDetail();
     setRouteRaw('dashboard');
-    notify('Signed out', 'info');
+  };
+
+  useEffect(() => {
+    const onInvalidated = () => {
+      clearAuthenticatedWorkspace();
+      openAuthModal('signin');
+      notify('Session or account permissions changed. Please sign in again.', 'warning');
+      void refreshLiveWorkspace(false);
+    };
+    window.addEventListener(SESSION_INVALIDATED_EVENT, onInvalidated);
+    return () => window.removeEventListener(SESSION_INVALIDATED_EVENT, onInvalidated);
+  }, []);
+
+  const signOut = async () => {
+    const logoutResult = await tlcApi.logout();
+    clearAuthenticatedWorkspace();
+    if (logoutResult.ok) notify('Signed out', 'info');
+    else notify('Local session cleared, but server sign-out was not confirmed. Reconnect and sign out before leaving this device.', 'warning');
     void refreshLiveWorkspace(false);
   };
 

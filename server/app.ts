@@ -32,6 +32,8 @@ import {
 } from './config.js';
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
 import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
+import { confirmRegistrationProfile } from './authRegistration.js';
+import { logoutUnconfirmed } from './authLogout.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
 import {
@@ -131,6 +133,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  app.use(['/auth/verify-callback', '/auth/reset-callback'], (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    next();
+  });
 
   // Security headers for API responses (allow public cache on OG image routes)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -542,7 +551,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         reraNumber?: string;
       };
       const requestedRole = normalizeRole(body.role);
-      const result = await authService.registerUser({
+      const signupResult = await authService.registerUser({
         name: String(body.name ?? ''),
         email: String(body.email ?? ''),
         phone: String(body.phone ?? ''),
@@ -551,18 +560,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         company: body.company ? String(body.company) : undefined,
         reraNumber: body.reraNumber ? String(body.reraNumber) : undefined,
       });
+      const result = await confirmRegistrationProfile(signupResult, profile => db.upsertUserProfile(profile));
       if (result.ok && result.data?.principal) {
         const p = result.data.principal;
-        await db.upsertUserProfile({
-          userId: p.id,
-          email: p.email,
-          name: p.name,
-          phone: p.phone,
-          role: p.role,
-          status: p.status,
-          company: p.company,
-          reraNumber: p.reraNumber,
-        });
         await db.recordAuditLog({
           actorId: p.id,
           actorEmail: p.email,
@@ -651,11 +651,38 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     });
   });
 
+  // Superseded account-transition cleanup must never consume or clear the shared
+  // browser refresh cookie. Only the explicitly supplied bearer is targeted.
+  app.post('/api/auth/logout/superseded', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (req.headers['sec-fetch-site'] === 'cross-site' || req.headers['x-requested-with'] !== 'TLC-Session') {
+      res.status(403).json({ ok: false, message: 'Invalid session request.' }); return;
+    }
+    if (!req.accessToken?.trim()) {
+      res.status(401).json({ ok: false, code: 'SESSION_TARGET_REQUIRED', message: 'Explicit session target required.' }); return;
+    }
+    try {
+      const result = await authService.signOut(req.accessToken);
+      res.status(result.statusCode).json({ ok: result.ok, code: result.code,
+        message: result.ok ? result.message : 'Superseded session revocation could not be confirmed.' });
+    } catch {
+      res.status(503).json({ ok: false, code: 'LOGOUT_UNCONFIRMED', message: 'Superseded session revocation could not be confirmed.' });
+    }
+  });
+
   app.post('/api/auth/logout', async (req, res) => {
-    if (req.headers['sec-fetch-site'] === 'cross-site') { res.status(403).json({ ok: false }); return; }
+    res.set('Cache-Control', 'private, no-store');
+    if (req.headers['sec-fetch-site'] === 'cross-site' || req.headers['x-requested-with'] !== 'TLC-Session') {
+      res.status(403).json({ ok: false, message: 'Invalid session request.' }); return;
+    }
+    const refreshToken = readRefreshCookie(req);
     res.clearCookie(refreshCookieName, refreshCookieOptions);
-    await authService.signOut(req.accessToken);
-    res.json({ ok: true, message: 'Signed out.' });
+    try {
+      const result = await authService.signOut(req.accessToken, refreshToken);
+      res.status(result.statusCode).json({ ok: result.ok, code: result.code, message: result.message });
+    } catch {
+      res.status(503).json(logoutUnconfirmed());
+    }
   });
 
   // =========================================================================

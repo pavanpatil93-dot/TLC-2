@@ -99,6 +99,7 @@ export interface TlcDataRepository {
   }>;
   inspectSchemaReadOnly(): Promise<SchemaInspectionResult>;
   getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null>;
+  isAuthSessionLive(sessionId: string, userId: string): Promise<boolean>;
   getUserProfileById(userId: string): Promise<UserProfileRecord | null>;
   listUserProfiles(): Promise<UserProfileRecord[]>;
   updateUserProfileAccess(
@@ -473,7 +474,16 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       }
     },
 
-    async getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null> {
+    async isAuthSessionLive(sessionId: string, userId: string): Promise<boolean> {
+      // Read only, parameterized, account-bound. Never infer liveness from email.
+      const rows = await safeQuery<{ live: boolean }>(
+        'SELECT EXISTS (SELECT 1 FROM auth.sessions WHERE id = $1::uuid AND user_id = $2::uuid) AS live',
+        [sessionId, userId]
+      );
+      return rows[0]?.live === true;
+    },
+
+    async getUserProfile(userId: string, _email: string): Promise<UserProfileRecord | null> {
       // Fail closed on missing or broken DB connection so role lookup can never silently downgrade a user
       requirePool();
       const rows = await safeQuery<{
@@ -488,9 +498,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       }>(
         `SELECT user_id, email, name, phone, role, status, company, rera_number
          FROM tlc_user_profiles
-         WHERE user_id = $1 OR LOWER(email) = LOWER($2)
+         WHERE user_id = $1
          LIMIT 1`,
-        [userId, email]
+        [userId]
       );
       const r = rows[0];
       if (!r) return null;
@@ -609,7 +619,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     async upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null> {
       if (!pool) return null;
       try {
-        await safeQuery(
+        const rows = await safeQuery<{ user_id: string; email: string; name: string; phone: string; role: string; status: AccountStatus; company: string | null; rera_number: string | null }>(
           `INSERT INTO tlc_user_profiles (user_id, email, name, phone, role, status, company, rera_number, updated_at)
            VALUES ($1, LOWER($2), $3, $4, $5, $6, $7, $8, NOW())
            ON CONFLICT (user_id)
@@ -619,7 +629,8 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
              phone = EXCLUDED.phone,
              company = COALESCE(NULLIF(EXCLUDED.company, ''), tlc_user_profiles.company),
              rera_number = COALESCE(NULLIF(EXCLUDED.rera_number, ''), tlc_user_profiles.rera_number),
-             updated_at = NOW()`,
+             updated_at = NOW()
+           RETURNING user_id, email, name, phone, role, status, company, rera_number`,
           [
             profile.userId,
             profile.email,
@@ -631,7 +642,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             profile.reraNumber ?? null,
           ]
         );
-        return profile;
+        const r = rows[0];
+        if (!r) return null;
+        return { userId: r.user_id, email: r.email, name: r.name, phone: r.phone || '', role: r.role, status: r.status, company: r.company ?? undefined, reraNumber: r.rera_number ?? undefined };
       } catch {
         return null;
       }
