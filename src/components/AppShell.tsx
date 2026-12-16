@@ -195,6 +195,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Client Workspace',
             items: [
               { id: 'role-dashboard', label: 'Client Dashboard', icon: LayoutDashboard },
+              { id: 'intake', label: 'Smart Intake', icon: Upload },
               { id: 'explore', label: 'Explore Properties', icon: Compass },
               { id: 'projects', label: 'Projects', icon: Building2 },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
@@ -222,6 +223,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 badge: reverificationRequiredCount || undefined,
               },
               { id: 'upload', label: 'Post Property', icon: Upload },
+              { id: 'intake', label: 'Smart Intake', icon: Upload },
               {
                 id: 'my-listings',
                 label: 'My Listings',
@@ -246,6 +248,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             items: [
               { id: 'role-dashboard', label: 'Owner Dashboard', icon: LayoutDashboard },
               { id: 'upload', label: 'Post Property', icon: Upload },
+              { id: 'intake', label: 'Smart Intake', icon: Upload },
               {
                 id: 'my-listings',
                 label: 'My Listings',
@@ -265,6 +268,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       case 'admin': {
         const adminItems: NavItem[] = [
           { id: 'role-dashboard', label: 'Admin Dashboard', icon: LayoutDashboard },
+          { id: 'intake', label: 'Smart Intake', icon: Upload },
           { id: 'explore', label: 'Inventory', icon: Compass },
           {
             id: 'reverification',
@@ -339,6 +343,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     dashboard: 'Pune Commercial Inventory',
     explore: effectiveRole === 'broker' || isAdminView ? 'Confirmed Inventory' : 'Explore Properties',
     reverification: 'Reverification Required Inventory',
+    intake: 'Smart Intake',
     upload: isAdminView ? 'Verification & Publication' : 'Post Property',
     'my-listings': 'My Property Listings',
     'tlc-connect': 'TLC Connect',
