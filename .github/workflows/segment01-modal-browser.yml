@@ -10,6 +10,8 @@ on:
       - 'src/components/StickyEnquiryBookingRail.tsx'
       - 'tests/fixtures/segment01-mounted-*'
       - 'tests/segment01-mounted-browser.test.py'
+      - 'src/utils/useMountedAccountSelections.ts'
+      - 'tests/segment01-selection-browser.test.py'
       - 'src/utils/modalLifecycle.ts'
       - 'src/utils/formAccessibility.ts'
       - 'tests/segment01-integration-browser.test.py'
@@ -54,3 +56,10 @@ jobs:
           --define:process.env.NODE_ENV='"development"'
           --outfile=/tmp/tlc-modal-build/real-store.js
       - run: python tests/segment01-real-store-browser.test.py /tmp/tlc-modal-build/real-store.js
+
+      - run: >-
+          npx --no-install esbuild tests/fixtures/segment01-mounted-selections.tsx
+          --bundle --platform=browser --format=iife --jsx=automatic
+          --define:process.env.NODE_ENV='"development"'
+          --outfile=/tmp/tlc-modal-build/selections.js
+      - run: python tests/segment01-selection-browser.test.py /tmp/tlc-modal-build/selections.js
