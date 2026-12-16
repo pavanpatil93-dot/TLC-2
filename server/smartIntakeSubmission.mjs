@@ -10,7 +10,7 @@ const digest=(v,secret)=>createHmac('sha256',Buffer.from(secret,'hex')).update(J
 export class IntakeSubmissionError extends Error{constructor(code,status=422){super(code);this.code=code;this.status=status;}}
 const reject=(code,status)=>{throw new IntakeSubmissionError(code,status);};
 function listingKey(f){return duplicateFingerprint({kind:'listing',fields:f});}
-function transaction(v){return ['sale','outright','resale'].includes(normalized(v))?'Resale':normalized(v)==='pre-leased'?'Pre-Leased':normalized(v)==='lease'?'Lease':null;}
+function transaction(v){return ['sale','outright','resale'].includes(normalized(v))?'Resale':['pre-leased','pre-leased sale'].includes(normalized(v))?'Pre-Leased':normalized(v)==='lease'?'Lease':null;}
 export function canonicalCandidates(records,canonical){
  if(!canonical||!['properties','projects','requirements','contacts'].every(k=>Array.isArray(canonical[k])))reject('CANONICAL_READ_UNAVAILABLE',503);
  return records.map(r=>{
@@ -19,9 +19,9 @@ export function canonicalCandidates(records,canonical){
    const k=listingKey(f);
    return canonical.properties.some(p=>p.portfolio==='Commercial'&&k&&listingKey({project:p.projectName,location:p.location,unitNo:p.unitNumber,transaction:transaction(p.transactionType)})===k);
   }
-  if(r.kind==='project')return canonical.projects.some(p=>normalized(p.projectName??p.name)===normalized(f.project)&&normalized(p.location)===normalized(f.location));
+  if(r.kind==='project')return canonical.projects.some(p=>p.division==='Commercial'&&[p.officialName,p.alternateName,p.projectName,p.name].some(n=>normalized(n)===normalized(f.project))&&normalized(p.locality??p.location)===normalized(f.location));
   // Existing contacts may legitimately post another requirement: flag for review, never merge.
-  if(r.kind==='contact'||r.kind==='requirement')return canonical.contacts.some(p=>phone(p.phone??p.contactPhone)===phone(f.contactPhone)&&phone(f.contactPhone).length===10)||canonical.requirements.some(p=>phone(p.contactPhone)===phone(f.contactPhone)&&phone(f.contactPhone).length===10);
+  if(r.kind==='contact'||r.kind==='requirement')return canonical.contacts.some(p=>[p.phone,p.contactPhone,p.ownerPhone,p.brokerPhone,p.builderPocPhone].some(n=>phone(n)===phone(f.contactPhone))&&phone(f.contactPhone).length===10)||canonical.requirements.some(p=>phone(p.contactPhone)===phone(f.contactPhone)&&phone(f.contactPhone).length===10);
   return false;
  });
 }
