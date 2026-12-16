@@ -66,7 +66,7 @@ jobs:
           --bundle --platform=browser --format=iife --jsx=automatic
           --define:process.env.NODE_ENV='"development"'
           --outfile=/tmp/dev07-intake-browser.js
-      - run: python tests/dev07-intake-browser.test.py "$(find dist/assets -maxdepth 1 -name 'index-*.css' | head -n 1)" /tmp/dev07-intake-browser.js
+      - run: python tests/dev07-intake-browser.test.py /tmp/dev07-intake-browser.js "$(find dist/assets -maxdepth 1 -name 'index-*.css' | head -n 1)"
   gemini-sdk-lock-candidate:
     runs-on: ubuntu-latest
     steps:
