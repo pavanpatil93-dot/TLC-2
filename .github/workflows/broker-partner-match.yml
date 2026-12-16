@@ -1,0 +1,129 @@
+name: Broker Partner Matching Regression
+on:
+  pull_request:
+    paths:
+      - 'src/utils/brokerPartnerMatch.ts'
+      - 'tests/brokerPartnerMatch.test.mjs'
+      - 'server/brokerProposalRepository.ts'
+      - 'tests/broker-proposal-repository.test.mjs'
+      - 'tests/fixtures/brokerProposalSqlite.mjs'
+      - 'server/brokerProposalPostgres.ts'
+      - 'tests/broker-proposal-postgres.test.mjs'
+      - 'tests/fixtures/brokerProposalPostgresFixture.mjs'
+      - 'server/brokerProposalLifecycle.ts'
+      - 'server/brokerProposalLifecyclePostgres.ts'
+      - 'tests/broker-proposal-lifecycle.test.mjs'
+      - 'server/brokerProposalLifecycleHttp.ts'
+      - 'tests/broker-proposal-lifecycle-http.test.mjs'
+      - 'server/brokerProposalSubmissionHttp.ts'
+      - 'tests/broker-proposal-submission-http.test.mjs'
+      - 'server/brokerProposalCandidate.ts'
+      - 'server/brokerProposalRouter.ts'
+      - 'tests/broker-proposal-candidate-http.test.mjs'
+      - 'src/utils/brokerProposalClient.ts'
+      - 'src/components/BrokerProposalManagement.tsx'
+      - 'tests/broker-proposal-client.test.mjs'
+      - 'src/utils/brokerProposalConnectivity.ts'
+      - 'tests/broker-proposal-connectivity.test.mjs'
+      - 'tests/broker-proposal-browser/**'
+      - 'tests/broker-proposal-browser.test.py'
+      - 'src/index.css'
+      - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
+      - '.github/workflows/broker-partner-match.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/utils/brokerPartnerMatch.ts'
+      - 'tests/brokerPartnerMatch.test.mjs'
+      - 'server/brokerProposalRepository.ts'
+      - 'tests/broker-proposal-repository.test.mjs'
+      - 'tests/fixtures/brokerProposalSqlite.mjs'
+      - 'server/brokerProposalPostgres.ts'
+      - 'tests/broker-proposal-postgres.test.mjs'
+      - 'tests/fixtures/brokerProposalPostgresFixture.mjs'
+      - 'server/brokerProposalLifecycle.ts'
+      - 'server/brokerProposalLifecyclePostgres.ts'
+      - 'tests/broker-proposal-lifecycle.test.mjs'
+      - 'server/brokerProposalLifecycleHttp.ts'
+      - 'tests/broker-proposal-lifecycle-http.test.mjs'
+      - 'server/brokerProposalSubmissionHttp.ts'
+      - 'tests/broker-proposal-submission-http.test.mjs'
+      - 'server/brokerProposalCandidate.ts'
+      - 'server/brokerProposalRouter.ts'
+      - 'tests/broker-proposal-candidate-http.test.mjs'
+      - 'src/utils/brokerProposalClient.ts'
+      - 'src/components/BrokerProposalManagement.tsx'
+      - 'tests/broker-proposal-client.test.mjs'
+      - 'src/utils/brokerProposalConnectivity.ts'
+      - 'tests/broker-proposal-connectivity.test.mjs'
+      - 'tests/broker-proposal-browser/**'
+      - 'tests/broker-proposal-browser.test.py'
+      - 'src/index.css'
+      - 'tests/fixtures/brokerProposalLifecycleFixture.mjs'
+      - '.github/workflows/broker-partner-match.yml'
+permissions:
+  contents: read
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs tests/broker-proposal-repository.test.mjs tests/broker-proposal-client.test.mjs tests/broker-proposal-connectivity.test.mjs
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tlc_test
+          POSTGRES_PASSWORD: tlc_test
+          POSTGRES_DB: tlc_proposal_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tlc_test -d tlc_proposal_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TLC_BROKER_PROPOSAL_LOCAL_PG_TEST: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: node --experimental-strip-types --test tests/broker-proposal-postgres.test.mjs tests/broker-proposal-lifecycle.test.mjs tests/broker-proposal-lifecycle-http.test.mjs tests/broker-proposal-submission-http.test.mjs tests/broker-proposal-candidate-http.test.mjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: python -m pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Mounted proposal acceptance
+        run: |
+          node_modules/.bin/vite --host 127.0.0.1 --port 4179 --strictPort > /tmp/broker-proposal-vite.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/broker-proposal-vite.log' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4179/tests/broker-proposal-browser/ > /dev/null; then break; fi
+            sleep 1
+          done
+          python tests/broker-proposal-browser.test.py

@@ -59,6 +59,7 @@ import {
   primaryAmountForProperty,
 } from '../utils/calculations';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
+import { BrokerOnboardingDashboard } from '../components/BrokerOnboardingDashboard';
 import {
   BrokerProfileFormModal,
   ClaimBrokerProfileModal,
@@ -1492,6 +1493,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
       {/* ===================================================================== */}
       {activeTab === 'admin' && isAdmin && (
         <div className="space-y-5">
+          <BrokerOnboardingDashboard onEdit={profile => { setEditingBroker(profile); setProfileModalOpen(true); }} />
           {/* Master Sheet Broker Directory CSV Import */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">

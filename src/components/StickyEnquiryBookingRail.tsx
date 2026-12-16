@@ -3,7 +3,9 @@ import { Calendar, CheckCircle2, ExternalLink, MessageSquare } from 'lucide-reac
 import { CrmLead, DirectoryProject, InventoryTab, PropertyItem, TLC_ENQUIRY_CONTACT_CONSENT_TEXT } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../utils/calculations';
-import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { buildWhatsAppUrl, getCanonicalPropertyUrl } from '../utils/whatsapp';
+import { buildPartnerOpportunityMessage, matchPropertyPartners } from '../utils/brokerPartnerMatch';
+import { canAccessRoute, canManageBrokerNetwork } from '../utils/permissions';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 const TLC_DESK_WHATSAPP = '919766880099';
@@ -16,6 +18,7 @@ interface StickyEnquiryBookingRailProps {
   onShareWhatsApp?: () => void;
   mapsUrl: string;
   canonicalUrl: string;
+  onBeforePostProperty?: () => void;
 }
 
 export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> = ({
@@ -26,10 +29,16 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   onShareWhatsApp,
   mapsUrl,
   canonicalUrl,
+  onBeforePostProperty,
 }) => {
   const {
     activeAccount,
     isAuthenticated,
+    isStaffSession,
+    portalView,
+    brokerProfiles,
+    startUploadProperty,
+    setRoute,
     activeReferral,
     upsertLead,
     addEnquiry,
@@ -48,11 +57,13 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
   const [contactConsent, setContactConsent] = useState(false);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState('');
+  const [showPartners, setShowPartners] = useState(false);
 
   const entityKey = mode === 'property' ? property?.id : project?.id;
 
   useEffect(() => {
     setConfirmedId(null);
+    setShowPartners(false);
     setContactConsent(false);
     setSubmitError('');
     setPreferredDate('');
@@ -99,6 +110,12 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           .join('\n');
 
   const directDeskWhatsAppUrl = buildWhatsAppUrl(directDeskWaText, TLC_DESK_WHATSAPP);
+  const canMatchPartners = isAuthenticated && activeAccount.status === 'Active' &&
+    isStaffSession && portalView === 'admin' && canManageBrokerNetwork(activeAccount.role);
+  const matchedPartners = canMatchPartners && showPartners && property
+    ? matchPropertyPartners(property, brokerProfiles) : [];
+
+
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -445,6 +462,43 @@ export const StickyEnquiryBookingRail: React.FC<StickyEnquiryBookingRailProps> =
           </div>
         </div>
       </section>
+      {mode === 'property' && property?.portfolio === 'Commercial' && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2">
+          <h2 className="text-sm font-bold">Have a commercial property to offer?</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Join the TLC network and submit your property for free. Listings are reviewed before publication.</p>
+          <button type="button" onClick={() => {
+              if (isAuthenticated && activeAccount.status !== 'Active') {
+                notify('Your account must be active to submit properties. Contact TLC Desk.', 'warning');
+                return;
+              }
+              onBeforePostProperty?.();
+              startUploadProperty();
+              if (canAccessRoute(activeAccount.role, 'upload')) setRoute('upload');
+            }}
+            className="w-full min-h-11 rounded-lg bg-[#E96932] text-[#121619] font-semibold text-xs">Post Your Property for Free</button>
+        </section>
+      )}
+      {mode === 'property' && property?.portfolio === 'Commercial' && canMatchPartners && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2">
+          <h2 className="text-sm font-bold">Broker Partner Opportunities</h2>
+          <button type="button" aria-expanded={showPartners} onClick={() => setShowPartners(v => !v)}
+            className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-xs">{showPartners ? 'Hide Matching Brokers' : 'Find Matching Brokers'}</button>
+          {showPartners && <div className="space-y-2 text-xs">
+            <p>{matchedPartners.length} exact matches by saved location and specialisation. Verified profiles first.</p>
+            {!matchedPartners.length && <p>No eligible matches in the loaded directory. Confirm listing approval and broker tags.</p>}
+            {matchedPartners.slice(0, 30).map(broker => {
+              const message = buildPartnerOpportunityMessage(property, broker, getCanonicalPropertyUrl(property));
+              return <div key={broker.id} className="border-t border-[#E6E3DD] dark:border-[#272E34] pt-2">
+              <div className="font-semibold">{broker.name}{broker.company ? ' · ' + broker.company : ''}</div>
+              <p>{broker.verificationStatus} · {broker.claimStatus === 'Approved' ? 'Claim approved' : 'Claim not approved'}</p>
+              {message && <a href={buildWhatsAppUrl(message)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 underline">Prepare WhatsApp invitation</a>}
+            </div>;
+            })}
+            {matchedPartners.length > 30 && <p>Showing the first 30 matches.</p>}
+            <p>Choose the recipient manually and share only with permission. No contact or unit details are included in the message.</p>
+          </div>}
+        </section>
+      )}
     </aside>
   );
 };
