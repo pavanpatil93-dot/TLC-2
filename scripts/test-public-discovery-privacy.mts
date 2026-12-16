@@ -61,4 +61,30 @@ eq(card.includes('openPropertyPage(property)'), true, 'grid canonical routing wi
 eq(screen.includes('formatRateForBasis(p, AreaRateBasis.BUILT_UP, false)'), true, 'table built-up PSF wiring');
 eq(card.includes("property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP"), true, 'card built-up PSF wiring');
 eq(store.includes('/properties/\x24{encodeURIComponent(slug.toLowerCase())}'), true, 'canonical URL wiring');
+
+import { comparisonSelection, comparisonEconomics, comparisonRows, comparisonShareMessage } from '../src/utils/propertyComparison.ts';
+import { uniqueShortlistInventory } from '../src/utils/publicShortlist.ts';
+const second={...pub,id:'synthetic-2',propertyCode:'LO-456'};
+const investment={...second,tab:InventoryTab.PRE_LEASED,transactionType:'Pre-Leased Sale',priceOrRent:9000000,priceSale:9000000,rent:75000,askingPriceUnit:'INR' as const};
+eq(comparisonSelection([pub,second,waPub],['synthetic-2',pub.id,waPub.id]).map(p=>p.id),['synthetic-2'],'duplicate ID across pending and public quarantined');
+eq(comparisonSelection([pub,second], [second.id,pub.id,pub.id]).map(p=>p.id),[second.id,pub.id],'ordered deduplicated comparison');
+eq(comparisonSelection([pub,{...raw,id:'private-collision'}],[pub.id]),[],'restricted duplicate code quarantined');
+eq(uniqueShortlistInventory([pub,{...second,propertyCode:pub.propertyCode.toLowerCase()}]),[],'saved duplicate code quarantine');
+eq(comparisonEconomics(pub).leasePsf,100,'comparison monthly built-up PSF');
+eq(comparisonEconomics(investment).salePsf,15000,'comparison sale built-up PSF');
+eq(comparisonEconomics(investment).indicativeGrossYield,10,'indicative yield uses matching INR amounts');
+eq(comparisonEconomics({...investment,priceSale:10000000}).indicativeGrossYield,null,'contradictory sale mirror withholds yield');
+eq(comparisonEconomics({...investment,priceSale:null}).indicativeGrossYield,null,'missing explicit sale withholds yield');
+eq(comparisonEconomics({...investment,priceOrRent:500,priceSale:500}).indicativeGrossYield,180000,'explicit INR is not reinterpreted as crores');
+eq(comparisonEconomics({...investment,availabilityStatus:AvailabilityStatus.ON_HOLD}).indicativeGrossYield,null,'hold withholds yield');
+eq(comparisonRows([{...pub,maintenanceText:'Owner contact 9876543210'}]).find(r=>r.label==='Maintenance / CAM')?.cells[0].status,'unverified','private contact text withheld');
+eq(comparisonShareMessage([raw]),null,'raw comparison share denied');
+const compareScreen=readFileSync(new URL('../src/screens/CompareScreen.tsx',import.meta.url),'utf8');
+const savedScreen=readFileSync(new URL('../src/screens/SavedScreen.tsx',import.meta.url),'utf8');
+eq(compareScreen.includes('comparisonSelection(properties, compareIds)'),true,'public comparison mounted');
+eq(compareScreen.includes('if (!inventoryLoadError) onShareProperties(items)'),true,'stale comparison sharing blocked');
+eq(savedScreen.includes('uniqueShortlistInventory(properties).filter(isPublicDiscoveryRow)'),true,'public saved scope mounted');
+eq(savedScreen.includes('revealPhones={isStaff && canRevealPhones}'),true,'public saved phone reveal denied');
+eq(savedScreen.includes('if (!inventoryLoadError) onShareProperties([p])'),true,'stale single share blocked');
+
 console.log(`${checks} public discovery regression assertions passed`);
