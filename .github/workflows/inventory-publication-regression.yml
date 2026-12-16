@@ -29,6 +29,7 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npx --no-install tsx --test tests/inventory-publication.test.ts
+      - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts
       - run: npx --no-install tsx --test tests/inventory-postgres.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
