@@ -85,7 +85,7 @@ export const SELECTION_COLLISION_SQL=`SELECT id,property_code,verification_statu
         'verificationStatus',payload->'verificationStatus','availabilityStatus',payload->'availabilityStatus',
         'sourceMissingFromMasterSheet',payload->'sourceMissingFromMasterSheet',
         'sourceRef',payload->'sourceRef','remarks',payload->'remarks',
-        'priceOrRent',payload->'priceOrRent','carpetAreaSqFt',payload->'carpetAreaSqFt',
+        'priceOrRent',payload->'priceOrRent','transactionType',payload->'transactionType','rent',payload->'rent','priceSale',payload->'priceSale','askingPriceUnit',payload->'askingPriceUnit','carpetAreaSqFt',payload->'carpetAreaSqFt',
         'builtUpAreaSqFt',payload->'builtUpAreaSqFt','saleableAreaSqFt',payload->'saleableAreaSqFt'
       ) AS payload FROM public.tlc_properties WHERE (${codeWhere}) OR (${idWhere}) ORDER BY id LIMIT $3) AS scoped_inventory`;
 /** Bound checkout queue time without leaking a late-arriving client. No
