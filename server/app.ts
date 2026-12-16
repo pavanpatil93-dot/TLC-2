@@ -1,3 +1,4 @@
+import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { GIA_PROJECT_ID, selectGiaMandateInventory, validateGiaShortlist } from './giaMandate.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
@@ -2526,40 +2527,36 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.patch(
     '/api/enquiries/:id',
-    requirePermission(
-      (p) => isStaffRole(p.role) || p.role === UserRole.OWNER || p.role === UserRole.DEVELOPER,
-      'Only TLC Admins or listing Owners can update enquiry statuses.'
-    ),
+    (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); },
+    requirePermission(canUpdateEnquiryStatus, 'Only active authorized TLC staff or associated listing owners can update enquiry statuses.'),
     async (req, res) => {
       try {
         const principal = req.principal!;
         const id = String(req.params.id || '').trim();
-        const { status } = (req.body ?? {}) as { status?: EnquiryStatus };
-        if (!status) {
-          res.status(400).json({ ok: false, message: 'status is required.' });
+        const body: unknown = req.body;
+        if (!id || id.length > 128 || !body || typeof body !== 'object' || Array.isArray(body) ||
+            Object.keys(body).length !== 1 || !isEnquiryStatus((body as {status?:unknown}).status)) {
+          res.status(400).json({ ok: false, code: 'INVALID_ENQUIRY_STATUS', message: 'A valid enquiry ID and status are required.' });
           return;
         }
-        if (!isStaffRole(principal.role)) {
-          const all = await db.listEnquiries();
-          const target = all.find((e) => e.id === id);
-          if (!target || target.ownerAccountId !== principal.id) {
-            res.status(403).json({
-              ok: false,
-              message: 'You can only update enquiries associated with your own listings.',
-            });
-            return;
-          }
-        }
-        const updated = await db.updateEnquiryStatus(id, status);
-        if (!updated) {
-          res.status(404).json({ ok: false, message: 'Enquiry not found.' });
+        const updated = await db.updateEnquiryStatus(id, (body as {status:EnquiryStatus}).status, principal);
+        // The repository confirms both current persisted actor and row scope.
+        // Missing, revoked and out-of-scope targets share a non-disclosing response.
+        const projected = updated && filterEnquiriesForPrincipal([updated], principal)[0];
+        if (!projected) {
+          res.status(404).json({ ok: false, message: 'Enquiry unavailable.' });
           return;
         }
-      res.json({ ok: true, enquiry: updated });
-    } catch (err) {
-      handleRouteError(res, err);
+        res.json({ ok: true, enquiry: projected });
+      } catch (err) {
+        if (err instanceof InvalidEnquiryStatusError) {
+          res.status(400).json({ok:false,code:err.code,message:err.message});
+          return;
+        }
+        res.status(503).json({ok:false,code:'ENQUIRY_UPDATE_UNAVAILABLE',message:'Unable to update enquiry right now.'});
+      }
     }
-  });
+  );
 
   // Unauthenticated Public Site Visit / Enquiry Endpoint (with IP rate limiting + server-verified referral)
   const publicEnquiryRateBuckets = new Map<string, number[]>();
