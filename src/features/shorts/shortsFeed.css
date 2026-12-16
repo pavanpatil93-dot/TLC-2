@@ -26,3 +26,12 @@
 @media(prefers-reduced-motion:reduce){.tlc-shorts__list{scroll-snap-type:none;scroll-behavior:auto}.tlc-shorts *{animation:none!important;transition:none!important}}
 
 .tlc-shorts__player{display:flex;flex-direction:column;gap:.5rem;width:100%;min-width:0}.tlc-shorts__player iframe{width:100%;aspect-ratio:16/9;border:0;min-height:200px}.tlc-shorts__poster:has(.tlc-shorts__player){aspect-ratio:auto;max-height:none;min-height:240px}
+
+/* P4: only the explicitly permitted active player mounts; vertical viewport. */
+.tlc-shorts__player iframe{aspect-ratio:9/16;width:min(100%,360px);max-height:65vh;max-height:65dvh;align-self:center;background:#0c121b}
+.tlc-shorts__consent{font-size:.85rem;max-width:32ch}
+.tlc-shorts__player{align-items:stretch}
+@media(max-width:640px){.tlc-shorts__list{max-height:78dvh;overscroll-behavior-y:contain}.tlc-shorts__player iframe{max-height:58dvh}.tlc-shorts__poster:has(.tlc-shorts__player){padding:.75rem}}
+@media(prefers-reduced-motion:reduce){.tlc-shorts__list{scroll-snap-type:none;scroll-behavior:auto}}
+
+.tlc-shorts__attempt{display:flex;flex-direction:column;align-items:stretch;gap:.5rem;min-width:0}.tlc-shorts__attempt[aria-busy=true]{min-height:3rem}.tlc-shorts__attempt [role=alert]{color:#fecaca}

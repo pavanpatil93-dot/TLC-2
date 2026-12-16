@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createLibraryController,validateLibrarySnapshot} from '../src/features/shorts/shortsLibraryController.mjs';
+function register(test,assert,create,validate){
+ const item={shortId:'s1',provider:'facebook',sourceUrl:'https://www.facebook.com/reel/123/',category:'property-tour',associations:[{type:'property',publicRef:'p1',private:'SECRET'}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/123/'},private:'SECRET'};
+ const snap=(revision=0,items=[])=>({revision,items,unavailableCount:0,preferences:{enabled:false,categories:[]},accountId:'SECRET'});
+ const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve()};
+ function fixture(read,mutate){let s={generation:'g1',csrfToken:'csrf-fixture-token-1'},listeners=new Set(),calls=[],revision=0;
+ const session={getSnapshot:()=>s,subscribe(f){listeners.add(f);return()=>listeners.delete(f)}};
+ const c=create({session,transport:{read:async(t,a)=>{calls.push({kind:'read',t,a});return read?read(t,a):snap(revision,revision?[item]:[])},mutate:async(q,t,a)=>{calls.push({kind:'write',q,t,a});return mutate?mutate(q,t,a):{status:'updated',revision:++revision}}}});
+ const off=c.connect();return {c,calls,off,switchTo:x=>{s=x;for(const f of listeners)f()}}}
+ test('library DTO drops private fields and rejects malformed provider and references',()=>{assert.equal(JSON.stringify(validate(snap(1,[item]))).includes('SECRET'),false);for(const x of [{...item,provider:'constructor'},{...item,sourceUrl:'https://evil.test'},{...item,associations:[{type:'property',publicRef:'../x'}]}])assert.equal(validate(snap(1,[x])),null)});
+ test('initial private read then mutation refresh without optimistic writes',async()=>{const f=fixture();await flush();assert.equal(f.c.getSnapshot().status,'ready');await f.c.mutate({action:'save',shortId:'s1',expectedRevision:0});assert.deepEqual(f.calls.map(x=>x.kind),['read','write','read']);assert.equal(f.c.getSnapshot().snapshot.items.length,1)});
+ test('stale revision cannot dispatch; conflict refresh never retries mutation',async()=>{const f=fixture(null,async()=>({status:'conflict',revision:2}));await flush();await f.c.mutate({action:'save',shortId:'s1',expectedRevision:1});assert.equal(f.calls.length,1);await f.c.mutate({action:'save',shortId:'s1',expectedRevision:0});assert.equal(f.calls.filter(x=>x.kind==='write').length,1);assert.equal(f.c.getSnapshot().message.includes('Library changed'),true)});
+ test('unknown mutation outcome refreshes but never repeats write',async()=>{const f=fixture(null,async()=>{throw Error('SECRET')});await flush();await f.c.mutate({action:'clear-library',expectedRevision:0});assert.equal(f.calls.length,3);assert.equal(f.c.getSnapshot().message.includes('outcome unknown'),true)});
+ test('account switch cancels pending read and hides prior account response',async()=>{let finish;const f=fixture(t=>t.endsWith('1')?new Promise(r=>finish=r):snap(0));f.switchTo({generation:'g2',csrfToken:'csrf-fixture-token-2'});finish(snap(1,[item]));await flush();assert.equal(f.calls[0].a.aborted,true);assert.equal(f.c.getSnapshot().snapshot.items.length,0)});
+ test('logout during mutation aborts and suppresses late refresh',async()=>{let finish;const f=fixture(null,()=>new Promise(r=>finish=r));await flush();const p=f.c.mutate({action:'clear-library',expectedRevision:0});f.switchTo(null);finish({status:'updated',revision:1});await p;assert.equal(f.c.getSnapshot().status,'signed-out');assert.equal(f.c.getSnapshot().snapshot,null);assert.equal(f.calls.length,2);assert.equal(f.calls[1].a.aborted,true)});
+ test('suspend clears private content and unmount fences response',async()=>{const f=fixture();await flush();f.c.suspend();assert.equal(f.c.getSnapshot().snapshot,null);await f.c.refresh();assert.equal(f.c.getSnapshot().status,'ready');f.off();assert.equal(f.c.getSnapshot().snapshot,null)});
+ test('malformed reads fail closed without private snapshot',async()=>{const f=fixture(async()=>snap(1,[{...item,provider:'constructor'}]));await flush();assert.equal(f.c.getSnapshot().status,'error');assert.equal(f.c.getSnapshot().snapshot,null)});
+}
+register(test,assert,createLibraryController,validateLibrarySnapshot);

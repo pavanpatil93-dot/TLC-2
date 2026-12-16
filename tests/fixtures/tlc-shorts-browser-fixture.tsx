@@ -1,6 +1,15 @@
-import React from 'react';
+import React,{useEffect} from 'react';
+import type {PlayerReadinessEvents} from '../../src/features/shorts/shortsPlayerReadiness.mjs';
+function SyntheticReady({events,label}:{events:PlayerReadinessEvents;label:string}){useEffect(()=>{events.ready()},[events]);return <div data-synthetic-player={label}>Synthetic player</div>}
 import {createRoot} from 'react-dom/client';
 import {ShortsFeed} from '../../src/features/shorts/ShortsFeed';
+import {ShortsLibrary} from '../../src/features/shorts/ShortsLibrary';
+import {createShortsWebLibraryTransport} from '../../src/features/shorts/shortsWebLibraryTransport';
+import {ShortsVisitForm} from '../../src/features/shorts/ShortsVisitForm';
+import {createShortsWebVisitTransport} from '../../src/features/shorts/shortsWebVisitTransport';
+import type {VisitSession} from '../../src/features/shorts/shortsVisitController.mjs';
+import {ShortsDetailView} from '../../src/features/shorts/ShortsDetailView';
+import type {ShortsItem} from '../../src/features/shorts/shortsFeedController.mjs';
 import type {ShortsLoader} from '../../src/features/shorts/shortsFeedController.mjs';
 const item=(n:number,category='property-tour')=>({shortId:'s'+n,provider:'facebook',sourceUrl:'https://www.facebook.com/reel/'+n+'/',category,associations:[{type:'property',publicRef:'listing-'+n}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/'+n+'/'}});
 let fail=false,explored='',revoked=false;
@@ -36,13 +45,96 @@ async function run(){
   if(q.action==='playback'&&q.consent)return {mode:'consent-gated-youtube-embed',provider:'youtube',embedUrl:'https://www.youtube-nocookie.com/embed/'+x.sourceUrl.slice(-11),fallbackUrl:x.sourceUrl};
   return {mode:'external-link',provider:'youtube',url:x.sourceUrl};
  };
- root.render(<ShortsFeed key="youtube" loadPage={loadYT} loadAction={actionYT} renderPlayer={p=><div data-synthetic-player={p.embedUrl}>Synthetic player</div>}/>);
+ root.render(<ShortsFeed key="youtube" loadPage={loadYT} loadAction={actionYT} renderPlayer={(p,events)=><SyntheticReady events={events} label={p.embedUrl}/>}/>);
  await wait(()=>cards().length===2&&cards()[0].textContent?.includes('Allow YouTube player'));
  check(!document.querySelector('[data-synthetic-player],iframe'),'no player before consent');
  const allow=(n:number)=>{const card=cards()[n];card.scrollIntoView();[...card.querySelectorAll('button')].find(b=>b.textContent==='Allow YouTube player')!.click()};
  allow(0);await wait(()=>cards()[0].querySelector('[data-synthetic-player]'));
  allow(1);await wait(()=>cards()[1].querySelector('[data-synthetic-player]'));check(document.querySelectorAll('[data-synthetic-player]').length===1,'one active player');
  click('Close playback');await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'no external player requests');
+ // Separate mounted surfaces share the document-scoped playback lease.
+ const player=(p:import('../../src/features/shorts/shortsActionController.mjs').PlaybackResult,events:PlayerReadinessEvents)=> <SyntheticReady events={events} label={p.mode}/>;
+ const oneYT:ShortsLoader=async()=>({items:[yt(1)],nextCursor:null});
+ const twoYT:ShortsLoader=async()=>({items:[yt(2)],nextCursor:null});
+ root.render(<div key="multi-feed" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:4}}><div data-surface="a"><ShortsFeed loadPage={oneYT} loadAction={actionYT} renderPlayer={player}/></div><div data-surface="b"><ShortsFeed loadPage={twoYT} loadAction={actionYT} renderPlayer={player}/></div></div>);
+ await wait(()=>document.querySelectorAll('[data-surface] .tlc-shorts__card').length===2);
+ const surface=(id:string)=>document.querySelector<HTMLElement>('[data-surface="'+id+'"]')!;
+ const allowSurface=(id:string)=>{const node=surface(id).querySelector<HTMLElement>('.tlc-shorts__card')!;node.scrollIntoView({block:'center'});[...node.querySelectorAll('button')].find(b=>b.textContent==='Allow YouTube player')!.click()};
+ check(!document.querySelector('[data-synthetic-player]'),'no provider before consent across surfaces');
+ allowSurface('a');await wait(()=>surface('a').querySelector('[data-synthetic-player]'));
+ allowSurface('b');await wait(()=>surface('b').querySelector('[data-synthetic-player]'));check(!surface('a').querySelector('[data-synthetic-player]'),'cross-surface old player removed');
+ const activeClose=[...surface('b').querySelectorAll('button')].find(b=>b.textContent==='Close playback')!;
+ activeClose.focus();activeClose.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(()=>!document.querySelector('[data-synthetic-player]'));check(document.activeElement?.hasAttribute('data-shorts-prepare'),'Escape restores focus');
+ allowSurface('b');await wait(()=>surface('b').querySelector('[data-synthetic-player]'));
+ window.dispatchEvent(new PageTransitionEvent('pagehide'));await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'pagehide removes players without provider requests');
+ // Readiness timeout, explicit retry and revalidation, failure and viewport teardown.
+ let requests=0,deny=false,events:PlayerReadinessEvents|undefined,reportReady=false;
+ const checkedAction:typeof actionYT=async(id,q)=>{requests++;if(deny)throw Error('revoked');return actionYT(id,q)};
+ const stalledPlayer=(p:import('../../src/features/shorts/shortsActionController.mjs').PlaybackResult,e:PlayerReadinessEvents)=>{events=e;return reportReady?<SyntheticReady events={e} label={p.mode}/>:<div data-synthetic-player="pending">Synthetic pending</div>};
+ root.render(<ShortsFeed key="readiness" loadPage={loadYT} loadAction={checkedAction} renderPlayer={stalledPlayer} playerTimeoutMs={300}/>);
+ await wait(()=>cards().length===2);allow(0);await wait(()=>document.querySelector('[data-synthetic-player="pending"]'));
+ const oldEvents=events!;await wait(()=>button('Retry player'));check(!document.querySelector('[data-synthetic-player]'),'timeout removed player');oldEvents.ready();check(requests===1,'no automatic retry');
+ reportReady=true;click('Retry player');await wait(()=>document.body.textContent?.includes('Player reports ready'));check(requests===2,'retry revalidates');oldEvents.fail();check(document.querySelector('[data-synthetic-player]'),'stale callback ignored');
+ events!.fail();await wait(()=>button('Retry player'));check(!document.querySelector('[data-synthetic-player]'),'provider error removes player');
+ deny=true;click('Retry player');await wait(()=>document.body.textContent?.includes('Video or link is unavailable'));check(requests===3&&!document.querySelector('[data-synthetic-player]'),'revoked retry denied');
+ deny=false;allow(0);await wait(()=>document.body.textContent?.includes('Player reports ready'));click('Use original platform instead');await wait(()=>cards()[0].querySelector('a[href^="https://www.youtube.com/watch"]'));check(requests===5&&!document.querySelector('[data-synthetic-player]'),'fallback revalidated');
+ allow(0);await wait(()=>document.querySelector('[data-synthetic-player]'));
+ const viewport=document.querySelector<HTMLElement>('.tlc-shorts__list')!;viewport.style.scrollSnapType='none';viewport.style.height='180px';viewport.style.maxHeight='180px';viewport.style.gridAutoRows='max-content';
+ viewport.scrollTop=viewport.scrollHeight;check(cards()[0].getBoundingClientRect().bottom<=viewport.getBoundingClientRect().top,'first card actually clipped');viewport.dispatchEvent(new Event('scroll'));
+ await wait(()=>!document.querySelector('[data-synthetic-player]'));check(!document.querySelector('iframe'),'offscreen removal with no provider requests');
+ const detail:ShortsItem={shortId:'s1',provider:'facebook',sourceUrl:'https://www.facebook.com/reel/1/',category:'property-tour',associations:[{type:'property',publicRef:'listing-1'},{type:'project',publicRef:'project-1'}],playback:{mode:'external-link',url:'https://www.facebook.com/reel/1/'}};
+ let intents=0,last:unknown=null,shares=0,resolveShare:((v:unknown)=>void)|undefined;
+ const prepare=(id:string)=>{shares++;return new Promise<unknown>(r=>{resolveShare=r})};
+ const makeShare=(id:string)=>{const canonicalUrl='https://www.theleasingcompany.in/shorts/'+id;return {shortId:id,canonicalUrl,whatsappUrl:'https://wa.me/?text='+encodeURIComponent('Explore this commercial property video on The Leasing Company (TLC): '+canonicalUrl)}};
+ const renderDetail=(id:string)=>root.render(<ShortsDetailView key={id} item={{...detail,shortId:id}} prepareShare={prepare} createRequestKey={()=>'req-'+(intents+1)} onVisitIntent={q=>{intents++;last=q}}/>);
+ renderDetail('s1');await wait(()=>button('Prepare WhatsApp share'));
+ check(shares===0&&!document.querySelector('a[href^="https://wa.me"]'),'no share before explicit click');
+ click('Prepare WhatsApp share');await wait(()=>resolveShare);resolveShare!(makeShare('s1'));
+ await wait(()=>document.querySelector('a[href^="https://wa.me"]'));check(shares===1,'one share preparation');
+ const select=document.querySelector('select')!,consent=document.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+ check(button('Continue to site visit form')?.disabled,'consent gate');
+ select.selectedIndex=1;select.dispatchEvent(new Event('change',{bubbles:true}));consent.click();
+ await wait(()=>!button('Continue to site visit form')?.disabled);
+ const visit=button('Continue to site visit form')!;visit.click();visit.click();await wait(()=>intents===1);
+ check(JSON.stringify(last).includes('"publicRef":"listing-1"'),'canonical selection');check(document.body.textContent?.includes('No booking submitted'),'no false receipt');
+ click('Prepare WhatsApp share');const pending=resolveShare!;renderDetail('s2');await wait(()=>document.querySelector('select')?.selectedIndex===0);pending(makeShare('s1'));
+ await new Promise(r=>setTimeout(r,30));check(!document.querySelector('a[href^="https://wa.me"]'),'stale share removed on switch');check(button('Continue to site visit form')?.disabled,'consent reset');
+ let sessionValue:VisitSession|null={generation:'g1',csrfToken:'csrf-fixture-token-1'};
+ const listeners=new Set<()=>void>(),session={getSnapshot:()=>sessionValue,subscribe(f:()=>void){listeners.add(f);return()=>{listeners.delete(f)}}};
+ const changeSession=(v:VisitSession|null)=>{sessionValue=v;for(const f of listeners)f()};
+ let keys=0;const commands:string[]=[];let finish:((r:Response)=>void)|undefined;
+ const transport=createShortsWebVisitTransport(async(url,init)=>{check(url==='/api/shorts/conversion/visit','fixed route');commands.push(String(init?.body));return new Promise<Response>(r=>{finish=r})});
+ const response=(status:number,data:unknown)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
+ root.render(<ShortsVisitForm item={detail} session={session} submit={transport} createRequestKey={()=>'key-'+(++keys)}/>);
+ await wait(()=>button('Submit site visit enquiry'));check(button('Submit site visit enquiry')?.disabled,'visit consent gate');
+ const selectVisit=()=>{const s=document.querySelector('select')!;s.selectedIndex=1;s.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()};
+ selectVisit();await wait(()=>!button('Submit site visit enquiry')?.disabled);click('Submit site visit enquiry');await wait(()=>commands.length===1&&finish);finish!(response(503,{error:'conversion-unavailable'}));
+ await wait(()=>button('Retry same enquiry'));check(button('Retry same enquiry')?.disabled,'renew consent before retry');document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();await wait(()=>!button('Retry same enquiry')?.disabled);click('Retry same enquiry');await wait(()=>commands.length===2);
+ check(commands[0]===commands[1]&&keys===1,'stable retry command');finish!(response(200,{receiptId:'receipt-1',status:'replayed'}));await wait(()=>document.body.textContent?.includes('Receipt reference: receipt-1'));
+ changeSession({generation:'g2',csrfToken:'csrf-fixture-token-2'});await wait(()=>button('Submit site visit enquiry'));check(!document.body.textContent?.includes('receipt-1'),'old receipt cleared');
+ selectVisit();await wait(()=>!button('Submit site visit enquiry')?.disabled);click('Submit site visit enquiry');await wait(()=>commands.length===3);const late=finish!;changeSession(null);await wait(()=>document.body.textContent?.includes('Sign in to request a site visit'));late(response(201,{receiptId:'late-private',status:'accepted'}));
+ await new Promise(r=>setTimeout(r,30));check(!document.body.textContent?.includes('late-private'),'logout suppresses stale receipt');check(commands.length===3,'no automatic resubmission');
+ // Private library with synthetic same-origin transport, no provider requests.
+ changeSession({generation:'library-g1',csrfToken:'csrf-fixture-token-1'});
+ let libRevision=0,libItems:ShortsItem[]=[],libWrites=0,libConflict=false,libEnabled=false,libCategories:string[]=[];
+ const libTransport=createShortsWebLibraryTransport(async(url,init)=>{
+  check(String(url).startsWith('/api/shorts/account-library'),'fixed library route');
+  if(init?.method==='GET')return response(200,{revision:libRevision,items:libItems,unavailableCount:0,preferences:{enabled:libEnabled,categories:libCategories}});
+  const q=JSON.parse(String(init?.body));libWrites++;
+  if(libConflict){libConflict=false;libRevision++;return response(409,{status:'conflict',revision:libRevision})}
+  check(q.expectedRevision===libRevision,'current revision');libRevision++;
+  if(q.action==='save')libItems=[detail];if(q.action==='clear-library'){libItems=[];libEnabled=false;libCategories=[]}
+  if(q.action==='set-preferences'){check(q.consent===true,'explicit preference consent');libEnabled=true;libCategories=q.categories}
+  return response(200,{status:'updated',revision:libRevision});
+ });
+ root.render(<ShortsLibrary session={session} transport={libTransport} candidate={detail}/>);
+ await wait(()=>button('Save video'));click('Save video');await wait(()=>button('Remove bookmark'));check(libWrites===1,'bookmark saved once');
+ libConflict=true;click('Remove bookmark');await wait(()=>document.body.textContent?.includes('Library changed')&&button('Remove bookmark'));check(libWrites===2,'no automatic conflict mutation retry');
+ check(button('Save preferences')?.disabled,'preference consent gate');
+ const prefs=[...document.querySelectorAll<HTMLInputElement>('fieldset input[type=checkbox]')];prefs[0].click();prefs[prefs.length-1].click();await wait(()=>!button('Save preferences')?.disabled);click('Save preferences');await wait(()=>document.body.textContent?.includes('Personalization is enabled'));
+ click('Clear library');await wait(()=>button('Confirm clear library'));click('Cancel deletion');await wait(()=>button('Clear library'));check(libWrites===3,'cancel deletion no write');
+ click('Clear library');await wait(()=>button('Confirm clear library'));click('Confirm clear library');await wait(()=>button('Save video'));check(libWrites===4,'explicit deletion');
+ changeSession(null);await wait(()=>document.body.textContent?.includes('Sign in to view your saved videos'));check(!button('Save video')&&!button('Clear library'),'logout hides private controls');
  document.getElementById('result')!.textContent='PASS';
 }
 run().catch(e=>{document.getElementById('result')!.textContent='FAIL: '+String(e)});

@@ -32,6 +32,29 @@ export function createPostgresShortsAdapter(pool){
             const result=await query('UPDATE tlc_shorts_p1_video SET version=$2,record=$3::jsonb WHERE id=$1 AND version=$4 AND provider=$5 AND content_id=$6',[id,r.version,JSON.stringify(r),version,r.provider,r.contentId]);
             return result.rowCount===1;
           },
+          // Disposable P3 visit contract. Never provision these tables in production here.
+          async readVisitReceipt(requesterId,requestKey){
+            const r=await query('SELECT receipt_id AS "receiptId",fingerprint FROM tlc_shorts_p3_visit WHERE requester_id=$1 AND request_key=$2 FOR UPDATE',[requesterId,requestKey]);return r.rows[0]??null;
+          },
+          async insertVisitReceipt(r){
+            const out=await query('INSERT INTO tlc_shorts_p3_visit(requester_id,request_key,fingerprint,receipt_id,plan) VALUES ($1,$2,$3,$4,$5::jsonb) ON CONFLICT(requester_id,request_key) DO NOTHING',[r.requesterId,r.requestKey,r.fingerprint,r.receiptId,JSON.stringify(r.plan)]);return out.rowCount===1;
+          },
+          async appendVisitAudit(e){
+            const out=await query('INSERT INTO tlc_shorts_p3_visit_audit(receipt_id,requester_id,action) VALUES ($1,$2,$3)',[e.receiptId,e.requesterId,e.action]);return out.rowCount===1;
+          },
+          // P5 disposable account aggregate; caller derives account from verified
+          // evidence in this transaction. Never expose this raw port to clients.
+          async readAccountLibrary(accountId){
+            const r=await query('SELECT state FROM tlc_shorts_p5_library WHERE account_id=$1 FOR UPDATE',[accountId]);return r.rows[0]?.state??null;
+          },
+          async compareAndSetAccountLibrary(accountId,expected,next){
+            if(!Number.isSafeInteger(expected)||expected<0||!Number.isSafeInteger(next?.revision)||next.revision!==expected+1)throw Error('invalid-library-revision');
+            const args=[accountId,next.revision,JSON.stringify(next),expected];
+            const result=expected===0
+              ?await query('INSERT INTO tlc_shorts_p5_library(account_id,revision,state) VALUES ($1,$2,$3::jsonb) ON CONFLICT(account_id) DO NOTHING',args.slice(0,3))
+              :await query('UPDATE tlc_shorts_p5_library SET revision=$2,state=$3::jsonb WHERE account_id=$1 AND revision=$4',args);
+            return result.rowCount===1;
+          },
           async appendAudit(e){
             const result=await query('INSERT INTO tlc_shorts_p1_audit (video_id,version,actor_id,action) VALUES ($1,$2,$3,$4)',[e.videoId,e.version,e.actorId,e.action]);
             return result.rowCount===1;

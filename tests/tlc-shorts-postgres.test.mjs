@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {createLibraryHttp,createLibrarySessionResolver} from '../server/tlcShortsLibraryHttp.mjs';
+import {createShortsAccountLibrary} from '../server/tlcShortsAccountLibrary.mjs';
+import {randomUUID} from 'node:crypto';
+import {createServer} from 'node:http';
+import {createShortsConversionHttp,createShortsSessionResolvers} from '../server/tlcShortsConversionHttp.mjs';
+import {createShortsConversionNodeHandler} from '../server/tlcShortsConversionNode.mjs';
+import {createAtomicShortsVisitService} from '../server/tlcShortsAtomicVisit.mjs';
 import {createPostgresShortsAdapter} from '../server/tlcShortsPostgresAdapter.mjs';
 import {createPolicyBackedShortsCommitter} from '../server/tlcShortsModerationPolicy.mjs';
 import {createPublicShortsReader} from '../server/tlcShortsPublicRead.mjs';
@@ -115,6 +122,136 @@ test('disposable PostgreSQL transaction contract', {skip:process.env.TLC_SHORTS_
     const second=await reader.getPage({limit:1,category:'property-tour',associationType:'property',publicRef:'listing-public-1',cursor:first.nextCursor});
     assert.deepEqual(second.items,[]);assert.equal(second.nextCursor,null);
     assert.deepEqual((await reader.getPage({category:'project-tour'})).items.map(x=>x.shortId),['s9']);
+  });
+  const visitCommand={shortId:'sVisit',association:{type:'property',publicRef:'listing-public-1'},requestKey:'req-visit',contactConsent:true};
+  const visitOpts={clock:()=>1000,newReceiptId:randomUUID,resolveRequester:async(_tx,ctx)=>['a','b'].includes(ctx)?{requesterId:ctx,evidenceKey:'visit-'+ctx,version:1,consentRevision:1}:null,resolveReferral:async()=>({status:'verified',brokerId:'broker-v',evidenceKey:'ref-v',version:1})};
+  const visitA=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),visitOpts),visitB=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),visitOpts);
+  const visitRows=async()=>({visits:(await pool.query('SELECT requester_id,request_key,receipt_id,plan FROM tlc_shorts_p3_visit ORDER BY requester_id,request_key')).rows,audit:(await pool.query('SELECT receipt_id,requester_id,action FROM tlc_shorts_p3_visit_audit ORDER BY receipt_id')).rows});
+  await t.test('atomic visit: real concurrent connections yield one durable receipt and audit',async()=>{
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=5,payload=payload||'{\"siteVisitEligible\":true}'::jsonb WHERE kind='entity' AND evidence_key=$1",[entityKey]);
+    const k='facebook:991';
+    await evidence('rights',k,{identityKey:k,evidenceId:'visit-rights',basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,checkedAtMs:500,validUntilMs:2000});
+    for(const requesterId of ['a','b'])await evidence('principal','visit-'+requesterId,{requesterId,status:'Active',tokenVerified:true,contactConsent:true,consentPurpose:'shorts-site-visit',consentRevision:1,consentValidUntilMs:2000});
+    await evidence('principal','ref-v',{brokerId:'broker-v',status:'Active',referralVerified:true});
+    await sub(a,'sVisit','https://facebook.com/reel/991');await act(a,'sVisit','approve',1);await act(a,'sVisit','publish',2);
+    const results=await Promise.all([visitA.submit(visitCommand,'a'),visitB.submit(visitCommand,'a')]);
+    assert.equal(results[0].receiptId,results[1].receiptId);assert.deepEqual(results.map(r=>r.status).sort(),['accepted','replayed']);
+    const rows=await visitRows();assert.equal(rows.visits.length,1);assert.equal(rows.audit.length,1);assert.equal(rows.visits[0].plan.referral.brokerId,'broker-v');
+  });
+  await t.test('atomic visit: receipt replay after new pool and requester isolation',async()=>{
+    const freshPool=new pg.Pool({host:'127.0.0.1',port:5432,database:'tlc_shorts_ci',user:'shorts_ci',password:'shorts_ci_fixture_only',max:2,connectionTimeoutMillis:5000,ssl:false});
+    try{const service=createAtomicShortsVisitService(createPostgresShortsAdapter(freshPool),visitOpts);const r=await service.submit(visitCommand,'a');assert.equal(r.status,'replayed');const other=await service.submit(visitCommand,'b');assert.notEqual(other.receiptId,r.receiptId);assert.equal((await visitRows()).visits.length,2)}finally{await freshPool.end()}
+  });
+  await t.test('atomic visit: changed protected referral conflicts and revoked consent prevents replay',async()=>{
+    const other=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),{...visitOpts,resolveReferral:async()=>({status:'none'})});
+    assert.equal(await other.submit(visitCommand,'a'),null);
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"contactConsent\":false}'::jsonb WHERE kind='principal' AND evidence_key='visit-a'");
+    assert.equal(await visitA.submit(visitCommand,'a'),null);assert.equal((await visitRows()).visits.length,2);
+  });
+  await t.test('atomic visit: audit constraint rolls back staged receipt',async()=>{
+    const before=await visitRows();
+    await pool.query("ALTER TABLE tlc_shorts_p3_visit_audit ADD CONSTRAINT fixture_deny_new CHECK(action<>'site-visit-accepted') NOT VALID");
+    try{await assert.rejects(visitB.submit({...visitCommand,requestKey:'req-fail'},'b'),/shorts-visit-unavailable/);assert.deepEqual(await visitRows(),before)}
+    finally{await pool.query('ALTER TABLE tlc_shorts_p3_visit_audit DROP CONSTRAINT fixture_deny_new')}
+  });
+  await t.test('atomic visit: revoked rights prevent new visit or replay',async()=>{
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"permissionVerified\":false}'::jsonb WHERE kind='rights' AND evidence_key='facebook:991'");
+    assert.equal(await visitB.submit(visitCommand,'b'),null);assert.equal(await visitB.submit({...visitCommand,requestKey:'req-new'},'b'),null);assert.equal((await visitRows()).audit.length,2);
+  });
+  await t.test('authenticated loopback concurrent visits and revoked session replay denial',async()=>{
+    const k='facebook:992';await evidence('rights',k,{identityKey:k,evidenceId:'http-rights',basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,checkedAtMs:500,validUntilMs:2000});
+    await sub(a,'sHttp','https://facebook.com/reel/992');await act(a,'sHttp','approve',1);await act(a,'sHttp','publish',2);
+    await evidence('principal','session-b',{kind:'verified-shorts-session',requesterId:'b',transport:'bearer',status:'Active',tokenVerified:true,expiresAtMs:2000,requesterEvidenceKey:'visit-b',requesterVersion:1,consentRevision:1,referral:{status:'verified',brokerId:'broker-v',evidenceKey:'ref-v',version:1}});
+    const visit=createAtomicShortsVisitService(createPostgresShortsAdapter(pool),{...createShortsSessionResolvers({clock:()=>1000}),clock:()=>1000,newReceiptId:randomUUID});
+    const http=createShortsConversionHttp({authenticate:async({transport,credential})=>credential==='bearer-fixture-token-1'?{transport,sessionKey:'session-b',requesterId:'b',sessionVersion:1}:null,verifyCsrf:async()=>false,visit});
+    const server=createServer(createShortsConversionNodeHandler(http));server.requestTimeout=5000;await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    try{
+     const url='http://127.0.0.1:'+server.address().port+'/api/shorts/conversion/visit';
+     const cmd={...visitCommand,shortId:'sHttp',requestKey:'http-race'};
+     const send=()=>fetch(url,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer bearer-fixture-token-1'},body:JSON.stringify(cmd)});
+     const before=await visitRows(),responses=await Promise.all([send(),send()]);assert.deepEqual(responses.map(x=>x.status).sort(),[200,201]);
+     const receipts=await Promise.all(responses.map(x=>x.json()));assert.equal(receipts[0].receiptId,receipts[1].receiptId);assert.equal((await visitRows()).visits.length,before.visits.length+1);assert.equal((await visitRows()).audit.length,before.audit.length+1);
+     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||'{\"status\":\"Suspended\"}'::jsonb WHERE kind='principal' AND evidence_key='session-b'");
+     const revoked=await send();assert.equal(revoked.status,409);assert.deepEqual(await revoked.json(),{error:'visit-not-available'});assert.equal((await visitRows()).audit.length,before.audit.length+1);
+    }finally{await new Promise(r=>server.close(r))}
+  });
+  // Independent real connections; no application auth or real account IDs.
+  const libraryOpts={clock:()=>1000,resolveAccount:async(_tx,ctx)=>['lib-a','lib-b'].includes(ctx)?{accountId:ctx,evidenceKey:ctx,version:1}:null};
+  const libraryA=createShortsAccountLibrary(createPostgresShortsAdapter(pool),libraryOpts),libraryB=createShortsAccountLibrary(createPostgresShortsAdapter(pool),libraryOpts);
+  const save=(shortId,expectedRevision)=>({action:'save',shortId,expectedRevision});
+  const pref=(expectedRevision,categories=['property-tour'])=>({action:'set-preferences',expectedRevision,categories,consent:true});
+  const rawLibrary=async accountId=>(await pool.query('SELECT state FROM tlc_shorts_p5_library WHERE account_id=$1',[accountId])).rows[0]?.state??null;
+  await t.test('account library: concurrent first insert and duplicate prevention',async()=>{
+    for(const accountId of ['lib-a','lib-b'])await evidence('principal',accountId,{accountId,status:'Active',tokenVerified:true,sessionExpiresAtMs:2000,personalizationConsent:true,consentPurpose:'shorts-personalization',consentRevision:1,consentValidUntilMs:2000});
+    const fresh={checkedAtMs:500,validUntilMs:2000};
+    for(const [sid,content] of [['sLib1','993'],['sLib2','994']]){
+      const k='facebook:'+content;await evidence('rights',k,{identityKey:k,evidenceId:'r'+content,basis:'Owner Authorized',permissionVerified:true,sourceAvailable:true,shortFormatVerified:true,commercialCategory:'property-tour',...fresh});
+      await sub(a,sid,'https://facebook.com/reel/'+content);await act(a,sid,'approve',1);await act(a,sid,'publish',2);
+    }
+    const r=await Promise.all([libraryA.mutate(save('sLib1',0),'lib-a'),libraryB.mutate(save('sLib1',0),'lib-a')]);
+    assert.deepEqual(r.map(x=>x.status).sort(),['conflict','updated']);assert.deepEqual((await rawLibrary('lib-a')).savedIds,['sLib1']);assert.equal((await libraryA.mutate(save('sLib1',1),'lib-a')).status,'unchanged');
+  });
+  await t.test('account library: concurrent preference and save CAS, no lost updates',async()=>{
+    const r=await Promise.all([libraryA.mutate(pref(1),'lib-a'),libraryB.mutate(save('sLib2',1),'lib-a')]);assert.deepEqual(r.map(x=>x.status).sort(),['conflict','updated']);
+    const s=await rawLibrary('lib-a');assert.equal(s.revision,2);
+    if(!s.preferences.enabled)assert.equal((await libraryA.mutate(pref(2),'lib-a')).status,'updated');
+    else assert.equal((await libraryB.mutate(save('sLib2',2),'lib-a')).status,'updated');
+    assert.deepEqual((await rawLibrary('lib-a')).savedIds,['sLib1','sLib2']);assert.equal((await rawLibrary('lib-a')).preferences.enabled,true);
+  });
+  await t.test('account library: separate account and independent pool persistence',async()=>{
+    assert.equal((await libraryB.read('lib-b')).items.length,0);assert.equal(await libraryA.mutate({...save('sLib2',0),accountId:'lib-a'},'lib-b'),null);
+    await libraryB.mutate(save('sLib2',0),'lib-b');
+    const freshPool=new pg.Pool({host:'127.0.0.1',port:5432,database:'tlc_shorts_ci',user:'shorts_ci',password:'shorts_ci_fixture_only',max:2,connectionTimeoutMillis:5000,ssl:false});
+    try{const fresh=createShortsAccountLibrary(createPostgresShortsAdapter(freshPool),libraryOpts);assert.deepEqual((await fresh.read('lib-a')).items.map(x=>x.shortId),['sLib1','sLib2']);assert.deepEqual((await fresh.read('lib-b')).items.map(x=>x.shortId),['sLib2']);assert.equal((await fresh.read('lib-a')).revision,3)}finally{await freshPool.end()}
+  });
+  await t.test('account library: revoked consent suppresses and explicit purge erases preferences',async()=>{
+    await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||$2::jsonb WHERE kind='principal' AND evidence_key=$1",['lib-a',JSON.stringify({personalizationConsent:false})]);
+    const revoked=createShortsAccountLibrary(createPostgresShortsAdapter(pool),{...libraryOpts,resolveAccount:async(_tx,c)=>c==='lib-a'?{accountId:c,evidenceKey:c,version:2}:null});
+    assert.equal(await libraryA.read('lib-a'),null);assert.deepEqual((await revoked.read('lib-a')).preferences,{enabled:false,categories:[]});assert.equal(await revoked.mutate(pref(3),'lib-a'),null);
+    assert.deepEqual(await revoked.mutate({action:'purge-revoked-preferences',expectedRevision:3},'lib-a'),{status:'updated',revision:4});assert.deepEqual((await rawLibrary('lib-a')).preferences,{enabled:false,categories:[],consentRevision:null});assert.equal((await revoked.read('lib-a')).items.length,2);
+  });
+  await t.test('account library: constraint failure rolls back aggregate',async()=>{
+    const before=await rawLibrary('lib-b');
+    await pool.query("ALTER TABLE tlc_shorts_p5_library ADD CONSTRAINT fixture_library_no_update CHECK(revision=1) NOT VALID");
+    try{await assert.rejects(libraryB.mutate(save('sLib1',1),'lib-b'),/shorts-library-unavailable/);assert.deepEqual(await rawLibrary('lib-b'),before)}
+    finally{await pool.query('ALTER TABLE tlc_shorts_p5_library DROP CONSTRAINT fixture_library_no_update')}
+  });
+  await t.test('account library: withdrawal hides DTO and clear removes data without revision reset',async()=>{
+    await act(a,'sLib2','withdraw',3);
+    const r=await libraryB.read('lib-b');assert.equal(r.items.length,0);assert.equal(r.unavailableCount,1);assert.equal(await libraryB.mutate(save('sLib2',1),'lib-b'),null);
+    assert.deepEqual(await libraryB.mutate({action:'clear-library',expectedRevision:1},'lib-b'),{status:'updated',revision:2});
+    assert.deepEqual(await rawLibrary('lib-b'),{revision:2,savedIds:[],preferences:{enabled:false,categories:[],consentRevision:null}});
+    assert.deepEqual(await libraryB.mutate(save('sLib1',0),'lib-b'),{status:'conflict',revision:2});assert.equal((await rawLibrary('lib-a')).savedIds.length,2);
+  });
+  await t.test('library authenticated loopback: concurrent CAS, account isolation, consent purge and clear',async()=>{
+    for(const accountId of ['http-lib-a','http-lib-b']){
+     await evidence('principal',accountId,{accountId,status:'Active',tokenVerified:true,sessionExpiresAtMs:2000,personalizationConsent:true,consentPurpose:'shorts-personalization',consentRevision:1,consentValidUntilMs:2000});
+     await evidence('principal','session-'+accountId,{kind:'verified-shorts-library-session',accountId,transport:'bearer',status:'Active',tokenVerified:true,expiresAtMs:2000,accountEvidenceKey:accountId,accountVersion:1});
+    }
+    const library=createShortsAccountLibrary(createPostgresShortsAdapter(pool),{clock:()=>1000,resolveAccount:createLibrarySessionResolver({clock:()=>1000})});
+    const http=createLibraryHttp({authenticate:async({transport,credential})=>{const accountId=credential==='bearer-library-fixture-a'?'http-lib-a':credential==='bearer-library-fixture-b'?'http-lib-b':null;return accountId?{transport,accountId,sessionKey:'session-'+accountId,sessionVersion:1}:null},verifyCsrf:async()=>false,library});
+    const server=createServer(createShortsConversionNodeHandler(http));server.requestTimeout=5000;await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    try{
+     const url='http://127.0.0.1:'+server.address().port+'/api/shorts/account-library';
+     const h=who=>({'content-type':'application/json',authorization:'Bearer bearer-library-fixture-'+who});
+     const read=who=>fetch(url,{headers:h(who)});
+     const send=(q,who='a',path='/commands')=>fetch(url+path,{method:'POST',headers:h(who),body:JSON.stringify(q)});
+     const rs=await Promise.all([send(save('sLib1',0)),send(save('sLib1',0))]);assert.deepEqual(rs.map(r=>r.status).sort(),[200,409]);
+     assert.deepEqual((await (await read('a')).json()).items.map(x=>x.shortId),['sLib1']);assert.deepEqual((await (await read('b')).json()).items,[]);
+     assert.equal((await send({...save('sLib1',0),accountId:'http-lib-a'},'b')).status,400);
+     assert.equal((await send(pref(1))).status,200);
+     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||$2::jsonb WHERE kind='principal' AND evidence_key=$1",['http-lib-a',JSON.stringify({personalizationConsent:false})]);
+     await pool.query("UPDATE tlc_shorts_p1_evidence SET version=2,payload=payload||$2::jsonb WHERE kind='principal' AND evidence_key=$1",['session-http-lib-a',JSON.stringify({accountVersion:2})]);
+     assert.equal((await read('a')).status,403); // stale verified session revision
+     // New verified session version is supplied by a new authorized synthetic middleware.
+     const http2=createLibraryHttp({authenticate:async({transport,credential})=>credential==='bearer-library-fixture-a'?{transport,accountId:'http-lib-a',sessionKey:'session-http-lib-a',sessionVersion:2}:null,verifyCsrf:async()=>false,library});
+     const contextHeaders=h('a');
+     const r=await http2.handle({method:'GET',target:'/api/shorts/account-library',headers:contextHeaders});assert.deepEqual(r.body.preferences,{enabled:false,categories:[]});
+     const purge=await http2.handle({method:'POST',target:'/api/shorts/account-library/preferences/purge',headers:contextHeaders,body:JSON.stringify({action:'purge-revoked-preferences',expectedRevision:2})});assert.deepEqual(purge.body,{status:'updated',revision:3});
+     const clear=await http2.handle({method:'POST',target:'/api/shorts/account-library/clear',headers:contextHeaders,body:JSON.stringify({action:'clear-library',expectedRevision:3})});assert.deepEqual(clear.body,{status:'updated',revision:4});
+     assert.deepEqual(await rawLibrary('http-lib-a'),{revision:4,savedIds:[],preferences:{enabled:false,categories:[],consentRevision:null}});
+     assert.equal(await rawLibrary('http-lib-b'),null);
+    }finally{await new Promise(r=>server.close(r))}
   });
  }finally{await pool.end()}
 });
