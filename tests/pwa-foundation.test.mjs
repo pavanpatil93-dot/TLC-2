@@ -786,3 +786,19 @@ test('consolidated SEO headers protect nonpublic routes and preserve public proj
   for (const path of ['/', '/properties', '/properties/a', '/projects', '/projects/prj-cp-0197', '/projects/gera-imperium-alpha', '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png', '/assets/index-Abcd1234.js', '/project-media/approved.png', '/favicon.ico']) assert.equal(matcher.test(path), false, path);
   assert.ok(!config.rewrites.some(rule => rule.source === '/locations' || rule.source === '/locations/:slug'), 'Extend the public SEO allowlist only when verified dynamic location routes are integrated');
 });
+
+test('shared Android and Web operation vectors preserve canonical bytes and receipt identity',()=>{
+  const fixture=JSON.parse(read('tests/fixtures/segment12-sync-wire-v1.json'));
+  assert.equal(fixture.profile,'tlc-sync-v1-synthetic');
+  for(const v of fixture.vectors){
+    const prepared=sync.prepareOperation(v.raw);
+    assert.ok(prepared,v.name);
+    assert.equal(prepared.canonical,v.canonical,v.name);
+    assert.equal(prepared.fingerprint,v.fingerprint,v.name);
+    const ack=JSON.parse(v.acknowledgement);
+    const scope={accountId:v.accountId,active:true,writable:true};
+    assert.equal(sync.validateAcknowledgement(scope,prepared,ack),true,v.name);
+    assert.equal(sync.validateAcknowledgement({...scope,accountId:'different-account'},prepared,ack),false,v.name);
+  }
+  for(const raw of fixture.invalidJson)assert.equal(sync.prepareOperation(raw),null,raw);
+});
