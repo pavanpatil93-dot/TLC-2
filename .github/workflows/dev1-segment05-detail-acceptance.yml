@@ -23,4 +23,5 @@ jobs:
       - run: npx --no-install tsx scripts/test-public-geography.mts
       - run: npx --no-install tsx scripts/test-account-selections.mts
       - run: npx --no-install tsx scripts/test-account-selection-transport.mts
+      - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
       - run: npx --no-install tsc --noEmit
