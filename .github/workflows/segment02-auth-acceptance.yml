@@ -4,6 +4,9 @@ on:
     paths:
       - 'server/auth*.ts'
       - 'server/sessionLiveness.ts'
+      - 'src/lib/emailConfirmationFlow.ts'
+      - 'src/lib/authCallback.ts'
+      - 'src/components/EmailConfirmationPanel.tsx'
       - 'tests/auth-*.test.ts'
       - '.github/workflows/segment02-auth-acceptance.yml'
 permissions:
@@ -32,6 +35,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: npx --no-install tsx --test tests/auth-session.test.ts tests/auth-confirmation-http.test.ts tests/auth-reconciliation-postgres.test.ts
+      - run: npx --no-install tsx --test tests/auth-session.test.ts tests/auth-confirmation-http.test.ts tests/auth-reconciliation-postgres.test.ts tests/auth-confirmation-admission.test.ts
         env:
           TLC_AUTH_FIXTURE_PG: '1'
