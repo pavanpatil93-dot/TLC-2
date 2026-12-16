@@ -209,7 +209,9 @@ class MountedTests(unittest.TestCase):
         for role, expected in [('GUEST',['Home','Explore','Projects','Saved','Account']),
                                ('CLIENT',['Home','Explore','Saved','Enquiries']),
                                ('BROKER',['Home','Explore','Inventory','Enquiries']),
-                               ('OWNER',['Home','Explore','My Properties','Enquiries'])]:
+                               ('OWNER',['Home','Explore','My Properties','Enquiries']),
+                               ('DEVELOPER',['Home','Projects','Listings','Enquiries']),
+                               ('SUPER_ADMIN',['Home','Inventory','Enquiries','Review','Dashboard'])]:
             self.account('synthetic-'+role,role)
             for width in (320,360,390,430,768,1024,1440):
                 with self.subTest(role=role,width=width):
