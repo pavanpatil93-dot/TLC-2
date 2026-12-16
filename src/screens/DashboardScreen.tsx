@@ -310,6 +310,22 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       return b.lastUpdated.localeCompare(a.lastUpdated);
     });
 
+    // Balance only the unfiltered recommended feed, preserving eligibility and
+    // verification priority. Unknown provenance is never inferred.
+    if (sortBy === 'Newest' && !hasActiveFilters && !q) {
+      const balanced: typeof sorted = [];
+      for (const verified of [true, false]) {
+        const tier = sorted.filter(p => (p.verificationStatus === VerificationStatus.VERIFIED) === verified);
+        const buckets = ['direct owner', 'broker', 'developer'].map(source =>
+          tier.filter(p => p.source?.trim().toLowerCase() === source));
+        const other = tier.filter(p => !['direct owner', 'broker', 'developer'].includes(p.source?.trim().toLowerCase()));
+        for (let i = 0; i < Math.max(...buckets.map(bucket => bucket.length)); i++) {
+          for (const bucket of buckets) if (bucket[i]) balanced.push(bucket[i]);
+        }
+        balanced.push(...other);
+      }
+      return balanced;
+    }
     return sorted;
   }, [
     browsableProps,
@@ -324,6 +340,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     areaRangeKey,
     maxBudget,
     sortBy,
+    hasActiveFilters,
   ]);
 
   useEffect(() => { setVisibleCount(HOME_BATCH_SIZE); }, [quickSearch, txFilter, typeFilter, selectedLocation, maxBudget, areaRangeKey, furnishingFilter, sortBy, portfolioFilter, verificationMode]);
