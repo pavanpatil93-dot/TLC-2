@@ -1609,7 +1609,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Photo Category (Auto-Suggests Scope)</label>
                   <details><summary className="cursor-pointer py-3">{defaultMediaCategory} · Change photo category</summary><Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={defaultMediaCategory} choose={x=>handleDefaultCategoryChange(x as MediaCategory)}/></details>
@@ -1630,12 +1630,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       placeholder="https://..."
                       value={photoUrlInput}
                       onChange={(e) => setPhotoUrlInput(e.target.value)}
-                      className="flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                      className="min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
                     <button
                       type="button"
                       onClick={handleAddPhotoUrl}
-                      className="px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                      className="shrink-0 px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
                     >
                       Add URL
                     </button>
