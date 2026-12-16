@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Bookmark, ListChecks, Search, Share2 } from 'lucide-react';
 import { ArchiveStatus, AvailabilityStatus, PropertyItem, VerificationStatus } from '../types/tlc';
-import { isClosedOrArchived } from '../utils/calculations';
+import { uniqueShortlistInventory } from '../utils/publicShortlist';
+import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 
@@ -28,19 +29,13 @@ export const SavedScreen: React.FC<SavedScreenProps> = ({
     portalView,
     inventoryLoadError,
     refreshLiveWorkspace,
+    openPropertyPage,
   } = useTlcStore();
 
   const [view, setView] = useState<'saved' | 'shortlist'>('saved');
   const [query, setQuery] = useState('');
   const isStaff = isStaffSession && portalView === 'admin';
-  const visibleInventory = useMemo(() => properties.filter(p => {
-    if (isStaff) return true;
-    // Match the existing public Explore eligibility gate before displaying or sharing.
-    if (p.portfolio !== 'Commercial' || p.approvalStatus !== 'Approved' || p.sourceMissingFromMasterSheet) return false;
-    if (p.archiveStatus === ArchiveStatus.ARCHIVED || isClosedOrArchived(p)) return false;
-    const approvedWhatsApp = /^WA-/i.test(p.propertyCode) && p.availabilityStatus === AvailabilityStatus.AVAILABLE;
-    return p.verificationStatus === VerificationStatus.VERIFIED || approvedWhatsApp;
-  }), [properties, isStaff]);
+  const visibleInventory = useMemo(() => isStaff ? properties : uniqueShortlistInventory(properties).filter(isPublicDiscoveryRow), [properties, isStaff]);
   const saved = visibleInventory.filter(p => p.isFavorite);
   const shortlisted = visibleInventory.filter(p => shortlistIds.includes(p.id));
   const selected = view === 'saved' ? saved : shortlisted;
@@ -59,7 +54,8 @@ export const SavedScreen: React.FC<SavedScreenProps> = ({
         {matching.length > 0 && (
           <button
             type="button"
-            onClick={() => onShareProperties(matching)}
+            disabled={Boolean(inventoryLoadError)}
+            onClick={() => { if (!inventoryLoadError) onShareProperties(matching); }}
             className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
           >
             <Share2 className="w-3.5 h-3.5" />
@@ -109,12 +105,12 @@ export const SavedScreen: React.FC<SavedScreenProps> = ({
               areaBasis={filter.areaBasis}
               isCompared={compareIds.includes(p.id)}
               isShortlisted={shortlistIds.includes(p.id)}
-              revealPhones={canRevealPhones}
-              onOpenDetail={() => onOpenProperty(p)}
+              revealPhones={isStaff && canRevealPhones}
+              onOpenDetail={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
               onToggleCompare={() => toggleCompare(p.id)}
               onToggleShortlist={() => toggleShortlist(p.id)}
               onToggleFavorite={() => toggleFavorite(p.id)}
-              onShareWhatsApp={() => onShareProperties([p])}
+              onShareWhatsApp={() => { if (!inventoryLoadError) onShareProperties([p]); }}
             />
           ))}
         </div>
