@@ -1,3 +1,5 @@
+import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
+import { isStaffRole, resolveAuthoritativeRole, type AuthenticatedPrincipal } from './roles.js';
 import { createAuthSessionLookup } from './authSessionRepository.js';
 import { recordTraffic, trafficReport } from './traffic.js';
 import dns from 'dns';
@@ -171,7 +173,7 @@ export interface TlcDataRepository {
   listEnquiries(): Promise<PropertyEnquiry[]>;
   getEnquiryById(id: string): Promise<PropertyEnquiry | null>;
   createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry>;
-  updateEnquiryStatus(id: string, status: EnquiryStatus): Promise<PropertyEnquiry | null>;
+  updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null>;
   getIncompleteInventoryState(): Promise<{
     syncedAt: string | null;
     incompleteRecords: IncompleteInventoryRecord[];
@@ -1436,23 +1438,46 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       return enquiry;
     },
 
-    async updateEnquiryStatus(id: string, status: EnquiryStatus): Promise<PropertyEnquiry | null> {
-      const rows = await safeQuery<{ payload: PropertyEnquiry }>(
-        `SELECT payload FROM tlc_enquiries WHERE id = $1 LIMIT 1`,
-        [id]
-      );
-      const existing = rows[0]?.payload;
-      if (!existing) return null;
-      const updated: PropertyEnquiry = {
-        ...existing,
-        status,
-        updatedAt: new Date().toISOString().slice(0, 10),
-      };
-      await safeQuery(
-        `UPDATE tlc_enquiries SET status = $2, payload = $3::jsonb WHERE id = $1`,
-        [id, status, JSON.stringify(updated)]
-      );
-      return updated;
+    async updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null> {
+      if (!isEnquiryStatus(status)) throw new InvalidEnquiryStatusError();
+      if (!canUpdateEnquiryStatus(actor)) return null;
+      const client = await requirePool().connect();
+      try {
+        await client.query('BEGIN');
+        // Serialize against persisted role/status changes. No metadata fallback
+        // is accepted for a privileged mutation. Ownership is checked on the
+        // current row in the UPDATE itself, not on an earlier list snapshot.
+        const profiles = await client.query<{email:string; role:string; status:string}>(
+          'SELECT email, role, status FROM tlc_user_profiles WHERE user_id=$1 FOR SHARE',
+          [actor.id]
+        );
+        const profile = profiles.rows[0];
+        if (profiles.rowCount !== 1 || !profile || profile.status !== 'Active' ||
+            profile.email.trim().toLowerCase() !== actor.email.trim().toLowerCase() ||
+            resolveAuthoritativeRole(profile.role, actor.email) !== actor.role) {
+          await client.query('ROLLBACK');
+          return null;
+        }
+        const result = await client.query<{payload:PropertyEnquiry}>(
+          `UPDATE tlc_enquiries
+           SET status = $2,
+               payload = jsonb_set(jsonb_set(payload, '{status}', to_jsonb($2::text), true),
+                                  '{updatedAt}', to_jsonb($3::text), true)
+           WHERE id = $1 AND jsonb_typeof(payload) = 'object'
+             AND payload->>'id' = $1
+             AND ($4::boolean OR payload->>'ownerAccountId' = $5)
+           RETURNING payload`,
+          [id, status, new Date().toISOString().slice(0, 10), isStaffRole(actor.role), actor.id]
+        );
+        if (result.rowCount !== 1) { await client.query('ROLLBACK'); return null; }
+        await client.query('COMMIT');
+        return result.rows[0].payload;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
     },
 
     async getLatestMasterSheetSync() {
