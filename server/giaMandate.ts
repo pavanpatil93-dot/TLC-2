@@ -12,7 +12,7 @@ function transaction(item: PropertyItem): GiaTransaction | null {
     default: return null;
   }
 }
-// Only canonical associations are trusted. Ambiguous duplicate codes are excluded.
+// Only canonical associations are trusted. Ambiguous duplicate codes and listing IDs are excluded.
 export function selectGiaMandateInventory(items: readonly PropertyItem[], filter?: GiaTransaction): PropertyItem[] {
   const candidates = items.filter(item =>
     item.projectId === GIA_PROJECT_ID &&
@@ -20,13 +20,20 @@ export function selectGiaMandateInventory(items: readonly PropertyItem[], filter
     item.availabilityStatus === AvailabilityStatus.AVAILABLE &&
     isVerifiedPublicAvailable(item) && transaction(item) !== null);
   const counts = new Map<string, number>();
+  const idCounts = new Map<string, number>();
   for (const item of candidates) {
     const code = String(item.propertyCode || '').trim().toLowerCase();
     counts.set(code, (counts.get(code) || 0) + 1);
+    if (typeof item.id === 'string') {
+      const id = item.id.trim();
+      idCounts.set(id, (idCounts.get(id) || 0) + 1);
+    }
   }
   return candidates.filter(item => {
     const code = String(item.propertyCode || '').trim().toLowerCase();
-    return code && counts.get(code) === 1 && (!filter || transaction(item) === filter);
+    return typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 128 &&
+      item.id === item.id.trim() && idCounts.get(item.id) === 1 &&
+      code && counts.get(code) === 1 && (!filter || transaction(item) === filter);
   }).map(projectPublicProperty);
 }
 

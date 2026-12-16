@@ -53,7 +53,7 @@ test('GIA selector excludes pending WA, on hold and wrong canonical ID', () => {
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_/);
 });
 test('GIA transaction filters use eligible rows only', () => {
-  const rows = [gia, { ...gia, propertyCode: 'SALE-1', transactionType: 'Sale' } as PropertyItem, { ...gia, propertyCode: 'PRE-1', transactionType: 'Pre-Leased Sale' } as PropertyItem];
+  const rows = [gia, { ...gia, id: 'sale-1', propertyCode: 'SALE-1', transactionType: 'Sale' } as PropertyItem, { ...gia, id: 'pre-1', propertyCode: 'PRE-1', transactionType: 'Pre-Leased Sale' } as PropertyItem];
   for (const filter of ['lease', 'sale', 'preleased'] as const) assert.equal(selectGiaMandateInventory(rows, filter).length, 1);
 });
 test('GIA ambiguous duplicate codes are excluded', () => {
@@ -68,4 +68,16 @@ test('combined shortlist accepts only distinct eligible canonical IDs', () => {
     assert.equal(validateGiaShortlist(invalid, [gia, second]), null);
   }
   assert.equal(validateGiaShortlist([gia.id], [{ ...gia, verificationStatus: VerificationStatus.PENDING }]), null);
+});
+
+test('GIA duplicate eligible listing IDs are excluded across different codes and transaction filters', () => {
+  const duplicate = { ...gia, propertyCode: 'CP-OTHER', transactionType: 'Sale' } as PropertyItem;
+  for (const filter of [undefined, 'lease', 'sale', 'preleased'] as const) {
+    assert.deepEqual(selectGiaMandateInventory([gia, duplicate], filter), []);
+  }
+  assert.equal(validateGiaShortlist([gia.id], [gia, duplicate]), null);
+});
+test('GIA excludes missing, padded and overlong listing IDs', () => {
+  const rows = [{ ...gia, id: '' }, { ...gia, id: ' padded ', propertyCode: 'CP-PAD' }, { ...gia, id: 'x'.repeat(129), propertyCode: 'CP-LONG' }];
+  assert.deepEqual(selectGiaMandateInventory(rows), []);
 });
