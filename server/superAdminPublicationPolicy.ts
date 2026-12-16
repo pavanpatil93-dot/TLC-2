@@ -30,9 +30,18 @@ export function confirmPropertyPublication(
   try {
     const expected = isVerifiedPublicAvailable(intended);
     const actual = isVerifiedPublicAvailable(saved);
-    return expected === actual
-      ? { ok: true, publicEligible: actual }
-      : { ok: false, reason: 'eligibility-mismatch' };
+    if (expected !== actual) return { ok: false, reason: 'eligibility-mismatch' };
+    // An equally eligible record can still contain the wrong transaction,
+    // canonical mapping, owner authority, or commercial asking amounts.
+    const confirmedFields = [
+      'projectId', 'transactionType', 'submittedById', 'sourceRef',
+      'askingPriceUnit', 'priceOrRent', 'rent', 'priceSale',
+      'carpetAreaSqFt', 'builtUpAreaSqFt', 'saleableAreaSqFt',
+    ] as const satisfies readonly (keyof PropertyItem)[];
+    if (confirmedFields.some(field => intended[field] !== saved[field])) {
+      return { ok: false, reason: 'state-mismatch' };
+    }
+    return { ok: true, publicEligible: actual };
   } catch {
     return { ok: false, reason: 'invalid-record' };
   }
