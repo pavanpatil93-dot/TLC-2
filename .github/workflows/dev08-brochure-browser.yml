@@ -1,0 +1,27 @@
+name: DEV08 brochure browser
+on:
+  push:
+    branches: ['dev08/**']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: python -m pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - run: >-
+          npx --no-install esbuild tests/fixtures/dev08-brochure-browser.tsx
+          --bundle --platform=browser --format=iife --jsx=automatic
+          --define:process.env.NODE_ENV='"development"'
+          --outfile=/tmp/tlc-brochure-browser.js
+      - run: python tests/dev08-brochure-browser.test.py /tmp/tlc-brochure-browser.js
