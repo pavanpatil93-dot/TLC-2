@@ -16,6 +16,7 @@
     "test:projects": "tsx --test tests/project-directory.test.ts"
   },
   "dependencies": {
+    "@google/genai": "3.11.0",
     "@supabase/supabase-js": "^2.120.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
