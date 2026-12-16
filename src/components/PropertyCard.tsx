@@ -183,7 +183,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               <h3 className={`font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words min-w-0 ${compact ? "text-sm md:text-base leading-snug" : "text-[16px]"}`}>
                 {property.projectName || property.propertyType}
               </h3>
-              <span className={`font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] ${compact ? "block text-lg leading-snug break-words" : "text-[16px] min-w-0 max-w-full [overflow-wrap:anywhere]"}`}>
+              <span className={`font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] ${compact ? "block text-lg leading-snug [overflow-wrap:anywhere]" : "text-[16px] min-w-0 max-w-full [overflow-wrap:anywhere]"}`}>
                 {amount > 0 ? formatIndianCurrency(amount, isRental) : 'On Request'}
               </span>
             </div>
@@ -256,7 +256,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           {compact && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current"/>}{property.availabilityStatus}
         </span>
 
-        <div className={compact ? "grid grid-cols-[44px_minmax(0,1fr)_44px_minmax(0,1.2fr)] items-stretch gap-1 w-full" : "flex flex-wrap items-center gap-1.5 w-full sm:w-auto"}>
+        <div className={compact ? "grid grid-cols-2 min-[400px]:grid-cols-[44px_minmax(0,1fr)_44px_minmax(0,1.2fr)] items-stretch gap-1 w-full" : "flex flex-wrap items-center gap-1.5 w-full sm:w-auto"}>
           <button
             type="button"
             onClick={onToggleCompare}
