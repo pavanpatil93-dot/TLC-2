@@ -1,6 +1,7 @@
+import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey } from './confirmedInventory.js';
-import { directoryProjects, directoryMedia } from './publicDirectory.js';
+import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
@@ -1423,7 +1424,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             tabsScanned: staffViewer ? live.tabsScanned : undefined,
             fetchedAt: live.fetchedAt,
             projects: combinedProjects,
-            centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
+            centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, combinedProjects),
           });
           return;
         } catch (liveErr) {
@@ -1448,7 +1449,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           commercialCount,
           residentialCount,
           projects: storedProjects,
-          centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
+          centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, storedProjects),
         });
         return;
       }
@@ -1459,7 +1460,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           code: 'UNAUTHORIZED_MASTER_SHEET',
           message: 'The authorized project directory is temporarily unavailable.',
           projects: [],
-          centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
+          centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, []),
         });
         return;
       }
@@ -1470,7 +1471,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         message:
           'The project directory is temporarily unavailable. Please retry shortly.',
         projects: [],
-        centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
+        centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, []),
       });
     } catch (err) {
       // Keep operator-only configuration details out of anonymous responses.
@@ -1769,7 +1770,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const approvedCentral = mediaAll.filter(m => {
         if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
         if (m.scope === 'UNIT') return m.propertyId === prop.id && isApprovedPropertyMedia(prop,m);
-        return !!matchedProject && m.projectId === matchedProject.id && !m.propertyId && !m.propertyCode &&
+        return !!matchedProject && (!prop.projectId || prop.projectId===matchedProject.id) && m.projectId === matchedProject.id && !m.propertyId && !m.propertyCode &&
           (m.scope === 'PROJECT' || (m.scope === 'TOWER' && !!prop.towerName && m.towerName===prop.towerName));
       });
 
@@ -1777,7 +1778,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: true,
         property: projectPublicProperty(prop),
         project: matchedProject ? directoryProjects([matchedProject], false)[0] : matchedProject,
-        centralMediaLibrary: directoryMedia(approvedCentral, false),
+        centralMediaLibrary: directoryMedia(approvedCentral, false).map(media => isPricePrivate(prop) ? {...media,caption:undefined} : media),
       });
     } catch (err) {
       handleRouteError(res, err);

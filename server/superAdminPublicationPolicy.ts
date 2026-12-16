@@ -35,7 +35,7 @@ export function confirmPropertyPublication(
     // canonical mapping, owner authority, or commercial asking amounts.
     const confirmedFields = [
       'projectId', 'transactionType', 'submittedById', 'sourceRef',
-      'askingPriceUnit', 'priceOrRent', 'rent', 'priceSale',
+      'priceMode', 'askingPriceUnit', 'priceOrRent', 'rent', 'priceSale',
       'carpetAreaSqFt', 'builtUpAreaSqFt', 'saleableAreaSqFt',
     ] as const satisfies readonly (keyof PropertyItem)[];
     if (confirmedFields.some(field => intended[field] !== saved[field])) {

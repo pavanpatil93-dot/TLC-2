@@ -110,12 +110,15 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
     usageRights:m.usageRights,addedAt:m.addedAt
   }));
   const fields=Object.fromEntries(publicPropertyFields.map(key => [key,item[key]]));
-  return {
-    ...fields,
-    ...(hidden ? { priceMode:'on-request',priceOrRent:null,rent:null,priceSale:null,
+  // The public JSON response uses null for withheld amounts. Never mutate the stored row.
+  if (hidden) Object.assign(fields, {
+      priceMode:'on-request',priceOrRent:null,rent:null,priceSale:null,
       deposit:null,depositText:undefined,roiPercent:null,agreementValue:null,
       escalationText:undefined,maintenanceText:undefined,stampDutyPercent:null,
-      askingPriceUnit:undefined,brochureName:undefined } : {}),
+      askingPriceUnit:undefined,brochureName:undefined
+  });
+  return {
+    ...fields,
     floor: publicFloor(item.floor),
     verifiedBy: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC' : '',
     unitNumber: '', ownerName: 'TLC Protected Owner', ownerPhone: '', remarks: '',

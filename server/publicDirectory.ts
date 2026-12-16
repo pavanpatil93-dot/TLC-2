@@ -11,7 +11,7 @@ export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
     'id','officialName','alternateName','developerId','developerName','division','category',
     'subcategory','zone','locality','sublocality','reraNumber','verificationStatus',
     'constructionStatus','expectedPossession','totalFloors','totalUnits','areaRange',
-    'priceRange','configurationsSummary','officialUrl','coverImageUrl',
+    'priceRange','configurationsSummary','officialUrl',
   ]));
 }
 
@@ -22,4 +22,13 @@ export function directoryMedia(rows: PropertyMediaItem[], staff: boolean) {
     'propertyId','propertyCode','isCover','isProjectCover','approvedForPublic','approvalStatus',
     'watermarked','sizeBytes','usageRights','addedAt','approvedAt',
   ]));
+}
+
+// Public directory responses must not expose unit photos or unrelated project media.
+export function projectDirectoryMedia(rows: PropertyMediaItem[], staff: boolean, projects: readonly (DirectoryProject | Record<string,unknown>)[]) {
+  if (staff) return directoryMedia(rows,true);
+  const ids = new Set(projects.map(project=>project.id));
+  return directoryMedia(rows.filter(row => row.id && row.url && row.projectId && ids.has(row.projectId) &&
+    !row.propertyId && !row.propertyCode &&
+    (row.scope==='PROJECT' || (row.scope==='TOWER' && row.towerName?.trim()))),false);
 }
