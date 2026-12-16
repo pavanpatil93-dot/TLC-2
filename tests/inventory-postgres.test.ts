@@ -428,3 +428,36 @@ test('actual insert-only creation rejects normalized duplicates and rolls back m
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_audit_logs')).rows[0].n,1);
   }finally{try{await repo.close();await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await pool.end();}}
 });
+
+import { createAuthSessionLookup } from '../server/authSessionRepository.js';
+test('disposable PostgreSQL session lookup is account-bound, revocation-aware and fails closed without schema access',async()=>{
+  // Existing fixture helper requires the explicit synthetic CI switch and
+  // hardcodes loopback/fixture-only credentials; never uses application URLs.
+  const pool=syntheticInventoryPool();
+  const c=await pool.connect();
+  const account='10000000-0000-4000-8000-000000000001';
+  const foreignAccount='10000000-0000-4000-8000-000000000002';
+  const session='20000000-0000-4000-8000-000000000001';
+  const missing='20000000-0000-4000-8000-000000000002';
+  try {
+    await c.query('BEGIN');
+    // No IF NOT EXISTS or destructive cleanup: unexpected preexisting auth
+    // schema aborts this fixture instead of touching existing auth objects.
+    await c.query('CREATE SCHEMA auth');
+    await c.query('CREATE TABLE auth.sessions (id uuid PRIMARY KEY, user_id uuid NOT NULL)');
+    await c.query('INSERT INTO auth.sessions (id,user_id) VALUES ($1,$2)',[session,account]);
+    const lookup=createAuthSessionLookup(async(sql,params)=>(await c.query<{live:boolean}>(sql,params)).rows);
+    assert.equal(await lookup(session,account),true);
+    assert.equal(await lookup(session,foreignAccount),false);
+    assert.equal(await lookup(missing,account),false);
+    await c.query('SAVEPOINT before_revoke');
+    await c.query('DELETE FROM auth.sessions WHERE id=$1',[session]);
+    assert.equal(await lookup(session,account),false);
+    await c.query('ROLLBACK TO SAVEPOINT before_revoke');
+    assert.equal(await lookup(session,account),true);
+    await c.query('ROLLBACK');
+    assert.equal(await lookup(session,account),false);
+  } finally {
+    try{await c.query('ROLLBACK');}finally{c.release();await pool.end();}
+  }
+});
