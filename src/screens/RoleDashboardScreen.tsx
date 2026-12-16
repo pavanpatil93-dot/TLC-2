@@ -1,4 +1,6 @@
 import { VisitorAnalytics } from '../components/VisitorAnalytics';
+import { OperationalDashboard } from '../components/OperationalDashboard';
+import { operationalSessionProvider } from '../lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -1816,6 +1818,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </section>
       </div>
 
+      <OperationalDashboard sessionProvider={operationalSessionProvider} />
       {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics enquiryChannels={{
         total: enquiries.length,
         publicShare: enquiries.filter(e => e.submissionChannel === 'Public Share Link').length,

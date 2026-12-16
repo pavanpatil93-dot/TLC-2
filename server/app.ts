@@ -1,3 +1,5 @@
+import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
+import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
 import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
@@ -112,6 +114,7 @@ export interface TlcServerDeps {
   masterSheet: MasterSheetService;
   // Trusted server capability only; absent until canonical evidence readers are approved.
   operationalSourceReader?: OperationalSourceReader;
+  publicationCandidate?: CandidateAuthority & { dependencies: Parameters<typeof createSuperAdminRuntime>[0] };
 }
 
 function handleRouteError(res: Response, err: unknown) {
@@ -217,7 +220,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
-  if (deps.operationalSourceReader) {
+  if (deps.publicationCandidate) {
+    if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
+      throw new Error('Publication candidate requires isolated non-production configuration');
+    mountCandidate(app, createSuperAdminRuntime(deps.publicationCandidate.dependencies), deps.publicationCandidate);
+  } else if (deps.operationalSourceReader) {
     app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(deps.operationalSourceReader));
   }
   app.post('/api/traffic', async (req,res) => {

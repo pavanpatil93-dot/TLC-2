@@ -205,3 +205,7 @@ test('generic permission middleware denies suspended principal even when route-s
     assert.equal(res.status,403);await res.json();assert.equal(writes,0);
   }finally{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
+
+// Run the candidate contracts with the existing disposable route suite.
+import './super-admin-runtime.test.js';
+import './super-admin-transactional-publication.test.js';

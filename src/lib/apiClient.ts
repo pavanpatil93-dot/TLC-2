@@ -237,7 +237,26 @@ let inMemoryAccessToken: string | null = null;
 let renewal: Promise<ApiResponse<{ data?: { accessToken: string; principal: ServerPrincipal } }>> | null = null;
 let signingOut = false;
 let sessionGeneration = 0;
-let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status'> | null = null;
+let sessionPrincipal: Pick<ServerPrincipal, 'id' | 'role' | 'status' | 'division' | 'tokenVerified'> | null = null;
+let operationalGeneration=0;
+let operationalAcceptedAuthGeneration=-1;
+const operationalListeners=new Set<()=>void>();
+function notifyOperationalSession(){
+  operationalGeneration++;
+  for(const listener of operationalListeners) listener();
+}
+// Never expose a token or derive authority from the local UI account.
+export const operationalSessionProvider = {
+  getSession(){
+    if(operationalAcceptedAuthGeneration!==sessionGeneration || !sessionPrincipal || !inMemoryAccessToken || signingOut || authTransition || sessionPrincipal.tokenVerified!==true) return null;
+    return {accountId:sessionPrincipal.id,generation:operationalGeneration,role:sessionPrincipal.role,
+      status:sessionPrincipal.status,division:sessionPrincipal.division,tokenVerified:true as const};
+  },
+  subscribe(listener:()=>void){
+    operationalListeners.add(listener);
+    return ()=>{operationalListeners.delete(listener);};
+  }
+};
 export const SESSION_INVALIDATED_EVENT = 'tlc:session-invalidated';
 
 function invalidateLocalSession() {
@@ -248,7 +267,10 @@ function invalidateLocalSession() {
 
 function acceptSession(accessToken: string, principal: ServerPrincipal) {
   setInMemoryAccessToken(accessToken);
-  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status };
+  sessionPrincipal = { id: principal.id, role: principal.role, status: principal.status,
+    division:principal.division,tokenVerified:principal.tokenVerified };
+  operationalAcceptedAuthGeneration=sessionGeneration;
+  notifyOperationalSession();
 }
 
 let authTransition: Promise<unknown> | null = null;
@@ -291,7 +313,10 @@ function runAuthTransition<T>(operation: (isCurrent: () => boolean) => Promise<A
     return generation === sessionGeneration ? result : { ok: false, status: 0, code: 'AUTH_TRANSITION' };
   })();
   authTransition = next;
-  void next.finally(() => { if (authTransition === next) authTransition = null; }).catch(() => {});
+  notifyOperationalSession();
+  void next.finally(() => {
+    if (authTransition === next) { authTransition = null; notifyOperationalSession(); }
+  }).catch(() => {});
   return next;
 }
 
@@ -304,7 +329,7 @@ export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: st
       if (signingOut || generation !== sessionGeneration) return { ok: false, status: 0, code: 'AUTH_TRANSITION' };
       const restored = result.data?.data;
       if (result.ok && restored?.accessToken && restored.principal) {
-        if (sessionPrincipal && (sessionPrincipal.id !== restored.principal.id || sessionPrincipal.role !== restored.principal.role || sessionPrincipal.status !== restored.principal.status)) {
+        if (sessionPrincipal && (sessionPrincipal.id !== restored.principal.id || sessionPrincipal.role !== restored.principal.role || sessionPrincipal.status !== restored.principal.status || sessionPrincipal.division !== restored.principal.division)) {
           invalidateLocalSession();
           return { ok: false, status: 401, code: 'SESSION_IDENTITY_CHANGED', message: 'Account or permissions changed. Please sign in again.' };
         }
@@ -320,8 +345,13 @@ export function restoreSession(): Promise<ApiResponse<{ data?: { accessToken: st
 }
 
 export function setInMemoryAccessToken(token: string | null): void {
-  inMemoryAccessToken = token && token.trim() ? token.trim() : null;
-  if (!inMemoryAccessToken) sessionPrincipal = null;
+  const nextToken = token && token.trim() ? token.trim() : null;
+  if(nextToken!==inMemoryAccessToken || !nextToken){
+    inMemoryAccessToken=nextToken;
+    sessionPrincipal=null;
+    operationalAcceptedAuthGeneration=-1;
+    notifyOperationalSession();
+  }
 }
 
 export function getInMemoryAccessToken(): string | null {
