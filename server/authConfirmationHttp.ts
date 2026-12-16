@@ -1,6 +1,7 @@
 import express from 'express';
 import { parseEmailVerificationCommand } from './authEmailVerification.js';
 import type { AuthService } from './auth.js';
+import type { GuardedConfirmationResult } from './authConfirmationAdmission.js';
 
 interface ConfirmationOptions {
   origin: string;
@@ -8,6 +9,8 @@ interface ConfirmationOptions {
   maxAttempts?: number;
   windowMs?: number;
   now?: () => number;
+  // Distributed admission is optional only in this isolated test harness.
+  guardedConfirm?: (input:unknown,trustedClientKey:string)=>Promise<GuardedConfirmationResult>;
 }
 // Isolated candidate harness: do not mount in shared app until security review.
 // Token hash is the confirmation credential; no existing login or ambient cookie is required.
@@ -49,6 +52,14 @@ export function createEmailConfirmationHarness(options: ConfirmationOptions) {
     const command=pattern.test(raw)?parseEmailVerificationCommand(JSON.parse(raw)):null;
     if(!command){res.status(400).json({ok:false,code:'INVALID_REQUEST'});return;}
     try{
+      if(options.guardedConfirm){
+        // Never trust client-supplied forwarding headers. Production proxy mapping requires review.
+        const result=await options.guardedConfirm(command,req.socket.remoteAddress||'unknown');
+        const codes:Record<number,string>={200:'EMAIL_CONFIRMED',400:'EMAIL_VERIFICATION_INVALID',409:'CONFIRMATION_ALREADY_ATTEMPTED',429:'RATE_LIMITED',503:'EMAIL_VERIFICATION_UNCONFIRMED'};
+        const status=codes[result.status]&&codes[result.status]===result.code?result.status:503;
+        if(status===429)res.set('Retry-After',String(Math.max(1,Math.min(3600,Math.ceil(result.retryAfterSeconds??1)||1))));
+        res.status(status).json({ok:status===200,code:codes[status]});return;
+      }
       const result=await options.auth.confirmEmailVerification(command);
       if(result.ok && result.code==='EMAIL_CONFIRMED') {
         res.status(200).json({ok:true,code:'EMAIL_CONFIRMED'});return;
