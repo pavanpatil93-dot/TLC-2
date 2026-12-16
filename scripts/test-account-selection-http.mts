@@ -89,6 +89,7 @@ try{
  inventory=[a,{...b,availabilityStatus:AvailabilityStatus.SOLD}];eq((await put('A',0,{...empty(),favorites:['lo-456']})).status,422,'sold');
  inventory=[a,b,{...b,id:'duplicate'}];eq((await put('A',0,{...empty(),favorites:['lo-456']})).status,422,'duplicate code');
  inventory=[a,{...b,priceOrRent:Infinity}];eq((await put('A',0,{...empty(),favorites:['lo-456']})).status,422,'nonfinite price');
+ inventory=[a,{...b,rent:61000}];eq((await put('A',0,{...empty(),favorites:['lo-456']})).status,422,'contradictory canonical rent denied');
  inventory=[a,b];result=await put('A',0,{...empty(),favorites:['lo-123'],shortlist:['lo-456']});
  eq(result.status,200,'save');
  eq(result.body.snapshot,{accountId:'A',version:1,codes:{...empty(),favorites:['lo-123'],shortlist:['lo-456']}},'snapshot');
