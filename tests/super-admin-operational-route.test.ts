@@ -147,3 +147,30 @@ test('explicit nested allowlist resists extra internal fields and independently 
   const restricted=projectOperationalDashboard(report,manager);
   assert.equal(restricted.financialAccess,'restricted');assert.doesNotMatch(JSON.stringify(restricted),/invoice-a|70000|PRIVATE_/);
 });
+
+import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
+test('actual DEV1 app mounts operational route only with explicit trusted reader; scope and cache policy survive',async()=>{
+  let reads=0;
+  const reader:OperationalSourceReader={readInventory:async scope=>{
+    reads++;assert.equal(scope.actorId,admin.id);assert.equal(scope.segment,'Commercial');
+    return {...envelope(scope,'inventory',[]),observedAt:new Date().toISOString()};
+  }};
+  for(const enabled of [false,true]){
+    const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async(token:string)=>token==='admin'?admin:token==='broker'?{...admin,role:UserRole.BROKER}:null},db:{},masterSheet:{},...(enabled?{operationalSourceReader:reader}:{})} as unknown as TlcServerDeps;
+    const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+    try{
+      await once(server,'listening');const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+      const url='http://127.0.0.1:'+addr.port+OPERATIONAL_DASHBOARD_PATH;
+      for(const [token,status] of [[undefined,enabled?401:404],['broker',enabled?403:404],['admin',enabled?200:404]] as const){
+        const res=await fetch(url,{headers:token?{Authorization:'Bearer '+token}:{}});
+        assert.equal(res.status,status);const body=await res.json();
+        if(enabled){
+          assert.match(res.headers.get('cache-control')??'',/no-store/);assert.equal(res.headers.get('etag'),null);
+          if(status===200){assert.equal(body.report.inventory.metrics.commercialTotal,0);assert.equal(body.report.daily.receivables.outstandingPaise,null);}
+        }
+        assert.doesNotMatch(JSON.stringify(body),/PRIVATE_/);
+      }
+    }finally{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+  }
+  assert.equal(reads,1);
+});
