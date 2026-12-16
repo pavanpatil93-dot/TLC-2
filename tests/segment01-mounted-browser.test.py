@@ -372,5 +372,50 @@ class MountedTests(unittest.TestCase):
         self.page.wait_for_function('fixture.calls().length===1')
         self.assertEqual(self.page.evaluate('fixture.calls()[0].payload.giaShortlistIds'),['null-area','zero-area','negative-area','invalid-area'])
 
+
+    def check_posting(self,width,role):
+        page=self.page
+        page.set_viewport_size({'width':width,'height':844})
+        page.set_default_timeout(5500)
+        page.route('https://localhost/fixture',lambda route: route.fulfill(status=200,content_type='text/html',body='<div id="root"></div>'))
+        page.goto('https://localhost/fixture')
+        page.add_style_tag(content=CSS)
+        page.add_script_tag(content=BUNDLE)
+        page.evaluate("role=>{fixture.account('synthetic',roles[role]);fixture.route('upload-fixture')}",role)
+        def choose(group,option):
+            button=page.get_by_role('group',name=group,exact=True).get_by_role('button',name=option,exact=True)
+            button.click()
+        choose('Transaction type','Lease')
+        choose('Property type','Office')
+        place=page.get_by_label('Pune locality',exact=True)
+        place.fill('Khar')
+        choose('Matching localities','Kharadi')
+        self.assertEqual(place.input_value(),'Kharadi')
+        self.assertTrue(page.get_by_role('progressbar',name='Listing completeness').is_visible())
+        choose('Create a second listing','Yes')
+        price=page.get_by_label('Expected selling price',exact=False)
+        price.fill('8500000')
+        self.assertTrue(page.get_by_role('button',name='Submit 2 listings for review').is_visible())
+        choose('Transaction type','Sale')
+        self.assertEqual(price.count(),0)
+        choose('Create a second listing','Yes')
+        self.assertEqual(page.get_by_label('Monthly rent',exact=False).last.input_value(),'')
+        self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width+1)
+        png=page.evaluate("""()=>{const c=document.createElement('canvas');c.width=480;c.height=320;
+            c.getContext('2d').fillRect(0,0,480,320);return c.toDataURL().split(',')[1]}""")
+        import base64
+        image={'name':'fixture.png','mimeType':'image/png','buffer':base64.b64decode(png)}
+        page.locator('#tlc-upload-media input[type=file][multiple]').set_input_files([image,image])
+        photos=page.locator('#tlc-upload-media img[src^="data:image"]')
+        photos.first.wait_for(state='visible')
+        self.assertEqual(photos.count(),1)
+        self.assertEqual(self.errors,[])
+    def test_owner_mobile_posting(self):
+        self.check_posting(390,'OWNER')
+    def test_broker_tablet_posting(self):
+        self.check_posting(768,'BROKER')
+    def test_owner_desktop_posting(self):
+        self.check_posting(1440,'OWNER')
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

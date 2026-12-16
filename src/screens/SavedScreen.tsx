@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bookmark, ListChecks, Search, Share2 } from 'lucide-react';
 import { ArchiveStatus, AvailabilityStatus, PropertyItem, VerificationStatus } from '../types/tlc';
-import { uniqueShortlistInventory } from '../utils/publicShortlist';
+import { selectPublicShortlist, uniqueShortlistInventory } from '../utils/publicShortlist';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
@@ -37,7 +37,8 @@ export const SavedScreen: React.FC<SavedScreenProps> = ({
   const isStaff = isStaffSession && portalView === 'admin';
   const visibleInventory = useMemo(() => isStaff ? properties : uniqueShortlistInventory(properties).filter(isPublicDiscoveryRow), [properties, isStaff]);
   const saved = visibleInventory.filter(p => p.isFavorite);
-  const shortlisted = visibleInventory.filter(p => shortlistIds.includes(p.id));
+  const shortlisted = useMemo(() => isStaff ? visibleInventory.filter(p => shortlistIds.includes(p.id))
+    : selectPublicShortlist(properties,shortlistIds).items, [isStaff, visibleInventory, properties, shortlistIds]);
   const selected = view === 'saved' ? saved : shortlisted;
   const q = query.trim().toLowerCase();
   const matching = selected.filter(p => !q || [p.projectName, p.propertyCode, p.location, p.propertyType, p.furnishing].join(' ').toLowerCase().includes(q));

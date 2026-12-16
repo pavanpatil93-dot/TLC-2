@@ -10,7 +10,7 @@ import { AvailabilityStatus, VerificationStatus, ArchiveStatus, UserRole, Invent
 
 const fixture = { id: 'synthetic-inventory', propertyCode: 'CP-SYNTHETIC', portfolio: 'Commercial', tab: InventoryTab.OFFICE_LEASE, transactionType:'Lease', projectName: 'Synthetic Tower', location: 'Kharadi', builtUpAreaSqFt: 800, priceOrRent: 40000, verificationStatus: VerificationStatus.PENDING, approvalStatus: 'Pending Review', availabilityStatus: AvailabilityStatus.AVAILABLE, archiveStatus: ArchiveStatus.ACTIVE, ownerName: 'PRIVATE_OWNER', ownerPhone: 'PRIVATE_PHONE', unitNumber: 'PRIVATE_UNIT' } as PropertyItem;
 
-async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'unpublished' | 'unauthenticated' | 'stale' = 'normal') {
+async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'unpublished' | 'unauthenticated' | 'stale' | 'disputed' = 'normal') {
   let saves = 0, resolutions = 0, audits = 0, sheetCalls = 0;
   const deps = {
     config: { isProduction: false, resolvedAllowedOrigins: [] },
@@ -21,7 +21,7 @@ async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'u
       resolveReverificationRequestsForProperty: async () => { resolutions++; },
       recordAuditLog: async () => { audits++; },
     },
-    masterSheet: { writeVerificationUpdate: async () => { sheetCalls++; return {ok:false, message:'Synthetic mock, no sheet write'}; } },
+    masterSheet: { confirmedInventoryCodes:async()=>new Set(mode==='disputed'?[]:[existing.propertyCode]), writeVerificationUpdate: async () => { sheetCalls++; return {ok:false, message:'Synthetic mock, no sheet write'}; } },
   } as unknown as TlcServerDeps;
   const server = createTlcApiApp(deps).listen(0, '127.0.0.1');
   try {
@@ -477,13 +477,13 @@ test('runtime recovery interlock refuses unsafe incomplete imports without acces
 });
 
 async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'|'Suspended'='Active',existing:PropertyItem=fixture,publish=false){
-  let writes=0;let candidate:PropertyItem|undefined;
+  let writes=0;let candidate:PropertyItem|undefined;let companion:PropertyItem|undefined;
   const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',email:'actor@example.invalid',name:'Fixture Actor',role,status})},
-    db:{getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem)=>{writes++;candidate=p;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{}} as unknown as TlcServerDeps;
+    db:{getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem,_audit:unknown,second?:PropertyItem)=>{writes++;candidate=p;companion=second;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{confirmedInventoryCodes:async()=>new Set()}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
     const r=await fetch('http://127.0.0.1:'+a.port+route,{method,headers:{Authorization:'Bearer synthetic','Content-Type':'application/json',...(publish?{'X-TLC-Publish':'1'}:{})},body:JSON.stringify(body)});
-    return {status:r.status,body:await r.json(),writes,candidate};
+    return {status:r.status,body:await r.json(),writes,candidate,companion};
   }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 }
 test('runtime create is insert-only with server identity and no forged source or unit markers',async()=>{
@@ -639,4 +639,36 @@ test('release sheet adapter reads only six verification columns and requests rea
     await sheet.confirmedInventoryCodes!();
     assert.equal(calls,2);
   }finally{globalThis.fetch=original;}
+});
+
+test('disputed code blocks approval, direct publication and republishing before writes',async()=>{
+  const approval=await attempt(fixture,{availabilityStatus:AvailabilityStatus.AVAILABLE},'disputed');
+  assert.equal(approval.status,409);
+  assert.equal(approval.body.code,'SHEET_CONFIRMATION_REQUIRED');
+  assert.deepEqual([approval.saves,approval.resolutions,approval.audits,approval.sheetCalls],[0,0,0,0]);
+  const live={...fixture,approvalStatus:'Approved',verificationStatus:VerificationStatus.VERIFIED,rent:40000,priceSale:null};
+  for(const [method,route] of [['POST','/api/properties'],['PATCH','/api/properties/'+fixture.id]]){
+    const r=await inventoryMutationHttp(method,route,live,UserRole.ADMIN,'Active',fixture,true);
+    assert.equal(r.body.code,'SHEET_CONFIRMATION_REQUIRED');
+    assert.equal(r.status,409);assert.equal(r.writes,0);
+  }
+});
+test('owner and broker paired posting keeps both listings private and submits only one write',async()=>{
+  for(const role of [UserRole.OWNER,UserRole.BROKER]) {
+    const input={...fixture,rent:40000,priceSale:null,secondListing:{amount:8500000,negotiable:'Yes'}};
+    const r=await inventoryMutationHttp('POST','/api/properties',input,role);
+    assert.equal(r.status,201,JSON.stringify(r.body));assert.equal(r.writes,1);
+    assert.ok(r.candidate&&r.companion);
+    assert.notEqual(r.candidate.id,r.companion.id);
+    assert.equal(r.candidate.rent,40000);assert.equal(r.companion.priceSale,8500000);
+    for(const saved of [r.candidate,r.companion]){
+      assert.equal(saved.submittedById,'actor-fixture');
+      assert.equal(saved.approvalStatus,'Pending Review');
+      assert.equal(saved.verificationStatus,VerificationStatus.PENDING);
+      assert.equal(isVerifiedPublicAvailable(saved),false);
+    }
+    assert.doesNotMatch(JSON.stringify(r.body),/PRIVATE_/);
+    const bad=await inventoryMutationHttp('POST','/api/properties',{...input,secondListing:{amount:0}},role);
+    assert.equal(bad.status,422);assert.equal(bad.writes,0);
+  }
 });

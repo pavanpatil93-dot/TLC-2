@@ -181,6 +181,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       throw new DatabaseUnavailableError('Inventory verification temporarily unavailable.', 'INVENTORY_VERIFICATION_UNAVAILABLE');
     }
   }
+  async function sheetAllowsPublication(item:PropertyItem, res:Response) {
+    if ((await confirmation()).has(codeKey(item.propertyCode))) return true;
+    res.status(409).json({ok:false,code:'SHEET_CONFIRMATION_REQUIRED',
+      message:'Publication blocked. Confirm this property code as verified and available in the TLC Master Sheet, then retry after two minutes.'});
+    return false;
+  }
   const publicDb: TlcDataRepository = {
     ...db,
     async listProperties() {
@@ -949,6 +955,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             res.status(422).json({ok:false,message:'Check both asking amounts and terms.'});return;
           }
         }
+        if (isVerifiedPublicAvailable(sanitizedItem) && !await sheetAllowsPublication(sanitizedItem,res)) return;
         const saved = await db.createPropertyWithAudit(sanitizedItem,{
           actorId: principal.id,
           actorEmail: principal.email,
@@ -1109,6 +1116,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
           return;
         }
+        if (isVerifiedPublicAvailable(updated) && (req.get('X-TLC-Publish') === '1' || !isVerifiedPublicAvailable(existing)) &&
+            !await sheetAllowsPublication(updated,res)) return;
         const saved = await db.commitPropertyChange(existing, updated, {
           actorId: principal.id,
           actorEmail: principal.email,
@@ -1285,6 +1294,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(422).json({ ok: false, message: 'Cannot publish: review confirmed availability, source, archive status, area and asking price.' });
           return;
         }
+        if (!await sheetAllowsPublication(candidate,res)) return;
         const updated = await db.commitPropertyChange(existing, candidate, {
           actorId: principal.id, actorEmail: principal.email, actorRole: principal.role,
           action: 'APPROVE_REVERIFICATION_AND_PUBLISH', resourceType: 'property', resourceId: existing.id,

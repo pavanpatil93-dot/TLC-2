@@ -8,6 +8,7 @@ const pendingLogins: ((result: {ok:boolean; message:string})=>void)[] = [];
 const authEvents: { mode: string; openDialogs: number }[] = [];
 const account = (id: string, role: UserRole) => ({id, role, status:'Active', name:id === 'guest' ? '' : 'Synthetic '+id, phone:id === 'guest' ? '' : '9999999999', email:id === 'guest' ? '' : id+'@example.invalid', company:''});
 let state = {
+  projects:[], centralMediaLibrary:[], editingUploadProperty:null,
   route:'dashboard', filter:{tab:'All'}, theme:'light',
   activeAccount:account('guest',UserRole.GUEST), isAuthenticated:false, isStaffSession:false,
   portalView:'public', properties:[], enquiries:[], shortlistIds:[], brokerProfiles:[], toasts:[],
@@ -21,6 +22,7 @@ export function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.d
 export function getSessionGeneration(){return generation;}
 function submit(kind:string,payload:unknown){return new Promise<{ok:boolean;enquiryId?:string}>(resolve=>calls.push({kind,payload,resolve}));}
 const actions = {
+  clearEditingUploadProperty:()=>{},
   setRoute:(route:string)=>update({route}), setFilter:()=>{}, resetFilter:()=>{}, toggleTheme:()=>{},
   setPortalView:(portalView:string)=>update({portalView}), startUploadProperty:()=>{},
   openAuthModal:(mode:string)=>{authEvents.push({mode,openDialogs:document.querySelectorAll('dialog[open]').length});update({authMode:mode,authModalOpen:true,authModalTab:mode});},
