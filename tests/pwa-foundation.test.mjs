@@ -773,3 +773,16 @@ test('canonical GIA project alias preserves existing public routing and PWA safe
   const fallback = new RegExp('^' + config.rewrites.at(-1).source + '$');
   for (const path of ['/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png']) assert.equal(fallback.test(path), false);
 });
+
+test('consolidated SEO headers protect nonpublic routes and preserve public project and PWA paths', () => {
+  const config = JSON.parse(read('vercel.json'));
+  const guard = config.headers.filter(rule => rule.headers.some(header => header.key === 'X-Robots-Tag'));
+  assert.equal(guard.length, 1);
+  assert.deepEqual(guard[0].headers, [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]);
+  const root = config.headers.filter(rule => rule.source === '/');
+  assert.deepEqual(root, [{ source: '/', headers: [{ key: 'Link', value: '<https://www.theleasingcompany.in/>; rel="canonical"' }] }]);
+  const matcher = new RegExp('^' + guard[0].source + '$');
+  for (const path of ['/admin', '/crm', '/settings', '/auth/reset-callback', '/api/enquiries', '/index.html', '/unknown', '/properties/a/b', '/locations-private', '/locations', '/locations/kharadi', '/submit', '/owner', '/broker']) assert.equal(matcher.test(path), true, path);
+  for (const path of ['/', '/properties', '/properties/a', '/projects', '/projects/prj-cp-0197', '/projects/gera-imperium-alpha', '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png', '/assets/index-Abcd1234.js', '/project-media/approved.png', '/favicon.ico']) assert.equal(matcher.test(path), false, path);
+  assert.ok(!config.rewrites.some(rule => rule.source === '/locations' || rule.source === '/locations/:slug'), 'Extend the public SEO allowlist only when verified dynamic location routes are integrated');
+});
