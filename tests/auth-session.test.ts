@@ -392,3 +392,35 @@ test('duplicate signup without credentials does not mutate a profile',async()=>{
   const malformed={...result,data:{accessToken:'PRIVATE_ACCESS'}};
   assert.equal((await confirmRegistrationProfile(malformed,async()=>null)).statusCode,503);
 });
+
+import { revokeCurrentSession, type LogoutProvider } from '../server/authLogout';
+
+test('logout revokes only cookie-bound session when stale bearer belongs to a different account',async()=>{
+  const calls:string[]=[];
+  const provider:LogoutProvider={
+    refresh:async(cookie)=>{calls.push('refresh:'+cookie);return {accessToken:'COOKIE_ACCESS'};},
+    revoke:async(token,scope)=>{calls.push(scope+':'+token);return {};},
+  };
+  const result=await revokeCurrentSession(provider,'STALE_ACCESS','CURRENT_COOKIE');
+  assert.deepEqual(calls,['refresh:CURRENT_COOKIE','local:COOKIE_ACCESS']);
+  assert.equal(result.code,'SESSION_REVOKED');assert.equal(result.data,undefined);
+  assert.doesNotMatch(JSON.stringify(result),/COOKIE_ACCESS|CURRENT_COOKIE|STALE_ACCESS/);
+  calls.length=0;
+  assert.equal((await revokeCurrentSession(provider,'CURRENT_ACCESS')).ok,true);
+  assert.deepEqual(calls,['local:CURRENT_ACCESS']);
+});
+test('logout fails closed without fallback to stale bearer or leaking provider errors',async()=>{
+  let revocations=0;
+  for(const refresh of [async()=>({error:'PRIVATE_PROVIDER_ERROR'}),async()=>({accessToken:''}),async()=>{throw Error('PRIVATE_PROVIDER_ERROR');}]){
+    const result=await revokeCurrentSession({refresh,revoke:async()=>{revocations++;return {}; }},'STALE_ACCESS','COOKIE');
+    assert.equal(result.statusCode,503);assert.equal(result.code,'LOGOUT_UNCONFIRMED');
+    assert.doesNotMatch(JSON.stringify(result),/PRIVATE_PROVIDER_ERROR|STALE_ACCESS|COOKIE/);
+  }
+  assert.equal(revocations,0);
+  for(const revoke of [async()=>({error:'PRIVATE_PROVIDER_ERROR'}),async()=>{throw Error('PRIVATE_PROVIDER_ERROR');}]){
+    const result=await revokeCurrentSession({refresh:async()=>({accessToken:'SYNTHETIC'}),revoke},'BEARER');
+    assert.equal(result.statusCode,503);assert.equal(result.data,undefined);
+  }
+  assert.equal((await revokeCurrentSession(null,'BEARER')).statusCode,503);
+  assert.equal((await revokeCurrentSession(null)).code,'NO_LOCAL_SESSION');
+});
