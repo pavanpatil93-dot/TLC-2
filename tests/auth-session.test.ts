@@ -224,3 +224,53 @@ test('unchanged tokenless public response is preserved', async () => {
   assert.equal(result.ok, true);
   assert.equal(result.data?.enquiryId, 'CURRENT');
 });
+
+import { authCallbackUrl } from '../server/authRedirect';
+import { parseAuthCallback, parseEmailHashCallback } from '../src/lib/authCallback';
+import { verifyLiveSession } from '../server/sessionLiveness';
+
+const releaseRedirectConfig = { publicHostname: 'https://theleasingcompany.in', resolvedAllowedOrigins: ['https://theleasingcompany.in','https://preview.example.invalid','http://localhost:5173'], isProduction: true };
+test('release auth redirects pin production to the configured origin and allow only explicit nonproduction origins', () => {
+  for (const origin of ['https://preview.example.invalid','https://evil.invalid','https://theleasingcompany.in.evil.invalid','https://theleasingcompany.in@evil.invalid','https://theleasingcompany.in/path','https://theleasingcompany.in?x=1','http://localhost:5173']) {
+    assert.equal(authCallbackUrl(releaseRedirectConfig,'recovery',origin),'https://theleasingcompany.in/auth/reset-callback');
+  }
+  assert.equal(authCallbackUrl(releaseRedirectConfig,'verify'),'https://theleasingcompany.in/auth/verify-callback');
+  const staging = {...releaseRedirectConfig,isProduction:false};
+  assert.equal(authCallbackUrl(staging,'recovery','http://localhost:5173'),'http://localhost:5173/auth/reset-callback');
+  assert.equal(authCallbackUrl(staging,'recovery','http://localhost:5174'),'https://theleasingcompany.in/auth/reset-callback');
+  assert.equal(authCallbackUrl({...releaseRedirectConfig,publicHostname:'https://theleasingcompany.in/path'},'recovery'),null);
+});
+test('release recovery parser rejects ambiguous, misplaced or unsafe callback credentials', () => {
+  assert.deepEqual(parseAuthCallback('/auth/reset-callback','?type=recovery&token_hash=synthetic',''),{kind:'recovery',type:'recovery',tokenHash:'synthetic'});
+  assert.deepEqual(parseAuthCallback('/auth/reset-callback','','#type=recovery&access_token=a&refresh_token=b'),{kind:'recovery',type:'recovery',accessToken:'a',refreshToken:'b'});
+  assert.equal(parseAuthCallback('/properties/abc','','#type=recovery&access_token=a&refresh_token=b'),null);
+  for (const [q,h] of [['?type=recovery&token_hash=a&token_hash=b',''],['?type=recovery&access_token=a&refresh_token=b',''],['?type=signup&token_hash=a',''],['?type=recovery&token_hash=a','#access_token=b&refresh_token=c'],['?type=recovery&error_description=PRIVATE_PROVIDER_ERROR',''],['?token_hash=a','']]) {
+    const result=parseAuthCallback('/auth/reset-callback',q,h);
+    assert.ok(result && result.kind==='recovery' && result.errorDescription);
+    assert.doesNotMatch(JSON.stringify(result),/PRIVATE_PROVIDER_ERROR|accessToken|refreshToken|tokenHash/);
+  }
+});
+test('verification callback parsing does not adopt session credentials or infer verified identity',()=>{
+  assert.deepEqual(parseAuthCallback('/auth/verify-callback','','#type=signup&access_token=a&refresh_token=b'),{kind:'verify',errorDescription:undefined});
+  const tokenHash='synthetic_token_hash_123';
+  assert.deepEqual(parseEmailHashCallback('/auth/verify-callback','?type=email&token_hash='+tokenHash,''),{type:'email',tokenHash});
+  assert.equal(parseEmailHashCallback('/auth/verify-callback','?type=email&token_hash='+tokenHash,'#access_token=a'),null);
+  assert.equal(parseEmailHashCallback('/auth/verify-callback','?type=email&token_hash='+tokenHash+'&token_hash=other',''),null);
+});
+const fixtureUser='10000000-0000-4000-8000-000000000001';
+const fixtureSession='20000000-0000-4000-8000-000000000002';
+function releaseSessionToken(claims:Record<string,unknown>={}) {
+  return ['e30',Buffer.from(JSON.stringify({sub:fixtureUser,session_id:fixtureSession,exp:Date.now()/1000+600,...claims})).toString('base64url'),'synthetic'].join('.');
+}
+test('gated session contract validates provider identity before account-bound liveness lookup',async()=>{
+  const token=releaseSessionToken();let lookups=0;
+  assert.equal(await verifyLiveSession(token,async candidate=>{assert.equal(candidate,token);return {id:fixtureUser};},async (session,user)=>{lookups++;assert.equal(session,fixtureSession);assert.equal(user,fixtureUser);return true;}),true);
+  assert.equal(lookups,1);
+  for (const invalid of [releaseSessionToken({sub:'different'}),releaseSessionToken({session_id:'invalid'}),releaseSessionToken({exp:0}),'not-a-token']) {
+    assert.equal(await verifyLiveSession(invalid,async()=>({id:fixtureUser}),async()=>{lookups++;return true;}),false);
+  }
+  assert.equal(await verifyLiveSession(token,async()=>null,async()=>{lookups++;return true;}),false);
+  assert.equal(lookups,1);
+  assert.equal(await verifyLiveSession(token,async()=>({id:fixtureUser}),async()=>false),false);
+  assert.equal(await verifyLiveSession(token,async()=>({id:fixtureUser}),async()=>{throw Error('synthetic DB unavailable');}),false);
+});
