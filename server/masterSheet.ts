@@ -1,3 +1,4 @@
+import { cachedConfirmation, confirmedCodes, ranges as verificationRanges } from './confirmedInventory.js';
 import { inventoryLocation } from './inventoryLocation.js';
 import crypto from 'node:crypto';
 import {
@@ -178,6 +179,7 @@ export interface MasterSheetProjectsPayload {
 }
 
 export interface MasterSheetService {
+  confirmedInventoryCodes?(): Promise<ReadonlySet<string>>;
   isConfigured(): boolean;
   isAuthorizedSheet(): boolean;
   fetchActiveProjects(forceRefresh?: boolean): Promise<MasterSheetProjectsPayload>;
@@ -242,6 +244,7 @@ async function fetchGoogleAccessToken(
 
   const response = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(6000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
@@ -2009,6 +2012,18 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
   return {
     isConfigured,
     isAuthorizedSheet,
+    confirmedInventoryCodes: cachedConfirmation(async () => {
+      if (!isConfigured() || !isAuthorizedSheet()) throw Error('Inventory source unavailable');
+      const token = await fetchGoogleAccessToken(config.googleServiceAccountEmail, config.googlePrivateKey, false);
+      const query = verificationRanges.map(range => 'ranges=' + encodeURIComponent(range)).join('&');
+      const response = await fetch(GOOGLE_SHEETS_API_BASE+'/'+encodeURIComponent(config.masterSheetId)+'/values:batchGet?'+query,{
+        headers:{Authorization:'Bearer '+token}, signal:AbortSignal.timeout(8000), redirect:'error'
+      });
+      if (!response.ok) throw Error('Inventory confirmation unavailable');
+      const data = await response.json() as {spreadsheetId:string;valueRanges:{values?:string[][]}[]};
+      if (data.spreadsheetId!==AUTHORIZED_MASTER_SHEET_ID) throw Error('Inventory source mismatch');
+      return confirmedCodes(data.valueRanges);
+    }),
 
     async fetchActiveProjects(forceRefresh = false): Promise<MasterSheetProjectsPayload> {
       if (!forceRefresh && cachedProjects && Date.now() < cachedProjects.expiresAt) {

@@ -40,6 +40,7 @@ export interface ServerRuntimeConfig {
     | 'NEXT_PUBLIC_TLC_SUPABASE_ANON_KEY'
     | 'TLC_SUPABASE_PUBLISHABLE_KEY'
     | 'NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY'
+    | 'TLC_AUTH_ANON_KEY'
     | 'none';
   supabaseAnonKey: string;
   databaseUrl: string;
@@ -249,6 +250,20 @@ export function loadServerConfig(): ServerRuntimeConfig {
     process.env.NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY,
     ['NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY']
   );
+  // Existing preview aliases are accepted only for the pinned project and public key class.
+  const previewKey = (() => {
+    if (process.env.VERCEL_ENV !== 'preview' || supabaseUrl !== DEFAULT_SUPABASE_URL) return '';
+    const origin = cleanEnvValue(process.env.TLC_AUTH_URL, ['TLC_AUTH_URL']).replace(/\/+$/, '');
+    if (origin !== DEFAULT_SUPABASE_URL) return '';
+    const key = cleanEnvValue(process.env.TLC_AUTH_ANON_KEY, ['TLC_AUTH_ANON_KEY']);
+    if (/^sb_publishable_[a-zA-Z0-9_-]+$/.test(key)) return key;
+    const parts = key.split('.');
+    if (parts.length !== 3) return '';
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      return payload?.role === 'anon' && payload.ref === EXPECTED_SUPABASE_PROJECT_REF ? key : '';
+    } catch { return ''; }
+  })();
   const supabaseKeySource: ServerRuntimeConfig['supabaseKeySource'] = tlcAnonKey
     ? 'TLC_SUPABASE_ANON_KEY'
     : nextPublicAnonKey
@@ -257,9 +272,9 @@ export function loadServerConfig(): ServerRuntimeConfig {
         ? 'TLC_SUPABASE_PUBLISHABLE_KEY'
         : nextPublicPublishableKey
           ? 'NEXT_PUBLIC_TLC_SUPABASE_PUBLISHABLE_KEY'
-          : 'none';
+          : previewKey ? 'TLC_AUTH_ANON_KEY' : 'none';
   const supabaseAnonKey =
-    tlcAnonKey || nextPublicAnonKey || tlcPublishableKey || nextPublicPublishableKey;
+    tlcAnonKey || nextPublicAnonKey || tlcPublishableKey || nextPublicPublishableKey || previewKey;
 
   // Explicit pooler override lets a newly injected secret supersede a stale legacy URI.
   // If supplied (non-empty) but invalid, fail closed rather than silently using the legacy connection.

@@ -32,3 +32,7 @@
 - [ ] Confirm plan permits commercial hosting, deployment allowance, database, Auth and Sheet connectivity. Test role matrix and journeys above. Use disposable fixtures only.
 - [ ] Rehearse rollback on staging. Before promotion record current production alias and deployment, verify previous artifact and data compatibility. Current baseline dpl_FbAK5RhafAmKjLZ8d6hPzcNFHhHh. If a critical regression occurs restore the recorded previous deployment via Vercel rollback, verify domain, anonymous access denial, catalogue and login again. No schema changes.
 - [ ] Only after P0 acceptance merge verified SHA, confirm resulting build and aliases, repeat checks on mobile and desktop.
+
+## Authoritative inventory and preview recovery
+
+Read-only join of 784 unique sheet codes and 307 stored commercial records. 180 approved and verified in PostgreSQL, of which 38 lack sheet confirmation. 142 satisfy both status checks before other visibility rules. Public paths require a fresh confirmation set from the authorized sheet, refreshed after two minutes. No data changes. Review sheet outages, new listings and disputed units before release. Preview may use existing pinned public Auth aliases. Test actual connectivity separately from the local provider and role fixtures. Run node --test tests/release-http-gate.test.mjs on Node 24. Keep production frozen pending final evidence.

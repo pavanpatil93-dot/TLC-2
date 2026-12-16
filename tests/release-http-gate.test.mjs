@@ -529,3 +529,41 @@ test('legacy areas and composite addresses never become public floor labels',()=
   assert.deepEqual(directoryProjects([{...project,towers:['private']}],false),[{id:'p',division:'Commercial'}]);
   assert.equal('towerName' in directoryMedia([{...media,towerName:'private'}],false)[0],false);
 });
+
+import {confirmedCodes, cachedConfirmation} from '../server/confirmedInventory.ts';
+import {loadServerConfig, DEFAULT_SUPABASE_URL} from '../server/config.ts';
+const column=(...values)=>({values:values.map(x=>[x])});
+const source=(id,status='Confirmed / Verified')=>[column('Unit ID',id), column('Verification Status',status), column('Inventory Status','Available')];
+test('confirmation requires both exact status columns and a unique code across tabs',()=>{
+  assert.deepEqual([...confirmedCodes([...source('A'),...source('B','Availability to Confirm')])],['A']);
+  assert.equal(confirmedCodes([...source('A'),...source(' a ')]).size,0);
+  const data=[...source('A'),...source('B')];
+  data[2].values[1]=['Sold'];
+  assert.deepEqual([...confirmedCodes(data)],['B']);
+  data[4].values[0]=['Other'];
+  assert.throws(()=>confirmedCodes(data));
+  assert.throws(()=>confirmedCodes(data.slice(0,3)));
+});
+test('coalesce sheet reads, reject stale results and recover after an outage',async()=>{
+  let n=0,now=0;
+  const read=cachedConfirmation(async()=>{n++;if(n===2)throw Error('outage');return new Set([n]);},()=>now);
+  await Promise.all([read(),read(),read()]);
+  assert.equal(n,1); now=120001;
+  await assert.rejects(read());
+  assert.deepEqual([...(await read())],[3]);
+});
+test('legacy auth aliases are scoped to preview and pinned project only',()=>{
+  const previous=process.env;
+  try {
+    process.env={VERCEL_ENV:'preview',TLC_AUTH_URL:DEFAULT_SUPABASE_URL,TLC_AUTH_ANON_KEY:'sb_publishable_fixture'};
+    assert.equal(loadServerConfig().supabaseAnonKey,'sb_publishable_fixture');
+    process.env.TLC_AUTH_ANON_KEY='sb_secret_fixture';
+    assert.equal(loadServerConfig().supabaseAnonKey,'');
+    process.env.TLC_AUTH_ANON_KEY='sb_publishable_fixture';
+    process.env.TLC_AUTH_URL='https://other.invalid';
+    assert.equal(loadServerConfig().supabaseAnonKey,'');
+    process.env.TLC_AUTH_URL=DEFAULT_SUPABASE_URL;
+    process.env.VERCEL_ENV='production';
+    assert.equal(loadServerConfig().supabaseAnonKey,'');
+  } finally {process.env=previous;}
+});

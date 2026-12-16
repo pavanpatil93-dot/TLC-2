@@ -90,3 +90,88 @@ test('legacy combined unit and area columns stay out of public GIA listings', ()
   assert.equal(projected.unitNumber, '');
   assert.equal(raw.unitNumber, '999');
 });
+
+import { once } from 'node:events';
+import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
+import { UserRole } from '../src/types/tlc.js';
+
+async function withReleaseApi(check:(base:string, audit:string[], leads:string[])=>Promise<void>) {
+  const audit:string[]=[], leads:string[]=[];
+  const active=(role:string)=>({id:'fixture-user',role,status:'Active',tokenVerified:true,email:'test@example.invalid'});
+  const tokens:Record<string,string>={client:UserRole.CLIENT,owner:UserRole.OWNER,broker:UserRole.BROKER,
+    developer:UserRole.DEVELOPER,admin:UserRole.ADMIN,super:UserRole.SUPER_ADMIN,readonly:UserRole.READ_ONLY};
+  let signedOut=false;
+  const session={ok:true,statusCode:200,data:{accessToken:'client',refreshToken:'fixture-refresh',principal:active(UserRole.CLIENT)}};
+  const held={...gia,id:'held',propertyCode:'HOLD'};
+  const rows=[gia,held,{...gia,id:'pending',propertyCode:'PENDING',verificationStatus:VerificationStatus.PENDING}];
+  const deps={
+    config:{isProduction:false,resolvedAllowedOrigins:[]},
+    authService:{
+      verifyAccessToken:async(t:string)=>t==='suspended'?{...active(UserRole.ADMIN),status:'Suspended'}:
+        tokens[t] && !(signedOut&&t==='client') ? active(tokens[t]):null,
+      signInWithPassword:async(email:string,password:string)=>email==='test@example.invalid'&&password==='fixture'?session:{ok:false,statusCode:401},
+      refreshSession:async(token:string)=>!signedOut&&token==='fixture-refresh'?session:{ok:false,statusCode:401},
+      signOut:async()=>{signedOut=true;return {ok:true,statusCode:200};}
+    },
+    masterSheet:{confirmedInventoryCodes:async()=>new Set([gia.propertyCode,'PENDING'])},
+    db:{isConfigured:()=>true,listProperties:async()=>rows,listProjects:async()=>[project],listCentralMedia:async()=>[],
+      getPropertyByIdOrCode:async(key:string)=>rows.find(p=>p.id===key||p.propertyCode===key)??null,
+      recordAuditLog:async(entry:{action:string})=>audit.push(entry.action),
+      createEnquiry:async(entry:{kind:string})=>{leads.push(entry.kind);return entry;}}
+  } as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try {
+    await once(server,'listening');
+    const addr=server.address(); assert.ok(addr&&typeof addr!=='string');
+    await check('http://127.0.0.1:'+addr.port+'/api',audit,leads);
+  } finally {server.close();server.closeAllConnections();}
+}
+const post=(url:string,body:unknown,headers:Record<string,string>={})=>fetch(url,{
+  method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+test('release HTTP login, refresh, session restoration and logout with disposable provider',()=>withReleaseApi(async base=>{
+  const auth=base+'/auth/';
+  assert.equal((await post(auth+'login',{})).status,401);
+  const login=await post(auth+'login',{email:'test@example.invalid',password:'fixture'});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie')||'';
+  for(const rule of ['HttpOnly','Secure','SameSite=Strict','Path=/api/auth'])assert.ok(cookie.includes(rule));
+  assert.ok(!(await login.text()).includes('fixture-refresh'));
+  const headers={cookie:cookie.split(';')[0],'X-Requested-With':'TLC-Session'};
+  assert.equal((await post(auth+'refresh',{},{cookie:headers.cookie})).status,403);
+  assert.equal((await post(auth+'refresh',{},headers)).status,200);
+  const session=()=>fetch(auth+'session',{headers:{Authorization:'Bearer client'}});
+  assert.equal((await session()).status,200);
+  assert.equal((await post(auth+'logout',{},headers)).status,200);
+  assert.equal((await session()).status,401);
+  assert.equal((await post(auth+'refresh',{},headers)).status,401);
+}));
+test('release listing editor protects held records and audits staff reads',()=>withReleaseApi(async(base,audit)=>{
+  for(const key of ['','client','broker','owner','developer','readonly','suspended','admin','super']){
+    const response=await fetch(base+'/admin/listing-editor/held',{headers:key?{Authorization:'Bearer '+key}:{}});
+    const allowed=['admin','super'].includes(key);
+    assert.equal(response.status,allowed?200:key?403:401,key);
+    assert.match(response.headers.get('cache-control')||'',/no-store/);
+    assert.equal((await response.text()).includes('PRIVATE_PHONE'),allowed);
+  }
+  assert.deepEqual(audit,['VIEW_CONFIDENTIAL_PROPERTY_VAULT','VIEW_CONFIDENTIAL_PROPERTY_VAULT']);
+}));
+test('release customer discovery, direct links, enquiry and visit all enforce confirmation',()=>withReleaseApi(async(base,audit,leads)=>{
+  const result=await fetch(base+'/properties/public');
+  const body=await result.json();
+  assert.equal(body.count,1);
+  assert.equal(body.items[0].id,gia.id);
+  assert.ok(!JSON.stringify(body).includes('PRIVATE_'));
+  assert.equal((await fetch(base+'/public/properties/held')).status,404);
+  assert.equal((await fetch(base+'/public/properties/'+gia.id)).status,200);
+  const submit=(propertyId:string,kind:string,contactConsent=true)=>post(base+'/enquiries/public',{
+    requesterName:'Synthetic visitor',requesterPhone:'9000000000',contactConsent,propertyId,kind});
+  assert.equal((await submit('held','Site Visit')).status,404);
+  assert.equal((await submit(gia.id,'Site Visit',false)).status,400);
+  for(const kind of ['Property Enquiry','Site Visit']){
+    const receipt=await submit(gia.id,kind);
+    assert.equal(receipt.status,201);
+    assert.ok(!(await receipt.text()).includes('PRIVATE_'));
+  }
+  assert.deepEqual(leads,['Property Enquiry','Site Visit']);
+  assert.deepEqual(audit,['PUBLIC_ENQUIRY_SUBMITTED','PUBLIC_ENQUIRY_SUBMITTED']);
+}));
