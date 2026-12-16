@@ -1,6 +1,6 @@
 // DEV07 submission candidate: pending review only. No external writes or publication.
-import {createHash,createHmac,randomUUID} from 'node:crypto';
-import {canUseIntake,openDraft,reviewIntake,sealDraft,validateFiles} from './smartIntakeRuntime.mjs';
+import {createCipheriv,createDecipheriv,randomBytes,createHmac,randomUUID} from 'node:crypto';
+import {canUseIntake,openDraft,reviewIntake,validateFiles} from './smartIntakeRuntime.mjs';
 import {duplicateFingerprint} from './smartIntakeCore.mjs';
 export const AUTHORIZED_SHEET='1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0';
 const normalized=v=>typeof v==='string'?v.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' '):'';
@@ -25,6 +25,18 @@ export function canonicalCandidates(records,canonical){
   return false;
  });
 }
+// Durable queue encryption is separate from expiring browser draft tokens.
+export function encryptQueuePayload(payload,actor,secret){
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(secret,'hex'),iv);
+ cipher.setAAD(Buffer.from('tlc-intake-queue-v1:'+actor));
+ const bytes=Buffer.concat([cipher.update(JSON.stringify(payload),'utf8'),cipher.final()]);
+ return Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64url');
+}
+export function decryptQueuePayload(token,actor,secret){
+ const b=Buffer.from(token,'base64url'),cipher=createDecipheriv('aes-256-gcm',Buffer.from(secret,'hex'),b.subarray(0,12));
+ cipher.setAAD(Buffer.from('tlc-intake-queue-v1:'+actor));cipher.setAuthTag(b.subarray(12,28));
+ return JSON.parse(Buffer.concat([cipher.update(b.subarray(28)),cipher.final()]).toString('utf8'));
+}
 export function prepareSubmission(body,p,secret,now=Date.now()){
  if(!canUseIntake(p))reject('FORBIDDEN',403);
  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['token','requestKey','files','associations'].includes(k))||!/^[-_a-zA-Z0-9]{16,100}$/.test(body.requestKey??''))reject('INVALID_REQUEST');
@@ -45,7 +57,7 @@ export function prepareSubmission(body,p,secret,now=Date.now()){
  const payload={records:checked.records,files,associations:associations.map(a=>({fileId:a.fileId,recordIndex:a.recordIndex,category:a.category,isCover:a.isCover,approval:'pending'})).sort((a,b)=>a.fileId.localeCompare(b.fileId))};
  const fingerprint=digest(payload,secret);
  // Attachments remain encrypted in the private queue; never return original bytes.
- const encryptedPayload=sealDraft({...payload,attachmentBytes:(body.files??[]).map(f=>({id:f.id,base64:f.base64}))},p.id,secret,now);
+ const encryptedPayload=encryptQueuePayload({...payload,attachmentBytes:(body.files??[]).map(f=>({id:f.id,base64:f.base64}))},p.id,secret);
  const recordKeys=checked.records.map(r=>{
   const f=r.fields;let k=duplicateFingerprint(r);
   if(!k&&r.kind==='contact')k=JSON.stringify(['contact',phone(f.contactPhone),normalized(f.contactType)]);
@@ -65,6 +77,11 @@ export function createSubmissionService({store,readCanonical,secret,sheetId}){
    if(prior){if(prior.fingerprint!==input.fingerprint)reject('IDEMPOTENCY_CONFLICT',409);return prior.receipt;}
    const duplicates=canonicalCandidates(input.records,await readCanonical());
    return store.insert({...input,id:'INT-'+randomUUID(),duplicates});
+  },
+  async recoverRequest(requestKey,p){
+   if(!canUseIntake(p))reject('FORBIDDEN',403);
+   if(typeof requestKey!=='string'||!/^[-_a-zA-Z0-9]{16,100}$/.test(requestKey))reject('INVALID_REQUEST');
+   const r=await store.find(p.id,requestKey);if(!r)reject('NOT_FOUND',404);return r.receipt;
   },
   async status(id,p){
    if(!canUseIntake(p))reject('FORBIDDEN',403);
