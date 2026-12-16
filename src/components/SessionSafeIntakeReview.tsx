@@ -13,7 +13,7 @@ export function decodeIntakeReview(raw:unknown,sourceId:string):IntakeReviewMode
   const r=raw as IntakeReviewModel;
   if(r.sourceId!==sourceId||!token.test(r.version)||!/^[a-f0-9]{64}$/.test(r.fingerprint)||!['single','separated','review-required'].includes(r.result.status)||!Array.isArray(r.result.drafts)||r.result.drafts.length>20)return null;
   if(r.result.status==='single'&&r.result.drafts.length!==1||r.result.status==='separated'&&r.result.drafts.length<2)return null;
-  const drafts=r.result.drafts.map(d=>{
+  const drafts=r.result.drafts.map((d: IntakeReviewModel['result']['drafts'][number])=>{
    if(d.requiresReview!==true||!['commercial','residential','multiple-or-conflicting','requirement','unclear'].includes(d.classification)||!d.fields||!Array.isArray(d.evidence)||!Number.isInteger(d.completeness.percent)||d.completeness.percent<0||d.completeness.percent>100||!Array.isArray(d.completeness.missing))throw Error('invalid');
    if(r.result.status!=='review-required'&&d.classification!=='commercial')throw Error('invalid');
    const fields:Record<string,string|number>={};
@@ -21,9 +21,9 @@ export function decodeIntakeReview(raw:unknown,sourceId:string):IntakeReviewMode
     if(!allowedFields.has(k)||!(typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1e12||typeof v==='string'&&v.length<=100&&/^[\p{L}\p{M}\p{N} .,&()'-]+$/u.test(v)&&!/(?:\d[\s().-]*){7,}|www\.|wa\.me/i.test(v)))throw Error('invalid');
     fields[k]=v;
    }
-   const evidence=d.evidence.map(e=>{if(!Object.hasOwn(fields,e.field)||e.value!==fields[e.field]||!Number.isSafeInteger(e.line)||e.line<1||!Number.isSafeInteger(e.segment)||e.segment<1)throw Error('invalid');return {field:e.field,value:e.value,line:e.line,segment:e.segment};});
+   const evidence=d.evidence.map((e: IntakeReviewModel['result']['drafts'][number]['evidence'][number])=>{if(!Object.hasOwn(fields,e.field)||e.value!==fields[e.field]||!Number.isSafeInteger(e.line)||e.line<1||!Number.isSafeInteger(e.segment)||e.segment<1)throw Error('invalid');return {field:e.field,value:e.value,line:e.line,segment:e.segment};});
    if(Object.keys(fields).some(k=>!evidence.some(e=>e.field===k)))throw Error('invalid');
-   const missing=d.completeness.missing;if(missing.some(k=>!['type','transaction','project','locality','area','primaryAmount','monthlyRentalIncome'].includes(k)))throw Error('invalid');
+   const missing=d.completeness.missing;if(missing.some((k: string)=>!['type','transaction','project','locality','area','primaryAmount','monthlyRentalIncome'].includes(k)))throw Error('invalid');
    return {classification:d.classification,fields,evidence,completeness:{percent:d.completeness.percent,missing:[...missing]},requiresReview:true};
   });
   return {sourceId:r.sourceId,version:r.version,fingerprint:r.fingerprint,result:{status:r.result.status,drafts}};
