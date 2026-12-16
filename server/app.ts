@@ -1,3 +1,4 @@
+import { directoryProjects, directoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
@@ -1308,9 +1309,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get('/api/projects', async (req, res) => {
     try {
       const staffViewer = Boolean(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role));
-      const visibleProjects = (projects: DirectoryProject[]) => staffViewer ? projects : projects.map(project => ({ ...project, builderPocName: undefined, builderPocPhone: undefined }));
       res.setHeader('Cache-Control', 'private, no-store');
-      const forceRefresh = req.query.refresh === 'true';
+      const forceRefresh = staffViewer && req.query.refresh === 'true';
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
       let approvedMedia: Awaited<ReturnType<typeof db.listCentralMedia>> = [];
       let dbAvailable = false;
@@ -1348,36 +1348,29 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                   a.officialName.localeCompare(b.officialName)
                 )
               : live.projects).filter((p) => p.division === 'Commercial');
-          const combinedProjects = dbAvailable ? await db.applyProjectEdits(directory) : directory;
-
-          const dbMasterSheetCount = dbProjects.filter((p) => p.id.startsWith('prj-')).length;
-          if (dbAvailable && (forceRefresh || dbMasterSheetCount !== live.projects.length)) {
-            await db.reconcileMasterSheetProjects(live.projects).catch(() => {
-              // Do not block API response if reconciliation fails transiently
-            });
-          }
-
-          const commercialCount = combinedProjects.filter((p) => p.division === 'Commercial').length;
-          const residentialCount = combinedProjects.filter((p) => p.division === 'Residential').length;
+          // A directory GET must never reconcile or mutate stored inventory.
+          const combinedProjects = directoryProjects(dbAvailable ? await db.applyProjectEdits(directory) : directory, staffViewer);
+          const commercialCount = combinedProjects.length;
+          const residentialCount = 0;
 
           res.json({
             ok: true,
             source: 'tlc-master-sheet-live',
             mediaAvailable,
-            sheetIdSuffix: live.sheetId.slice(-5),
+            sheetIdSuffix: staffViewer ? live.sheetId.slice(-5) : undefined,
             count: combinedProjects.length,
             commercialCount,
             residentialCount,
             stats: {
-              ...live.stats,
+              ...(staffViewer ? live.stats : {}),
               totalActiveProjects: combinedProjects.length,
               commercialProjects: commercialCount,
               residentialProjects: residentialCount,
             },
-            tabsScanned: live.tabsScanned,
+            tabsScanned: staffViewer ? live.tabsScanned : undefined,
             fetchedAt: live.fetchedAt,
-            projects: visibleProjects(combinedProjects),
-            centralMediaLibrary: staffViewer ? approvedMedia : approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
+            projects: combinedProjects,
+            centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
           });
           return;
         } catch (liveErr) {
@@ -1390,18 +1383,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       dbProjects = dbProjects.filter((p) => p.division === 'Commercial');
       if (dbProjects.length > 0) {
-        const commercialCount = dbProjects.filter((p) => p.division === 'Commercial').length;
-        const residentialCount = dbProjects.filter((p) => p.division === 'Residential').length;
+        const storedProjects = directoryProjects(await db.applyProjectEdits(dbProjects), staffViewer);
+        const commercialCount = storedProjects.length;
+        const residentialCount = 0;
         res.json({
           ok: true,
           source: 'supabase-postgres',
           mediaAvailable,
           directoryFreshness: 'stored',
-          count: dbProjects.length,
+          count: storedProjects.length,
           commercialCount,
           residentialCount,
-          projects: visibleProjects(await db.applyProjectEdits(dbProjects)),
-          centralMediaLibrary: staffViewer ? approvedMedia : approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
+          projects: storedProjects,
+          centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
         });
         return;
       }
@@ -1412,7 +1406,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           code: 'UNAUTHORIZED_MASTER_SHEET',
           message: 'The authorized project directory is temporarily unavailable.',
           projects: [],
-          centralMediaLibrary: staffViewer ? approvedMedia : approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
+          centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
         });
         return;
       }
@@ -1423,7 +1417,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         message:
           'The project directory is temporarily unavailable. Please retry shortly.',
         projects: [],
-        centralMediaLibrary: staffViewer ? approvedMedia : approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
+        centralMediaLibrary: directoryMedia(approvedMedia, staffViewer),
       });
     } catch (err) {
       // Keep operator-only configuration details out of anonymous responses.
