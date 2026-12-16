@@ -7,7 +7,7 @@ on:
       - inventory/segment03-runtime-integration-20261216
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       inventory-fixture-postgres:
         image: postgres:16
