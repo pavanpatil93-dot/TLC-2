@@ -1,3 +1,4 @@
+import { SmartIntakeScreen } from './screens/SmartIntakeScreen';
 import { useTraffic } from './lib/traffic';
 import React, { useState } from 'react';
 import { DirectoryProject, PropertyItem } from './types/tlc';
@@ -98,6 +99,8 @@ export const TlcWorkspaceRouter: React.FC = () => {
             onOpenProperty={(p) => setDetailPropertyId(p.id)}
           />
         );
+      case 'intake':
+        return <SmartIntakeScreen />;
       case 'upload':
         return <PropertyUploadScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
       case 'my-listings':
