@@ -69,6 +69,9 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
       className={'min-h-11 rounded-lg border px-3 text-sm font-medium '+(value===o?'border-orange-600 bg-orange-50 text-orange-900':'border-stone-300')}>{o}</button>
   )}</div>;
 }
+// Launch safety: re-enable only after multilingual intake acceptance.
+const ENABLE_WHATSAPP_INTAKE = false;
+
 type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
 
 interface PropertyUploadScreenProps {
@@ -943,7 +946,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   // WhatsApp Extractor Handler
   const handleExtractWhatsApp = () => {
-    if (!waText.trim() || saving || mediaUploading || loadingEdit) return;
+    if (!ENABLE_WHATSAPP_INTAKE || !waText.trim() || saving || mediaUploading || loadingEdit) return;
     if (editingId && !window.confirm('Start a new listing from this message? Unsaved changes to the current form will be discarded.')) return;
     const parsed = parseWhatsAppPropertyText(waText);
     resetForm(parsed.tab);
@@ -1018,7 +1021,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               ['bulk', 'Bulk CSV / Excel', FileSpreadsheet],
               ['queue', `Review & Photo Audit (${submissionQueue.length})`, ShieldCheck],
             ] as [UploadStudioMode, string, React.ComponentType<{ className?: string }>][]
-          ).map(([id, label, Icon]) => (
+          ).filter(([id]) => ENABLE_WHATSAPP_INTAKE || id !== 'whatsapp').map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
@@ -2212,7 +2215,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       )}
 
       {/* MODE 2: WHATSAPP / SMART TEXT EXTRACTOR */}
-      {mode === 'whatsapp' && (
+      {ENABLE_WHATSAPP_INTAKE && mode === 'whatsapp' && (
         <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4 text-xs max-w-4xl">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
             <div>
