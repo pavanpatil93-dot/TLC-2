@@ -685,6 +685,7 @@ export type AppRoute =
   | 'project-detail'
   | 'reverification'
   | 'upload'
+  | 'intake'
   | 'my-listings'
   | 'tlc-connect'
   | 'enquiries'
