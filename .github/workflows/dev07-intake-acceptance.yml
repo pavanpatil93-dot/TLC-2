@@ -1,0 +1,24 @@
+name: DEV07 isolated intake acceptance
+on:
+  push:
+    branches: [dev07/smart-intake-20261216]
+permissions:
+  contents: read
+jobs:
+  intake-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/smart-intake-core.test.mjs tests/smart-intake-private-text.test.mjs tests/smart-intake-runtime.test.mjs
+  application-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
