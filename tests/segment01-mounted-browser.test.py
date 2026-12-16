@@ -194,7 +194,7 @@ class MountedTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('document.body.style.overflow'),'')
 
     def test_auth_dialog_responsive_bounds(self):
-        for width in (320,390,768,1280):
+        for width in (320,360,390,430,768,1024,1440):
             self.page.set_viewport_size({'width':width,'height':844})
             dialog = self.open_auth_from_drawer()
             box = dialog.bounding_box()
@@ -204,6 +204,25 @@ class MountedTests(unittest.TestCase):
             self.assertLessEqual(box['y']+box['height'],845)
             dialog.get_by_role('button',name='Close sign in dialog').click()
             dialog.wait_for(state='detached')
+
+    def test_mobile_navigation_role_matrix(self):
+        for role, expected in [('GUEST',['Home','Explore','Projects','Saved','Account']),
+                               ('CLIENT',['Home','Explore','Saved','Enquiries']),
+                               ('BROKER',['Home','Explore','Inventory','Enquiries']),
+                               ('OWNER',['Home','Explore','My Properties','Enquiries'])]:
+            self.account('synthetic-'+role,role)
+            for width in (320,360,390,430,768,1024,1440):
+                with self.subTest(role=role,width=width):
+                    self.page.set_viewport_size({'width':width,'height':844})
+                    nav=self.page.get_by_role('navigation',name='Mobile navigation')
+                    if width < 1024:
+                        nav.wait_for(state='visible')
+                        self.assertEqual(nav.get_by_role('button').all_inner_texts(),expected)
+                        for button in nav.get_by_role('button').all():
+                            self.assertGreaterEqual(button.bounding_box()['height'],44)
+                    else:
+                        nav.wait_for(state='hidden')
+                    self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'),width+1)
 
     def test_auth_reopen_clears_email_and_password(self):
         dialog = self.open_auth_from_drawer()
