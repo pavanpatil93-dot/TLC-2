@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { createEmailConfirmationHarness } from '../server/authConfirmationHttp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGuardedConfirmation, type ConfirmationAdmissionRepository, type Admission, type ConfirmationReceipt } from '../server/authConfirmationAdmission.js';
@@ -94,4 +96,22 @@ test('receipt CAS rejects foreign claim and terminal overwrite',async()=>{
  assert.equal(await f.repo.complete({tokenDigest:'b',claimId:'wrong',outcome:'confirmed'}),false);
  assert.equal(await f.repo.complete({tokenDigest:'b',claimId:'c',outcome:'invalid'}),true);
  assert.equal(await f.repo.complete({tokenDigest:'b',claimId:'c',outcome:'confirmed'}),false);
+});
+
+test('two loopback HTTP workers share one replay claim and sanitized receipt',async()=>{
+ const f=fixture();let calls=0;
+ const confirm=async()=>{calls++;return success();};
+ const origin='https://synthetic.example.invalid';
+ const make=()=>createEmailConfirmationHarness({origin,auth:{confirmEmailVerification:confirm},guardedConfirm:createGuardedConfirmation({repository:f.repo,hmacKey,confirm})}).listen(0,'127.0.0.1');
+ const a=make(),b=make();
+ try{
+   await Promise.all([once(a,'listening'),once(b,'listening')]);
+   const request=(server:typeof a)=>{
+     const addr=server.address();assert.ok(addr&&typeof addr==='object');
+     return fetch('http://127.0.0.1:'+addr.port+'/api/auth/verify-email/confirm',{method:'POST',headers:{Origin:origin,'X-Requested-With':'TLC-Email-Confirmation','Content-Type':'application/json'},body:JSON.stringify(command)});
+   };
+   const results=await Promise.all([request(a),request(b)]);
+   assert.deepEqual(results.map(x=>x.status).sort(),[200,409]);assert.equal(calls,1);
+   for(const res of results){assert.match(res.headers.get('cache-control')||'',/no-store/);assert.equal(res.headers.get('set-cookie'),null);assert.deepEqual(await res.json(),res.status===200?{ok:true,code:'EMAIL_CONFIRMED'}:{ok:false,code:'CONFIRMATION_ALREADY_ATTEMPTED'});}
+ }finally{await Promise.all([a,b].map(server=>new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()))));}
 });
