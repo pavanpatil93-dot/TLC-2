@@ -43,3 +43,17 @@ test('ordinary sale and lease lead matching retains its existing transaction beh
   assert.deepEqual(matchPropertiesForLead([vacant, rental], {...lead, transaction: 'Sale'}).map(x => x.property.id), ['vacant']);
   assert.deepEqual(matchPropertiesForLead([vacant, rental], {...lead, transaction: 'Lease'}).map(x => x.property.id), ['rental']);
 });
+
+test('missing possession and furnishing cannot crash or earn qualification', () => {
+  const partial = {...investment, possession: undefined, furnishing: undefined} as unknown as PropertyItem;
+  const furnishedLead = {...lead, requirement: 'Furnished office investment'};
+  const result = matchPropertiesForLead([partial], furnishedLead)[0];
+  assert.ok(result);
+  assert.ok(result.mismatchNotes.includes('Possession unknown'));
+  assert.ok(result.mismatchNotes.includes('Furnishing unknown'));
+  assert.ok(!result.reasons.includes('Ready / Immediate possession'));
+  assert.ok(!result.reasons.includes('Matches Furnished'));
+  const complete = matchPropertiesForLead([investment], furnishedLead)[0];
+  assert.ok(complete);
+  assert.ok(complete.score > result.score);
+});
