@@ -3,11 +3,41 @@ import type { Pool } from 'pg';
 import type { DirectoryProject, PropertyEnquiry } from '../src/types/tlc.js';
 import { TLC_ENQUIRY_CONTACT_CONSENT_VERSION } from '../src/types/tlc.js';
 import type { AuthenticatedPrincipal } from './roles.js';
+import { canSubmitEnquiry } from './enquiryIngressPolicy.js';
 import { validAsset } from './brochurePolicy.mjs';
 
+export type DeliveryDestination='commercial_crm_sheet'|'admin_email'|'admin_whatsapp';
+export interface DeliveryJob { enquiry_id:string; destination:DeliveryDestination; payload:PropertyEnquiry }
 export interface BrochureAsset { project_id: string; object_key: string; sha256: string; enabled: boolean }
 export function createBrochureRepository(pool: () => Pool) {
   return {
+    // A single durable claim is committed BEFORE any irreversible remote call.
+    async claimDelivery(projectId: string, destination: DeliveryDestination) {
+      const {rows}=await pool().query<DeliveryJob>(`WITH next AS (
+        SELECT o.enquiry_id,o.destination FROM tlc_brochure_outbox o
+        JOIN tlc_brochure_enquiry_receipts r USING(enquiry_id)
+        WHERE r.project_id=$1 AND o.destination=$2 AND o.state='pending' AND o.attempted_at IS NULL
+        ORDER BY o.created_at,o.enquiry_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED
+      ), claimed AS (
+        UPDATE tlc_brochure_outbox o SET attempted_at=now(),last_result='claimed'
+        FROM next n WHERE o.enquiry_id=n.enquiry_id AND o.destination=n.destination
+        RETURNING o.enquiry_id,o.destination
+      ) SELECT c.enquiry_id,c.destination,e.payload FROM claimed c JOIN tlc_enquiries e ON e.id=c.enquiry_id`,[projectId,destination]);
+      return rows[0]??null;
+    },
+    async pendingSheetReconciliation(projectId:string) {
+      const {rows}=await pool().query<DeliveryJob>(`SELECT o.enquiry_id,o.destination,e.payload FROM tlc_brochure_outbox o
+      JOIN tlc_brochure_enquiry_receipts r USING(enquiry_id) JOIN tlc_enquiries e ON e.id=o.enquiry_id
+      WHERE r.project_id=$1 AND o.destination='commercial_crm_sheet' AND o.state='pending'
+      AND o.attempted_at IS NOT NULL AND o.attempted_at<now()-interval '2 minutes'
+      ORDER BY o.attempted_at LIMIT 1`,[projectId]);
+      return rows[0]??null;
+    },
+    async finishDelivery(job:DeliveryJob, delivered:boolean, reason:string) {
+      await pool().query(`UPDATE tlc_brochure_outbox SET state=CASE WHEN $3 THEN 'delivered' ELSE state END,
+      delivered_at=CASE WHEN $3 THEN now() ELSE delivered_at END,last_result=$4
+      WHERE enquiry_id=$1 AND destination=$2 AND state='pending' AND attempted_at IS NOT NULL`,[job.enquiry_id,job.destination,delivered,reason]);
+    },
     async get(projectId: string): Promise<BrochureAsset | null> {
       const { rows } = await pool().query<BrochureAsset>('SELECT project_id,object_key,sha256,enabled FROM tlc_project_brochures WHERE project_id=$1',[projectId]);
       const a = rows[0]; return a && validAsset(a.project_id,a.sha256,a.object_key) ? a : null;
@@ -25,6 +55,7 @@ export function createBrochureRepository(pool: () => Pool) {
       return rows[0];
     },
     async capture(project: DirectoryProject, expected: BrochureAsset, principal: AuthenticatedPrincipal): Promise<{enquiryId:string; repeated:boolean}|null> {
+      if(!canSubmitEnquiry(principal)||project.division!=='Commercial'||project.verificationStatus!=='Developer Verified'||!validAsset(project.id,expected.sha256,expected.object_key))return null;
       const client=await pool().connect();
       try {
         await client.query('BEGIN');

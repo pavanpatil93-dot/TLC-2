@@ -232,7 +232,7 @@ function createServiceAccountJwt(
   return `${signingInput}.${base64UrlEncode(signature)}`;
 }
 
-async function fetchGoogleAccessToken(
+export async function fetchGoogleAccessToken(
   email: string,
   privateKey: string,
   readWrite: boolean

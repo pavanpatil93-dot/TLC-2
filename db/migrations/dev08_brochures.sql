@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS tlc_brochure_outbox (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(enquiry_id,destination)
 );
+-- Also upgrades an existing Cycle 01 disposable schema.
+ALTER TABLE tlc_brochure_outbox ADD COLUMN IF NOT EXISTS attempted_at timestamptz;
+ALTER TABLE tlc_brochure_outbox ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
+ALTER TABLE tlc_brochure_outbox ADD COLUMN IF NOT EXISTS last_result text;
 ALTER TABLE tlc_project_brochures ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tlc_brochure_enquiry_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tlc_brochure_download_events ENABLE ROW LEVEL SECURITY;

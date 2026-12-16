@@ -2,10 +2,20 @@ name: DEV08 brochure policy
 on:
   push:
     branches: ['dev08/**']
-    paths: ['server/brochure*','tests/brochure*','.github/workflows/dev08-brochure.yml','server/app.ts','server/db.ts','src/components/ProjectBrochureButton.tsx','src/screens/ProjectDetailPage.tsx']
 jobs:
   policy:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: tlc_brochure_fixture
+          POSTGRES_USER: tlc_fixture
+          POSTGRES_PASSWORD: fixture-only-password
+        ports: ['55434:5432']
+        options: >-
+          --health-cmd "pg_isready -U tlc_fixture -d tlc_brochure_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -14,3 +24,6 @@ jobs:
       - run: node --test tests/brochure-policy.test.mjs
       - run: npm ci
       - run: npm run lint
+      - run: npx --no-install tsx --test tests/brochure-runtime.test.ts
+        env:
+          TLC_SYNTHETIC_BROCHURE_DB: '1'

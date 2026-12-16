@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { DeliveryDestination } from './brochureRepository.js';
 import type { Express, RequestHandler } from 'express';
 import { createClient } from '@supabase/supabase-js';
 import type { ServerRuntimeConfig } from './config.js';
@@ -14,6 +16,11 @@ export function privateBrochureSigner(config:ServerRuntimeConfig) {
   return async (asset:BrochureAsset):Promise<string>=>{
     const {data:info,error:infoError}=await client.storage.getBucket(bucket);
     if(infoError||!info||info.public!==false) throw Error('Private brochure storage unavailable');
+    // Validate actual content, not just the claimed SHA in the path. Storage upload must also disallow upsert.
+    const {data:blob,error:readError}=await client.storage.from(bucket).download(asset.object_key,{}, {signal:AbortSignal.timeout(10000),cache:'no-store'});
+    if(readError||!blob||blob.size<5||blob.size>20*1024*1024||blob.type.split(';')[0]!=='application/pdf')throw Error('Invalid PDF');
+    const bytes=Buffer.from(await blob.arrayBuffer());
+    if(bytes.subarray(0,5).toString()!=='%PDF-'||createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw Error('PDF digest mismatch');
     const {data,error}=await client.storage.from(bucket).createSignedUrl(asset.object_key,60,{download:true});
     if(error||!data?.signedUrl)throw Error('Brochure unavailable');
     const signed=new URL(data.signedUrl);
@@ -28,6 +35,7 @@ export function mountBrochureRoutes(app:Express,deps:{
   canAdmin:RequestHandler;
   signer:ReturnType<typeof privateBrochureSigner>;
   enabled:boolean;
+  deliver?:(projectId:string,destination:DeliveryDestination)=>Promise<{state:string}>;
 }){
   const {repo,findProject,signer}=deps;
   const ready=deps.enabled&&!!repo&&!!signer;
@@ -53,6 +61,12 @@ export function mountBrochureRoutes(app:Express,deps:{
       if(!receipt){res.status(409).json({ok:false,message:'Brochure changed. Please retry.'});return;}
       res.json({ok:true,downloadUrl,repeated:receipt.repeated});
     }catch{unavailable(res);}
+  });
+  app.post('/api/admin/projects/:projectId/brochure/deliver',deps.canAdmin,async(req,res)=>{
+    if(!ready||!deps.deliver){unavailable(res);return;}
+    const id=req.params.projectId,destination=req.body?.destination;
+    if(!validProjectId(id)||!['commercial_crm_sheet','admin_email','admin_whatsapp'].includes(destination)||Object.keys(req.body??{}).length!==1){res.sendStatus(400);return;}
+    try{res.json({ok:true,...await deps.deliver(id,destination)});}catch{unavailable(res);}
   });
   app.get('/api/admin/projects/:projectId/brochure',deps.canAdmin,async(req,res)=>{
     if(!ready){unavailable(res);return;}

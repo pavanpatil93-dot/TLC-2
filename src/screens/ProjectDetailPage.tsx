@@ -32,6 +32,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
 import { ProjectUnitMatrix } from '../components/ProjectUnitMatrix';
+import { ProjectBrochureAdmin } from '../components/ProjectBrochureAdmin';
 import { ProjectBrochureButton } from '../components/ProjectBrochureButton';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
 
@@ -52,6 +53,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     activeReferral,
     myReferralToken,
     isStaffSession,
+    activeAccount,
     portalView,
     setRoute,
     setFilter,
@@ -393,6 +395,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               <a href={`https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, please share the brochure for ${project.officialName} (${project.locality}).\n${canonicalUrl}`)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/> Request brochure</a>
             </div>
           </section>
+          {isStaff && activeAccount.role === 'Super Administrator' && <ProjectBrochureAdmin key={project.id} projectId={project.id}/>}
           {/* Centralized Project & Tower Gallery with Lightbox */}
           <ArchitecturalMediaShowcase
             mode="project"

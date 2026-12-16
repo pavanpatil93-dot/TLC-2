@@ -1,3 +1,4 @@
+import { createBrochureDelivery } from './brochureDelivery.js';
 import { mountBrochureRoutes, privateBrochureSigner } from './brochureRoutes.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
@@ -258,6 +259,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const brochureEnabled = process.env.TLC_BROCHURES_ENABLED === 'true';
   if (brochureEnabled) mountBrochureRoutes(app,{
     enabled:true,repo:db.brochures,signer:privateBrochureSigner(config),
+    deliver:db.brochures?createBrochureDelivery(config,db.brochures):undefined,
     canDownload:requirePermission(canSubmitEnquiry,'An active authenticated account is required.'),
     canAdmin:requirePermission(p=>p.tokenVerified===true&&p.status==='Active'&&p.role===UserRole.SUPER_ADMIN,'Super Administrator required.'),
     findProject:async(id)=>{
