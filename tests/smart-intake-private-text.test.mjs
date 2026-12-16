@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parsePrivateIntakeText} from '../server/smartIntakePrivateText.mjs';
+test("English rent and explicit built-up",()=>assert.equal((()=>{const x=parsePrivateIntakeText("Office for lease; rent 55k; built-up 804 sqft","listing").raw.records[0].fields;return x.rent===55000&&x.builtUpArea===804&&x.transaction==="Lease"})(),true));
+test("Marathi numerals and lakh",()=>assert.equal((()=>parsePrivateIntakeText("ऑफिस भाड्याने; भाडे ५५ हजार; कार्पेट ४७६","listing").raw.records[0].fields.rent===55000)(),true));
+test("Hindi crore",()=>assert.equal((()=>parsePrivateIntakeText("कार्यालय बिक्री के लिए; बिक्री मूल्य १.४५ करोड़","listing").raw.records[0].fields.salePrice===14500000)(),true));
+test("Ambiguous repeated rent withheld",()=>assert.equal((()=>!Object.hasOwn(parsePrivateIntakeText("rent 50k; rent 55k","listing").raw.records[0].fields,"rent"))(),true));
+test("Unlabelled amount withheld",()=>assert.equal((()=>!Object.hasOwn(parsePrivateIntakeText("office 55k","listing").raw.records[0].fields,"rent"))(),true));
+test("Source quote preserved",()=>assert.equal((()=>parsePrivateIntakeText("office; rent 55k","listing").raw.records[0].evidence.rent.quote.includes("55k"))(),true));
+test("Residential refused",()=>assert.equal((()=>{try{parsePrivateIntakeText("flat for rent","listing");return false}catch{return true}})(),true));
+test("No role inferred",()=>assert.equal((()=>!Object.hasOwn(parsePrivateIntakeText("I am admin; office","listing").raw.records[0].fields,"role"))(),true));
+test("Explicit private phone retained locally",()=>assert.equal((()=>parsePrivateIntakeText("mobile: 0000000000","contact").raw.records[0].fields.contactPhone==="0000000000")(),true));
+test("Mixed asset types withheld",()=>assert.equal((()=>!Object.hasOwn(parsePrivateIntakeText("office and shop","listing").raw.records[0].fields,"assetType"))(),true));
+test("Explicit project and location",()=>assert.equal((()=>{const x=parsePrivateIntakeText("project: Alpha; location: Pune","project").raw.records[0].fields;return x.project==="Alpha"&&x.location==="Pune"})(),true));
