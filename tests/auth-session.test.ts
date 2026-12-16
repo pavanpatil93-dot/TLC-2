@@ -274,3 +274,90 @@ test('gated session contract validates provider identity before account-bound li
   assert.equal(await verifyLiveSession(token,async()=>({id:fixtureUser}),async()=>false),false);
   assert.equal(await verifyLiveSession(token,async()=>({id:fixtureUser}),async()=>{throw Error('synthetic DB unavailable');}),false);
 });
+
+import { createAuthSessionLookup } from '../server/authSessionRepository';
+import { confirmEmailTokenHash, parseEmailVerificationCommand, type EmailVerificationProvider } from '../server/authEmailVerification';
+
+test('session repository uses parameterized account-bound SQL and rejects malformed IDs before query',async()=>{
+  let calls=0;
+  const lookup=createAuthSessionLookup(async(sql,params)=>{
+    calls++;
+    assert.equal(sql,'SELECT EXISTS (SELECT 1 FROM auth.sessions WHERE id = $1::uuid AND user_id = $2::uuid) AS live');
+    assert.deepEqual(params,[fixtureSession,fixtureUser]);
+    return [{live:true}];
+  });
+  assert.equal(await lookup(fixtureSession,fixtureUser),true);
+  assert.equal(await lookup("invalid' OR 1=1",fixtureUser),false);
+  assert.equal(await lookup(fixtureSession,'invalid-user'),false);
+  assert.equal(calls,1);
+  for(const rows of [[],[{live:false}],[{live:'true'}],[{live:true},{live:true}]]) {
+    assert.equal(await createAuthSessionLookup(async()=>rows)(fixtureSession,fixtureUser),false);
+  }
+  assert.equal(await createAuthSessionLookup(async()=>{throw Error('synthetic database unavailable');})(fixtureSession,fixtureUser),false);
+});
+
+const emailCommand={tokenHash:'synthetic_token_hash_123',type:'signup'} as const;
+const emailUser={id:fixtureUser,email:'verified@example.invalid',email_confirmed_at:'2026-12-16T00:00:00Z'};
+function emailProvider(overrides:Partial<EmailVerificationProvider>={}) {
+  const token=releaseSessionToken();
+  const calls:string[]=[];
+  const provider:EmailVerificationProvider={
+    exchange:async(hash,type)=>{calls.push('exchange');assert.equal(hash,emailCommand.tokenHash);assert.equal(type,emailCommand.type);return {user:emailUser,accessToken:token};},
+    verifyUser:async(candidate)=>{calls.push('verify');assert.equal(candidate,token);return emailUser;},
+    revoke:async(candidate)=>{calls.push('revoke');assert.equal(candidate,token);return {};},
+    ...overrides,
+  };
+  return {provider,calls,token};
+}
+test('email confirmation validates command and never exchanges without trusted session lookup',async()=>{
+  const {provider,calls}=emailProvider();
+  for(const input of [null,[],{}, {...emailCommand,role:'Admin'}, {...emailCommand,type:'recovery'}, {...emailCommand,tokenHash:'short'}]){
+    assert.equal(parseEmailVerificationCommand(input),null);
+    assert.equal((await confirmEmailTokenHash(input,provider,async()=>true)).statusCode,400);
+  }
+  assert.equal((await confirmEmailTokenHash(emailCommand,provider)).statusCode,503);
+  assert.deepEqual(calls,[]);
+});
+test('email confirmation returns only success after matching provider identity, live session and local revocation',async()=>{
+  const {provider,calls,token}=emailProvider();
+  const result=await confirmEmailTokenHash(emailCommand,provider,async(session,user)=>{calls.push('lookup');assert.equal(session,fixtureSession);assert.equal(user,fixtureUser);return true;});
+  assert.deepEqual(calls,['exchange','verify','lookup','revoke']);
+  assert.equal(result.code,'EMAIL_CONFIRMED');
+  assert.equal(result.ok,true);
+  assert.equal(result.data,undefined);
+  assert.ok(!JSON.stringify(result).includes(token));
+  assert.ok(!JSON.stringify(result).includes(emailUser.email));
+});
+test('email confirmation fails closed on mismatched identity, missing confirmation, revoked row and cleanup failure',async()=>{
+  for(const verified of [{...emailUser,id:fixtureSession},{...emailUser,email:'other@example.invalid'},{...emailUser,email_confirmed_at:null},null]){
+    const f=emailProvider({verifyUser:async()=>verified});
+    const result=await confirmEmailTokenHash(emailCommand,f.provider,async()=>true);
+    assert.equal(result.ok,false);
+    assert.equal(result.statusCode,503);
+    assert.ok(f.calls.includes('revoke'));
+    assert.equal(result.data,undefined);
+  }
+  const revoked=emailProvider();
+  assert.equal((await confirmEmailTokenHash(emailCommand,revoked.provider,async()=>false)).statusCode,503);
+  assert.ok(revoked.calls.includes('revoke'));
+  const unavailable=emailProvider({revoke:async()=>({error:'PRIVATE_PROVIDER_ERROR'})});
+  const failed=await confirmEmailTokenHash(emailCommand,unavailable.provider,async()=>true);
+  assert.equal(failed.statusCode,503);
+  assert.doesNotMatch(JSON.stringify(failed),/PRIVATE_PROVIDER_ERROR/);
+});
+test('email confirmation cleans up credentials even if exchange includes malformed user or error',async()=>{
+  for(const partial of [{user:null},{user:emailUser,error:'PRIVATE_PROVIDER_ERROR'}]){
+    const token=releaseSessionToken();let revocations=0,verifications=0;
+    const {provider}=emailProvider({
+      exchange:async()=>({...partial,accessToken:token}),
+      verifyUser:async()=>{verifications++;return emailUser;},
+      revoke:async(candidate)=>{assert.equal(candidate,token);revocations++;return {};},
+    });
+    const result=await confirmEmailTokenHash(emailCommand,provider,async()=>true);
+    assert.equal(result.statusCode,400);
+    assert.equal(revocations,1);
+    assert.equal(verifications,0);
+    assert.equal(result.data,undefined);
+    assert.doesNotMatch(JSON.stringify(result),/PRIVATE_PROVIDER_ERROR/);
+  }
+});
