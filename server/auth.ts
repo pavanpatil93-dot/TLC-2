@@ -1,5 +1,7 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import type { NextFunction, Request, Response } from 'express';
+import { authCallbackUrl } from './authRedirect.js';
+import { revokeCurrentSession } from './authLogout.js';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
 import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
 import {
@@ -65,7 +67,7 @@ export interface AuthService {
     type?: string;
     newPassword: string;
   }): Promise<AuthServiceResult<{ email?: string }>>;
-  signOut(token?: string): Promise<void>;
+  signOut(token?: string, refreshToken?: string): Promise<AuthServiceResult>;
 }
 
 declare global {
@@ -189,7 +191,9 @@ export function createSupabaseAuthService(
       if (error || !data.user) {
         return null;
       }
-      return buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      if (isStaffRole(principal.role) && !config.staffSignInEnabled) return null;
+      return principal;
     },
 
     async refreshSession(refreshToken: string) {
@@ -448,17 +452,9 @@ export function createSupabaseAuthService(
       const client = createStatelessClient();
       if (!client) return notConfiguredResult();
 
-      const candidateOrigin = (redirectOrigin || '').trim().toLowerCase().replace(/\/+$/, '');
-      const isAllowedRedirectOrigin =
-        Boolean(candidateOrigin) &&
-        (config.resolvedAllowedOrigins.includes(candidateOrigin) ||
-          (!config.isProduction &&
-            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(candidateOrigin)));
-      const safeOrigin = isAllowedRedirectOrigin ? candidateOrigin : config.publicHostname;
-
-      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${safeOrigin}/auth/reset-callback`,
-      });
+      const redirectTo = authCallbackUrl(config, 'recovery', redirectOrigin);
+      if (!redirectTo) return { ok: false, statusCode: 503, code: 'AUTH_REDIRECT_UNAVAILABLE', message: 'Password recovery is temporarily unavailable.' };
+      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
 
       if (error) {
         return {
@@ -610,15 +606,17 @@ export function createSupabaseAuthService(
       };
     },
 
-    async signOut(token?: string) {
-      if (!token) return;
+    async signOut(token?: string, refreshToken?: string) {
       const client = createStatelessClient();
-      if (!client) return;
-      try {
-        await client.auth.admin.signOut(token);
-      } catch {
-        // Anon client cannot call admin.signOut; client clears in-memory Bearer token immediately
-      }
+      return revokeCurrentSession(client ? {
+        async refresh(cookie) {
+          const {data,error}=await client.auth.refreshSession({refresh_token:cookie});
+          return {accessToken:data.session?.access_token,error};
+        },
+        async revoke(accessToken,scope) {
+          return client.auth.admin.signOut(accessToken,scope);
+        },
+      } : null,token,refreshToken);
     },
   };
 }
@@ -681,7 +679,7 @@ export function createAuthMiddlewares(authService: AuthService) {
         });
         return;
       }
-      if (!check(req.principal)) {
+      if (req.principal.status === 'Suspended' || !check(req.principal)) {
         res.status(403).json({
           ok: false,
           code: 'FORBIDDEN',

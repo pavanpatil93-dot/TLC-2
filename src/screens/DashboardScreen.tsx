@@ -310,6 +310,22 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       return b.lastUpdated.localeCompare(a.lastUpdated);
     });
 
+    // Balance only the unfiltered recommended feed, preserving eligibility and
+    // verification priority. Unknown provenance is never inferred.
+    if (sortBy === 'Newest' && !hasActiveFilters && !q) {
+      const balanced: typeof sorted = [];
+      for (const verified of [true, false]) {
+        const tier = sorted.filter(p => (p.verificationStatus === VerificationStatus.VERIFIED) === verified);
+        const buckets = ['direct owner', 'broker', 'developer'].map(source =>
+          tier.filter(p => p.source?.trim().toLowerCase() === source));
+        const other = tier.filter(p => !['direct owner', 'broker', 'developer'].includes(p.source?.trim().toLowerCase()));
+        for (let i = 0; i < Math.max(...buckets.map(bucket => bucket.length)); i++) {
+          for (const bucket of buckets) if (bucket[i]) balanced.push(bucket[i]);
+        }
+        balanced.push(...other);
+      }
+      return balanced;
+    }
     return sorted;
   }, [
     browsableProps,
@@ -324,6 +340,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     areaRangeKey,
     maxBudget,
     sortBy,
+    hasActiveFilters,
   ]);
 
   useEffect(() => { setVisibleCount(HOME_BATCH_SIZE); }, [quickSearch, txFilter, typeFilter, selectedLocation, maxBudget, areaRangeKey, furnishingFilter, sortBy, portfolioFilter, verificationMode]);
@@ -583,7 +600,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           {formatNumber(p.carpetAreaSqFt)} sq.ft
                         </td>
                         <td className="py-3 text-right font-mono-num font-semibold whitespace-nowrap">
-                          {formatIndianCurrency(amount, isRental)}
+                          {amount>0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
                         </td>
                       </tr>
                     );
@@ -677,11 +694,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       <header className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Offices, showrooms and pre-leased investments.</p>
+          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Explore offices, shops, showrooms and pre-leased investments across Pune.</p>
         </div>
         <a href="https://wa.me/919766880099?text=Hi%20TLC%2C%20I%20need%20help%20finding%20a%20commercial%20property%20in%20Pune."
           target="_blank" rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-lg border border-[#166534] text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC] text-xs font-semibold">
+          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#166534] text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC] text-xs font-semibold">
           <WhatsAppIcon className="w-4 h-4" /> Send requirement
         </a>
       </header>
@@ -695,7 +712,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="grid gap-2.5 lg:grid-cols-[1.2fr_1fr] lg:items-end">
           <div>
             <h2 className="text-sm font-semibold mb-2">Property type</h2>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 min-[400px]:grid-cols-4 gap-1.5">
               {([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon}) => (
                 <button key={label} type="button" aria-pressed={typeFilter === label} onClick={() => setTypeFilter(label)} className={`min-h-11 flex flex-col sm:flex-row items-center justify-center gap-1 rounded-lg border px-1 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E96932] ${typeFilter === label ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`}>
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true"/><span className="break-words">{label}</span>
@@ -850,7 +867,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       <section aria-label="Property assistance" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 py-3">
         <div className="min-w-0"><h2 className="text-sm font-bold">Need help finding or listing a property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Send your current search criteria to TLC or submit a listing for review.</p></div>
-        <div className="flex flex-wrap items-center gap-2"><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>Post property</button></div>
+        <div className="flex flex-wrap items-center gap-2"><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>List Property Free</button></div>
       </section>
       <section aria-label="Commercial projects" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">

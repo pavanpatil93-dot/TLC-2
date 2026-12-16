@@ -74,6 +74,9 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   const isVerified = property.verificationStatus === VerificationStatus.VERIFIED;
   const isApprovedWhatsApp = /^WA-/i.test(property.propertyCode) && property.approvalStatus === 'Approved' && property.availabilityStatus === 'Available' && !property.sourceMissingFromMasterSheet;
 
+  const actionContext = `${property.projectName || property.propertyType || 'Property'} · ${property.propertyCode}`;
+  const detailActionLabel = !isStaff && (isVerified || isApprovedWhatsApp) ? 'View details' : 'Quick View';
+
   const openListing = () => {
     if (!isStaff && (isVerified || isApprovedWhatsApp)) openPropertyPage(property);
     else onOpenDetail();
@@ -114,7 +117,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           <button
             type="button"
             onClick={onToggleFavorite}
-            aria-label={property.isFavorite ? 'Remove from saved' : 'Save property'}
+            aria-label={`${property.isFavorite ? 'Remove from saved' : 'Save property'}: ${actionContext}`}
             aria-pressed={Boolean(property.isFavorite)}
             className={`absolute top-2 right-2 min-h-11 min-w-11 rounded-lg flex items-center justify-center backdrop-blur-xs transition-colors ${
               property.isFavorite
@@ -180,8 +183,8 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               <h3 className={`font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words min-w-0 ${compact ? "text-sm md:text-base leading-snug" : "text-[16px]"}`}>
                 {property.projectName || property.propertyType}
               </h3>
-              <span className={`font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] ${compact ? "block text-lg leading-snug break-words" : "text-[16px] whitespace-nowrap shrink-0"}`}>
-                {amount > 0 ? formatIndianCurrency(amount, isRental) : 'On Request'}
+              <span className={`font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] ${compact ? "block text-lg leading-snug [overflow-wrap:anywhere]" : "text-[16px] min-w-0 max-w-full [overflow-wrap:anywhere]"}`}>
+                {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
               </span>
             </div>
 
@@ -196,7 +199,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
                 )}
               </span>
               {rateVal != null && (
-                <span className="text-[11px] font-mono-num font-semibold text-[#525A5F] dark:text-[#B4BDC2] whitespace-nowrap shrink-0">
+                <span className="text-[11px] font-mono-num font-semibold text-[#525A5F] dark:text-[#B4BDC2] min-w-0 max-w-full [overflow-wrap:anywhere]">
                   {formatRateValue(rateVal)}/sq.ft ({effectiveBasis})
                 </span>
               )}
@@ -209,7 +212,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               <div className="text-[10px] uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                 Carpet Area
               </div>
-              <div className={`mt-0.5 font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] ${compact ? "break-words leading-snug" : "truncate"}`}>
+              <div className={`mt-0.5 font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] ${compact ? "leading-snug" : ""} [overflow-wrap:anywhere]`}>
                 {hasCarpet ? `${formatNumber(property.carpetAreaSqFt)} sq.ft` : '—'}
               </div>
             </div>
@@ -218,7 +221,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               <div className="text-[10px] uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                 Built-up
               </div>
-              <div className={`mt-0.5 font-mono-num font-medium text-[#444D52] dark:text-[#B4BDC2] ${compact ? "break-words leading-snug" : "truncate"}`}>
+              <div className={`mt-0.5 font-mono-num font-medium text-[#444D52] dark:text-[#B4BDC2] ${compact ? "leading-snug" : ""} [overflow-wrap:anywhere]`}>
                 {hasBuiltUp ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft` : '—'}
               </div>
             </div>
@@ -253,11 +256,11 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           {compact && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current"/>}{property.availabilityStatus}
         </span>
 
-        <div className={compact ? "grid grid-cols-[44px_minmax(0,1fr)_44px_minmax(0,1.2fr)] items-stretch gap-1 w-full" : "flex flex-wrap items-center gap-1.5 w-full sm:w-auto"}>
+        <div className={compact ? "grid grid-cols-2 min-[400px]:grid-cols-[44px_minmax(0,1fr)_44px_minmax(0,1.2fr)] items-stretch gap-1 w-full" : "flex flex-wrap items-center gap-1.5 w-full sm:w-auto"}>
           <button
             type="button"
             onClick={onToggleCompare}
-            aria-label={isCompared ? 'Remove from comparison' : 'Add to compare'}
+            aria-label={`${isCompared ? 'Remove from comparison' : 'Add to compare'}: ${actionContext}`}
             title={isCompared ? 'Remove from comparison' : 'Add to compare'}
             aria-pressed={isCompared}
             className={`min-h-11 min-w-11 justify-center px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 border transition-colors ${
@@ -273,7 +276,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             type="button"
             onClick={onToggleShortlist}
             aria-pressed={isShortlisted}
-            aria-label={isShortlisted ? 'Remove from shortlist' : 'Add to shortlist'}
+            aria-label={`${isShortlisted ? 'Saved — remove from shortlist' : 'Shortlist — add to shortlist'}: ${actionContext}`}
             className={`min-h-11 rounded-md text-[11px] font-medium border transition-colors ${compact ? "px-1 break-words min-w-0" : "px-2.5"} ${
               isShortlisted
                 ? 'border-[#202629] bg-[#202629] text-white dark:border-[#F5F5F2] dark:bg-[#F5F5F2] dark:text-[#121619]'
@@ -286,7 +289,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           <button
             type="button"
             onClick={onShareWhatsApp}
-            aria-label="Share on WhatsApp"
+            aria-label={`Share on WhatsApp: ${actionContext}`}
             title="Share or enquire on WhatsApp"
             className="inline-flex items-center justify-center min-h-11 min-w-11 rounded-md bg-[#157A3D] hover:bg-[#116631] text-white transition-colors shrink-0"
           >
@@ -296,9 +299,10 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
           <button
             type="button"
             onClick={openListing}
+            aria-label={`${detailActionLabel}: ${actionContext}`}
             className={`min-h-11 rounded-md bg-[#202629] hover:bg-[#333B40] dark:bg-[#F5F5F2] dark:hover:bg-[#E2E0DC] text-xs font-semibold text-white dark:text-[#121619] transition-colors focus-visible:ring-2 focus-visible:ring-[#E96932] ${compact ? "px-1 min-w-0 leading-tight" : "flex-1 sm:flex-none px-3 whitespace-nowrap"}`}
           >
-            {!isStaff && (isVerified || isApprovedWhatsApp) ? 'View details' : 'Quick View'}
+            {detailActionLabel}
           </button>
         </div>
       </div>

@@ -1,26 +1,82 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { ArchiveStatus, AvailabilityStatus, PropertyItem, StandardTransactionType, VerificationStatus } from '../types/tlc';
 import {
   calculateEscalatedRent,
   calculateGrossYield,
   calculateNetRoi,
   formatIndianCurrency,
   formatIndianCurrencyFull,
+  primaryAmountForProperty,
+  resolveStandardTransactionType,
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
 
+type MarketTransaction = 'All' | StandardTransactionType;
+
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function eligibleInventory(property: PropertyItem): boolean {
+  return property.portfolio === 'Commercial' &&
+    property.approvalStatus === 'Approved' &&
+    property.verificationStatus === VerificationStatus.VERIFIED &&
+    property.availabilityStatus === AvailabilityStatus.AVAILABLE &&
+    property.archiveStatus === ArchiveStatus.ACTIVE &&
+    !property.sourceMissingFromMasterSheet;
+}
+
+function askingRate(property: PropertyItem): number | null {
+  const amount = primaryAmountForProperty(property);
+  const area = property.builtUpAreaSqFt;
+  if (area == null || !Number.isFinite(area) || area <= 0 || !Number.isFinite(amount) || amount <= 0) return null;
+  const rate = amount / area;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+function summarizeMarkets(properties: PropertyItem[], transaction: MarketTransaction) {
+  const groups = new Map<string, { name: string; count: number; leaseCount: number; saleCount: number; preLeasedCount: number; leaseRates: number[]; saleRates: number[]; preLeasedRates: number[] }>();
+  const seen = new Set<string>();
+  for (const property of properties) {
+    if (!eligibleInventory(property) || seen.has(property.id)) continue;
+    const tx = resolveStandardTransactionType(property.transactionType, property.tab);
+    if (transaction !== 'All' && tx !== transaction) continue;
+    seen.add(property.id);
+    const name = property.location.trim().replace(/\s+/g, ' ') || 'Location not specified';
+    const key = name.toLowerCase();
+    const group = groups.get(key) ?? { name, count: 0, leaseCount: 0, saleCount: 0, preLeasedCount: 0, leaseRates: [], saleRates: [], preLeasedRates: [] };
+    group.count++;
+    const rate = askingRate(property);
+    if (tx === StandardTransactionType.LEASE) {
+      group.leaseCount++;
+      if (rate !== null) group.leaseRates.push(rate);
+    } else if (tx === StandardTransactionType.PRE_LEASED_SALE) {
+      group.preLeasedCount++;
+      if (rate !== null) group.preLeasedRates.push(rate);
+    } else {
+      group.saleCount++;
+      if (rate !== null) group.saleRates.push(rate);
+    }
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 export const PuneIntelligenceScreen: React.FC = () => {
-  const { microMarkets, metroStations } = useTlcStore();
+  const { properties, metroStations, inventoryLoadError } = useTlcStore();
 
   const [tab, setTab] = useState<'markets' | 'metro' | 'roi'>('markets');
-  const [regionFilter, setRegionFilter] = useState<'All' | 'East' | 'West' | 'North' | 'Central'>(
-    'All'
-  );
+  const [marketSearch, setMarketSearch] = useState('');
+  const [transaction, setTransaction] = useState<MarketTransaction>('All');
 
   // ROI Calculator state
-  const [purchasePrice, setPurchasePrice] = useState('50000000'); // 5 Cr
-  const [monthlyRent, setMonthlyRent] = useState('295000');
-  const [monthlyMaint, setMonthlyMaint] = useState('12000');
-  const [escalationPct, setEscalationPct] = useState('15');
+  const [purchasePrice, setPurchasePrice] = useState('');
+  const [monthlyRent, setMonthlyRent] = useState('');
+  const [monthlyMaint, setMonthlyMaint] = useState('');
+  const [escalationPct, setEscalationPct] = useState('');
 
   const priceNum = Number(purchasePrice) || 0;
   const rentNum = Number(monthlyRent) || 0;
@@ -32,40 +88,45 @@ export const PuneIntelligenceScreen: React.FC = () => {
   const year4Rent = calculateEscalatedRent(rentNum, escNum, 1);
   const year7Rent = calculateEscalatedRent(rentNum, escNum, 2);
 
-  const visibleMarkets = microMarkets.filter(
-    (m) => regionFilter === 'All' || m.region === regionFilter
-  );
+  const roiReady = [purchasePrice, monthlyRent, monthlyMaint, escalationPct].every((value) => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0) && priceNum > 0 && rentNum > 0;
+  const markets = useMemo(() => summarizeMarkets(properties, transaction), [properties, transaction]);
+  const visibleMarkets = inventoryLoadError ? [] : markets.filter((m) => m.name.toLowerCase().includes(marketSearch.trim().toLowerCase()));
+  const total = visibleMarkets.reduce((sum, market) => sum + market.count, 0);
+  const priceLabel = (rates: number[]) => { const value = median(rates); return value === null ? 'Not enough data' : '₹' + value.toLocaleString('en-IN', { maximumFractionDigits: 2 }); };
 
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619]">
+        <div className="flex flex-wrap items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619]">
           <button
             type="button"
             onClick={() => setTab('markets')}
-            className={`px-3 py-1 rounded-md text-xs font-medium ${
+            aria-pressed={tab === 'markets'}
+            className={`min-h-11 px-3 rounded-md text-xs font-medium ${
               tab === 'markets'
                 ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72] dark:text-[#9AA3A8]'
             }`}
           >
-            Micro-Market Benchmarks ({microMarkets.length})
+            Commercial Inventory Insights
           </button>
           <button
             type="button"
             onClick={() => setTab('metro')}
-            className={`px-3 py-1 rounded-md text-xs font-medium ${
+            aria-pressed={tab === 'metro'}
+            className={`min-h-11 px-3 rounded-md text-xs font-medium ${
               tab === 'metro'
                 ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72] dark:text-[#9AA3A8]'
             }`}
           >
-            Pune Metro Network ({metroStations.length})
+            Metro reference
           </button>
           <button
             type="button"
             onClick={() => setTab('roi')}
-            className={`px-3 py-1 rounded-md text-xs font-medium ${
+            aria-pressed={tab === 'roi'}
+            className={`min-h-11 px-3 rounded-md text-xs font-medium ${
               tab === 'roi'
                 ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -75,62 +136,51 @@ export const PuneIntelligenceScreen: React.FC = () => {
           </button>
         </div>
 
-        {tab === 'markets' && (
-          <div className="flex items-center gap-1 text-xs">
-            {(['All', 'East', 'West', 'North', 'Central'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRegionFilter(r)}
-                className={`px-2.5 py-1 rounded-md font-medium ${
-                  regionFilter === r
-                    ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
-                    : 'text-[#646D72] dark:text-[#9AA3A8] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {tab === 'markets' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {visibleMarkets.map((m) => (
-            <article
-              key={m.id}
-              className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs"
-            >
-              <div className="flex items-center justify-between text-[#646D72] dark:text-[#9AA3A8]">
-                <span>{m.region} Pune</span>
-                <span className="font-mono-num font-semibold text-[#16A34A]">
-                  Yield {m.yieldRange}
-                </span>
-              </div>
-              <h3 className="text-base font-bold">{m.name}</h3>
-              <p className="text-[#525A5F] dark:text-[#A5AEB4] leading-relaxed">
-                {m.growthDriver}
-              </p>
-              <div className="grid grid-cols-2 gap-2 py-2.5 border-y border-[#F0EDE7] dark:border-[#232A30]">
-                <div>
-                  <div className="text-[#646D72] dark:text-[#9AA3A8]">Commercial Rent / Sale</div>
-                  <div className="font-mono-num font-semibold mt-0.5">
-                    ₹{m.avgCommercialRentPsf}/sf · ₹{m.avgCommercialSalePsf.toLocaleString('en-IN')}/sf
-                  </div>
+        <section className="space-y-4">
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+            <h2 className="text-base font-semibold">Pune commercial asking-price snapshot</h2>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Based only on approved, verified, available commercial listings in this workspace. Asking rates use recorded built-up area only; missing or invalid prices and areas are excluded. These are inventory medians, not market-wide transaction prices, occupancy, or investment forecasts.</p>
+            <div className="flex flex-wrap gap-2">
+              <input type="search" aria-label="Search micro-market" placeholder="Search locality" value={marketSearch} onChange={(e) => setMarketSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm" />
+              <select aria-label="Transaction type" value={transaction} onChange={(e) => setTransaction(e.target.value as MarketTransaction)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm">
+                <option value="All">All transactions</option>
+                <option value={StandardTransactionType.LEASE}>Lease</option>
+                <option value={StandardTransactionType.SALE}>Sale</option>
+                <option value={StandardTransactionType.PRE_LEASED_SALE}>Pre-leased sale</option>
+              </select>
+            </div>
+            {inventoryLoadError ? <p role="status" className="text-sm text-[#B84514] dark:text-[#F48A5D]">Inventory refresh unavailable. Insights withheld until a successful load.</p> : <p role="status" className="text-sm font-medium">{total} eligible listings · {visibleMarkets.length} locality groups</p>}
+          </div>
+          {!inventoryLoadError && visibleMarkets.length === 0 && <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] p-6 text-sm">No eligible listings for these filters. No rates estimated.</div>}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {visibleMarkets.map((m) => (
+              <article key={m.name.toLowerCase()} className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold">{m.name}</h3>
+                  <span className="font-medium text-[#646D72] dark:text-[#9AA3A8]">{m.count} listings</span>
                 </div>
-              </div>
-              <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                <strong className="text-[#202629] dark:text-[#F5F5F2]">Key Hubs:</strong>{' '}
-                {m.keyHubs.join(' · ')}
-              </div>
-            </article>
-          ))}
-        </div>
+                {([
+                  { label: 'Lease', count: m.leaseCount, rates: m.leaseRates, unit: '/sq.ft/month' },
+                  { label: 'Sale', count: m.saleCount, rates: m.saleRates, unit: '/sq.ft' },
+                  { label: 'Pre-leased sale', count: m.preLeasedCount, rates: m.preLeasedRates, unit: '/sq.ft' },
+                ]).filter((row) => row.count > 0).map((row) => (
+                  <div key={row.label} className="pt-2 border-t border-[#F0EDE7] dark:border-[#232A30]">
+                    <div className="flex flex-wrap justify-between gap-1 text-[#646D72] dark:text-[#9AA3A8]"><span>{row.label} · {row.count} listings</span><span>{row.rates.length}/{row.count} priced with built-up area</span></div>
+                    <div className="mt-1 font-semibold text-sm font-mono-num">{priceLabel(row.rates)}{row.rates.length > 0 ? row.unit : ''}</div>
+                    <p className="mt-1 text-[#646D72] dark:text-[#9AA3A8]">{row.rates.length === 1 ? 'Single listing; not a benchmark' : row.rates.length > 1 ? 'Median asking rate · built-up basis' : 'No valid rate observations'}</p>
+                  </div>
+                ))}
+              </article>
+            ))}
+          </div>
+        </section>
       )}
 
       {tab === 'metro' && (
-        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-x-auto">
+        <div className="space-y-2"><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Static reference data; station status is not live-verified. Confirm with the official metro operator before relying on it.</p><div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-[#ECE9E3] dark:border-[#252C32] text-[#646D72] dark:text-[#9AA3A8]">
@@ -151,42 +201,49 @@ export const PuneIntelligenceScreen: React.FC = () => {
               ))}
             </tbody>
           </table>
-        </div>
+        </div></div>
       )}
 
       {tab === 'roi' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4 text-xs">
             <h3 className="text-base font-semibold">Pre-Leased Yield &amp; ROI Simulator</h3>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Enter your own assumptions, including 0 for no expenses or escalation. Illustrative calculations, not inventory statistics or guaranteed returns.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-medium mb-1">Acquisition Price (INR)</label>
                 <input
                   type="number"
+                  min="0"
+                  step="any"
                   value={purchasePrice}
                   onChange={(e) => setPurchasePrice(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
                 />
                 <div className="mt-1 text-[#646D72] font-mono-num">
-                  {formatIndianCurrency(priceNum)}
+                  {purchasePrice.trim() && priceNum > 0 ? formatIndianCurrency(priceNum) : 'Enter price'}
                 </div>
               </div>
               <div>
                 <label className="block font-medium mb-1">Monthly Rent (INR)</label>
                 <input
                   type="number"
+                  min="0"
+                  step="any"
                   value={monthlyRent}
                   onChange={(e) => setMonthlyRent(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
                 />
                 <div className="mt-1 text-[#646D72] font-mono-num">
-                  {formatIndianCurrency(rentNum, true)}
+                  {monthlyRent.trim() && rentNum > 0 ? formatIndianCurrency(rentNum, true) : 'Enter rent'}
                 </div>
               </div>
               <div>
                 <label className="block font-medium mb-1">Owner Monthly Expenses (INR)</label>
                 <input
                   type="number"
+                  min="0"
+                  step="any"
                   value={monthlyMaint}
                   onChange={(e) => setMonthlyMaint(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -196,6 +253,8 @@ export const PuneIntelligenceScreen: React.FC = () => {
                 <label className="block font-medium mb-1">Escalation % (per 3-yr block)</label>
                 <input
                   type="number"
+                  min="0"
+                  step="any"
                   value={escalationPct}
                   onChange={(e) => setEscalationPct(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -210,13 +269,13 @@ export const PuneIntelligenceScreen: React.FC = () => {
               <div className="p-3.5 rounded-lg bg-[#F8F7F4] dark:bg-[#121619]">
                 <div className="text-[#646D72] dark:text-[#9AA3A8]">Gross Annual Yield</div>
                 <div className="mt-1 text-2xl font-bold font-mono-num text-[#16A34A]">
-                  {grossYield ? `${grossYield.toFixed(2)}%` : '0.00%'}
+                  {roiReady && grossYield !== null ? `${grossYield.toFixed(2)}%` : '—'}
                 </div>
               </div>
               <div className="p-3.5 rounded-lg bg-[#F8F7F4] dark:bg-[#121619]">
                 <div className="text-[#646D72] dark:text-[#9AA3A8]">Net ROI (Post-Maint)</div>
                 <div className="mt-1 text-2xl font-bold font-mono-num">
-                  {netRoi ? `${netRoi.toFixed(2)}%` : '0.00%'}
+                  {roiReady && netRoi !== null ? `${netRoi.toFixed(2)}%` : '—'}
                 </div>
               </div>
             </div>
@@ -225,7 +284,7 @@ export const PuneIntelligenceScreen: React.FC = () => {
               <div className="flex justify-between py-2">
                 <span className="text-[#646D72] dark:text-[#9AA3A8]">Annual Gross Rental</span>
                 <span className="font-mono-num font-semibold">
-                  {formatIndianCurrencyFull(rentNum * 12)}
+                  {roiReady ? formatIndianCurrencyFull(rentNum * 12) : '—'}
                 </span>
               </div>
               <div className="flex justify-between py-2">
@@ -233,7 +292,7 @@ export const PuneIntelligenceScreen: React.FC = () => {
                   Escalated Rent (Period 2, +{escNum}%)
                 </span>
                 <span className="font-mono-num font-semibold">
-                  {formatIndianCurrency(year4Rent, true)}
+                  {roiReady ? formatIndianCurrency(year4Rent, true) : '—'}
                 </span>
               </div>
               <div className="flex justify-between py-2">
@@ -241,7 +300,7 @@ export const PuneIntelligenceScreen: React.FC = () => {
                   Escalated Rent (Period 3, +{escNum}%)
                 </span>
                 <span className="font-mono-num font-semibold">
-                  {formatIndianCurrency(year7Rent, true)}
+                  {roiReady ? formatIndianCurrency(year7Rent, true) : '—'}
                 </span>
               </div>
             </div>

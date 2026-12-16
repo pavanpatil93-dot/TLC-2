@@ -1,0 +1,75 @@
+{
+  "profile": "tlc-sync-v1-synthetic",
+  "vectors": [
+    {
+      "name": "unicode-safe-integer-nested",
+      "raw": "{\n  \"protocolVersion\": 1,\n  \"operationId\": \"12345678-1234-4234-8234-123456789abc\",\n  \"entityKind\": \"property\",\n  \"action\": \"update\",\n  \"entityId\": \"fixture-property-1\",\n  \"expectedVersion\": 3,\n  \"payload\": {\n    \"note\": \"पुणे / 🏢\",\n    \"count\": 9007199254740991,\n    \"flags\": [\n      true,\n      null,\n      false\n    ],\n    \"nested\": {\n      \"z\": -7,\n      \"a\": \"line\\nquote\\\"\"\n    }\n  }\n}",
+      "canonical": "{\"action\":\"update\",\"entityId\":\"fixture-property-1\",\"entityKind\":\"property\",\"expectedVersion\":3,\"operationId\":\"12345678-1234-4234-8234-123456789abc\",\"payload\":{\"count\":9007199254740991,\"flags\":[true,null,false],\"nested\":{\"a\":\"line\\nquote\\\"\",\"z\":-7},\"note\":\"पुणे / 🏢\"},\"protocolVersion\":1}",
+      "fingerprint": "0d6061a49acccc7a1b5dd23a1a4fbf5f15a8089ff5632a413ac7068417db5fd7",
+      "accountId": "fixture-a",
+      "acknowledgement": "{\"protocolVersion\":1,\"accountId\":\"fixture-a\",\"operationId\":\"12345678-1234-4234-8234-123456789abc\",\"entityKind\":\"property\",\"entityId\":\"fixture-property-1\",\"fingerprint\":\"0d6061a49acccc7a1b5dd23a1a4fbf5f15a8089ff5632a413ac7068417db5fd7\",\"resultingVersion\":4,\"status\":\"committed\"}"
+    },
+    {
+      "name": "reordered-and-escaped",
+      "raw": "{\"action\":\"update\",\"entityId\":\"fixture-property-1\",\"entityKind\":\"property\",\"expectedVersion\":3,\"operationId\":\"12345678-1234-4234-8234-123456789abc\",\"payload\":{\"count\":9007199254740991,\"flags\":[true,null,false],\"nested\":{\"a\":\"line\\nquote\\\"\",\"z\":-7},\"note\":\"\\u092a\\u0941\\u0923\\u0947 \\/ \\ud83c\\udfe2\"},\"protocolVersion\":1}",
+      "canonical": "{\"action\":\"update\",\"entityId\":\"fixture-property-1\",\"entityKind\":\"property\",\"expectedVersion\":3,\"operationId\":\"12345678-1234-4234-8234-123456789abc\",\"payload\":{\"count\":9007199254740991,\"flags\":[true,null,false],\"nested\":{\"a\":\"line\\nquote\\\"\",\"z\":-7},\"note\":\"पुणे / 🏢\"},\"protocolVersion\":1}",
+      "fingerprint": "0d6061a49acccc7a1b5dd23a1a4fbf5f15a8089ff5632a413ac7068417db5fd7",
+      "accountId": "fixture-a",
+      "acknowledgement": "{\"protocolVersion\":1,\"accountId\":\"fixture-a\",\"operationId\":\"12345678-1234-4234-8234-123456789abc\",\"entityKind\":\"property\",\"entityId\":\"fixture-property-1\",\"fingerprint\":\"0d6061a49acccc7a1b5dd23a1a4fbf5f15a8089ff5632a413ac7068417db5fd7\",\"resultingVersion\":4,\"status\":\"committed\"}"
+    }
+  ],
+  "invalidJson": [
+    "{\"a\":1,\"\\u0061\":2}",
+    "{\"a\":[{\"b\":1,\"b\":2}]}",
+    "{\"a\":\"\\ud800\"}",
+    "{\"a\":9007199254740992}",
+    "{\"a\":1.0}",
+    "{\"a\":1e0}",
+    "{\"a\":-0}",
+    "{\"a\":01}",
+    "{\"a\":1,}",
+    "{\"a\":true} trailing"
+  ],
+  "retryCases": [
+    {
+      "status": 408,
+      "outcome": "retry-same-operation"
+    },
+    {
+      "status": 429,
+      "outcome": "retry-same-operation"
+    },
+    {
+      "status": 503,
+      "outcome": "retry-same-operation"
+    },
+    {
+      "status": 401,
+      "outcome": "reauthenticate"
+    },
+    {
+      "status": 403,
+      "outcome": "denied"
+    },
+    {
+      "status": 400,
+      "outcome": "invalid"
+    },
+    {
+      "status": 422,
+      "outcome": "invalid"
+    },
+    {
+      "status": 409,
+      "outcome": "review"
+    },
+    {
+      "status": 307,
+      "outcome": "review"
+    },
+    {
+      "status": 204,
+      "outcome": "review"
+    }
+  ]
+}

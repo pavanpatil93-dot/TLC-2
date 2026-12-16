@@ -28,10 +28,17 @@ export const TenantsLeasesScreen: React.FC = () => {
   const [tProject, setTProject] = useState('');
   const [tLocation, setTLocation] = useState('Kharadi');
   const [tRent, setTRent] = useState('');
-  const [tEndDate, setTEndDate] = useState('2027-12-31');
+  const [tEndDate, setTEndDate] = useState('');
+  const [tStartDate, setTStartDate] = useState('');
+  const [tDeposit, setTDeposit] = useState('');
+  const [tEscalation, setTEscalation] = useState('');
+  const [tEscalationDate, setTEscalationDate] = useState('');
+  const [tLockIn, setTLockIn] = useState('');
+  const [renewalFilter, setRenewalFilter] = useState<'All' | 'Expired' | 'Within90' | 'Unknown'>('All');
+  const [tenantSearch, setTenantSearch] = useState('');
 
   // Add issue state
-  const [issTenantId, setIssTenantId] = useState(tenants[0]?.id ?? '');
+  const [issTenantId, setIssTenantId] = useState('');
   const [issCategory, setIssCategory] =
     useState<TenantIssueRecord['category']>('Maintenance');
   const [issPriority, setIssPriority] = useState<TenantIssueRecord['priority']>('Medium');
@@ -39,17 +46,26 @@ export const TenantsLeasesScreen: React.FC = () => {
 
   const checklistTenant = tenants.find((t) => t.id === checklistTenantId) ?? null;
 
-  const daysUntil = (dateStr: string) => {
-    const ms = Date.parse(dateStr);
-    if (Number.isNaN(ms)) return 999;
-    return Math.ceil((ms - Date.now()) / (1000 * 60 * 60 * 24));
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const daysUntil = (dateStr: string): number | null => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    const date = new Date(`${dateStr}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dateStr) return null;
+    return Math.round((date.getTime() - Date.parse(`${today}T00:00:00Z`)) / 86400000);
   };
+  const visibleTenants = tenants.filter((t) => {
+    const days = daysUntil(t.leaseEndDate);
+    const matchesDate = renewalFilter === 'All' || (renewalFilter === 'Expired' && days !== null && days < 0) || (renewalFilter === 'Within90' && days !== null && days >= 0 && days <= 90) || (renewalFilter === 'Unknown' && days === null);
+    return matchesDate && `${t.tenantName} ${t.projectName} ${t.propertyCode} ${t.location}`.toLowerCase().includes(tenantSearch.trim().toLowerCase());
+  });
 
   const handleAddTenant = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tName.trim() || !tProject.trim()) return;
-    const rent = Number(tRent) || 50_000;
-    const today = new Date().toISOString().slice(0, 10);
+    const rent = Number(tRent);
+    const deposit = Number(tDeposit);
+    const escalation = Number(tEscalation);
+    if (![tRent, tDeposit, tEscalation].every((v) => v.trim() !== '' && Number.isFinite(Number(v))) || rent <= 0 || deposit < 0 || escalation < 0 || !tStartDate || !tEndDate || tEndDate < tStartDate || (tEscalationDate && (tEscalationDate < tStartDate || tEscalationDate > tEndDate)) || (tLockIn && (tLockIn < tStartDate || tLockIn > tEndDate))) return;
     upsertTenant({
       id: `TEN-${Date.now().toString().slice(-4)}`,
       tenantName: tName.trim(),
@@ -61,15 +77,15 @@ export const TenantsLeasesScreen: React.FC = () => {
       ownerName: 'Owner Desk',
       ownerPhone: '',
       monthlyRent: rent,
-      securityDeposit: rent * 3,
-      leaseStartDate: today,
+      securityDeposit: deposit,
+      leaseStartDate: tStartDate,
       leaseEndDate: tEndDate,
-      nextEscalationDate: tEndDate,
-      escalationPercent: 5,
-      lockInEndDate: today,
+      nextEscalationDate: tEscalationDate,
+      escalationPercent: escalation,
+      lockInEndDate: tLockIn,
       checklist: {
-        agreementSigned: true,
-        depositReceived: true,
+        agreementSigned: false,
+        depositReceived: false,
         policeVerification: false,
         keysHandedOver: false,
         electricityMeterNoted: false,
@@ -80,12 +96,18 @@ export const TenantsLeasesScreen: React.FC = () => {
     setTPropCode('');
     setTProject('');
     setTRent('');
+    setTDeposit('');
+    setTStartDate('');
+    setTEndDate('');
+    setTEscalation('');
+    setTEscalationDate('');
+    setTLockIn('');
     setAddTenantOpen(false);
   };
 
   const handleAddIssue = (e: React.FormEvent) => {
     e.preventDefault();
-    const ten = tenants.find((t) => t.id === issTenantId) ?? tenants[0];
+    const ten = tenants.find((t) => t.id === issTenantId);
     if (!ten || !issDesc.trim()) return;
     upsertTenantIssue({
       id: `ISS-${Date.now().toString().slice(-4)}`,
@@ -114,7 +136,7 @@ export const TenantsLeasesScreen: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619]">
+        <div className="flex flex-wrap items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619]">
           <button
             type="button"
             onClick={() => setTab('tenants')}
@@ -124,7 +146,7 @@ export const TenantsLeasesScreen: React.FC = () => {
                 : 'text-[#646D72] dark:text-[#9AA3A8]'
             }`}
           >
-            Active Tenants ({tenants.length})
+            Lease records ({tenants.length})
           </button>
           <button
             type="button"
@@ -155,7 +177,7 @@ export const TenantsLeasesScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => setAddTenantOpen(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+              className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Tenant</span>
@@ -165,7 +187,7 @@ export const TenantsLeasesScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => setAddIssueOpen(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+              className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Log Issue</span>
@@ -174,9 +196,11 @@ export const TenantsLeasesScreen: React.FC = () => {
         </div>
       </div>
 
+      {tab === 'tenants' && <div className="flex flex-wrap gap-2"><input type="search" aria-label="Search lease records" placeholder="Tenant, building, property code" value={tenantSearch} onChange={(e) => setTenantSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm" /><select aria-label="Lease expiry filter" value={renewalFilter} onChange={(e) => setRenewalFilter(e.target.value as typeof renewalFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs"><option value="All">All expiry dates</option><option value="Expired">Expired</option><option value="Within90">Due within 90 days</option><option value="Unknown">Date unknown</option></select><span role="status" className="self-center text-xs">{visibleTenants.length} records</span></div>}
+      {tab === 'tenants' && visibleTenants.length === 0 && <p className="p-4 text-sm">No lease records match this view.</p>}
       {tab === 'tenants' && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {tenants.map((t) => {
+          {visibleTenants.map((t) => {
             const renewalDays = daysUntil(t.leaseEndDate);
             const escDays = daysUntil(t.nextEscalationDate);
             const doneCount = Object.values(t.checklist).filter(Boolean).length;
@@ -189,11 +213,7 @@ export const TenantsLeasesScreen: React.FC = () => {
                   <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
                     {t.propertyCode} · {t.location}
                   </span>
-                  {renewalDays <= 90 && (
-                    <span className="font-semibold text-[#D97706]">
-                      Renewal in {Math.max(0, renewalDays)}d
-                    </span>
-                  )}
+                  {renewalDays === null ? <span>Date unknown</span> : renewalDays <= 90 && <span className="font-semibold text-[#D97706]">{renewalDays < 0 ? `Expired ${Math.abs(renewalDays)}d ago` : renewalDays === 0 ? 'Expires today' : `Expires in ${renewalDays}d`}</span>}
                 </div>
 
                 <div>
@@ -213,24 +233,25 @@ export const TenantsLeasesScreen: React.FC = () => {
                   <div>
                     <div className="text-[#646D72] dark:text-[#9AA3A8]">Escalation</div>
                     <div className="font-mono-num font-semibold">
-                      +{t.escalationPercent}% ({escDays <= 30 ? `${escDays}d` : t.nextEscalationDate})
+                      +{t.escalationPercent}% ({escDays === null ? 'date not set' : escDays < 0 ? `${Math.abs(escDays)}d past` : escDays <= 30 ? `${escDays}d` : t.nextEscalationDate})
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between text-[#525A5F] dark:text-[#A5AEB4]">
-                  <span>Lease ends: {t.leaseEndDate}</span>
-                  <span>Move-in: {doneCount}/5</span>
+                  <span>Lease ends: {t.leaseEndDate || 'Not set'}</span>
+                  <span>Move-in: {doneCount}/{checklistItems.length}</span>
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
+                <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Recorded deposit: {formatIndianCurrency(t.securityDeposit)} · Lock-in ends: {t.lockInEndDate || 'Not set'}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span className="font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
                     {maskPhoneNumber(t.tenantPhone, canRevealPhones)}
                   </span>
                   <button
                     type="button"
                     onClick={() => setChecklistTenantId(t.id)}
-                    className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                    className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
                   >
                     Move-In Checklist
                   </button>
@@ -309,7 +330,7 @@ export const TenantsLeasesScreen: React.FC = () => {
       {checklistTenant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
           <div className="fixed inset-0 bg-black/45" onClick={() => setChecklistTenantId(null)} />
-          <div className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4 text-xs">
+          <div className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4 text-xs">
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
                 <h3 className="text-base font-bold">Move-In Checklist</h3>
@@ -329,6 +350,7 @@ export const TenantsLeasesScreen: React.FC = () => {
                     key={ci.key}
                     type="button"
                     onClick={() => updateTenantChecklist(checklistTenant.id, ci.key)}
+                    aria-pressed={checked}
                     className="w-full flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] text-left hover:bg-[#F8F7F4] dark:hover:bg-[#1D2429]"
                   >
                     {checked ? (
@@ -353,7 +375,7 @@ export const TenantsLeasesScreen: React.FC = () => {
           <div className="fixed inset-0 bg-black/45" onClick={() => setAddTenantOpen(false)} />
           <form
             onSubmit={handleAddTenant}
-            className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold">Add Active Lease</h3>
@@ -418,6 +440,8 @@ export const TenantsLeasesScreen: React.FC = () => {
                 <input
                   type="number"
                   required
+                  min="0.01"
+                  step="0.01"
                   value={tRent}
                   onChange={(e) => setTRent(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -427,12 +451,22 @@ export const TenantsLeasesScreen: React.FC = () => {
                 <label className="block font-medium mb-1">Lease End Date</label>
                 <input
                   type="date"
+                  required
+                  min={tStartDate || undefined}
                   value={tEndDate}
                   onChange={(e) => setTEndDate(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
                 />
               </div>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="block font-medium">Lease start date *<input type="date" required value={tStartDate} onChange={(e) => setTStartDate(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2" /></label>
+              <label className="block font-medium">Security deposit (INR) *<input type="number" min="0" step="0.01" required value={tDeposit} onChange={(e) => setTDeposit(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2" /></label>
+              <label className="block font-medium">Escalation (%) *<input type="number" min="0" step="0.01" required value={tEscalation} onChange={(e) => setTEscalation(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2" /></label>
+              <label className="block font-medium">Next escalation date<input type="date" min={tStartDate || undefined} max={tEndDate || undefined} value={tEscalationDate} onChange={(e) => setTEscalationDate(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2" /></label>
+              <label className="block font-medium">Lock-in end date<input type="date" min={tStartDate || undefined} max={tEndDate || undefined} value={tLockIn} onChange={(e) => setTLockIn(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2" /></label>
+            </div>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Enter actual agreed terms. Use 0 for an explicitly zero deposit or escalation. Checklist confirmations start unchecked.</p>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -458,7 +492,7 @@ export const TenantsLeasesScreen: React.FC = () => {
           <div className="fixed inset-0 bg-black/45" onClick={() => setAddIssueOpen(false)} />
           <form
             onSubmit={handleAddIssue}
-            className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold">Log Tenant Issue</h3>
@@ -469,10 +503,12 @@ export const TenantsLeasesScreen: React.FC = () => {
             <div>
               <label className="block font-medium mb-1">Tenant</label>
               <select
+                required
                 value={issTenantId}
                 onChange={(e) => setIssTenantId(e.target.value)}
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
               >
+                <option value="">Choose tenant</option>
                 {tenants.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.tenantName} ({t.propertyCode})

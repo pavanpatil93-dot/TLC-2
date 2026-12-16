@@ -21,6 +21,14 @@ interface WhatsAppShareModalProps {
   onClose: () => void;
 }
 
+function validShareRecipient(value: string): boolean {
+  const input = value.trim();
+  if (!input) return true;
+  if (!/^\+?[\d\s()-]+$/.test(input)) return false;
+  const digits = input.replace(/\D/g, '');
+  return (digits.length === 10 || (digits.length >= 11 && digits.length <= 15 && digits[0] !== '0'));
+}
+
 export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   open,
   properties,
@@ -41,6 +49,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   const [text, setText] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [copied, setCopied] = useState(false);
+  const recipientValid = validShareRecipient(recipientPhone);
+  const closeShare = () => { setRecipientPhone(''); setCopied(false); setText(''); onClose(); };
+  useEffect(() => { setRecipientPhone(''); setCopied(false); }, [open, activeAccount.id]);
   const [freshToken, setFreshToken] = useState<{accountId: string; token: string} | null>(null);
   const brokerShare = String(activeAccount.role) === UserRole.BROKER && isAuthenticated && import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true';
   const ownToken = freshToken?.accountId === activeAccount.id ? freshToken.token : undefined;
@@ -128,7 +139,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   if (!open || (!properties.length && !project)) return null;
 
   const handleCopy = async () => {
-    if (blocked) return;
+    if (blocked || !text.trim()) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -140,8 +151,8 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
-      <div className="fixed inset-0 bg-black/45" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4">
+      <div className="fixed inset-0 bg-black/45" onClick={closeShare} aria-hidden="true" />
+      <div className="relative z-10 w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
           <div>
             <h2 className="text-base font-bold">
@@ -154,9 +165,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={closeShare}
             aria-label="Close share dialog"
-            className="p-1.5 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -223,11 +234,15 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           </label>
           <input
             type="tel"
-            placeholder="10-digit WhatsApp mobile number"
+            autoComplete="off"
+            aria-label="Optional client WhatsApp number"
+            aria-invalid={!recipientValid}
+            placeholder="10 digits or international number"
             value={recipientPhone}
             onChange={(e) => setRecipientPhone(e.target.value)}
-            className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs font-mono-num"
+            className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-base sm:text-xs font-mono-num"
           />
+          {!recipientValid && <p role="alert" className="mt-1 text-xs text-[#B84514] dark:text-[#F48A5D]">Enter a valid number or leave it blank to choose the recipient in WhatsApp.</p>}
         </div>
 
         <div>
@@ -242,25 +257,25 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           />
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
           <button
             type="button"
-            disabled={blocked}
+            disabled={blocked || !text.trim()}
             onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copied ? 'Copied' : 'Copy Message'}</span>
           </button>
           <a
-            href={blocked ? undefined : buildWhatsAppUrl(text, recipientPhone)}
-            aria-disabled={blocked}
-            onClick={e => { if (blocked) e.preventDefault(); }}
+            href={blocked || !recipientValid || !text.trim() ? undefined : buildWhatsAppUrl(text, recipientPhone)}
+            aria-disabled={blocked || !recipientValid || !text.trim()}
+            onClick={e => { if (blocked || !recipientValid || !text.trim()) e.preventDefault(); }}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Send via WhatsApp"
             title="Send via WhatsApp"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#25D366] hover:bg-[#1FB855] text-white text-xs font-semibold transition-colors"
+            className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-lg bg-[#25D366] hover:bg-[#1FB855] text-white text-xs font-semibold transition-colors"
           >
             <WhatsAppIcon className="w-4 h-4" />
             <span>WhatsApp</span>

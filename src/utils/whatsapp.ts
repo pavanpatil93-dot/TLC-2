@@ -1,3 +1,5 @@
+import { isPricePrivate } from './publicPrice';
+import { publicFloor } from './publicFloor';
 import { AreaRateBasis, DirectoryProject, InventoryTab, PropertyItem } from '../types/tlc';
 import {
   formatIndianCurrency,
@@ -33,7 +35,7 @@ export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: strin
   const origin = resolveShareOrigin();
   const slug = encodeURIComponent(property.propertyCode.toLowerCase());
   const base = `${origin}/properties/${slug}`;
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
   return base;
@@ -43,7 +45,7 @@ export function getCanonicalProjectUrl(project: DirectoryProject, refToken?: str
   const origin = resolveShareOrigin();
   const identifier = encodeURIComponent(project.id);
   const base = `${origin}/projects/${identifier}`;
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
   return base;
@@ -65,10 +67,10 @@ export function formatPropertyForWhatsApp(
     sender,
   } = options;
   const isRental = isRentalTab(property.tab);
-  const amount = primaryAmountForProperty(property);
-  // Commercial rent/sq.ft. MUST always use Carpet Area
-  const effectiveBasis =
-    property.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : areaBasis;
+  const hidden = isPricePrivate(property);
+  const amount = hidden ? 0 : primaryAmountForProperty(property);
+  // Commercial asking rates use the recorded built-up area, with no carpet fallback.
+  const effectiveBasis = property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
   const lines: string[] = [];
 
   if (customIntro?.trim()) {
@@ -83,11 +85,12 @@ export function formatPropertyForWhatsApp(
 
   lines.push(`*${headerType}*`);
   lines.push(`*Ref Code:* ${property.propertyCode}`);
-  lines.push(`*Building:* ${property.projectName || 'Prime Commercial Tower'}`);
+  lines.push(`*Building:* ${property.projectName || 'Not recorded'}`);
   lines.push(`*Micro-Market:* ${property.location}, Pune`);
 
-  if (property.floor && property.floor !== '-') {
-    lines.push(`*Floor:* ${property.floor}`);
+  const floor = publicFloor(property.floor);
+  if (floor) {
+    lines.push(`*Floor:* ${floor}`);
   }
   if (property.bhk) {
     lines.push(`*Configuration:* ${property.bhk}`);
@@ -104,19 +107,20 @@ export function formatPropertyForWhatsApp(
     lines.push(`*${label}:* ${`₹${amount.toLocaleString('en-IN')}${isRental ? '/month' : ''}`}`);
   }
 
-  const rateText = formatRateForBasis(property, effectiveBasis, true);
+  if (hidden) lines.push('Price on Request');
+  const rateText = hidden ? 'Not Available' : formatRateForBasis(property, effectiveBasis, true);
   if (rateText !== 'Not Available') {
-    lines.push(`*Indicative Rate:* ${rateText}`);
+    lines.push(`*Indicative Rate:* ${rateText}${isRental ? ' / month' : ''}`);
   }
 
-  if (isRental && (property.deposit || property.depositText)) {
+  if (!hidden && isRental && (property.deposit || property.depositText)) {
     const dep = property.deposit && property.deposit > 0 ? `₹${property.deposit.toLocaleString('en-IN')}` : property.depositText?.trim() || 'On request';
     lines.push(`*Security Deposit:* ${dep}`);
   }
 
-  if (property.tab === InventoryTab.PRE_LEASED) {
+  if (!hidden && property.tab === InventoryTab.PRE_LEASED) {
     if (property.rent && property.rent > 0) {
-      lines.push(`*Monthly Rental Yield:* ${formatIndianCurrency(property.rent, true)}`);
+      lines.push(`*Monthly Rental Income:* ${formatIndianCurrency(property.rent, true)}`);
     }
     if (property.roiPercent && property.roiPercent > 0) {
       lines.push(`*Gross ROI:* ${property.roiPercent.toFixed(2)}% p.a.`);
@@ -141,7 +145,7 @@ export function formatPropertyForWhatsApp(
 
   lines.push(`*View Details & Schedule Visit:* ${getCanonicalPropertyUrl(property, sender?.refToken)}`);
 
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     lines.push('');
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
@@ -183,7 +187,7 @@ export function formatProjectForWhatsApp(
   lines.push(`*${project.officialName}* (${project.division} Project)`);
   lines.push(`*Developer:* ${project.developerName}`);
   lines.push(`*Micro-Market:* ${project.locality}, Pune`);
-  lines.push(`*Status:* ${project.constructionStatus} · Possession: ${project.expectedPossession || 'Active'}`);
+  lines.push(`*Status:* ${project.constructionStatus} · Possession: ${project.expectedPossession || 'Not recorded'}`);
   if (project.areaRange) {
     lines.push(`*Configurations / Area:* ${project.areaRange}`);
   }
@@ -199,7 +203,7 @@ export function formatProjectForWhatsApp(
 
   lines.push(`*Project Overview & Units:* ${getCanonicalProjectUrl(project, sender?.refToken)}`);
 
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     lines.push('');
     const orgLine = sender.company ? ` (${sender.company})` : '';
     const reraLine = sender.reraNumber ? ` · RERA: ${sender.reraNumber}` : '';
@@ -225,22 +229,21 @@ export function formatShortlistForWhatsApp(
   const intro = `*Curated Shortlist (${properties.length} ${properties.length === 1 ? 'Option' : 'Options'}) — The Leasing Company*`;
   const blocks = properties.map((p, idx) => {
     const isRental = isRentalTab(p.tab);
-    const amount = primaryAmountForProperty(p);
-    const effectiveBasis =
-      p.portfolio === 'Commercial' && isRental ? AreaRateBasis.CARPET : areaBasis;
-    const rate = formatRateForBasis(p, effectiveBasis, false);
+    const amount = isPricePrivate(p)?0:primaryAmountForProperty(p);
+    const effectiveBasis = p.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : areaBasis;
+    const rate = isPricePrivate(p)?'Not Available':formatRateForBasis(p, effectiveBasis, true);
     const parts = [
       `*${idx + 1}. ${p.projectName || p.propertyType}* (${p.location}) · Ref: ${p.propertyCode}`,
-      `   Area: ${formatNumber(p.carpetAreaSqFt)} sq.ft. Carpet${p.builtUpAreaSqFt ? ` / ${formatNumber(p.builtUpAreaSqFt)} sq.ft. BUA` : ''}`,
-      `   ${isRental ? 'Rent' : 'Price'}: ${formatIndianCurrency(amount, isRental)}${rate !== 'Not Available' ? ` (${rate}/sq.ft. ${effectiveBasis})` : ''}`,
-      `   Condition: ${p.furnishing} · Possession: ${p.possession || 'Immediate'}`,
+      `   Area: ${p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft. Carpet` : 'Carpet not recorded'}${p.builtUpAreaSqFt && p.builtUpAreaSqFt > 0 ? ` / ${formatNumber(p.builtUpAreaSqFt)} sq.ft. BUA` : ''}`,
+      `   ${isRental ? 'Rent' : 'Price'}: ${amount > 0 ? formatIndianCurrency(amount, isRental) : 'On request'}${rate !== 'Not Available' ? ` · ${rate}${isRental ? ' / month' : ''}` : ''}`,
+      `   Condition: ${p.furnishing} · Possession: ${p.possession || 'Not recorded'}`,
       `   Link: ${getCanonicalPropertyUrl(p, sender?.refToken)}`,
     ];
     return parts.join('\n');
   });
 
   const footerLines: string[] = [];
-  if (import.meta.env.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
+  if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && sender && sender.refToken && sender.name) {
     const orgLine = sender.company ? ` (${sender.company})` : '';
     footerLines.push(`*Shared by:* ${sender.name}${orgLine}`);
   }

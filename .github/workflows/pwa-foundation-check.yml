@@ -1,0 +1,35 @@
+name: TLC PWA Foundation Check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'public/sw.js'
+      - 'public/manifest.webmanifest'
+      - 'public/pwa/**'
+      - 'src/pwa/**'
+      - 'src/components/InstallAppButton.tsx'
+      - 'src/components/OfflineNotice.tsx'
+      - 'src/components/AppShell.tsx'
+      - 'src/main.tsx'
+      - 'index.html'
+      - 'vercel.json'
+      - 'tests/pwa-foundation.test.mjs'
+      - '.github/workflows/pwa-foundation-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-pwa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Test PWA foundation
+        run: node --test tests/pwa-foundation.test.mjs

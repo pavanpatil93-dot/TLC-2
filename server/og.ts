@@ -7,7 +7,7 @@ import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/proj
 import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
 import { MasterSheetService } from './masterSheet.js';
-import { isVerifiedPublicAvailable } from './projections.js';
+import { isVerifiedPublicAvailable, isApprovedPropertyMedia, projectPublicProperty } from './projections.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -258,31 +258,21 @@ export async function resolveBinaryCoverImage(
     if (kind === 'property') {
       const prop = await db.getPropertyByIdOrCode(decodeURIComponent(identifier));
       if (prop && isVerifiedPublicAvailable(prop)) {
-        const resolved = resolvePropertyMedia(prop, approvedCentral, projects, false);
+        const resolved = resolvePropertyMedia({...prop,images:[],mediaItems:(prop.mediaItems??[]).filter(m=>isApprovedPropertyMedia(prop,m))}, approvedCentral, projects, false);
         chosenUrl = resolved.whatsappThumbnail?.url || resolved.coverPhoto?.url;
       }
     } else {
       const prj = findProjectBySlugOrId(projects, identifier);
       if (prj) {
-        const fakeProp = {
-          projectId: prj.id,
-          projectName: prj.officialName,
-          towerName: '',
-          unitNumber: '',
-        };
-        const projectMatches = approvedCentral.filter((m) => {
-          const scope = m.scope || 'PROJECT';
-          if (scope === 'UNIT') return false;
-          if (m.projectId && m.projectId === prj.id) return true;
-          return matchProjectForProperty({ projectId: m.projectId, projectName: m.projectName || '' }, [prj]) !== null;
-        });
+        const projectMatches = approvedCentral.filter(m =>
+          m.scope==='PROJECT' && m.projectId===prj.id && !m.propertyId && !m.propertyCode);
         const coverFirst = [...projectMatches].sort((a, b) => {
           if (a.isProjectCover && !b.isProjectCover) return -1;
           if (!a.isProjectCover && b.isProjectCover) return 1;
           return (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
         });
-        chosenUrl = coverFirst[0]?.url || prj.coverImageUrl;
-        void fakeProp;
+        chosenUrl = coverFirst[0]?.url;
+
       }
     }
 
@@ -349,7 +339,7 @@ export async function buildOgMetadataForRoutePath(
         : null;
       if (prop && isVerifiedPublicAvailable(prop)) {
         const isRental = isRentalTab(prop.tab);
-        const amount = primaryAmountForProperty(prop);
+        const amount = primaryAmountForProperty(projectPublicProperty(prop));
         const priceLabel = amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
         const areaText = prop.carpetAreaSqFt > 0 ? `${formatNumber(prop.carpetAreaSqFt)} sq.ft Carpet` : '';
         const title = `${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`;
@@ -402,7 +392,7 @@ export async function buildOgMetadataForRoutePath(
         return {
           title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
           description: [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '),
-          imageUrl,
+          imageUrl: origin + "/api/og/image/project/" + encodeURIComponent(prj.id),
           canonicalUrl: origin + "/projects/" + encodeURIComponent(prj.id),
           type: 'website',
         };

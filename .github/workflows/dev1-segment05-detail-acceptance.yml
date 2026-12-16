@@ -1,0 +1,28 @@
+name: DEV1 Segment05 Detail Acceptance
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  detail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npx --no-install tsx scripts/test-public-detail-discovery.mts
+      - run: npx --no-install tsx scripts/test-public-property-search.mts
+      - run: npx --no-install tsx scripts/test-public-discovery-privacy.mts
+      - run: npx --no-install tsx scripts/test-public-search-relevance.mts
+      - run: npx --no-install tsx scripts/test-public-search-url.mts
+      - run: npx --no-install tsx scripts/test-public-pagination.mts
+      - run: npx --no-install tsx scripts/test-public-recommendations.mts
+      - run: npx --no-install tsx scripts/test-public-geography.mts
+      - run: npx --no-install tsx scripts/test-account-selections.mts
+      - run: npx --no-install tsx scripts/test-account-selection-transport.mts
+      - run: node --experimental-strip-types --test tests/brokerPartnerMatch.test.mjs
+      - run: npx --no-install tsx scripts/test-account-selection-http.mts
+      - run: npx --no-install tsc --noEmit

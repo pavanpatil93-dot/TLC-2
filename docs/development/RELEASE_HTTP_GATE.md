@@ -1,0 +1,3 @@
+# Read-only deployment HTTP gate
+
+Run `node --test tests/release-http-gate.test.mjs` with Node 20+ and `node scripts/check-release-http.mjs https://<approved-TLC-deployment-host>` after configuration is authorized. No credentials are accepted, no redirects are followed and no inventory bodies or contact data are printed. Fails on missing/empty inventory, unexpected counts, noncommercial records, tested private fields, invalid manifest/worker/icon responses or anonymous access failures. Compare reported counts against a freshly measured authorized production baseline separately. Passing is necessary but does not establish authenticated browser, device installation, cache behavior or Specification v1.1 compliance. No workflow or production change.

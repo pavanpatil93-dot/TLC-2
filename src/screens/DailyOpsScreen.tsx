@@ -6,24 +6,22 @@ export const DailyOpsScreen: React.FC = () => {
   const {
     dailyReports,
     submitDailyReport,
-    calls,
-    leads,
-    properties,
     currentEmployee,
   } = useTlcStore();
 
   const [reportType, setReportType] = useState<'POA' | 'EOD'>('POA');
-  const [callsCount, setCallsCount] = useState(
-    String(calls.filter((c) => c.status === 'Logged').length)
-  );
-  const [leadsContacted, setLeadsContacted] = useState(String(leads.length));
-  const [siteVisits, setSiteVisits] = useState('2');
-  const [propsTouched, setPropsTouched] = useState(
-    String(properties.filter((p) => p.lastUpdated === '2026-12-01').length || 3)
-  );
+  const [callsCount, setCallsCount] = useState('');
+  const [leadsContacted, setLeadsContacted] = useState('');
+  const [siteVisits, setSiteVisits] = useState('');
+  const [propsTouched, setPropsTouched] = useState('');
+  const [reportFilter, setReportFilter] = useState<'Today' | 'All' | 'Mine'>('Today');
+  const [typeFilter, setTypeFilter] = useState<'All' | 'POA' | 'EOD'>('All');
   const [planOrSummary, setPlanOrSummary] = useState('');
   const [blockers, setBlockers] = useState('');
 
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const visibleReports = dailyReports.filter((rep) => (reportFilter !== 'Today' || rep.date === today) && (reportFilter !== 'Mine' || rep.employeeId === currentEmployee.id) && (typeFilter === 'All' || rep.type === typeFilter));
+  const countsValid = [callsCount, leadsContacted, siteVisits, propsTouched].every((value) => /^\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value)));
   const istTimeStr = new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
     hour: '2-digit',
@@ -31,14 +29,14 @@ export const DailyOpsScreen: React.FC = () => {
     hour12: true,
   }).format(new Date());
 
-  // Phone-number scrubber check (prevents leaking raw client/owner mobile numbers into ops logs)
+  // UI warning only; server-side privacy enforcement remains separate.
   const containsPhoneLeak = /\b[6-9]\d{9}\b/.test(`${planOrSummary} ${blockers}`);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!planOrSummary.trim()) return;
+    if (!planOrSummary.trim() || !countsValid || containsPhoneLeak) return;
     submitDailyReport({
-      date: new Date().toISOString().slice(0, 10),
+      date: today,
       type: reportType,
       employeeId: currentEmployee.id,
       employeeName: currentEmployee.name,
@@ -53,6 +51,10 @@ export const DailyOpsScreen: React.FC = () => {
     });
     setPlanOrSummary('');
     setBlockers('');
+    setCallsCount('');
+    setLeadsContacted('');
+    setSiteVisits('');
+    setPropsTouched('');
   };
 
   return (
@@ -76,7 +78,8 @@ export const DailyOpsScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => setReportType('POA')}
-            className={`flex-1 py-1.5 rounded-md font-medium ${
+            aria-pressed={reportType === 'POA'}
+            className={`flex-1 min-h-11 rounded-md font-medium ${
               reportType === 'POA'
                 ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72]'
@@ -87,7 +90,8 @@ export const DailyOpsScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => setReportType('EOD')}
-            className={`flex-1 py-1.5 rounded-md font-medium ${
+            aria-pressed={reportType === 'EOD'}
+            className={`flex-1 min-h-11 rounded-md font-medium ${
               reportType === 'EOD'
                 ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                 : 'text-[#646D72]'
@@ -97,12 +101,16 @@ export const DailyOpsScreen: React.FC = () => {
           </button>
         </div>
 
+        <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{reportType === 'POA' ? 'Enter today’s planned counts.' : 'Enter today’s actual completed counts.'} Use 0 if none. Counts are manually reported, not inferred from inventory.</p>
         <div className="grid grid-cols-2 gap-2.5">
           <div>
             <label className="block font-medium mb-1">Calls Logged</label>
             <input
               type="number"
               min="0"
+              step="1"
+              required
+              aria-label="Calls count"
               value={callsCount}
               onChange={(e) => setCallsCount(e.target.value)}
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -113,6 +121,9 @@ export const DailyOpsScreen: React.FC = () => {
             <input
               type="number"
               min="0"
+              step="1"
+              required
+              aria-label="Leads count"
               value={leadsContacted}
               onChange={(e) => setLeadsContacted(e.target.value)}
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -123,6 +134,9 @@ export const DailyOpsScreen: React.FC = () => {
             <input
               type="number"
               min="0"
+              step="1"
+              required
+              aria-label="Site visits count"
               value={siteVisits}
               onChange={(e) => setSiteVisits(e.target.value)}
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -133,6 +147,9 @@ export const DailyOpsScreen: React.FC = () => {
             <input
               type="number"
               min="0"
+              step="1"
+              required
+              aria-label="Units verified or added count"
               value={propsTouched}
               onChange={(e) => setPropsTouched(e.target.value)}
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
@@ -158,7 +175,7 @@ export const DailyOpsScreen: React.FC = () => {
           <div className="flex items-start gap-2 p-2.5 rounded-lg bg-[#FEF3C7] dark:bg-[#3A2B12] text-[#92400E] dark:text-[#FCD34D]">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              10-digit phone number detected in text. Remove confidential numbers before sharing externally.
+              Possible private mobile number detected. Remove it before submitting this report.
             </span>
           </div>
         )}
@@ -175,7 +192,8 @@ export const DailyOpsScreen: React.FC = () => {
 
         <button
           type="submit"
-          className="w-full py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+          disabled={!countsValid || !planOrSummary.trim() || containsPhoneLeak}
+          className="w-full min-h-11 rounded-lg bg-[#B84514] text-white font-semibold disabled:opacity-50"
         >
           Submit {reportType} Report
         </button>
@@ -184,14 +202,19 @@ export const DailyOpsScreen: React.FC = () => {
       {/* Team Pulse Log */}
       <section className="lg:col-span-2 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
         <div className="pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
-          <h2 className="text-base font-semibold">Team Ops Pulse ({dailyReports.length})</h2>
+          <h2 className="text-base font-semibold">Team Ops Pulse ({visibleReports.length})</h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Chronological POA &amp; EOD activity across the commercial team
+            POA &amp; EOD reports available in your workspace · IST
           </p>
         </div>
 
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Report scope">
+          {(['Today', 'All', 'Mine'] as const).map((filter) => <button key={filter} type="button" aria-pressed={reportFilter === filter} onClick={() => setReportFilter(filter)} className={`min-h-11 px-3 rounded-lg border text-xs font-medium ${reportFilter === filter ? 'border-[#E96932] text-[#B84514] dark:text-[#F48A5D]' : 'border-[#DCD8D0] dark:border-[#2F373D]'}`}>{filter === 'Mine' ? 'My reports' : filter}</button>)}
+          <select aria-label="Report type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs"><option value="All">All types</option><option value="POA">POA</option><option value="EOD">EOD</option></select>
+        </div>
         <div className="space-y-3">
-          {dailyReports.map((rep) => (
+          {visibleReports.length === 0 && <p role="status" className="text-sm text-[#646D72] dark:text-[#9AA3A8]">No reports in this view.</p>}
+          {visibleReports.map((rep) => (
             <div
               key={rep.id}
               className="p-4 rounded-xl border border-[#ECE9E3] dark:border-[#252C32] text-xs space-y-2"
@@ -229,7 +252,7 @@ export const DailyOpsScreen: React.FC = () => {
                 ) : (
                   <span className="text-[#16A34A] inline-flex items-center gap-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Clean log
+                    No phone flag
                   </span>
                 )}
               </div>

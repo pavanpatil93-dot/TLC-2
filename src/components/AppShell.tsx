@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { openModal } from '../utils/modalLifecycle';
 import {
   Bookmark,
   Building2,
@@ -25,16 +26,19 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AppRoute, PrimaryRoleCategory, VerificationStatus, InventoryTab } from '../types/tlc';
+import { AppRoute, PrimaryRoleCategory, VerificationStatus, InventoryTab, UserRole } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import {
   canAccessRoute,
+  canApprovePublish,
   getDefaultRouteForRole,
   getPrimaryRoleCategory,
 } from '../utils/permissions';
 import { isReverificationRequiredProperty } from '../utils/masterSheetSync';
 import { getListingsForAccount } from '../screens/RoleDashboardScreen';
 import { TlcLogo } from './TlcLogo';
+import { InstallAppButton } from './InstallAppButton';
+import { OfflineNotice } from './OfflineNotice';
 
 interface NavItem {
   id: AppRoute;
@@ -86,18 +90,54 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   } = useTlcStore();
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const drawerId = useId();
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const drawerController = useRef<ReturnType<typeof openModal> | null>(null);
+  const closeMobileDrawer = useCallback(() => {
+    drawerController.current?.dispose();
+    setMobileOpen(false);
+  }, []);
 
   const rawCategory = getPrimaryRoleCategory(activeAccount.role);
   const effectiveRole: PrimaryRoleCategory =
     rawCategory === 'admin' && portalView === 'public' ? 'guest' : rawCategory;
   const isAdminView = effectiveRole === 'admin';
   const publicNavigation = effectiveRole === 'guest';
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileOpen(false); };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
+  useLayoutEffect(() => {
+    if (!mobileOpen || !drawerRef.current) return;
+    const dialog = drawerRef.current;
+    const previousOverflow = document.body.style.overflow;
+    const controller = openModal(dialog, {
+      initialFocus: dialog.querySelector<HTMLElement>('[data-drawer-close]') ?? undefined,
+      onDismiss: () => setMobileOpen(false),
+    });
+    drawerController.current = controller;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      controller.dispose();
+      drawerController.current = null;
+      document.body.style.overflow = previousOverflow;
+    };
   }, [mobileOpen]);
+  useLayoutEffect(() => {
+    const wasOpen = drawerRef.current?.open;
+    closeMobileDrawer();
+    if (wasOpen) mainRef.current?.focus({ preventScroll: true });
+  }, [route, activeAccount.id, activeAccount.role, activeAccount.status, isAuthenticated, portalView, closeMobileDrawer]);
+  useLayoutEffect(() => {
+    if (!mobileOpen || publicNavigation) return;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeAtDesktop = () => {
+      if (!desktop.matches) return;
+      const wasOpen = drawerRef.current?.open;
+      closeMobileDrawer();
+      if (wasOpen) mainRef.current?.focus({ preventScroll: true });
+    };
+    closeAtDesktop();
+    desktop.addEventListener('change', closeAtDesktop);
+    return () => desktop.removeEventListener('change', closeAtDesktop);
+  }, [mobileOpen, publicNavigation, closeMobileDrawer]);
 
   const savedCount = useMemo(
     () => properties.filter((p) => shortlistIds.includes(p.id) || p.isFavorite).length,
@@ -366,8 +406,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   }, [effectiveRole]);
 
   const handleNav = (id: AppRoute) => {
+    const fromDrawer = drawerRef.current?.open;
+    closeMobileDrawer();
     setRoute(id);
-    setMobileOpen(false);
+    if (fromDrawer) mainRef.current?.focus({ preventScroll: true });
   };
 
   const openPublicInventory = (preLeased = false) => {
@@ -390,11 +432,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       return;
     }
     if (canAccessRoute(activeAccount.role, 'upload')) {
-      setMobileOpen(false);
+      closeMobileDrawer();
       startUploadProperty(null);
       return;
     }
-    setMobileOpen(false);
+    closeMobileDrawer();
     onAddProperty();
   };
 
@@ -403,187 +445,32 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       ? 'Schedule Visit'
       : isAdminView
         ? 'Add Listing'
-        : 'Post Property';
+        : 'List Property Free';
 
-  // Role-adapted 5-slot Mobile Bottom Navigation
-  const mobileSlots: MobileNavSlot[] = useMemo(() => {
+  // Only mounted, permitted destinations; posting remains a separate action.
+  const mobileSlots: MobileNavSlot[] = (() => {
+    const item = (id: AppRoute, label: string, icon: MobileNavSlot['icon']): MobileNavSlot => ({
+      id, label, icon, onClick: () => id === 'explore' && publicNavigation ? openPublicInventory() : handleNav(id),
+      active: route === id || (id === 'explore' && route === 'property-detail') || (id === 'projects' && route === 'project-detail'),
+    });
+    const home = item('dashboard', 'Home', LayoutDashboard);
+    const explore = item('explore', 'Explore', Compass);
+    const account: MobileNavSlot = { id: 'auth', label: 'Account', icon: Menu, onClick: () => setMobileOpen(true), active: mobileOpen };
+    const enquiries = item('enquiries', 'Enquiries', MessageSquare);
+    let slots: MobileNavSlot[];
     switch (effectiveRole) {
-      case 'client':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'explore',
-            label: 'Explore',
-            icon: Compass,
-            onClick: () => handleNav('explore'),
-            active: route === 'explore' || route === 'dashboard',
-          },
-          {
-            id: 'projects',
-            label: 'Projects',
-            icon: Building2,
-            onClick: () => handleNav('projects'),
-            active: route === 'projects',
-          },
-          {
-            id: 'saved',
-            label: 'Shortlist',
-            icon: Bookmark,
-            onClick: () => handleNav('saved'),
-            active: route === 'saved',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: Calendar,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-        ];
-
-      case 'broker':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'explore',
-            label: 'Inventory',
-            icon: Compass,
-            onClick: () => handleNav('explore'),
-            active: route === 'explore',
-          },
-          {
-            id: 'upload',
-            label: 'Post',
-            icon: Upload,
-            onClick: () => {
-              setMobileOpen(false);
-              startUploadProperty(null);
-            },
-            active: route === 'upload',
-          },
-          {
-            id: 'tlc-connect',
-            label: 'Connect',
-            icon: Users,
-            onClick: () => handleNav('tlc-connect'),
-            active: route === 'tlc-connect',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: MessageSquare,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-        ];
-
-      case 'owner':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'upload',
-            label: 'Post',
-            icon: Upload,
-            onClick: () => {
-              setMobileOpen(false);
-              startUploadProperty(null);
-            },
-            active: route === 'upload',
-          },
-          {
-            id: 'my-listings',
-            label: 'Listings',
-            icon: ListChecks,
-            onClick: () => handleNav('my-listings'),
-            active: route === 'my-listings',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: MessageSquare,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-          {
-            id: 'auth',
-            label: 'Account',
-            icon: UserCheck,
-            onClick: () => {
-              setMobileOpen(false);
-              openAuthModal('signin');
-            },
-            active: false,
-          },
-        ];
-
-      case 'admin':
-        return [
-          {
-            id: 'role-dashboard',
-            label: 'Dashboard',
-            icon: LayoutDashboard,
-            onClick: () => handleNav('role-dashboard'),
-            active: route === 'role-dashboard',
-          },
-          {
-            id: 'explore',
-            label: 'Inventory',
-            icon: Compass,
-            onClick: () => handleNav('explore'),
-            active: route === 'explore',
-          },
-          {
-            id: 'upload',
-            label: 'Verify',
-            icon: ShieldCheck,
-            onClick: () => handleNav('upload'),
-            active: route === 'upload',
-          },
-          {
-            id: 'enquiries',
-            label: 'Enquiries',
-            icon: MessageSquare,
-            onClick: () => handleNav('enquiries'),
-            active: route === 'enquiries',
-          },
-          {
-            id: 'settings',
-            label: 'Users',
-            icon: Settings,
-            onClick: () => handleNav('settings'),
-            active: route === 'settings',
-          },
-        ];
-
-      case 'guest':
-      default:
-        return [
-          { id: 'dashboard', label: 'Home', icon: LayoutDashboard, onClick: () => handleNav('dashboard'), active: route === 'dashboard' },
-          { id: 'explore', label: 'Properties', icon: Compass, onClick: () => openPublicInventory(), active: route === 'property-detail' || (route === 'explore' && filter.tab !== InventoryTab.PRE_LEASED) },
-          { id: 'projects', label: 'Projects', icon: Building2, onClick: () => handleNav('projects'), active: route === 'projects' || route === 'project-detail' },
-          { id: 'explore', label: 'Pre-Leased', icon: Handshake, onClick: () => openPublicInventory(true), active: route === 'explore' && filter.tab === InventoryTab.PRE_LEASED },
-          { id: 'auth', label: 'More', icon: Menu, onClick: () => setMobileOpen(true), active: mobileOpen },
-        ];
+      case 'client': slots = [home, explore, item('saved', 'Saved', Bookmark), enquiries]; break;
+      case 'broker': slots = [home, explore, item('my-listings', 'Inventory', ListChecks), enquiries]; break;
+      case 'owner': slots = activeAccount.role === UserRole.DEVELOPER
+        ? [home, item('projects', 'Projects', Building2), item('my-listings', 'Listings', ListChecks), enquiries]
+        : [home, explore, item('my-listings', 'My Properties', ListChecks), enquiries]; break;
+      case 'admin': slots = [home, item('explore', 'Inventory', Compass), enquiries,
+        ...(canApprovePublish(activeAccount.role) ? [item('reverification', 'Review', ShieldCheck)] : []),
+        item('role-dashboard', 'Dashboard', LayoutDashboard)]; break;
+      default: slots = [home, explore, item('projects', 'Projects', Building2), item('saved', 'Saved', Bookmark), account];
     }
-  }, [effectiveRole, route, filter.tab, mobileOpen]);
+    return slots.filter(slot => slot.id === 'auth' || canAccessRoute(activeAccount.role, slot.id));
+  })();
 
   const SidebarContent = (
     <div className="flex h-full flex-col justify-between bg-white dark:bg-[#171C20] border-r border-[#E6E3DD] dark:border-[#272E34]">
@@ -606,7 +493,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 type="button"
                 onClick={() => {
                   setPortalView('public');
-                  setMobileOpen(false);
+                  closeMobileDrawer();
                 }}
                 className={`py-1.5 rounded-md transition-colors ${
                   !isAdminView
@@ -620,7 +507,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 type="button"
                 onClick={() => {
                   setPortalView('admin');
-                  setMobileOpen(false);
+                  closeMobileDrawer();
                 }}
                 className={`py-1.5 rounded-md transition-colors ${
                   isAdminView
@@ -674,6 +561,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       </div>
 
       <div className="p-4 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2.5">
+        <InstallAppButton />
         {isAuthenticated ? (
           <>
             <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
@@ -688,7 +576,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => openAuthModal(isStaffSession ? 'team' : 'signin')}
+                onClick={() => { closeMobileDrawer(); openAuthModal(isStaffSession ? 'team' : 'signin'); }}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <UserCheck className="w-3.5 h-3.5" />
@@ -696,7 +584,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               </button>
               <button
                 type="button"
-                onClick={signOut}
+                onClick={() => { closeMobileDrawer(); void signOut(); }}
                 aria-label="Sign out"
                 title="Sign out"
                 className="p-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEE2E2] hover:text-[#DC2626] dark:hover:bg-[#2F1515]"
@@ -710,7 +598,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => openAuthModal('signin')}
+                onClick={() => { closeMobileDrawer(); openAuthModal('signin'); }}
                 className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <LogIn className="w-3.5 h-3.5" />
@@ -718,7 +606,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               </button>
               <button
                 type="button"
-                onClick={() => openAuthModal('register')}
+                onClick={() => { closeMobileDrawer(); openAuthModal('register'); }}
                 className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold"
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -727,7 +615,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             </div>
             <button
               type="button"
-              onClick={() => openAuthModal('team')}
+              onClick={() => { closeMobileDrawer(); openAuthModal('team'); }}
               className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
             >
               <Lock className="w-3 h-3" />
@@ -748,30 +636,38 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className={`fixed inset-0 z-50 flex no-print ${publicNavigation ? "" : "lg:hidden"}`}>
-          <div
-            className="fixed inset-0 bg-black/40"
-            onClick={() => setMobileOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative w-72 max-w-[85vw] h-full z-10">
+        <dialog
+          ref={drawerRef}
+          id={drawerId}
+          aria-label="Navigation menu"
+          className="fixed inset-y-0 left-0 right-auto m-0 w-72 max-w-[85vw] h-[100dvh] max-h-[100dvh] border-0 p-0 bg-transparent backdrop:bg-black/40 no-print"
+          onClick={(event) => {
+            if (event.target !== event.currentTarget) return;
+            const bounds = event.currentTarget.getBoundingClientRect();
+            if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+              drawerController.current?.requestDismiss('backdrop');
+            }
+          }}
+        >
+          <div className="relative h-full">
             <button
               type="button"
-              onClick={() => setMobileOpen(false)}
+              data-drawer-close
+              onClick={() => drawerController.current?.requestDismiss('button')}
               aria-label="Close navigation menu"
-              className="absolute top-3 right-3 p-1.5 rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]"
+              className="absolute top-3 right-3 z-10 min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]"
             >
               <X className="w-4 h-4" />
             </button>
             {SidebarContent}
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar Contract: 3 clean zones */}
-        <header className={`sticky top-0 z-30 h-14 flex items-center justify-between bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-b border-[#E6E3DD] dark:border-[#272E34] no-print ${publicNavigation ? "gap-2 px-2.5 sm:px-5 lg:px-8" : "gap-6 px-4 sm:px-6"}`}>
+        <header className={`sticky top-0 z-30 h-14 flex items-center justify-between bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-b border-[#E6E3DD] dark:border-[#272E34] no-print ${publicNavigation ? "gap-2 px-2.5 sm:px-5 lg:px-8" : "gap-2 px-3 sm:gap-6 sm:px-6"}`}>
           {/* Zone 1: Context Breadcrumb */}
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -779,7 +675,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               onClick={() => setMobileOpen(true)}
               aria-label="Open menu"
               aria-expanded={mobileOpen}
-              className={`${publicNavigation ? "min-h-11 min-w-11 grid place-items-center" : "lg:hidden p-2 -ml-1"} rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]`}
+              aria-haspopup="dialog"
+              aria-controls={mobileOpen ? drawerId : undefined}
+              className={`${publicNavigation ? "min-h-11 min-w-11 grid place-items-center" : "lg:hidden min-h-11 min-w-11 grid place-items-center -ml-1"} rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -881,7 +779,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <button
               type="button"
               onClick={handlePrimaryAction}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${publicNavigation ? "min-h-11 px-2 sm:px-3.5" : "px-3.5 py-2"}`}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-11 ${publicNavigation ? "px-2 sm:px-3.5" : "px-3.5 py-2"}`}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{primaryActionLabel}</span>
@@ -890,7 +788,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-3 sm:p-5 pb-20 lg:pb-8 max-w-[1560px] w-full mx-auto">
+        <main ref={mainRef} tabIndex={-1} className="flex-1 min-w-0 p-3 sm:p-5 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 max-w-[1560px] w-full mx-auto">
+          <OfflineNotice />
           {children}
         </main>
       </div>
@@ -898,7 +797,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       {/* Role-Based Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid grid-cols-5 no-print"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] pb-[env(safe-area-inset-bottom,0px)] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid no-print"
+        style={{ gridTemplateColumns: `repeat(${mobileSlots.length}, minmax(0, 1fr))` }}
       >
         {mobileSlots.map((slot) => {
           const Icon = slot.icon;
@@ -908,15 +808,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               type="button"
               onClick={slot.onClick}
               aria-current={slot.active && slot.id !== "auth" ? "page" : undefined}
-              aria-expanded={slot.id === "auth" ? mobileOpen : undefined}
-              className={`flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
+              aria-expanded={slot.id === "auth" && slot.label === "Account" ? mobileOpen : undefined}
+              aria-haspopup={slot.id === "auth" && slot.label === "Account" ? "dialog" : undefined}
+              aria-controls={slot.id === "auth" && slot.label === "Account" && mobileOpen ? drawerId : undefined}
+              className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
                 slot.active
                   ? 'text-[#E96932] font-semibold'
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span>{slot.label}</span>
+              <span className="max-w-full truncate px-0.5">{slot.label}</span>
             </button>
           );
         })}
@@ -924,7 +826,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
       {/* Non-blocking Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-16 lg:bottom-5 right-4 z-50 space-y-2 max-w-sm no-print">
+        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 max-w-sm no-print" role="status" aria-live="polite">
           {toasts.map((t) => (
             <div
               key={t.id}

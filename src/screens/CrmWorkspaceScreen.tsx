@@ -34,6 +34,17 @@ const CRM_STAGES: CrmStage[] = [
   'Closed Lost',
 ];
 
+type FollowUpFilter = 'All' | 'Due' | 'Upcoming' | 'Unscheduled';
+
+function followUpState(lead: CrmLead, today: string): Exclude<FollowUpFilter, 'All'> | 'Closed' {
+  if (lead.status === 'Closed Won' || lead.status === 'Closed Lost') return 'Closed';
+  const date = (lead.nextFollowUp || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'Unscheduled';
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return 'Unscheduled';
+  return date <= today ? 'Due' : 'Upcoming';
+}
+
 export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   onOpenProperty,
   onShareProperties,
@@ -53,6 +64,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   const [segmentFilter, setSegmentFilter] = useState<'All' | 'Commercial' | 'Residential'>('All');
   const [stageFilter, setStageFilter] = useState<CrmStage | 'All'>('All');
   const [search, setSearch] = useState('');
+  const [followUpFilter, setFollowUpFilter] = useState<FollowUpFilter>('All');
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
 
@@ -73,18 +86,22 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   const [priority, setPriority] = useState<'High' | 'Medium' | 'Low'>('High');
   const [notes, setNotes] = useState('');
 
-  const filteredLeads = useMemo(() => {
+  const scopedLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
     return leads.filter((l) => {
       if (segmentFilter !== 'All' && l.segment !== segmentFilter) return false;
       if (stageFilter !== 'All' && l.status !== stageFilter) return false;
       if (q) {
-        const hay = `${l.name} ${l.requirement} ${l.location} ${l.notes} ${l.phone}`.toLowerCase();
+        const hay = `${l.name} ${l.requirement} ${l.location} ${l.notes} ${canRevealPhones ? l.phone : ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [leads, segmentFilter, stageFilter, search]);
+  }, [leads, segmentFilter, stageFilter, search, canRevealPhones]);
+
+  const filteredLeads = useMemo(() => scopedLeads.filter((lead) => followUpFilter === 'All' || followUpState(lead, today) === followUpFilter), [scopedLeads, followUpFilter, today]);
+  const followUpCounts = useMemo(() => ({ All: scopedLeads.length, Due: scopedLeads.filter((l) => followUpState(l, today) === 'Due').length, Upcoming: scopedLeads.filter((l) => followUpState(l, today) === 'Upcoming').length, Unscheduled: scopedLeads.filter((l) => followUpState(l, today) === 'Unscheduled').length }), [scopedLeads, today]);
+  const openLead = (id: string) => { setActSummary(''); setActType('Call'); setSelectedLeadId(id); };
 
   const selectedLead = useMemo(
     () => leads.find((l) => l.id === selectedLeadId) ?? null,
@@ -99,7 +116,6 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   const handleAddLead = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !requirement.trim()) return;
-    const today = new Date().toISOString().slice(0, 10);
     const parsedBudget = parseCurrencyInput(budget) ?? undefined;
     const newLead: CrmLead = {
       id: `CRM-${Date.now().toString().slice(-5)}`,
@@ -140,7 +156,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
     setCarpetSqFt('');
     setNotes('');
     setAddOpen(false);
-    setSelectedLeadId(newLead.id);
+    openLead(newLead.id);
   };
 
   const handlePushToPipeline = (lead: CrmLead) => {
@@ -184,7 +200,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                 key={seg}
                 type="button"
                 onClick={() => setSegmentFilter(seg)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium ${
+                aria-pressed={segmentFilter === seg}
+                className={`min-h-11 px-2.5 rounded-md text-xs font-medium ${
                   segmentFilter === seg
                     ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                     : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -196,9 +213,10 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
           </div>
 
           <select
+            aria-label="Filter by CRM stage"
             value={stageFilter}
             onChange={(e) => setStageFilter(e.target.value as CrmStage | 'All')}
-            className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs"
+            className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 text-xs"
           >
             <option value="All">All Stages ({leads.length})</option>
             {CRM_STAGES.map((st) => (
@@ -214,16 +232,17 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
             <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
+              aria-label="Search CRM leads"
               placeholder="Search client, requirement, location..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-1.5 text-xs"
+              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 min-h-11 text-sm"
             />
           </div>
           <button
             type="button"
             onClick={() => setAddOpen(true)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg bg-[#B84514] text-white text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New Lead</span>
@@ -231,13 +250,24 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="Follow-up filter" className="flex flex-wrap gap-2">
+          {(['All', 'Due', 'Upcoming', 'Unscheduled'] as const).map((filter) => (
+            <button key={filter} type="button" aria-pressed={followUpFilter === filter} onClick={() => setFollowUpFilter(filter)} className={`min-h-11 rounded-lg border px-3 text-xs font-semibold ${followUpFilter === filter ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#DCD8D0] dark:border-[#2F373D]'}`}>
+              {filter === 'Due' ? 'Due / overdue' : filter === 'Unscheduled' ? 'No valid date' : filter} ({followUpCounts[filter]})
+            </button>
+          ))}
+        </div>
+        <span role="status" className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{filteredLeads.length} leads · IST</span>
+      </div>
+      {filteredLeads.length === 0 && <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] p-6 text-center text-sm">No leads in this view. <button type="button" onClick={() => { setSearch(''); setSegmentFilter('All'); setStageFilter('All'); setFollowUpFilter('All'); }} className="min-h-11 px-2 font-semibold text-[#B84514] dark:text-[#F48A5D]">Reset filters</button></div>}
+
       {/* Leads Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filteredLeads.map((lead) => (
           <article
             key={lead.id}
-            onClick={() => setSelectedLeadId(lead.id)}
-            className="cursor-pointer rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] flex flex-col justify-between space-y-3"
+            className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] flex flex-col justify-between space-y-3"
           >
             <div>
               <div className="flex items-center justify-between text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -257,7 +287,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                 </span>
               </div>
               <h3 className="mt-1 text-[15px] font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                {lead.name}
+                <button type="button" onClick={() => openLead(lead.id)} className="min-h-11 text-left hover:underline">{lead.name}</button>
               </h3>
               <p className="mt-0.5 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                 {lead.requirement} · {lead.location}
@@ -267,7 +297,14 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
               </p>
             </div>
 
-            <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex items-center justify-between text-xs">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Calendar className="w-4 h-4 shrink-0" />
+                <span className={followUpState(lead, today) === 'Due' ? 'font-semibold text-[#B84514] dark:text-[#F48A5D]' : 'text-[#646D72] dark:text-[#9AA3A8]'}>{followUpState(lead, today) === 'Closed' ? 'Closed' : followUpState(lead, today) === 'Unscheduled' ? 'No valid follow-up date' : `${followUpState(lead, today) === 'Due' ? 'Due / overdue' : 'Next follow-up'}: ${lead.nextFollowUp}`}</span>
+              </div>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Assigned to {lead.assignedTo || 'Unassigned'}</p>
+            </div>
+            <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-mono-num font-semibold">
                 {lead.budgetNumeric
                   ? formatIndianCurrency(lead.budgetNumeric, lead.transaction === 'Lease')
@@ -275,6 +312,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
               </span>
               <span className="text-[#525A5F] dark:text-[#A5AEB4]">{lead.status}</span>
             </div>
+            <button type="button" onClick={() => openLead(lead.id)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-sm font-semibold text-[#B84514] dark:text-[#F48A5D]">Open lead</button>
           </article>
         ))}
       </div>
@@ -287,7 +325,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
             onClick={() => setSelectedLeadId(null)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-full max-w-2xl h-full overflow-y-auto bg-white dark:bg-[#171C20] border-l border-[#E6E3DD] dark:border-[#272E34] p-6 space-y-6">
+          <aside className="relative z-10 w-full max-w-2xl h-full overflow-y-auto bg-white dark:bg-[#171C20] border-l border-[#E6E3DD] dark:border-[#272E34] p-4 sm:p-6 space-y-6">
             <div className="flex items-start justify-between pb-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
                 <div className="text-xs font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
@@ -301,7 +339,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedLeadId(null)}
-                className="p-1.5 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                aria-label="Close lead profile"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -327,7 +366,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     key={st}
                     type="button"
                     onClick={() => updateLeadStage(selectedLead.id, st)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                    aria-pressed={selectedLead.status === st}
+                    className={`min-h-11 px-2.5 rounded-md text-xs font-medium border ${
                       selectedLead.status === st
                         ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
                         : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4]'
@@ -378,7 +418,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
                   >
                     <Share2 className="w-3.5 h-3.5" />
-                    <span>Share Top 3</span>
+                    <span>Share top {Math.min(3, matchedForSelected.length)}</span>
                   </button>
                 )}
               </div>
@@ -403,15 +443,15 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                           {p.propertyCode} · {p.projectName} ({p.location})
                         </div>
                         <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                          {p.carpetAreaSqFt} sq.ft · {p.furnishing}
+                          {p.carpetAreaSqFt > 0 ? `${p.carpetAreaSqFt} sq.ft carpet` : 'Carpet on request'} · {p.furnishing}
                         </div>
                       </button>
                       <div className="text-right shrink-0">
                         <div className="font-mono-num font-semibold">
-                          {formatIndianCurrency(amt, isRentalTab(p.tab))}
+                          {amt > 0 ? formatIndianCurrency(amt, isRentalTab(p.tab)) : 'On request'}
                         </div>
                         <div className="font-mono-num text-[11px] text-[#16A34A]">
-                          {score}% match
+                          {score}/100 score
                         </div>
                       </div>
                     </div>
@@ -490,7 +530,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
           <div className="fixed inset-0 bg-black/45" onClick={() => setAddOpen(false)} />
           <form
             onSubmit={handleAddLead}
-            className="relative z-10 w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold">Add CRM Lead</h3>
@@ -498,7 +538,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block font-medium mb-1">Client Name *</label>
                 <input
@@ -566,7 +606,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block font-medium mb-1">Locations</label>
                 <input
@@ -586,17 +626,18 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Area (Sq.Ft)</label>
+                <label className="block font-medium mb-1">Carpet area (sq.ft)</label>
                 <input
                   type="number"
+                  min="0"
                   value={carpetSqFt}
                   onChange={(e) => setCarpetSqFt(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
                 />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2 items-center">
-              <div className="col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+              <div className="sm:col-span-2">
                 <label className="block font-medium mb-1">Notes</label>
                 <input
                   type="text"

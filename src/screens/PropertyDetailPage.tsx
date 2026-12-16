@@ -1,3 +1,4 @@
+import { isPricePrivate } from '../utils/publicPrice';
 import { useTraffic } from '../lib/traffic';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  AreaRateBasis,
   DirectoryProject,
   PropertyItem,
   PropertyMediaItem,
@@ -23,15 +25,17 @@ import {
 import { tlcApi } from '../lib/apiClient';
 import {
   calculateGrossYield,
+  calculateRateForBasis,
+  formatRateValue,
   formatIndianCurrency,
   formatNumber,
-  isClosedOrArchived,
   isRentalTab,
   primaryAmountForProperty,
   maskPhoneNumber,
 } from '../utils/calculations';
 import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
 import { getCanonicalPropertyUrl } from '../utils/whatsapp';
+import { selectPublicDetailResponse, selectRelatedPublicProperties, publicDetailMap } from '../utils/publicDetailDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
@@ -52,6 +56,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     properties,
     projects,
     centralMediaLibrary,
+    inventoryLoadError,
     activeReferral,
     myReferralToken,
     isStaffSession,
@@ -103,8 +108,9 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       setLoading(true);
       const res = await tlcApi.getPublicPropertyDetail(slug);
       if (!active) return;
-      if (res.ok && res.data?.property) {
-        setFetchedProperty(res.data.property);
+      const accepted=res.ok&&res.data?.property?(isStaff?res.data.property:selectPublicDetailResponse(res.data.property,slug)):null;
+      if (accepted && res.data) {
+        setFetchedProperty(accepted);
         setFetchedProject(res.data.project);
         setFetchedCentralMedia(res.data.centralMediaLibrary || []);
         setNotFoundError(null);
@@ -134,7 +140,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   }, [selectedPropertySlug, isStaff]);
 
   const property = useMemo(() => {
-    if (fetchedProperty) return fetchedProperty;
+    if (fetchedProperty) return isStaff?fetchedProperty:selectPublicDetailResponse(fetchedProperty,selectedPropertySlug);
     if (!selectedPropertySlug) return null;
     const needle = selectedPropertySlug.toLowerCase();
     const local = properties.find(
@@ -228,7 +234,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     );
   }
 
-  const computedYield =
+  const computedYield = isPricePrivate(property) ? null :
     property.rent && property.priceSale
       ? calculateGrossYield(property.rent, property.priceSale)
       : property.roiPercent;
@@ -240,20 +246,22 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     isStaff
   );
 
+  const askingAmount = primaryAmountForProperty(property);
+  const isLease = isRentalTab(property.tab);
+  const builtUpRate = calculateRateForBasis(property, AreaRateBasis.BUILT_UP);
+  const hasCarpet = Number.isFinite(property.carpetAreaSqFt) && property.carpetAreaSqFt > 0;
+  const hasBuiltUp = property.builtUpAreaSqFt != null && Number.isFinite(property.builtUpAreaSqFt) && property.builtUpAreaSqFt > 0;
+
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
 
-  const similarProperties = properties.filter((p) =>
-    p.id !== property.id && p.tab === property.tab && p.portfolio === property.portfolio &&
-    p.location.trim().toLowerCase() === property.location.trim().toLowerCase() &&
-    p.verificationStatus === VerificationStatus.VERIFIED && !p.sourceMissingFromMasterSheet &&
-    !isClosedOrArchived(p)
-  ).slice(0, 4);
+  const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);
   const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, I am interested in ${property.propertyCode} - ${property.projectName || property.propertyType}.\n${canonicalUrl}`)}`;
 
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
-  const mapsUrl =
-    property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
+  const safeMap=isStaff?null:publicDetailMap(property,properties,inventoryLoadError);
+  const mapsUrl=isStaff?(property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`):safeMap?.url??null;
+  const mapsLabel=isStaff?'Open Micro-Market on Google Maps':safeMap?.label;
 
   const specRows: { label: string; value: string }[] = [];
   if (property.propertyType) specRows.push({ label: 'Property Type', value: property.propertyType });
@@ -263,7 +271,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   if (property.floor && property.floor !== '-') specRows.push({ label: 'Floor', value: property.floor });
   if (property.possession) specRows.push({ label: 'Possession', value: property.possession });
   if (property.parking) specRows.push({ label: 'Parking', value: property.parking });
-  if (property.depositText || property.deposit) {
+  if (!isPricePrivate(property) && (property.depositText || property.deposit)) {
     specRows.push({
       label: 'Security Deposit',
       value: property.depositText || formatIndianCurrency(property.deposit || 0),
@@ -321,14 +329,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
+    <div className="max-w-6xl mx-auto space-y-3 sm:space-y-5">
       {/* Top Navigation & Share Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
             type="button"
             onClick={() => setRoute('explore')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Inventory</span>
@@ -338,7 +346,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             <button
               type="button"
               onClick={() => openProjectPage(parentProject)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-medium hover:border-[#E96932]"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-medium hover:border-[#E96932]"
             >
               <Building2 className="w-3.5 h-3.5 text-[#E96932]" />
               <span>{parentProject.officialName} Project Page</span>
@@ -350,7 +358,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           <button
             type="button"
             onClick={handleCopyCanonicalUrl}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copiedLink ? 'Link Copied' : 'Copy Share Link'}</span>
@@ -358,7 +366,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           <button
             type="button"
             onClick={() => onShareWhatsApp(property)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white text-xs font-semibold"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold"
           >
             <WhatsAppIcon className="w-3.5 h-3.5" />
             <span>Share on WhatsApp</span>
@@ -394,7 +402,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           {activeReferral.contactSharingEnabled && activeReferral.phone && (
             <a
               href={`tel:+91${activeReferral.phone.replace(/\D/g, '').slice(-10)}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E96932]/40 bg-white dark:bg-[#171C20] font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#E96932]/40 bg-white dark:bg-[#171C20] font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]"
             >
               <Phone className="w-3.5 h-3.5 text-[#E96932]" />
               <span>+91 {activeReferral.phone.replace(/\D/g, '').slice(-10)}</span>
@@ -404,10 +412,10 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       )}
 
       {/* Editorial 2-Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-8 space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-5 items-start">
+        <div className="min-w-0 lg:col-span-8 space-y-3 sm:space-y-5">
           {/* Property Architectural Masthead */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3">
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -441,7 +449,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   </span>
                 </div>
 
-                <h1 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
+                <h1 className="mt-1.5 text-xl sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
                   {property.projectName || property.propertyType}
                 </h1>
 
@@ -473,6 +481,21 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                 )}
               </div>
             </div>
+            {/* Key decision information, sourced from the same listing as the full financial breakdown. */}
+            <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-3 sm:p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">{isLease ? 'Monthly asking rent' : 'Asking sale price'}</div>
+                  <div className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">{askingAmount > 0 ? formatIndianCurrency(askingAmount, isLease) : 'Price on Request'}</div>
+                </div>
+                {builtUpRate != null && Number.isFinite(builtUpRate) && builtUpRate > 0 && <div className="text-xs font-semibold text-[#525A5F] dark:text-[#B4BDC2]">{formatRateValue(builtUpRate)}/sq.ft{isLease ? '/month' : ''} <span className="block font-normal">Built-up basis</span></div>}
+              </div>
+              <dl className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3 border-t border-[#E6E3DD] dark:border-[#2F373D] pt-3">
+                <div className="min-w-0"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Carpet area</dt><dd className="mt-1 text-sm font-semibold">{hasCarpet ? `${formatNumber(property.carpetAreaSqFt)} sq.ft` : 'Not provided'}</dd></div>
+                <div className="min-w-0"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Built-up area</dt><dd className="mt-1 text-sm font-semibold">{hasBuiltUp ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft` : 'Not provided'}</dd></div>
+                <div className="min-w-0 col-span-2 sm:col-span-1"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Furnishing / Fit-out</dt><dd className="mt-1 text-sm font-semibold break-words">{property.furnishing || 'Not provided'}</dd></div>
+              </dl>
+            </div>
           </section>
 
           {!isStaff && (
@@ -495,28 +518,24 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           {/* Interactive Pricing, Rate Per Sq.Ft. & Yield Breakdown */}
           <FinancialYieldBreakdown
             property={property}
-            initialAreaBasis={filter.areaBasis}
+            initialAreaBasis={property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP : filter.areaBasis}
             isStaff={isStaff}
           />
 
           {/* Verified Specifications Grid */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3.5">
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3.5">
             <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
               {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified Specifications & Commercial Terms' : 'Advertised Specifications & Commercial Terms'}
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-0">
               {specRows.map((row) => (
-                <div
-                  key={row.label}
-                  className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]"
-                >
-                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{row.label}</div>
-                  <div className="mt-0.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                    {row.value}
-                  </div>
+                <div key={row.label} className="min-w-0 py-2.5 border-b border-[#ECE9E3] dark:border-[#252C32]">
+                  <dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{row.label}</dt>
+                  <dd className="mt-1 text-sm font-semibold break-words text-[#202629] dark:text-[#F5F5F2]">{row.value}</dd>
                 </div>
               ))}
-            </div>
+            </dl>
+            {!specRows.length && <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">Additional specifications are available on request.</p>}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs">
               <div className="flex items-center gap-1.5 text-[#646D72] dark:text-[#9AA3A8]">
@@ -525,15 +544,15 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified via The Leasing Company' : 'Advertised details and availability subject to confirmation'} (Owner contacts &amp; unit door numbers masked publicly)
                 </span>
               </div>
-              <a
+              {mapsUrl&&<a
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
               >
-                <span>Open Micro-Market on Google Maps</span>
+                <span>{mapsLabel}</span>
                 <ExternalLink className="w-3 h-3" />
-              </a>
+              </a>}
             </div>
           </section>
 
@@ -604,7 +623,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
 
         {/* Sticky Right Enquiry & Site-Visit Column */}
-        <div id="tlc-property-enquiry" className="lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
+        <div id="tlc-property-enquiry" className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
           <StickyEnquiryBookingRail
             mode="property"
             property={property}
@@ -612,6 +631,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             sticky={false}
             onShareWhatsApp={() => onShareWhatsApp(property)}
             mapsUrl={mapsUrl}
+            mapsLabel={mapsLabel}
             canonicalUrl={canonicalUrl}
           />
           <p className="px-2 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>

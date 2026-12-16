@@ -17,6 +17,7 @@ import { ExploreScreen } from './screens/ExploreScreen';
 import { PropertyUploadScreen } from './screens/PropertyUploadScreen';
 import { CompareScreen } from './screens/CompareScreen';
 import { ClientMatcherScreen } from './screens/ClientMatcherScreen';
+import { PublicRequirementRecommendations } from './components/PublicRequirementRecommendations';
 import { SavedScreen } from './screens/SavedScreen';
 import { ProjectDirectoryScreen } from './screens/ProjectDirectoryScreen';
 import { CrmWorkspaceScreen } from './screens/CrmWorkspaceScreen';
@@ -30,7 +31,7 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { PropertyDetailPage } from './screens/PropertyDetailPage';
 import { ProjectDetailPage } from './screens/ProjectDetailPage';
 
-const TlcWorkspaceRouter: React.FC = () => {
+export const TlcWorkspaceRouter: React.FC = () => {
   const { route, filter, properties, startUploadProperty, openAuthModal } = useTlcStore();
 
   const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
@@ -43,7 +44,7 @@ const TlcWorkspaceRouter: React.FC = () => {
   } | null>(null);
 
   const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
-  const {isStaffSession, selectedProjectSlug, selectedPropertySlug, portalView}=useTlcStore();
+  const {isStaffSession, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, toggleShortlist}=useTlcStore();
   useTraffic(detailProperty ? "property-detail" : ["dashboard","explore","projects","project-detail","compare","saved"].includes(route) ? route : "", isStaffSession,detailProperty?.id,selectedProjectSlug||"");
 
   const openShareProperties = (list: PropertyItem[]) => {
@@ -150,6 +151,7 @@ const TlcWorkspaceRouter: React.FC = () => {
       case 'pipeline':
         return <DealPipelineScreen />;
       case 'matcher':
+        if(!(isStaffSession && portalView==='admin'))return <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/>;
         return (
           <ClientMatcherScreen
             onOpenProperty={(p) => setDetailPropertyId(p.id)}

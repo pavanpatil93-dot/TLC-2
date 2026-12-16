@@ -1,14 +1,19 @@
+import {isPricePrivate,publicPrice} from '../src/utils/publicPrice.js';
+import { publicFloor } from './inventoryLocation.js';
 import {
   ArchiveStatus,
+  InventoryTab,
   AvailabilityStatus,
   BrokerProfile,
   BrokerRequirement,
   PropertyEnquiry,
   PropertyItem,
+  PropertyMediaItem,
   UserRole,
   VerificationStatus,
 } from '../src/types/tlc.js';
 import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles.js';
+import { primaryAmountForProperty } from '../src/utils/calculations.js';
 
 const CLOSED_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.LEASED,
@@ -21,6 +26,11 @@ export function isClosedProperty(item: PropertyItem): boolean {
   if (item.archiveStatus === ArchiveStatus.ARCHIVED) return true;
   return CLOSED_AVAILABILITY.has(item.availabilityStatus);
 }
+
+const COMMERCIAL_TABS = new Set<InventoryTab>([
+  InventoryTab.OFFICE_LEASE, InventoryTab.OFFICE_OUTRIGHT, InventoryTab.SHOP_LEASE,
+  InventoryTab.SHOP_OUTRIGHT, InventoryTab.PRE_LEASED,
+]);
 
 const CONFIRMED_LIVE_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.AVAILABLE,
@@ -42,23 +52,22 @@ export function isTestOrDummyListing(
 }
 
 export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
-  if (item.portfolio !== 'Commercial' || ['Resi Rent', 'Resi Resale', 'Und Const'].includes(item.tab)) return false;
+  if (item.portfolio !== 'Commercial' || !COMMERCIAL_TABS.has(item.tab) ||
+      item.archiveStatus !== ArchiveStatus.ACTIVE || !item.id?.trim() || !item.propertyCode?.trim()) return false;
   if (isTestOrDummyListing(item)) return false;
   if (isClosedProperty(item)) return false;
   if (item.sourceMissingFromMasterSheet) return false;
   if (item.approvalStatus !== 'Approved') return false;
-  const approvedWhatsApp = item.verificationStatus === VerificationStatus.PENDING &&
-    /^WA-/i.test(item.propertyCode) &&
-    /^Commercial (Lease|Resale) Inventory!R\d+$/i.test(item.sourceRef || '') &&
-    item.availabilityStatus === AvailabilityStatus.AVAILABLE;
-  if (item.verificationStatus !== VerificationStatus.VERIFIED && !approvedWhatsApp) return false;
+  // Publication approval and verification are independent. Source provenance,
+  // including an approved WhatsApp import, cannot substitute for verification.
+  if (item.verificationStatus !== VerificationStatus.VERIFIED) return false;
   if (!CONFIRMED_LIVE_AVAILABILITY.has(item.availabilityStatus)) return false;
   if (!item.projectName?.trim() || !item.location?.trim()) return false;
   const hasArea =
     Number(item.carpetAreaSqFt || 0) > 0 ||
     Number(item.builtUpAreaSqFt || 0) > 0 ||
     Number(item.saleableAreaSqFt || 0) > 0;
-  if (!hasArea || Number(item.priceOrRent || 0) <= 0) return false;
+  if (!hasArea || !Number.isFinite(item.priceOrRent) || item.priceOrRent <= 0 || primaryAmountForProperty({...item,priceMode:'public'}) !== item.priceOrRent) return false;
   return true;
 }
 
@@ -69,39 +78,68 @@ export function isReverificationCandidate(item: PropertyItem): boolean {
   return item.verificationStatus !== VerificationStatus.VERIFIED;
 }
 
-/**
- * Tier 1: Public / Client / Owner / Broker Confirmed Inventory Projection.
- * Explicitly strips all confidential owner, broker source, private unit/door numbers, and internal remarks.
- */
-export function projectPublicProperty(item: PropertyItem): PropertyItem {
-  const publicMedia = (item.mediaItems ?? []).filter(
-    (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
-  ).map(m => m.url.startsWith('data:image/') ? {
-    ...m, url: '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id)
-  } : m);
+/** Public projection is an allowlist: unknown persisted JSON fields must never leak. */
+const publicPropertyFields = [
+  'id','propertyCode','dateAdded','tab','portfolio','transactionType','projectName','location',
+  'floor','propertyType','subType','carpetAreaSqFt','builtUpAreaSqFt','saleableAreaSqFt',
+  'priceOrRent','askingPriceUnit','priceSale','rent','deposit','depositText','roiPercent','possession',
+  'furnishing','availabilityStatus','verificationStatus','archiveStatus','lastVerifiedDate',
+  'parking','workstations','cabins','conferenceRooms','lockInMonths','escalationText','maintenanceText',
+  'googleMapsUrl','brochureName','videoUrl','projectId','developerName','buildingGrade',
+  'frontageFt','roadWidthFt','powerLoadKw','ceilingHeightFt','leaseTenureMonths','noticePeriodMonths',
+  'rentFreeDays','agreementValue','stampDutyPercent','gstApplicable','bathrooms','balconies','facing',
+  'landAreaGuntha','landAreaAcres','fsiPotential','zoningType','approvalStatus','lastUpdated','isBuilderStock'
+] as const satisfies readonly (keyof PropertyItem)[];
 
+export function isApprovedPropertyMedia(property: PropertyItem, media: PropertyMediaItem): boolean {
+  if (!media?.id?.trim() || !property.id || !property.propertyCode) return false;
+  if (media.scope && !['UNIT','PROJECT','TOWER'].includes(media.scope)) return false;
+  if (media.scope==='TOWER' && (!media.towerName?.trim() || media.towerName.trim()!==property.towerName?.trim())) return false;
+  if (media.scope==='PROJECT'||media.scope==='TOWER') {
+    if(!property.projectId || media.projectId!==property.projectId) return false;
+  } else if (!media.propertyId && !media.propertyCode) return false;
+  return media.approvedForPublic === true && media.approvalStatus === 'Approved' &&
+    typeof media.url === 'string' && media.url.trim().length > 0 &&
+    (media.scope === 'PROJECT' || media.scope === 'TOWER'
+      ? !!property.projectId && media.projectId === property.projectId &&
+        (media.scope !== 'TOWER' || (!!property.towerName && media.towerName?.trim().toLowerCase() === property.towerName.trim().toLowerCase()))
+      : (media.scope === 'UNIT' || !media.scope) &&
+        ((!!media.propertyId && media.propertyId === property.id) || (!!media.propertyCode && media.propertyCode === property.propertyCode))) &&
+    (!media.propertyId || media.propertyId === property.id) &&
+    (!media.propertyCode || media.propertyCode === property.propertyCode) &&
+    (!media.projectId || media.projectId === property.projectId);
+}
+
+export function projectPublicProperty(item: PropertyItem): PropertyItem {
+  const price = publicPrice(item.priceOrRent,item.builtUpAreaSqFt,isPricePrivate(item)?'on-request':'public');
+  const hidden = price?.priceMode==='on-request';
+  const publicMedia = (item.mediaItems ?? []).filter(m => isApprovedPropertyMedia(item,m)).map(m => ({
+    id:m.id, url:m.url.startsWith('data:image/') ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id) : m.url,
+    category:m.category,caption:hidden?undefined:m.caption,displayOrder:m.displayOrder,scope:m.scope,towerName:m.towerName,
+    projectId:m.projectId,projectName:m.projectName,
+    propertyId:m.propertyId,propertyCode:m.propertyCode,isCover:m.isCover,isProjectCover:m.isProjectCover,
+    approvedForPublic:true,approvalStatus:'Approved' as const,watermarked:m.watermarked,
+    usageRights:m.usageRights,addedAt:m.addedAt
+  }));
+  const fields=Object.fromEntries(publicPropertyFields.map(key => [key,item[key]]));
+  // The public JSON response uses null for withheld amounts. Never mutate the stored row.
+  fields.priceMode = hidden ? 'on-request' : 'public';
+  if (hidden) Object.assign(fields, {
+      priceMode:'on-request',priceOrRent:null,rent:null,priceSale:null,
+      deposit:null,depositText:undefined,roiPercent:null,agreementValue:null,
+      escalationText:undefined,maintenanceText:undefined,stampDutyPercent:null,
+      askingPriceUnit:undefined,brochureName:undefined
+  });
   return {
-    ...item,
-    adminFollowUpAt: undefined,
-    sourceRef: undefined,
-    approvalNote: undefined,
-    submittedById: undefined,
-    submittedByName: undefined,
-    submittedByRole: undefined,
-    sourceMissingDetectedAt: undefined,
+    ...fields,
+    floor: publicFloor(item.floor),
     verifiedBy: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC' : '',
-    unitNumber: '',
-    ownerName: 'TLC Protected Owner',
-    ownerPhone: '',
-    brokerName: undefined,
-    brokerPhone: undefined,
-    tenantName: undefined,
-    remarks: '',
+    unitNumber: '', ownerName: 'TLC Protected Owner', ownerPhone: '', remarks: '',
     source: item.verificationStatus === VerificationStatus.VERIFIED ? 'TLC Verified Inventory' : 'Availability subject to confirmation',
-    // Never fall back to the raw legacy array when a reviewed gallery exists.
-    images: item.mediaItems?.length ? publicMedia.map(m => m.url) : (item.images ?? []),
-    mediaItems: publicMedia.length > 0 ? publicMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media) : undefined,
-  };
+    // No automatic approval of raw legacy image URLs.
+    images: publicMedia.filter(m=>!m.scope||m.scope==='UNIT').map(m=>m.url),
+    mediaItems: publicMedia.length ? publicMedia : undefined,
+  } as PropertyItem;
 }
 
 /**
@@ -222,13 +260,31 @@ export function projectBrokerRequirement(
  * Ownership-scoped Enquiry Projection.
  * Clients see only their own enquiries; Owners see enquiries on their listings or their own; Admins see all.
  */
+function maskThirdPartyEnquiry(enq: PropertyEnquiry): PropertyEnquiry {
+  const { id, kind, propertyId, propertyCode, projectId, projectName, location,
+    requesterId, requesterName, requesterRole, requesterCompany, ownerAccountId,
+    preferredDate, preferredTime, message, status, createdAt, updatedAt } = enq;
+  return { id, kind, propertyId, propertyCode, projectId, projectName, location,
+    requesterId: '', requesterName: 'TLC Protected Client', requesterRole, ownerAccountId,
+    message: '', status, createdAt, updatedAt };
+}
+
 export function filterEnquiriesForPrincipal(
   enquiries: PropertyEnquiry[],
   principal: AuthenticatedPrincipal
 ): PropertyEnquiry[] {
   if (principal.status !== 'Active') return [];
-  if (isStaffRole(principal.role)) {
+  if (isStaffRole(principal.role) && principal.role !== UserRole.READ_ONLY) {
     return enquiries;
+  }
+  // Read-only staff may view enquiry records, but must not receive other
+  // requesters' direct contact fields in the server response.
+  if (principal.role === UserRole.READ_ONLY) {
+    return enquiries.map((enq) =>
+      enq.requesterId === principal.id
+        ? enq
+        : maskThirdPartyEnquiry(enq)
+    );
   }
   return enquiries
     .filter((enq) => {
@@ -244,10 +300,6 @@ export function filterEnquiriesForPrincipal(
     .map((enq) =>
       enq.requesterId === principal.id
         ? enq
-        : {
-            ...enq,
-            requesterPhone: undefined,
-            requesterEmail: undefined,
-          }
+        : maskThirdPartyEnquiry(enq)
     );
 }

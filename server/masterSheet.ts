@@ -1,3 +1,5 @@
+import { cachedConfirmation, confirmedCodes, ranges as verificationRanges } from './confirmedInventory.js';
+import { inventoryLocation } from './inventoryLocation.js';
 import crypto from 'node:crypto';
 import {
   ArchiveStatus,
@@ -177,6 +179,7 @@ export interface MasterSheetProjectsPayload {
 }
 
 export interface MasterSheetService {
+  confirmedInventoryCodes?(): Promise<ReadonlySet<string>>;
   isConfigured(): boolean;
   isAuthorizedSheet(): boolean;
   fetchActiveProjects(forceRefresh?: boolean): Promise<MasterSheetProjectsPayload>;
@@ -241,6 +244,7 @@ async function fetchGoogleAccessToken(
 
   const response = await fetch(GOOGLE_OAUTH_TOKEN_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(6000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
@@ -249,8 +253,16 @@ async function fetchGoogleAccessToken(
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Google OAuth token exchange failed (${response.status}): ${errText.slice(0, 180)}`);
+    const payload = await response.json().catch(() => null) as { error?: string; error_description?: string } | null;
+    const allowed = ['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_scope', 'invalid_request', 'access_denied'];
+    const code = allowed.includes(payload?.error ?? '') ? payload!.error : 'unknown';
+    const description = typeof payload?.error_description === 'string' ? payload.error_description : '';
+    const reason = /invalid jwt signature/i.test(description) ? 'signature_rejected'
+      : /account not found|account.*deleted|invalid email/i.test(description) ? 'account_unavailable'
+      : /short-lived|reasonable timeframe|iat|clock skew/i.test(description) ? 'token_time_rejected'
+      : 'unspecified';
+    console.warn('[google-oauth]', { status: response.status, code, reason });
+    throw new Error(`Google OAuth token exchange failed (${response.status})`);
   }
 
   const json = (await response.json()) as { access_token?: string };
@@ -306,8 +318,24 @@ function inferBuildingGrade(
   return undefined;
 }
 
-function inferAvailability(raw: string | undefined): AvailabilityStatus {
-  const v = (raw || '').toLowerCase();
+function inferAvailability(raw: string | undefined, strictCommercial = false): AvailabilityStatus {
+  const v = (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (strictCommercial) {
+    // Canonical inventory status is a controlled field, not a free-text remark.
+    // Unknown, mixed and negated labels cannot establish availability or closure.
+    switch (v) {
+      case 'available': case 'active': case 'live': return AvailabilityStatus.AVAILABLE;
+      case 'sold': return AvailabilityStatus.SOLD;
+      case 'leased': case 'rented': return AvailabilityStatus.LEASED;
+      case 'withdrawn': case 'inactive': case 'closed': return AvailabilityStatus.WITHDRAWN;
+      case 'not available': case 'unavailable': return AvailabilityStatus.NOT_AVAILABLE;
+      case 'on hold': case 'hold': return AvailabilityStatus.ON_HOLD;
+      case 'token received': return AvailabilityStatus.TOKEN_RECEIVED;
+      case 'under negotiation': case 'negotiation': return AvailabilityStatus.UNDER_NEGOTIATION;
+      case 'verification pending': case 'pending verification': return AvailabilityStatus.VERIFICATION_PENDING;
+      default: return AvailabilityStatus.NOT_CONFIRMED;
+    }
+  }
   if (v.includes('sold')) return AvailabilityStatus.SOLD;
   if (v.includes('leased') || v.includes('rented')) return AvailabilityStatus.LEASED;
   if (v.includes('withdraw') || v.includes('inactive') || v.includes('closed')) {
@@ -646,7 +674,7 @@ interface ParsedInventoryAnalysis {
   newEligibleCount: number;
 }
 
-function parseInventoryTabRows(
+export function parseInventoryTabRows(
   sheetTitle: string,
   rows: string[][],
   meta: NonNullable<ReturnType<typeof inferTabFromSheetTitle>>,
@@ -692,6 +720,19 @@ function parseInventoryTabRows(
   }
 
   const headerMap = buildHeaderIndex(rows[0]);
+  const canonicalLease = sheetTitle === 'Commercial Lease Inventory';
+  const canonicalResale = sheetTitle === 'Commercial Resale Inventory';
+  const canonicalCommercial = canonicalLease || canonicalResale;
+  const exactCell = (row: string[], header: string): string => {
+    const index = headerMap.get(header);
+    return index === undefined ? '' : String(row[index] ?? '').trim();
+  };
+  const canonicalPositiveNumber = (row: string[], header: string): number => {
+    const value = exactCell(row, header).replace(/^₹\s*/, '').replace(/,/g, '').trim();
+    if (!/^\d+(?:\.\d+)?$/.test(value)) return 0;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
   const items: PropertyItem[] = [];
   const issues: MasterSheetDryRunSampleIssue[] = [];
   const incompleteRecords: IncompleteInventoryRecord[] = [];
@@ -754,8 +795,9 @@ function parseInventoryTabRows(
         'carpet',
       ])
     );
-    const builtUpAreaSqFt =
-      parseNumeric(
+    const builtUpAreaSqFt = canonicalCommercial
+      ? canonicalPositiveNumber(row, 'total built up area sq ft') || null
+      : parseNumeric(
         pickCell(row, headerMap, [
           'total built up area sq ft',
           'total built up area',
@@ -770,7 +812,7 @@ function parseInventoryTabRows(
       parseNumeric(pickCell(row, headerMap, ['saleable area', 'saleable', 'chargeable area'])) ||
       null;
 
-    const rawAvailability = pickCell(row, headerMap, [
+    const rawAvailability = canonicalCommercial ? exactCell(row, 'inventory status') : pickCell(row, headerMap, [
       'inventory status',
       'availability status',
       'available status',
@@ -779,7 +821,7 @@ function parseInventoryTabRows(
     ]);
     const availLabelKey = rawAvailability ? rawAvailability.trim().slice(0, 40) : '(blank)';
     availabilityLabels[availLabelKey] = (availabilityLabels[availLabelKey] || 0) + 1;
-    const availabilityStatus = inferAvailability(rawAvailability);
+    const availabilityStatus = inferAvailability(rawAvailability, canonicalCommercial);
 
     const earlyRemarks = pickCell(row, headerMap, ['remarks', 'notes', 'description']);
     if (
@@ -855,7 +897,9 @@ function parseInventoryTabRows(
       'unit type',
       'configuration',
     ]);
-    const rent = parseNumeric(
+    const rent = canonicalCommercial
+      ? canonicalPositiveNumber(row, canonicalLease ? 'asking rent month' : 'current monthly rent')
+      : parseNumeric(
       pickCell(row, headerMap, [
         'asking rent month',
         'monthly rent',
@@ -866,7 +910,9 @@ function parseInventoryTabRows(
         'rent',
       ])
     );
-    const salePrice = parseNumeric(
+    const salePrice = canonicalCommercial
+      ? canonicalResale ? canonicalPositiveNumber(row, 'base agreement value') : 0
+      : parseNumeric(
       pickCell(row, headerMap, [
         'base agreement value',
         'agreement value',
@@ -882,7 +928,9 @@ function parseInventoryTabRows(
 
     const rowMeta = resolveRowClassification(meta, rawTransaction, rawPropertyType, rent, salePrice);
     const isRental = isRentalTransactionTab(rowMeta.tab);
-    const priceOrRent = isRental ? rent || salePrice : salePrice || rent;
+    const priceOrRent = canonicalCommercial
+      ? (isRental ? rent : salePrice)
+      : (isRental ? rent || salePrice : salePrice || rent);
 
     const unitNumber = pickCell(row, headerMap, [
       'tower wing unit no',
@@ -959,8 +1007,7 @@ function parseInventoryTabRows(
     const brokerPhone = normalizePhone(
       pickCell(row, headerMap, ['broker phone', 'cp phone', 'cp mobile'])
     );
-    const towerName = pickCell(row, headerMap, ['tower wing', 'tower', 'wing', 'building wing']) || undefined;
-    const floor = pickCell(row, headerMap, ['floor number', 'floor', 'level']) || 'Mid Floor';
+    const { towerName, floor } = inventoryLocation(row, headerMap);
     const depositText = pickCell(row, headerMap, [
       'total security deposit',
       'security deposit',
@@ -1045,7 +1092,7 @@ function parseInventoryTabRows(
       inferredVer === VerificationStatus.VERIFIED &&
       availabilityStatus === AvailabilityStatus.AVAILABLE;
 
-    // Explicit approval in the authorized Master Sheet permits recent WhatsApp inventory to be listed without claiming owner verification.
+    // Preserve source approval independently; the public gate still requires verification.
     const canPublishWhatsApp =
       rowMeta.portfolio === 'Commercial' && /^WA-/i.test(code) &&
       missingFields.length === 0 && availabilityStatus === AvailabilityStatus.AVAILABLE &&
@@ -1077,6 +1124,7 @@ function parseInventoryTabRows(
       builtUpAreaSqFt,
       saleableAreaSqFt,
       priceOrRent,
+      ...(canonicalCommercial ? { askingPriceUnit: 'INR' as const } : {}),
       priceSale: isRental ? null : priceOrRent || null,
       rent: isRental ? priceOrRent || null : rent > 0 ? rent : null,
       deposit: depositNum > 0 ? depositNum : null,
@@ -1972,6 +2020,32 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
   return {
     isConfigured,
     isAuthorizedSheet,
+    confirmedInventoryCodes: cachedConfirmation(async () => {
+      let stage = 'configuration';
+      let status: number | undefined;
+      try {
+        if (!isConfigured() || !isAuthorizedSheet()) throw Error('Inventory source unavailable');
+        stage = 'oauth';
+        const token = await fetchGoogleAccessToken(config.googleServiceAccountEmail, config.googlePrivateKey, false);
+        stage = 'sheets_request';
+        const query = verificationRanges.map(range => 'ranges=' + encodeURIComponent(range)).join('&');
+        const response = await fetch(GOOGLE_SHEETS_API_BASE+'/'+encodeURIComponent(config.masterSheetId)+'/values:batchGet?'+query,{
+          headers:{Authorization:'Bearer '+token}, signal:AbortSignal.timeout(8000), redirect:'error'
+        });
+        status = response.status;
+        if (!response.ok) throw Error('Inventory confirmation unavailable');
+        stage = 'response_validation';
+        const data = await response.json() as {spreadsheetId:string;valueRanges:{values?:string[][]}[]};
+        if (data.spreadsheetId!==AUTHORIZED_MASTER_SHEET_ID) throw Error('Inventory source mismatch');
+        stage = 'header_validation';
+        return confirmedCodes(data.valueRanges);
+      } catch (error) {
+        const oauthStatus = stage === 'oauth' && error instanceof Error
+          ? /^Google OAuth token exchange failed \((\d{3})\)/.exec(error.message)?.[1] : undefined;
+        console.warn('[inventory-confirmation]', { stage, status: status ?? (oauthStatus ? Number(oauthStatus) : undefined) });
+        throw Error('Inventory confirmation unavailable');
+      }
+    }),
 
     async fetchActiveProjects(forceRefresh = false): Promise<MasterSheetProjectsPayload> {
       if (!forceRefresh && cachedProjects && Date.now() < cachedProjects.expiresAt) {

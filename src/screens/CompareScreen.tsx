@@ -11,6 +11,7 @@ import {
   primaryAmountForProperty,
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
+import { comparisonSelection, comparisonRows, comparisonDifferences } from '../utils/propertyComparison';
 
 interface CompareScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -21,18 +22,13 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
   onOpenProperty,
   onShareProperties,
 }) => {
-  const { properties, compareIds, toggleCompare, clearCompare, setRoute, isStaffSession, portalView, inventoryLoadError, refreshLiveWorkspace } = useTlcStore();
+  const { properties, compareIds, toggleCompare, clearCompare, setRoute, isStaffSession, portalView, inventoryLoadError, refreshLiveWorkspace, openPropertyPage } = useTlcStore();
   const isStaff = isStaffSession && portalView === 'admin';
   const [diffOnly, setDiffOnly] = useState(false);
 
   const items = useMemo(() => {
-    const eligible = properties.filter(p => {
-      if (isStaff) return true;
-      if (p.portfolio !== 'Commercial' || p.approvalStatus !== 'Approved' || p.sourceMissingFromMasterSheet) return false;
-      if (p.archiveStatus === ArchiveStatus.ARCHIVED || isClosedOrArchived(p)) return false;
-      const approvedWhatsApp = /^WA-/i.test(p.propertyCode) && p.availabilityStatus === AvailabilityStatus.AVAILABLE;
-      return p.verificationStatus === VerificationStatus.VERIFIED || approvedWhatsApp;
-    });
+    if (!isStaff) return comparisonSelection(properties, compareIds);
+    const eligible = properties;
     const byId = new Map(eligible.map(p => [p.id, p]));
     return compareIds.flatMap(id => {
       const item = byId.get(id);
@@ -97,9 +93,9 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
     ...(isStaff ? [{ label: 'Completeness', values: items.map((p) => `${computeDetailedCompleteness(p).percent}%`) }] : []),
   ];
 
-  const visibleRows = diffOnly && items.length > 1
-    ? rows.filter((r) => new Set(r.values).size > 1)
-    : rows;
+  const visibleRows = isStaff
+    ? (diffOnly && items.length > 1 ? rows.filter(r => new Set(r.values).size > 1) : rows)
+    : comparisonDifferences(comparisonRows(items), diffOnly && items.length > 1).map(row => ({label:row.label,values:row.cells.map(cell=>cell.text)}));
 
   return (
     <div className="space-y-4">
@@ -127,7 +123,8 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
           </label>
           <button
             type="button"
-            onClick={() => onShareProperties(items)}
+            disabled={Boolean(inventoryLoadError)}
+            onClick={() => { if (!inventoryLoadError) onShareProperties(items); }}
             className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
           >
             <Share2 className="w-3.5 h-3.5" />
@@ -160,7 +157,7 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => onOpenProperty(p)}
+                      onClick={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
                       className="text-left hover:text-[#B84514] dark:hover:text-[#F48A5D]"
                     >
                       <div className="font-mono-num text-[11px] text-[#646D72] dark:text-[#9AA3A8]">

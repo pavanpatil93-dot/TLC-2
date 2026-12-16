@@ -241,7 +241,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             <button
               type="button"
               onClick={() => setTab('projects')}
-              className={`px-3 py-1 rounded-md text-xs font-medium ${
+              aria-pressed={tab === 'projects'}
+              className={`min-h-11 px-3 rounded-md text-xs font-medium ${
                 tab === 'projects'
                   ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -252,7 +253,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             <button
               type="button"
               onClick={() => setTab('developers')}
-              className={`px-3 py-1 rounded-md text-xs font-medium ${
+              aria-pressed={tab === 'developers'}
+              className={`min-h-11 px-3 rounded-md text-xs font-medium ${
                 tab === 'developers'
                   ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -272,8 +274,9 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 <button
                   key={div}
                   type="button"
-                  onClick={() => setDivisionFilter(div)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium ${
+                  onClick={() => { setDivisionFilter(div); setVisibleCount(48); }}
+                  aria-pressed={divisionFilter === div}
+                  className={`min-h-11 px-2.5 rounded-md text-xs font-medium ${
                     divisionFilter === div
                       ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                       : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -291,16 +294,17 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
-              placeholder="Search projects, builders, RERA..."
+              placeholder="Project, developer, locality or RERA"
+              aria-label="Search projects and developers"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-1.5 text-xs"
+              onChange={(e) => { setSearch(e.target.value); setVisibleCount(48); }}
+              className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
             />
           </div>
           {canEdit && <button
             type="button"
             onClick={() => setAddOpen(true)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Project</span>
@@ -310,11 +314,32 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 
       {tab === 'projects' ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <label className="flex items-center gap-2">Construction status<select value={statusFilter} onChange={e => {setStatusFilter(e.target.value);setVisibleCount(48);}} className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 py-2"><option value="">All statuses</option>{statusOptions.map(status => <option key={status} value={status}>{status}</option>)}</select></label>
-            <span role="status">{filteredProjects.length} matching projects</span>
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 space-y-2">
+            <fieldset className="min-w-0">
+              <legend className="mb-2 text-xs font-semibold">Construction status</legend>
+              <div className="flex flex-wrap gap-1.5">
+                {['', ...statusOptions].map(status => (
+                  <button key={status || 'all'} type="button" aria-pressed={statusFilter === status}
+                    onClick={() => { setStatusFilter(status); setVisibleCount(48); }}
+                    className={`min-h-11 rounded-lg border px-3 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-[#E96932] ${statusFilter === status ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4]'}`}>
+                    {status || 'All statuses'}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span role="status" aria-live="polite" className="font-medium">{filteredProjects.length} matching projects</span>
+              {(search || statusFilter) && <button type="button" className="min-h-11 px-3 font-semibold text-[#B84514] dark:text-[#F48A5D]" onClick={() => { setSearch(''); setStatusFilter(''); setVisibleCount(48); }}>Clear filters</button>}
+            </div>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+          {filteredProjects.length === 0 && (
+            <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 text-center">
+              <h3 className="text-base font-semibold">{projects.length === 0 ? 'Project directory unavailable' : 'No matching projects'}</h3>
+              <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">{projects.length === 0 ? 'Project records are not currently loaded. Please try again later.' : 'Try a different project name, locality or construction status.'}</p>
+              {(search || statusFilter) && <button type="button" onClick={() => { setSearch(''); setStatusFilter(''); setVisibleCount(48); }} className="mt-3 min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-sm font-semibold">Reset search</button>}
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
             {visibleProjects.map((prj) => {
               const linked = linkedUnitsForProject(prj);
               const media = resolveProjectPageMedia(prj, centralMediaLibrary, isStaff);
@@ -351,14 +376,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setVisibleCount((c) => c + 60)}
-                  className="px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                  className="min-h-11 px-4 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
                 >
                   Load More Projects
                 </button>
                 <button
                   type="button"
                   onClick={() => setVisibleCount(filteredProjects.length)}
-                  className="px-3.5 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                  className="min-h-11 px-3.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
                 >
                   Show All ({filteredProjects.length})
                 </button>

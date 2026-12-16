@@ -1,3 +1,4 @@
+import { isPricePrivate } from '../utils/publicPrice';
 import React, { useEffect, useState } from 'react';
 import {
   Archive,
@@ -133,7 +134,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
   const isRental = isRentalTab(property.tab);
   const completeness = computeDetailedCompleteness(property);
   const verificationMissing = minimumRequiredMissingFields(property);
-  const computedYield =
+  const computedYield = isPricePrivate(property) ? null :
     property.rent && property.priceSale
       ? calculateGrossYield(property.rent, property.priceSale)
       : property.roiPercent;
@@ -158,7 +159,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
   if (property.floor && property.floor !== '-') specRows.push({ label: 'Floor', value: property.floor });
   if (property.possession) specRows.push({ label: 'Possession', value: property.possession });
   if (property.parking) specRows.push({ label: 'Parking', value: property.parking });
-  if (property.depositText || property.deposit) {
+  if (!isPricePrivate(property) && (property.depositText || property.deposit)) {
     specRows.push({
       label: 'Security Deposit',
       value: property.depositText || formatIndianCurrency(property.deposit || 0),
