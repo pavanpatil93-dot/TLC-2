@@ -1,3 +1,4 @@
+import { mountBrochureRoutes, privateBrochureSigner } from './brochureRoutes.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey } from './confirmedInventory.js';
@@ -253,6 +254,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  // DEV08 is off by default; private brochure authority is resolved server-side.
+  const brochureEnabled = process.env.TLC_BROCHURES_ENABLED === 'true';
+  if (brochureEnabled) mountBrochureRoutes(app,{
+    enabled:true,repo:db.brochures,signer:privateBrochureSigner(config),
+    canDownload:requirePermission(canSubmitEnquiry,'An active authenticated account is required.'),
+    canAdmin:requirePermission(p=>p.tokenVerified===true&&p.status==='Active'&&p.role===UserRole.SUPER_ADMIN,'Super Administrator required.'),
+    findProject:async(id)=>{
+      if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())return null;
+      const live=await masterSheet.fetchActiveProjects(false);
+      const matches=live.projects.filter(p=>p.id===id);
+      return matches.length===1?matches[0]:null;
+    }
+  });
   if (deps.publicationCandidate) {
     if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
       throw new Error('Publication candidate requires isolated non-production configuration');

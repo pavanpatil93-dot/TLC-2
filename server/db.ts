@@ -1,3 +1,4 @@
+import { createBrochureRepository, type BrochureRepository } from './brochureRepository.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { sameEnquiryReplay, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { isStaffRole, resolveAuthoritativeRole, type AuthenticatedPrincipal } from './roles.js';
@@ -173,6 +174,7 @@ export interface TlcDataRepository {
   resolveReverificationRequestsForProperty(propertyId: string, resolvedBy: string): Promise<void>;
   listEnquiries(): Promise<PropertyEnquiry[]>;
   getEnquiryById(id: string): Promise<PropertyEnquiry | null>;
+  brochures?: BrochureRepository;
   createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry>;
   updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null>;
   getIncompleteInventoryState(): Promise<{
@@ -1430,6 +1432,8 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       );
       return rows[0]?.payload ?? null;
     },
+
+    brochures: createBrochureRepository(requirePool),
 
     async createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry> {
       const args = [enquiry.id, enquiry.propertyId || enquiry.projectId || 'GENERAL', enquiry.requesterId, enquiry.status, JSON.stringify(enquiry)];

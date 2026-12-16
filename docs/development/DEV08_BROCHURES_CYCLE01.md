@@ -1,0 +1,9 @@
+# DEV08 Cycle 01 — disabled candidate
+Base PR128 exact head 463269c4c4b49ef0965d99d8fd42a68a1ef99b2e. No production changes.
+- Feature flag TLC_BROCHURES_ENABLED defaults off. Storage signer needs a separately authorized server-only TLC_BROCHURE_STORAGE_SERVER_KEY for the existing authorized Supabase project. No key, bucket, grant or database migration provisioned by this commit.
+- Keep Google Drive originals private. Only after developer/source and all-page visual privacy approval, place immutable reviewed PDF in private tlc-project-brochures bucket under canonical project ID / SHA-256.pdf. Check actual hash and content type at ingestion. Admin review requires attestation; subsequent enable is separate.
+- Private signed URL lasts 60 seconds; avoids serverless PDF response-size limit. Link is transferable during its lifetime. No permanent Drive URL or object path sent to visitor.
+- HE5-0 is sole authoritative project source; exact ID, commercial, Developer Verified only. Brochure download records server-authenticated existing CRM enquiry, 24-hour rolling deduplication, authorization event and three outbox entries atomically. Events measure authorization, not completed transfer.
+- Outbox is intentionally pending-only: implement idempotent HE5-0 Commercial CRM sync and configured email/WhatsApp delivery consumer before enablement. Do not send raw PII to unapproved services. No actual notification delivery or Sheet write in Cycle 01.
+- UI button on project detail; in-page login continuation only. Admin API supports review, enable/disable, counts; dedicated admin UI and replacement/upload flow still required.
+- Do not activate before migration, private bucket, signed URL integration, actual PDF review, disposable concurrent PostgreSQL tests, role/HTTP/browser acceptance and notification retry tests.
