@@ -54,7 +54,7 @@ function ScopedManagement({scope,enabled,candidate,transport,sessionKey}:Props){
     <header><h3 className="text-base font-semibold">Proposal management</h3><p className="text-xs">Internal review only. No delivery, client acceptance or automatic CRM conversion.</p></header>
     <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2">
       <h4 className="font-semibold">Create proposal</h4>
-      {selection?<p>{selection.requirementCode} · {selection.propertyCode}<br/><span className="text-xs">Authoritative versions received. Server will revalidate consent and eligibility.</span></p>:
+      {selection?<p className="[overflow-wrap:anywhere]">{selection.requirementCode} · {selection.propertyCode}<br/><span className="text-xs">Authoritative versions received. Server will revalidate consent and eligibility.</span></p>:
         <p className="text-xs">Verify the selected pair through the authoritative candidate endpoint. Versions cannot be entered manually.</p>}
       <button type="button" className={button} disabled={!pair||state.phase!=='idle'||busy||!workflow.current} onClick={()=>{if(pair)void workflow.current?.select(pair.requirementId,pair.propertyId);}}>Verify selected pair</button>
       <button type="button" className={button} disabled={!selection||state.phase!=='idle'||!workflow.current} onClick={()=>void workflow.current?.create(selection)}>Create for internal review</button>
