@@ -1,3 +1,4 @@
+import {mountIntakeSubmission,type IntakeSubmissionService} from './smartIntakeSubmissionRoutes.js';
 import { mountSmartIntake } from './smartIntakeRoutes.js';
 import { canUseIntake } from './smartIntakeRuntime.mjs';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
@@ -123,6 +124,7 @@ export interface TlcServerDeps {
   masterSheet: MasterSheetService;
   // Trusted server capability only; absent until canonical evidence readers are approved.
   operationalSourceReader?: OperationalSourceReader;
+  intakeSubmissionCandidate?: IntakeSubmissionService;
   publicationCandidate?: CandidateAuthority & { dependencies: Parameters<typeof createSuperAdminRuntime>[0] };
 }
 
@@ -256,6 +258,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
   mountSmartIntake(app, requirePermission(canUseIntake, 'Active commercial intake account required.'));
+  if(deps.intakeSubmissionCandidate){
+    if(config.isProduction!==false||process.env.NODE_ENV==='production')throw Error('Intake submission requires isolated non-production configuration');
+    mountIntakeSubmission(app,requirePermission(canUseIntake),deps.intakeSubmissionCandidate);
+  }
   if (deps.publicationCandidate) {
     if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
       throw new Error('Publication candidate requires isolated non-production configuration');
