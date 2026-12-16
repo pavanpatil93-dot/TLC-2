@@ -461,3 +461,27 @@ test('disposable PostgreSQL session lookup is account-bound, revocation-aware an
     try{await c.query('ROLLBACK');}finally{c.release();await pool.end();}
   }
 });
+
+test('DEV03 forced second property insertion rolls back both properties and both audit records',async()=>{
+  const pool=syntheticInventoryPool(),schema='dev03_pair_'+randomUUID().replace(/-/g,'');
+  const url=new URL('postgresql://tlc_fixture:fixture-only-password@localhost:55433/tlc_inventory_fixture');
+  url.searchParams.set('options','-c search_path='+schema);
+  const repo=createPostgresRepository({databaseUrl:url.toString(),isVercel:false} as ServerRuntimeConfig);
+  try{
+    await pool.query('CREATE SCHEMA '+schema);
+    await pool.query('CREATE TABLE '+schema+'.tlc_properties (id text PRIMARY KEY,property_code text NOT NULL CHECK(property_code <> \'FAIL-SECOND\'),verification_status text NOT NULL,availability_status text NOT NULL,payload jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT NOW())');
+    await pool.query('CREATE TABLE '+schema+'.tlc_audit_logs (actor_id text,actor_email text,actor_role text,action text,resource_type text,resource_id text,metadata jsonb,created_at timestamptz)');
+    const first={...priced,id:'dev03-first',propertyCode:'DEV03-FIRST',verificationStatus:VerificationStatus.PENDING,availabilityStatus:AvailabilityStatus.NOT_CONFIRMED} as PropertyItem;
+    const second={...first,id:'dev03-second',propertyCode:'FAIL-SECOND'} as PropertyItem;
+    const audit={actorId:'fixture-owner',actorEmail:'fixture@example.invalid',actorRole:'Owner',
+      action:'SUBMIT_PROPERTY',resourceType:'property',resourceId:first.id};
+    await assert.rejects(()=>repo.createPropertyWithAudit(first,audit,second),/check constraint/);
+    for(const table of ['tlc_properties','tlc_audit_logs'])
+      assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.'+table)).rows[0].n,0);
+    assert.equal(await repo.getPropertyByIdOrCode(first.id),null);
+    const retry={...second,propertyCode:'DEV03-SECOND'};
+    assert.deepEqual(await repo.createPropertyWithAudit(first,audit,retry),first);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_properties')).rows[0].n,2);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM '+schema+'.tlc_audit_logs')).rows[0].n,2);
+  }finally{try{await repo.close();await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await pool.end();}}
+});

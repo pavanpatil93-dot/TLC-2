@@ -34,6 +34,16 @@ jobs:
       - run: npx --no-install tsx --test tests/inventory-postgres.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - run: node tests/fixtures/dev03-upload-bundle.mjs /tmp/dev03-upload.js
+      - run: python tests/dev03-upload-browser.test.py
+        env:
+          TLC_SYNTHETIC_INVENTORY_DB: '1'
+          DEV03_BROWSER_BUNDLE: /tmp/dev03-upload.js
       - run: npx --no-install tsx --test tests/enquiry-ingress-policy.test.ts tests/enquiry-delivery-policy.test.ts tests/auth-liveness-exact-source.test.ts
       - run: npx --no-install tsx --test tests/crm-enquiry-privacy.test.ts tests/segment01-crm-enquiry-integration.test.ts
         env:

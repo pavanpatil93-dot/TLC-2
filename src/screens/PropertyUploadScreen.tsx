@@ -366,12 +366,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setBalconies('');
     setOwnerName(
       activeAccount.role === UserRole.OWNER || activeAccount.role === UserRole.BROKER
-        ? activeAccount.name
+        ? activeAccount.name || ''
         : ''
     );
     setOwnerPhone(
       activeAccount.role === UserRole.OWNER || activeAccount.role === UserRole.BROKER
-        ? activeAccount.phone
+        ? activeAccount.phone || ''
         : ''
     );
     setGoogleMapsUrl('');
