@@ -106,12 +106,29 @@ test('PostgreSQL current owner update preserves unrelated payload; missing and f
   assert.equal(await repo.updateEnquiryStatus(row.id,'New',owner),null);
   assert.equal((await pool.query('SELECT status FROM tlc_enquiries')).rows[0].status,'Closed');
 }));
+// Require observable blocking on the competing transaction, rather than
+// assuming that starting a promise before COMMIT proves concurrency.
+async function waitForBlockedMutation(pool:Pool, blockerPid:number, statement:string) {
+  const {rows:[identity]}=await pool.query<{application_name:string}>("SELECT current_setting('application_name') AS application_name");
+  const deadline=Date.now()+5000;
+  while(Date.now()<deadline){
+    const blocked=await pool.query(
+      "SELECT pid FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND $2=ANY(pg_blocking_pids(pid)) AND query LIKE $3",
+      [identity.application_name,blockerPid,statement]
+    );
+    if(blocked.rowCount===1)return;
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.fail('Expected repository mutation to wait on the exact fixture transaction');
+}
 test('PostgreSQL concurrent owner reassignment denies stale owner mutation',()=>fixture(async(repo,pool,owner)=>{
   const client=await pool.connect();let pending:ReturnType<typeof repo.updateEnquiryStatus>|undefined;
   try{
     await client.query('BEGIN');
     await client.query("UPDATE tlc_enquiries SET payload=jsonb_set(payload,'{ownerAccountId}',to_jsonb($2::text),true) WHERE id=$1",[row.id,'owner-b']);
     pending=repo.updateEnquiryStatus(row.id,'Closed',owner);void pending.catch(()=>{});
+    const {rows:[blocker]}=await client.query<{pid:number}>('SELECT pg_backend_pid() AS pid');
+    await waitForBlockedMutation(pool,blocker.pid,'%UPDATE tlc_enquiries%');
     await client.query('COMMIT');
     assert.equal(await pending,null);
     const saved=(await pool.query('SELECT status,payload FROM tlc_enquiries')).rows[0];
@@ -124,6 +141,8 @@ test('PostgreSQL concurrent unrelated payload edit preserved by status mutation'
     await client.query('BEGIN');
     await client.query("UPDATE tlc_enquiries SET payload=jsonb_set(payload,'{message}',to_jsonb($2::text),true) WHERE id=$1",[row.id,'concurrent edit']);
     pending=repo.updateEnquiryStatus(row.id,'In Progress',owner);void pending.catch(()=>{});
+    const {rows:[blocker]}=await client.query<{pid:number}>('SELECT pg_backend_pid() AS pid');
+    await waitForBlockedMutation(pool,blocker.pid,'%UPDATE tlc_enquiries%');
     await client.query('COMMIT');
     const result=await pending;assert.equal(result?.message,'concurrent edit');assert.equal(result?.status,'In Progress');
   }finally{await client.query('ROLLBACK').catch(()=>{});client.release();await pending?.catch(()=>{});}
@@ -134,6 +153,8 @@ test('PostgreSQL persisted actor revocation committed before mutation denies wri
     await client.query('BEGIN');
     await client.query("UPDATE tlc_user_profiles SET status='Suspended' WHERE user_id=$1",[owner.id]);
     pending=repo.updateEnquiryStatus(row.id,'Closed',owner);void pending.catch(()=>{});
+    const {rows:[blocker]}=await client.query<{pid:number}>('SELECT pg_backend_pid() AS pid');
+    await waitForBlockedMutation(pool,blocker.pid,'%SELECT email, role, status FROM tlc_user_profiles%');
     await client.query('COMMIT');
     assert.equal(await pending,null);
     assert.equal((await pool.query('SELECT status FROM tlc_enquiries')).rows[0].status,'New');
