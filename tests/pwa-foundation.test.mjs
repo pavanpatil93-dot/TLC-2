@@ -762,3 +762,14 @@ test('same UUID under another authorized account uses separate receipt and curre
   assert.equal(f.snapshot().receipts.size,2);
   assert.equal(f.version(),5);
 });
+
+test('canonical GIA project alias preserves existing public routing and PWA safeguards', () => {
+  const config = JSON.parse(read('vercel.json'));
+  const aliases = config.redirects.filter(rule => rule.source === '/projects/gera-imperium-alpha');
+  assert.deepEqual(aliases, [{ source: '/projects/gera-imperium-alpha', destination: '/projects/prj-cp-0197', permanent: true }]);
+  assert.ok(config.rewrites.some(rule => rule.source === '/projects/:slug' && rule.destination.endsWith('projects/:slug')));
+  assert.ok(!config.redirects.some(rule => rule.source === '/projects/prj-cp-0197'));
+  assert.ok(config.headers.some(rule => rule.source === '/api/((?!og/).*)' && rule.headers.some(header => header.key === 'Cache-Control' && header.value.includes('no-store'))));
+  const fallback = new RegExp('^' + config.rewrites.at(-1).source + '$');
+  for (const path of ['/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png']) assert.equal(fallback.test(path), false);
+});
