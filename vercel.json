@@ -57,6 +57,14 @@
       "destination": "/api/index.ts?__api_path=sitemap.xml"
     },
     {
+      "source": "/locations",
+      "destination": "/api/index.ts?__api_path=locations"
+    },
+    {
+      "source": "/locations/:slug",
+      "destination": "/api/index.ts?__api_path=locations/:slug"
+    },
+    {
       "source": "/properties",
       "destination": "/api/index.ts?__api_path=og/page/properties"
     },

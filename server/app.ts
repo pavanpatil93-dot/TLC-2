@@ -32,7 +32,7 @@ import {
 } from './config.js';
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
 import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
-import { sitemap, directoryLinks, site } from './searchPages.js';
+import { sitemap, directoryLinks, site, renderLocationPage } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
 import {
   buildOgMetadataForRoutePath,
@@ -1696,6 +1696,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  app.get(['/locations', '/locations/:slug', '/api/locations', '/api/locations/:slug'], async (req, res) => {
+    try {
+      const page = await renderLocationPage(db, typeof req.params.slug === 'string' ? req.params.slug : undefined);
+      res.status(page.status).type('html').set('Cache-Control', 'public, max-age=60').send(page.html);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
   app.get('/api/sitemap.xml', async (_req, res) => {
     try {
       const xml = await sitemap(db);
@@ -1750,7 +1759,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if (ogMeta) {
         const content = '<div id="root"><main><h1>' + escapeHtmlAttr(ogMeta.title) +
           '</h1><p>' + escapeHtmlAttr(ogMeta.description) +
-          '</p><a href="/properties">Properties</a> · <a href="/projects">Projects</a><ul>' + links + '</ul></main></div>';
+          '</p><a href="/properties">Properties</a> · <a href="/projects">Projects</a> · <a href="/locations">Locations</a><ul>' + links + '</ul></main></div>';
         html = html.replace(/<div id="root">[\s\S]*?<\/div>/, () => content);
       }
       const finalHtml = ogMeta ? injectOgMetaIntoHtml(html, ogMeta) : html;
