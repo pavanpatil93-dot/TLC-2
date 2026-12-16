@@ -85,7 +85,7 @@ test('public API excludes approved pending WA and preserves redaction', async ()
     config:{isProduction:false,resolvedAllowedOrigins:[]},
     authService:{verifyAccessToken:async()=>null},
     db:{listProperties:async()=>[wa,verified]},
-    masterSheet:{},
+    masterSheet:{confirmedInventoryCodes:async()=>new Set([wa.propertyCode,verified.propertyCode])},
   } as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try {
@@ -536,7 +536,7 @@ test('public inventory projection never exposes unknown persisted fields, unrevi
 test('actual public property photo endpoint rejects unrelated approved media and pending listings',async()=>{
   const valid={id:'media-valid',url:'data:image/png;base64,YQ==',category:'Cover',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,approvedForPublic:true,approvalStatus:'Approved',watermarked:true,addedAt:'2026-01-01'};
   let p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',mediaItems:[valid,{...valid,id:'media-other',propertyId:'unrelated'}]} as unknown as PropertyItem;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>null},db:{getPropertyByIdOrCode:async()=>p},masterSheet:{}} as unknown as TlcServerDeps;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>null},db:{getPropertyByIdOrCode:async()=>p},masterSheet:{confirmedInventoryCodes:async()=>new Set([fixture.propertyCode])}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const url='http://127.0.0.1:'+a.port+'/api/public/photos/'+fixture.id+'/';
     const approved=await fetch(url+'media-valid');assert.equal(approved.status,200);assert.equal(approved.headers.get('cache-control'),'private, no-store');await approved.arrayBuffer();
@@ -549,7 +549,7 @@ test('actual public property detail blocks pending inventory even for active sta
   let p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved' as const,projectId:'prj-cp-0197'};
   const media={id:'good',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,url:'https://fixture.invalid/reviewed.png',category:'Cover',approvedForPublic:true,approvalStatus:'Approved'};
   const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'staff',role:UserRole.SUPER_ADMIN,status:'Active'})},
-    db:{getPropertyByIdOrCode:async()=>p,listProjects:async()=>[],listCentralMedia:async()=>[media,{...media,id:'other',propertyId:'another',url:'https://fixture.invalid/PRIVATE_OTHER'}]},masterSheet:{}} as unknown as TlcServerDeps;
+    db:{getPropertyByIdOrCode:async()=>p,listProjects:async()=>[],listCentralMedia:async()=>[media,{...media,id:'other',propertyId:'another',url:'https://fixture.invalid/PRIVATE_OTHER'}]},masterSheet:{confirmedInventoryCodes:async()=>new Set([fixture.propertyCode])}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const url='http://127.0.0.1:'+a.port+'/api/public/properties/'+fixture.id;
     const ok=await fetch(url);assert.equal(ok.status,200);const body=await ok.json();assert.equal(body.centralMediaLibrary.length,1);assert.doesNotMatch(JSON.stringify(body),/PRIVATE_/);
@@ -585,4 +585,58 @@ test('actual inventory create and edit deny read-only, suspended and pending sta
       assert.equal(result.writes,0);
     }
   }
+});
+
+test('public inventory never falls back to stale approvals on a sheet outage',async()=>{
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>null},
+    db:{listProperties:async()=>[{...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved'}]},
+    masterSheet:{confirmedInventoryCodes:async()=>{throw Error('PRIVATE_PROVIDER_DETAIL');}}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try {
+    await once(server,'listening'); const addr=server.address(); assert.ok(addr&&typeof addr!=='string');
+    const response=await fetch('http://127.0.0.1:'+addr.port+'/api/properties/public');
+    assert.equal(response.status,503);
+    assert.match(response.headers.get('cache-control')||'',/no-store/);
+    const payload=await response.json();
+    assert.equal(payload.code,'INVENTORY_VERIFICATION_UNAVAILABLE');
+    assert.doesNotMatch(JSON.stringify(payload),/PRIVATE_|CP-SYNTHETIC/);
+  } finally {server.close();server.closeAllConnections();}
+});
+
+import { generateKeyPairSync } from 'node:crypto';
+import { createMasterSheetService } from '../server/masterSheet.js';
+import { AUTHORIZED_MASTER_SHEET_ID, type ServerRuntimeConfig } from '../server/config.js';
+test('release sheet adapter reads only six verification columns and requests read-only access',async()=>{
+  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+  const config={masterSheetId:AUTHORIZED_MASTER_SHEET_ID,googleServiceAccountEmail:'fixture@example.invalid',
+    googlePrivateKey:privateKey.export({type:'pkcs8',format:'pem'}).toString()} as ServerRuntimeConfig;
+  const original=globalThis.fetch;
+  let calls=0;
+  try {
+    globalThis.fetch=async(input,init)=>{
+      calls++;
+      const url=new URL(String(input));
+      if(url.hostname==='oauth2.googleapis.com'){
+        const token=new URLSearchParams(String(init?.body)).get('assertion')!;
+        const claims=JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString());
+        assert.equal(claims.scope,'https://www.googleapis.com/auth/spreadsheets.readonly');
+        return Response.json({access_token:'fixture-token'});
+      }
+      assert.equal(url.hostname,'sheets.googleapis.com');
+      assert.equal(url.pathname,'/v4/spreadsheets/'+AUTHORIZED_MASTER_SHEET_ID+'/values:batchGet');
+      assert.equal(init?.method??'GET','GET');
+      assert.deepEqual(url.searchParams.getAll('ranges'),[
+        "'Commercial Lease Inventory'!A:A","'Commercial Lease Inventory'!AI:AI","'Commercial Lease Inventory'!AF:AF",
+        "'Commercial Resale Inventory'!A:A","'Commercial Resale Inventory'!AH:AH","'Commercial Resale Inventory'!AI:AI"
+      ]);
+      const tab=(code:string,verification:string)=>[
+        {values:[['Unit ID'],[code]]},{values:[['Verification Status'],[verification]]},{values:[['Inventory Status'],['Available']]}];
+      return Response.json({spreadsheetId:AUTHORIZED_MASTER_SHEET_ID,valueRanges:[
+        ...tab('A','Confirmed / Verified'),...tab('B','Availability to Confirm')]});
+    };
+    const sheet=createMasterSheetService(config);
+    assert.deepEqual([...await sheet.confirmedInventoryCodes!()],['A']);
+    await sheet.confirmedInventoryCodes!();
+    assert.equal(calls,2);
+  }finally{globalThis.fetch=original;}
 });
