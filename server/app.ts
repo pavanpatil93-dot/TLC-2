@@ -1214,23 +1214,25 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
       let approvedMedia: Awaited<ReturnType<typeof db.listCentralMedia>> = [];
       let dbAvailable = false;
+      let mediaAvailable = false;
 
       if (db.isConfigured()) {
-        try {
-          const [projRows, mediaRows] = await Promise.all([
-            db.listProjects(),
-            db.listCentralMedia(),
-          ]);
-          dbProjects = projRows;
-          approvedMedia = mediaRows.filter(
+        // A failed media query must not discard a successful project-directory read.
+        const [projectResult, mediaResult] = await Promise.allSettled([
+          db.listProjects(),
+          db.listCentralMedia(),
+        ]);
+        if (projectResult.status === 'fulfilled') {
+          dbProjects = projectResult.value;
+          dbAvailable = true;
+        } else if (!(projectResult.reason instanceof DatabaseUnavailableError)) {
+          throw projectResult.reason;
+        }
+        if (mediaResult.status === 'fulfilled') {
+          approvedMedia = mediaResult.value.filter(
             (m) => m.approvedForPublic && m.approvalStatus === 'Approved'
           );
-          dbAvailable = true;
-        } catch (err) {
-          if (!(err instanceof DatabaseUnavailableError)) {
-            throw err;
-          }
-          // Fall through cleanly to authorized Master Sheet live projects feed
+          mediaAvailable = true;
         }
       }
 
@@ -1261,6 +1263,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.json({
             ok: true,
             source: 'tlc-master-sheet-live',
+            mediaAvailable,
             sheetIdSuffix: live.sheetId.slice(-5),
             count: combinedProjects.length,
             commercialCount,
@@ -1292,6 +1295,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.json({
           ok: true,
           source: 'supabase-postgres',
+          mediaAvailable,
+          directoryFreshness: 'stored',
           count: dbProjects.length,
           commercialCount,
           residentialCount,
@@ -1305,7 +1310,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(503).json({
           ok: false,
           code: 'UNAUTHORIZED_MASTER_SHEET',
-          message: `Configured TLC_MASTER_SHEET_ID does not match authorized TLC Master Sheet (${AUTHORIZED_MASTER_SHEET_ID}).`,
+          message: 'The authorized project directory is temporarily unavailable.',
           projects: [],
           centralMediaLibrary: staffViewer ? approvedMedia : approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
         });
@@ -1316,11 +1321,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: false,
         code: 'MASTER_SHEET_NOT_CONFIGURED',
         message:
-          'Configure TLC_GOOGLE_SERVICE_ACCOUNT_EMAIL and TLC_GOOGLE_PRIVATE_KEY on the server to load live active projects.',
+          'The project directory is temporarily unavailable. Please retry shortly.',
         projects: [],
         centralMediaLibrary: staffViewer ? approvedMedia : approvedMedia.map(({ uploadedBy, uploadedByRole, approvedBy, sourceAttribution, fileName, checksum, ...media }) => media),
       });
     } catch (err) {
+      // Keep operator-only configuration details out of anonymous responses.
+      if (!(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role))) {
+        const message = err instanceof Error ? err.message : '';
+        if (err instanceof DatabaseUnavailableError || /Google OAuth token exchange failed/i.test(message)) {
+          res.status(503).json({ ok: false, code: 'PROJECT_DIRECTORY_UNAVAILABLE', message: 'The project directory is temporarily unavailable. Please retry shortly.' });
+          return;
+        }
+      }
       handleRouteError(res, err);
     }
   });
