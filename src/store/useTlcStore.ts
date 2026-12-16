@@ -100,6 +100,8 @@ import {
   SESSION_INVALIDATED_EVENT,
 } from '../lib/apiClient';
 
+import { parseAuthCallback } from '../lib/authCallback';
+
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
 const ACTIVE_REFERRAL_STORAGE_KEY = 'tlc_active_referral_v1';
 
@@ -115,42 +117,10 @@ export type AuthModalTab = 'signin' | 'register' | 'otp' | 'reset' | 'reset-conf
 
 function extractPasswordRecoveryFromWindow(): PasswordRecoverySession | null {
   if (typeof window === 'undefined') return null;
-  const pathname = (window.location.pathname || '/').replace(/\/+$/, '');
-  const isResetPath = pathname.toLowerCase() === '/auth/reset-callback';
-  const hashRaw = (window.location.hash || '').replace(/^#/, '');
-  const hashParams = new URLSearchParams(hashRaw);
-  const queryParams = new URLSearchParams(window.location.search || '');
-
-  const accessToken = hashParams.get('access_token')?.trim() || undefined;
-  const refreshToken = hashParams.get('refresh_token')?.trim() || undefined;
-  const tokenHash =
-    queryParams.get('token_hash')?.trim() || hashParams.get('token_hash')?.trim() || undefined;
-  const type = (
-    hashParams.get('type') ||
-    queryParams.get('type') ||
-    (isResetPath ? 'recovery' : '')
-  )
-    .trim()
-    .toLowerCase();
-  const errorDescription =
-    hashParams.get('error_description')?.trim() ||
-    queryParams.get('error_description')?.trim() ||
-    hashParams.get('error')?.trim() ||
-    queryParams.get('error')?.trim() ||
-    undefined;
-
-  const hasRecoveryTokens = Boolean((accessToken && type === 'recovery') || (tokenHash && type === 'recovery'));
-  if (!isResetPath && !hasRecoveryTokens) {
-    return null;
-  }
-
-  return {
-    accessToken,
-    refreshToken,
-    tokenHash,
-    type: type || 'recovery',
-    errorDescription,
-  };
+  const callback = parseAuthCallback(window.location.pathname, window.location.search, window.location.hash);
+  if (!callback || callback.kind !== 'recovery') return null;
+  const { kind: _kind, ...recovery } = callback;
+  return recovery;
 }
 
 function parseBrowserLocationState(): {
