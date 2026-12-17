@@ -8,48 +8,78 @@ permissions:
 jobs:
   read-only-probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - name: Read sanitized production health and public inventory
+      - name: Verify production custom domain, privacy and canonical sharing
         run: |
           python - <<'PY'
-          import json, urllib.request, urllib.error
-          base = 'https://tlc-pune.onrender.com'
-          def read(path):
-              try:
-                  with urllib.request.urlopen(base+path, timeout=90) as r:
-                      return r.status, json.load(r)
-              except urllib.error.HTTPError as e:
-                  try: return e.code, json.load(e)
-                  except Exception: return e.code, {}
-              except Exception as e:
-                  print('Transport failure:', type(e).__name__)
-                  return 0, {}
-          status, body = read('/api/health')
-          fields = ['masterSheetAuthorized','masterSheetCredentialsConfigured','databaseConfigured','databaseConnected','databaseIssue','databasePgCode','supabaseAuthConfigured']
-          integrations = body.get('integrations', {})
-          print('Health:', status, json.dumps({k:integrations.get(k) for k in fields}))
-          status, body = read('/api/properties/public')
-          items = body.get('items',body.get('properties',[]))
-          print('Inventory:', status, 'code:', body.get('code'), 'count:', len(items) if isinstance(items,list) else None)
-          assert status == 200 and isinstance(items,list) and len(items)>0, 'Public inventory not confirmed'
-          status, body = read('/api/public/projects/prj-cp-0197')
-          props = body.get('properties', [])
-          media = body.get('centralMedia', [])
-          print('GIA:', status, 'project:', body.get('project', {}).get('id'), 'inventory:', len(props), 'media:', len(media))
-          from collections import Counter
-          print('GIA transactions:', dict(Counter(x.get('transactionType') for x in props)))
-          assert status == 200 and body.get('project', {}).get('id') == 'prj-cp-0197' and props, 'GIA project inventory unavailable'
+          import json, time, urllib.request, urllib.error, urllib.parse
           from html.parser import HTMLParser
+          base = 'https://www.theleasingcompany.in'
+          def read(path):
+              url = path if path.startswith('https://') else base + path
+              req = urllib.request.Request(url, headers={'Cache-Control':'no-cache','User-Agent':'TLC-Release-ReadOnly-Smoke/1.0'})
+              try:
+                  with urllib.request.urlopen(req, timeout=45) as r:
+                      return r.status, r.headers, r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.headers, e.read()
+          def data(path):
+              status, headers, raw = read(path)
+              assert 'json' in headers.get('Content-Type',''), (path,status)
+              return status, json.loads(raw)
+          # Newly integrated authenticated endpoint distinguishes the deployed release
+          # from the previous public application. Never send credentials or write data.
+          for attempt in range(8):
+              status, h, raw = read('/api/properties/mine')
+              if status == 401 and 'json' in h.get('Content-Type',''): break
+              time.sleep(5)
+          assert status == 401 and 'json' in h.get('Content-Type',''), 'New private listings endpoint is not confirmed'
+          print('Anonymous private listing access:',status)
+          status, health = data('/api/health')
+          integrations = health.get('integrations',{})
+          keys = ['masterSheetAuthorized','masterSheetCredentialsConfigured','databaseConfigured','databaseConnected','supabaseAuthConfigured']
+          assert status == 200 and all(integrations.get(k) is True for k in keys), 'Health integration check failed'
+          print('Custom domain health:',status,{k:integrations[k] for k in keys})
+          status, h, raw = read('/')
+          assert status == 200 and 'html' in h.get('Content-Type','')
+          print('Custom domain homepage:',status)
+          status, inv = data('/api/properties/public')
+          items = inv.get('items',[])
+          assert status == 200 and items and inv.get('count') == len(items)
+          def privacy(rows):
+              for p in rows:
+                  assert p.get('portfolio') == 'Commercial'
+                  assert not any(p.get(k) for k in ['ownerPhone','unitNumber','remarks','brokerPhone','submittedById','submittedByName'])
+                  assert p.get('ownerName') == 'TLC Protected Owner'
+                  assert p.get('verificationStatus') == 'Verified'
+          privacy(items)
+          print('Public verified commercial inventory:',len(items),'privacy passed')
+          status, gia = data('/api/public/projects/prj-cp-0197')
+          units = gia.get('properties',[]); media = gia.get('centralMedia',[])
+          assert status == 200 and gia.get('project',{}).get('id')=='prj-cp-0197' and units and media
+          privacy(units)
+          print('GIA inventory:',len(units),'approved public media:',len(media))
+          code = next((x['propertyCode'] for x in items if x['propertyCode'].lower()=='cli-0068'),items[0]['propertyCode']).strip().lower()
+          slug = urllib.parse.quote(code,safe='')
+          status, detail = data('/api/public/properties/'+slug)
+          assert status == 200 and detail.get('property',{}).get('propertyCode','').lower()==code
+          privacy([detail['property']])
+          print('Public property detail:',status,code)
           class Meta(HTMLParser):
-              def __init__(self): super().__init__(); self.tags = {}
-              def handle_starttag(self, tag, attrs):
-                  a = dict(attrs)
-                  if tag == 'meta' and a.get('property','').startswith('og:'): self.tags[a['property']] = a.get('content')
-          url = 'https://www.theleasingcompany.in/projects/prj-cp-0197'
-          with urllib.request.urlopen(url, timeout=90) as response:
-              parser = Meta(); parser.feed(response.read().decode('utf-8','replace'))
-              print('GIA page:', response.status, 'OG title:', parser.tags.get('og:title'), 'OG image present:', bool(parser.tags.get('og:image')))
-          with urllib.request.urlopen(base+'/api/og/image/project/prj-cp-0197',timeout=60) as response:
-              print('GIA cover:',response.status,response.headers.get('Content-Type'), 'bytes:',len(response.read()))
+              def __init__(self): super().__init__(); self.og={}; self.canonical=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='meta' and a.get('property','').startswith('og:'): self.og.setdefault(a['property'],[]).append(a.get('content'))
+                  if tag=='link' and a.get('rel')=='canonical': self.canonical.append(a.get('href'))
+          for path in ['/projects/prj-cp-0197','/properties/'+slug]:
+              status, h, raw = read(path)
+              m=Meta(); m.feed(raw.decode('utf-8','replace'))
+              assert status==200 and m.canonical==[base+path], (path,'canonical')
+              assert all(len(m.og.get(k,[]))==1 and m.og[k][0] for k in ['og:title','og:description','og:image','og:url']), (path,'metadata')
+              image=m.og['og:image'][0]
+              assert image.startswith(base+'/'), (path,'cover host')
+              image_status, ih, ib=read(image)
+              assert image_status==200 and ih.get('Content-Type','').startswith('image/') and len(ib)>0
+              print('Permanent link:',path,status,'canonical preview and cover:',image_status,ih.get('Content-Type'),len(ib),'bytes')
           PY
