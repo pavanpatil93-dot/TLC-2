@@ -5,6 +5,7 @@ import {
   Building2,
   Calendar,
   Compass,
+  Video,
   Eye,
   LayoutDashboard,
   Home,
@@ -106,6 +107,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     rawCategory === 'admin' && portalView === 'public' ? 'guest' : rawCategory;
   const isAdminView = effectiveRole === 'admin';
   const publicNavigation = effectiveRole === 'guest';
+  const [shortsAvailable,setShortsAvailable]=useState(false);
+  useEffect(()=>{const controller=new AbortController();let current=true;void fetch('/api/public/shorts/status',{signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error'}).then(async r=>r.ok&&r.headers.get('content-type')?.includes('application/json')?(await r.json()).available===true:false).then(available=>{if(current)setShortsAvailable(available)}).catch(()=>{if(current)setShortsAvailable(false)});return()=>{current=false;controller.abort()}},[]);
   useLayoutEffect(() => {
     if (!mobileOpen || !drawerRef.current) return;
     const dialog = drawerRef.current;
@@ -200,6 +203,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'explore', label: 'Explore Properties', icon: Compass },
               { id: 'projects', label: 'Projects', icon: Building2 },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
+              ...(shortsAvailable ? [{id:'shorts' as const,label:'Watch · TLC Shorts',icon:Video}] : []),
               {
                 id: 'enquiries',
                 label: 'Enquiries & Visits',
@@ -231,6 +235,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 badge: myListings.length || undefined,
               },
               { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
+              ...(shortsAvailable ? [{id:'shorts' as const,label:'Watch · TLC Shorts',icon:Video}] : []),
               {
                 id: 'enquiries',
                 label: 'Enquiries',
@@ -247,6 +252,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Owner Workspace',
             items: [
               { id: 'role-dashboard', label: 'Owner Dashboard', icon: LayoutDashboard },
+              ...(shortsAvailable ? [{id:'shorts' as const,label:'Watch · TLC Shorts',icon:Video}] : []),
               { id: 'upload', label: 'Post Property', icon: Upload },
               {
                 id: 'my-listings',
@@ -288,6 +294,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             badge: roleEnquiryCount || undefined,
           },
           { id: 'settings', label: 'Users & Access', icon: Settings },
+          ...([UserRole.ADMIN,UserRole.SUPER_ADMIN].includes(activeAccount.role)?[{id:'shorts' as const,label:'TLC Shorts moderation',icon:Video}]:[]),
         ];
         return [
           {
@@ -307,6 +314,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'explore', label: 'Explore Properties', icon: Compass },
               { id: 'projects', label: 'Projects', icon: Building2 },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
+              ...(shortsAvailable ? [{id:'shorts' as const,label:'Watch · TLC Shorts',icon:Video}] : []),
             ],
           },
         ];
@@ -319,6 +327,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     myListings.length,
     pendingVerificationCount,
     reverificationRequiredCount,
+    shortsAvailable,
   ]);
 
   const rolePortalLabel: Record<PrimaryRoleCategory, string> = {
@@ -339,6 +348,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             ? 'Owner Dashboard'
             : 'Client Dashboard',
     dashboard: 'Pune Commercial Inventory',
+    shorts: 'TLC Shorts',
     explore: effectiveRole === 'broker' || isAdminView ? 'Confirmed Inventory' : 'Explore Properties',
     reverification: 'Reverification Required Inventory',
     upload: isAdminView ? 'Verification & Publication' : 'Post Property',
