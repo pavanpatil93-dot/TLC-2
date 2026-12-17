@@ -107,7 +107,7 @@ export const ProjectUnitMatrix: React.FC<ProjectUnitMatrixProps> = ({
   return (
     <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
       {/* Header + Filter Controls */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-[#ECE9E3] dark:border-[#252C32] space-y-3">
+      <div className="px-3 sm:px-5 py-3 border-b border-[#ECE9E3] dark:border-[#252C32] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold flex items-center gap-1.5 text-[#202629] dark:text-[#F5F5F2]">
             <Building2 className="w-4 h-4 text-[#E96932]" />
@@ -170,7 +170,7 @@ export const ProjectUnitMatrix: React.FC<ProjectUnitMatrixProps> = ({
             aria-label="Sort units"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOrder)}
-            className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-sm font-medium text-[#202629] dark:text-[#F5F5F2]"
+            className="min-h-11 max-w-full min-w-0 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-sm font-medium text-[#202629] dark:text-[#F5F5F2]"
           >
             <option value="Default">Sort: Default</option>
             <option value="PriceLowHigh" disabled={txFilter === 'All'}>Price / Rent: Low to High</option>
@@ -181,7 +181,7 @@ export const ProjectUnitMatrix: React.FC<ProjectUnitMatrixProps> = ({
       </div>
 
       <div className="px-3 sm:px-5 pb-3 space-y-2">
-        <input type="search" aria-label="Search project listings" placeholder="Search reference, tower or fit-out" value={query} onChange={e => setQuery(e.target.value)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-base sm:text-sm"/>
+        <input type="search" aria-label="Search project listings" placeholder="Search reference or fit-out" value={query} onChange={e => setQuery(e.target.value)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-base sm:text-sm"/>
         {txFilter !== 'All' ? <div className="grid grid-cols-2 gap-2">
           <label className="text-xs">Min {txFilter === 'Lease' ? 'monthly rent' : 'price'} (₹)<input type="number" min="0" value={minAmount} onChange={e => setMinAmount(e.target.value)} className="block w-full min-h-11 mt-1 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-base sm:text-sm"/></label>
           <label className="text-xs">Max {txFilter === 'Lease' ? 'monthly rent' : 'price'} (₹)<input type="number" min="0" value={maxAmount} onChange={e => setMaxAmount(e.target.value)} className="block w-full min-h-11 mt-1 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-base sm:text-sm"/></label>
@@ -345,7 +345,7 @@ export const ProjectUnitMatrix: React.FC<ProjectUnitMatrixProps> = ({
               const isVerified = u.verificationStatus === VerificationStatus.VERIFIED;
 
               return (
-                <div key={u.id} className="p-3.5 space-y-2 text-xs">
+                <div key={u.id} className="p-3 space-y-2 text-xs">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -371,7 +371,7 @@ export const ProjectUnitMatrix: React.FC<ProjectUnitMatrixProps> = ({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="font-mono-num font-bold text-sm text-[#202629] dark:text-[#F5F5F2]">
+                      <div className="font-mono-num font-bold text-base text-[#202629] dark:text-[#F5F5F2]">
                         {amt > 0 ? formatIndianCurrency(amt, isRental) : 'On Request'}
                       </div>
                       {rateBuiltUp != null && Number.isFinite(rateBuiltUp) && (
