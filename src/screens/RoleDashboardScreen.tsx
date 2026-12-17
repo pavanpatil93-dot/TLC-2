@@ -79,6 +79,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     projectStats,
     accounts,
     brokerProfiles,
+    brokerRequirements,
     enquiries,
     shortlistIds,
     adminSummary,
@@ -208,7 +209,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const myListingIds = useMemo(() => new Set(myListings.map((p) => p.id)), [myListings]);
 
   const roleEnquiries = useMemo(() => {
-    if (roleCategory === 'admin') return enquiries;
+    if (roleCategory === 'admin' || roleCategory === 'broker') return enquiries; // Server already scopes authenticated broker enquiries, including consented partner deliveries.
     if (roleCategory === 'owner') {
       return enquiries.filter(
         (e) =>
@@ -446,23 +447,27 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   // BROKER DASHBOARD
   if (roleCategory === 'broker') {
+    const ownRequirements = brokerRequirements.filter(r => r.postedByAccountId === activeAccount.id && r.segment !== 'Residential' && r.status === 'Active');
+    const activeEnquiries = roleEnquiries.filter(e => e.status !== 'Closed');
+    const ownListings = activeInventory.filter(p => p.portfolio === 'Commercial' && p.submittedById === activeAccount.id);
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
+      <div className="space-y-3 sm:space-y-6">
+        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
           <div>
             <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
               Broker Workspace · {activeAccount.company || 'Channel Partner'}
               {activeAccount.reraNumber ? ` · RERA ${activeAccount.reraNumber}` : ''}
             </div>
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-              {activeAccount.name}
+              Welcome, {activeAccount.name}
             </h2>
+            <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">Find commercial spaces, share client-ready listings, post properties and manage your client requirements in one workspace.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setRoute('tlc-connect')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <Users className="w-3.5 h-3.5 text-[#E96932]" />
               <span>TLC Connect</span>
@@ -470,7 +475,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <button
               type="button"
               onClick={() => startUploadProperty(null)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Post Property</span>
@@ -478,8 +483,9 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           </div>
         </div>
 
+        <div aria-label="Broker quick actions" className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{label:"Explore inventory",route:"explore",Icon:Compass},{label:"Client requirements",route:"tlc-connect",Icon:Users},{label:"My listings",route:"my-listings",Icon:Building2},{label:"Lead management",route:"enquiries",Icon:MessageSquare}].map(({label,route,Icon})=><button key={label} type="button" onClick={()=>setRoute(route as Parameters<typeof setRoute>[0])} className="flex min-h-12 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold"><Icon className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</div>
         {/* 4-column KPI strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
           {[
             { label: 'Confirmed Inventory', value: verifiedInventory.length, action: () => setRoute('explore') },
             {
@@ -487,14 +493,15 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               value: reverificationRequiredList.length,
               action: () => setRoute('reverification'),
             },
-            { label: 'My Posted Listings', value: myListings.length, action: () => setRoute('my-listings') },
-            { label: 'Active Enquiries', value: roleEnquiries.length, action: () => setRoute('enquiries') },
+            { label: 'My Loaded Listings', value: ownListings.length, action: () => setRoute('my-listings') },
+            { label: 'My Active Requirements', value: ownRequirements.length, action: () => setRoute('tlc-connect') },
+            { label: 'Active Enquiries', value: activeEnquiries.length, action: () => setRoute('enquiries') },
           ].map((stat) => (
             <button
               key={stat.label}
               type="button"
               onClick={stat.action}
-              className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 hover:border-[#E96932]/50 transition-colors"
+              className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 hover:border-[#E96932]/50 transition-colors"
             >
               <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{stat.label}</div>
               <div className="mt-1.5 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
@@ -504,10 +511,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-5">
           {/* Ready-to-Share Inventory */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
                 <h3 className="text-sm font-semibold">Shareable Verified Inventory</h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -528,7 +535,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               {verifiedInventory.slice(0, 5).map((item) => (
                 <div
                   key={item.id}
-                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                  className="px-3 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
                 >
                   <button
                     type="button"
@@ -545,7 +552,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => onShareProperties([item])}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-11 items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap shrink-0"
                   >
                     <Share2 className="w-3.5 h-3.5 text-[#E96932]" />
                     <span>Share</span>
@@ -557,11 +564,11 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
           {/* My Enquiries & Posted Properties */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
-                <h3 className="text-sm font-semibold">Broker Enquiries &amp; Co-Brokerage</h3>
+                <h3 className="text-sm font-semibold">My enquiries &amp; routed leads</h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  Client requirements and shared deal requests
+                  Your requests and consented leads received from TLC
                 </p>
               </div>
               <button
@@ -574,10 +581,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
             </div>
 
-            {roleEnquiries.length === 0 ? (
+            {activeEnquiries.length === 0 ? (
               <div className="p-6 text-center space-y-2.5">
                 <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">
-                  No broker enquiries logged yet.
+                  No active broker enquiries or routed leads yet.
                 </p>
                 <button
                   type="button"
@@ -590,8 +597,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                {roleEnquiries.slice(0, 5).map((enq) => (
-                  <div key={enq.id} className="px-5 py-3.5 space-y-1">
+                {activeEnquiries.slice(0, 5).map((enq) => (
+                  <div key={enq.id} className="px-3 py-3 sm:px-5 sm:py-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
                         {enq.projectName}
@@ -601,11 +608,9 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                       </span>
                     </div>
                     <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                      {enq.kind} · {enq.location} · Updated {enq.updatedAt}
+                      {enq.requesterId === activeAccount.id ? "My request" : "Received lead"} · {enq.kind} · {enq.location}
                     </div>
-                    <p className="text-xs text-[#444D52] dark:text-[#B4BDC2] line-clamp-2">
-                      {enq.message}
-                    </p>
+                    <p className="text-xs text-[#444D52] dark:text-[#B4BDC2] line-clamp-2">{enq.message || "Open enquiries for the authorized contact and next steps."}</p>
                   </div>
                 ))}
               </div>
