@@ -1022,7 +1022,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   return (
     <div className="space-y-3 sm:space-y-5">
       {/* Studio Mode Bar */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-wrap items-center justify-between gap-4">
+      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
         <div>
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
             Submitting as <strong className="text-[#202629] dark:text-[#F5F5F2]">{activeAccount.name}</strong> ({activeAccount.role})
@@ -1063,17 +1063,17 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       {/* MODE 1: SINGLE PROPERTY FORM + MEDIA STUDIO */}
       {mode === 'single' && (
         <div className="space-y-4 max-w-4xl mx-auto">
-          <div className="sticky top-0 z-20 rounded-xl border bg-white dark:bg-[#171C20] p-3 shadow-sm">
+          <div className="sticky top-14 z-20 rounded-xl border bg-white dark:bg-[#171C20] p-2.5 sm:p-3 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <strong>Listing completeness</strong>
               <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{progress}% details completed</span>
             </div>
-            <progress aria-label="Listing completeness" className="w-full h-2 accent-orange-600" max="100" value={progress}/></div>
+            <progress aria-label="Listing completeness" className="w-full h-2 accent-orange-600" max="100" value={progress}/><nav aria-label="Listing form sections" className="mt-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{[["Property","identity"],["Price & specs","pricing"],["Photos","media"],["Contacts","source"],["Review","review"]].map(([label,id])=><a key={id} href={"#tlc-upload-"+id} className="inline-flex min-h-11 shrink-0 items-center rounded-lg border px-2.5 text-xs font-semibold">{label}</a>)}</nav></div>
 
           {/* Left 2 Columns: Dynamic Form */}
           <div className="min-w-0 xl:col-span-2 space-y-3 sm:space-y-5">
             {/* Category & Reference */}
-            <details open id="tlc-upload-identity" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Property and location</summary>
+            <details open id="tlc-upload-identity" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer min-h-11 text-sm font-semibold py-2">Property and location</summary>
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <div>
                   <h3 className="text-sm font-bold">
@@ -1268,7 +1268,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </details>
 
             {/* Area, Pricing & Category Parameters */}
-            <details open id="tlc-upload-pricing" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Area, pricing and specifications</summary>
+            <details open id="tlc-upload-pricing" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer min-h-11 text-sm font-semibold py-2">Area, pricing and specifications</summary>
               <div className="pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <h3 className="text-sm font-bold">2. Area, Pricing &amp; Category Specifications</h3>
               </div>
@@ -1412,6 +1412,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                 </div>
               )}
+
+              {isRental && <label className="block font-medium">Rent escalation terms<input type="text" value={escalationText} onChange={e=>setEscalationText(e.target.value)} placeholder="e.g. 5% annually" className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"/></label>}
+              {!isResi && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 border-t border-[#ECE9E3] dark:border-[#232A30] pt-3">
+                <label className="block font-medium">Washrooms<input type="number" min="0" value={bathrooms} onChange={e=>setBathrooms(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
+                {!isShop && <><label className="block font-medium">Ceiling height (ft)<input type="number" min="0" step="any" value={ceilingHeightFt} onChange={e=>setCeilingHeightFt(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
+                <label className="block font-medium">Power load (kW)<input type="number" min="0" step="any" value={powerLoadKw} onChange={e=>setPowerLoadKw(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label></>}
+              </div>}
 
               {/* Dynamic Commercial Office Specs */}
               {!isResi && !isShop && (
@@ -1621,12 +1628,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </details>
 
             {/* Section 3: Photography & Media Studio */}
-            <details open id="tlc-upload-media" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Photographs and media</summary>
+            <details open id="tlc-upload-media" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-4 text-xs"><summary className="cursor-pointer min-h-11 text-sm font-semibold py-2">Photographs and media</summary>
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <div>
                   <h3 className="text-sm font-bold">3. Photography &amp; Media Upload</h3>
                   <p className="text-[#646D72] dark:text-[#9AA3A8]">
-                    Drag &amp; drop multiple photos (auto-compressed JPG/PNG/WebP), assign categories, and set cover image
+                    Select multiple photos, categorize each image and choose a cover. Photos are compressed automatically and reviewed before publication.
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -1642,8 +1649,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-medium mb-1">Photo Category (Auto-Suggests Scope)</label>
-                  <details><summary className="cursor-pointer py-3">{defaultMediaCategory} · Change photo category</summary><Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={defaultMediaCategory} choose={x=>handleDefaultCategoryChange(x as MediaCategory)}/></details>
+                  <label className="block font-medium mb-1">Batch photo category (suggests scope)</label>
+                  <details><summary className="cursor-pointer min-h-11 py-3">{defaultMediaCategory} · Change photo category</summary><Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={defaultMediaCategory} choose={x=>handleDefaultCategoryChange(x as MediaCategory)}/></details>
 
                 </div>
 
@@ -1752,20 +1759,21 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     }
                   }}
                   role="group" aria-label="Photo gallery upload"
-                  className={`sm:col-span-2 rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
+                  className={`sm:col-span-2 rounded-xl border-2 border-dashed p-3 sm:p-5 text-center transition-colors ${
                     dragActive
                       ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B]'
                       : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932]'
                   }`}
                 >
                   <Camera className="w-6 h-6 mx-auto text-[#E96932] mb-1.5" aria-hidden="true" />
-                  <button type="button" disabled={mediaUploading} onClick={() => filePhotoRef.current?.click()} className="min-h-11 px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#E96932]">Choose photos</button>
+                  <button type="button" disabled={mediaUploading} onClick={() => filePhotoRef.current?.click()} className="min-h-12 w-full sm:w-auto px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#E96932]">Choose photos</button>
                   <p role="status" className="mt-2 font-medium">{mediaUploading ? 'Optimizing & compressing images…' : 'Or drop photos here'}</p>
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
                     Multi-photo selection · Matching image content or URL skipped · Staged locally until saved
                   </div>
                   <input
                     ref={filePhotoRef}
+                    aria-label="Choose multiple property photos"
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     multiple
@@ -1807,7 +1815,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               {photoBatchProgress && <div role="status" className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2"><progress className="w-full" value={photoBatchProgress.processed} max={photoBatchProgress.total} /><p>{photoBatchProgress.processed}/{photoBatchProgress.total} processed · {photoBatchProgress.staged} staged · {photoBatchProgress.skipped} skipped · {photoBatchProgress.failed} failed</p></div>}
               {/* Photo Gallery Grid (Drag-and-Drop Reordering + Cover Selection + Caption Editing) */}
               {mediaItems.length > 0 && (
-                <div className="space-y-2">
+                <div className="space-y-2" aria-label="Staged property photos" role="group">
+                  <h4 className="text-sm font-bold">{mediaItems.length} photos · Choose your cover</h4>
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
                     Reorder photos or choose the intended cover. Cover selection does not approve a photo for public display.
                   </div>
@@ -1841,7 +1850,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           : 'border-[#E6E3DD] dark:border-[#272E34]'
                       }`}
                     >
-                      <div className="relative h-36 bg-[#ECE9E3] dark:bg-[#20272C]">
+                      <div className="relative aspect-video sm:aspect-auto sm:h-36 bg-[#ECE9E3] dark:bg-[#20272C]">
                         <img
                           src={m.url}
                           alt={m.caption || `${projectName || 'Property'} ${m.category}`}
@@ -1900,10 +1909,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                               )
                             )
                           }
-                          className="w-full rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1 text-[11px]"
+                          className="w-full min-h-11 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-2 text-base sm:text-xs"
                         />
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <details><summary className="cursor-pointer py-3">{m.category} · {m.scope||'UNIT'}</summary>
+                        <div className="min-w-0">
+                          <details><summary className="cursor-pointer min-h-11 rounded-lg border px-2 py-3 font-semibold">{m.category} · {m.scope||'UNIT'}</summary>
                             <Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={m.category} choose={category=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,category:category as MediaCategory,scope:suggestScopeForCategory(category as MediaCategory)}:x))}/>
                             <Choices label="Photo scope" options={['UNIT','TOWER','PROJECT']} value={m.scope||'UNIT'} choose={scope=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,scope:scope as MediaScope}:x))}/>
                           </details>
@@ -1949,8 +1958,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#E6E3DD] dark:border-[#272E34]">
-                          <div className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-[#E6E3DD] dark:border-[#272E34]">
+                          <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
                               onClick={() => moveMedia(idx, -1)}
@@ -1988,7 +1997,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                             }
                             disabled={mediaUploading}
                             aria-label="Remove photo"
-                            className="p-1 rounded text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#2F1515]"
+                            className="grid min-h-11 min-w-11 place-items-center rounded text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#2F1515]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -2035,7 +2044,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </details>
 
             {/* Section 4: Confidential Source & Remarks */}
-            <details open id="tlc-upload-source" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs"><summary className="cursor-pointer text-sm font-semibold py-2">Private contact details</summary>
+            <details open id="tlc-upload-source" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs"><summary className="cursor-pointer min-h-11 text-sm font-semibold py-2">Private contact details</summary>
               <div className="pb-2 border-b border-[#F0EDE7] dark:border-[#232A30]">
                 <h3 className="text-sm font-bold">
                   4. Owner / Source Verification (Private — Excluded from Public &amp; WhatsApp Shares)
@@ -2177,8 +2186,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <strong>{amount>0?formatIndianCurrency(amount,lease):'Enter asking amount'}</strong>
                 </article>})}</div>}
               <section id="tlc-upload-review" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold">Review and submit</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold">Review and submit</h3>
                   <span
                     className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                       missingForLive.length === 0
@@ -2203,6 +2212,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                 )}
 
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Listings must meet the existing completeness and verification requirements. Choosing a cover does not approve photographs.</p>
                 <div className="space-y-2 pt-2">
                   {result && <p role="status" className="text-sm font-semibold">{result}</p>}
                   {(saving || loadingEdit) && <p role="status">{saving ? 'Saving listing…' : 'Loading listing…'}</p>}
