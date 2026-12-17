@@ -5,6 +5,7 @@ import { UserRole } from '../../src/types/tlc';
 
 type Store = ReturnType<typeof useTlcStore>;
 let store: Store;
+let retainedSave: Store['upsertProperty'];
 let retained: Store['submitPublicEnquiry'];
 const outcomes = new Map<string, unknown>();
 const requests: string[] = [];
@@ -42,6 +43,13 @@ function Probe() {
 const publicPayload = { kind:'Site Visit' as const, contactConsent:true, projectId:'synthetic-project', projectName:'Synthetic Project', requesterName:'Synthetic Person', requesterPhone:'9999999999' };
 const run = (id:string, operation:Promise<unknown>) => {operation.then(result=>outcomes.set(id,result??{completed:true}),()=>outcomes.set(id,{rejected:true}));};
 Object.assign(window,{fixture:{
+  rememberEditor:()=>{retainedSave=store.upsertProperty;},
+  edit:(key:string,retained=false)=>{
+    const save=retained ? retainedSave : store.upsertProperty;
+    const item={id:'fixture-unit', propertyCode:'TEST-001', projectName:'Synthetic Project', approvalStatus:'Draft'} as Parameters<Store['upsertProperty']>[0];
+    run(key,save(item,true).then(saved=>({saved:!!saved})));
+  },
+  propertyIds:()=>store.properties.map(p=>p.id),
   select:(id:string)=>{store.toggleShortlist(id);store.toggleCompare(id);},
   read:()=>({shortlist:store.shortlistIds,compare:store.compareIds,account:store.activeAccount.id, enquiries:store.enquiries.map(e=>e.id), toasts:store.toasts.map(t=>t.title), summary:store.adminSummary?.projectsSource??null}),
   count:(key:string)=>requests.filter(r=>r===key).length,
