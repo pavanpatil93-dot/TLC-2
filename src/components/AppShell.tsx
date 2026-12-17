@@ -180,7 +180,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             (e.propertyId && myListingIds.has(e.propertyId)))
       ).length;
     }
-    if (effectiveRole === 'client' || effectiveRole === 'broker') {
+    if (effectiveRole === 'broker') return enquiries.filter(e => e.status !== 'Closed').length;
+    if (effectiveRole === 'client') {
       return enquiries.filter(
         (e) => e.status !== 'Closed' && e.requesterId === activeAccount.id
       ).length;

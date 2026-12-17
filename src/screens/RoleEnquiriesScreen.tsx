@@ -101,7 +101,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
   }, [activeProperties, activeAccount.id, activeAccount.name, roleCategory]);
 
   const accountEnquiries = useMemo(() => {
-    return roleCategory === 'admin'
+    return roleCategory === 'admin' || roleCategory === 'broker'
         ? enquiries
         : roleCategory === 'owner'
           ? enquiries.filter(

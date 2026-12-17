@@ -51,6 +51,7 @@ import { useBoundedPage } from '../utils/useBoundedPage';
 import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
+import { AdminCard } from '../components/AdminCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 
 interface ExploreScreenProps {
@@ -130,6 +131,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
   const showOwner = canSearchPrivate && canRevealPhones;
+  const [privateRow, setPrivateRow] = useState<string | null>(null);
+  useEffect(() => { setPrivateRow(null); }, [activeAccount.id, showOwner]);
   const searchQuery = filter.query.trim();
   const [privateSearch, setPrivateSearch] = useState<{ accountId: string; query: string; ids: Set<string>; failed: boolean }>();
   const privateResult = canSearchPrivate && privateSearch?.accountId === activeAccount.id && privateSearch.query === searchQuery ? privateSearch : undefined;
@@ -826,13 +829,13 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             const amount = primaryAmountForProperty(p);
             const verified = p.verificationStatus === VerificationStatus.VERIFIED;
             return (
-              <li key={p.id} className="grid grid-cols-2 items-center gap-x-3 gap-y-2 px-3 py-3 text-xs lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-                <button type="button" onClick={() => onOpenProperty(p)} className="col-span-2 min-h-11 break-words text-left lg:col-span-1">
+              <li key={p.id} className="grid min-w-0 grid-cols-2 items-start gap-x-2 gap-y-1.5 px-2.5 py-2.5 text-xs sm:gap-x-3 sm:gap-y-2 sm:px-3 sm:py-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <button type="button" onClick={() => onOpenProperty(p)} className="col-span-2 min-w-0 min-h-11 break-words text-left lg:col-span-1">
                   <span className="block text-sm font-semibold">{p.projectName}{p.unitNumber && ' · ' + p.unitNumber}</span>
                   <span>{p.propertyCode} · {p.location} · {p.transactionType}</span>
                 </button>
                 <div className="break-words">
-                  <span className="block font-semibold">{showOwner && p.ownerName ? p.ownerName : 'Owner details protected'}</span>
+                  <span className="block font-semibold">{showOwner && p.ownerName && p.ownerName !== 'TLC Protected Owner' ? p.ownerName : 'Owner details protected'}</span>
                   <span className="block">{p.propertyType} · {p.furnishing || '—'}</span>
                   {p.carpetAreaSqFt > 0 ? formatNumber(p.carpetAreaSqFt) + ' sq.ft carpet' : '—'}{p.builtUpAreaSqFt ? ' · ' + formatNumber(p.builtUpAreaSqFt) + ' sq.ft BUA' : ''}
                 </div>
@@ -858,6 +861,13 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                     <WhatsAppIcon className="h-5 w-5" />
                   </button>
                 </div>
+                {showOwner && <div className="col-span-2 min-w-0 lg:col-span-full flex flex-col gap-2 border-t border-[#ECE9E3] dark:border-[#343D44] pt-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button type="button" aria-expanded={privateRow === p.id} aria-label={'Private contacts for ' + p.propertyCode} onClick={() => setPrivateRow(current => current === p.id ? null : p.id)} className="min-h-11 rounded-lg border px-2.5 font-semibold text-left">{privateRow === p.id ? 'Hide private contacts' : 'Owner / broker contacts'}</button>
+                    <button type="button" aria-label={'Review publication for ' + p.propertyCode} onClick={() => startUploadProperty(p)} className="min-h-11 rounded-lg border border-[#E96932] px-2.5 font-semibold text-[#B84514] dark:text-[#F48A5D]">Review &amp; publish</button>
+                  </div>
+                  {privateRow === p.id && <AdminCard key={activeAccount.id + ':' + p.id} property={p}/>}
+                </div>}
               </li>
             );
           })}
