@@ -67,6 +67,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   }, [open, brokerShare, activeAccount.id]);
 
   const primaryProperty = properties[0] ?? null;
+  const previewPath = project ? '/api/og/image/project/' + encodeURIComponent(project.id) : primaryProperty ? '/api/og/image/property/' + encodeURIComponent(primaryProperty.propertyCode.trim().toLowerCase()) : '';
+  const [previewFailed, setPreviewFailed] = useState(false);
+  useEffect(() => setPreviewFailed(false), [previewPath, open]);
   const resolvedThumbnail = useMemo(() => {
     if (project) {
       const projMedia = resolveProjectPageMedia(project, centralMediaLibrary, false);
@@ -152,10 +155,10 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
       <div className="fixed inset-0 bg-black/45" onClick={closeShare} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="tlc-whatsapp-share-title" className="relative z-10 w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
           <div>
-            <h2 className="text-base font-bold">
+            <h2 id="tlc-whatsapp-share-title" className="text-base font-bold">
               {project ? 'Executive Project WhatsApp Share' : 'Executive WhatsApp Share'}
             </h2>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] flex items-center gap-1 mt-0.5">
@@ -176,9 +179,10 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
         {(primaryProperty || project) && (
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-2.5 flex items-center gap-3">
             <div className="w-20 h-14 rounded-md overflow-hidden border border-[#DCD8D0] dark:border-[#2C343A] bg-[#ECE9E3] dark:bg-[#20272C] shrink-0 flex items-center justify-center">
-              {resolvedThumbnail ? (
+              {previewPath && !previewFailed ? (
                 <img
-                  src={resolvedThumbnail.url}
+                  src={previewPath}
+                  onError={() => setPreviewFailed(true)}
                   alt={project ? project.officialName : primaryProperty?.projectName || 'Property'}
                   loading="lazy"
                   decoding="async"
@@ -191,7 +195,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             <div className="min-w-0 flex-1 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
-                  WhatsApp Link Preview Cover
+                  Website link preview cover
                 </span>
                 {resolvedThumbnail ? (
                   <span
@@ -204,10 +208,10 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                     }`}
                   >
                     {project
-                      ? 'Project Cover Photo'
+                      ? 'Project Cover Candidate'
                       : resolvedThumbnail.isInherited
-                        ? 'Project Photo Fallback'
-                        : 'Actual Property Photo'}
+                        ? 'Project Photo Candidate'
+                        : 'Unit Photo Candidate'}
                   </span>
                 ) : (
                   <span className="px-1.5 py-0.5 rounded bg-[#ECE9E3] dark:bg-[#252C32] text-[#525A5F] dark:text-[#A5AEB4] text-[10px] font-medium">
@@ -218,15 +222,16 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
               <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
                 {resolvedThumbnail
                   ? project
-                    ? `Using approved ${resolvedThumbnail.category} for ${project.officialName}.`
+                    ? `Eligible local cover: ${resolvedThumbnail.category} for ${project.officialName}.`
                     : resolvedThumbnail.isInherited
-                      ? `Fallback to approved ${resolvedThumbnail.category} (${resolvedThumbnail.projectName}) — never represented as unit interior.`
-                      : `Using verified actual unit cover photo (${resolvedThumbnail.category}).`
-                  : 'No approved unit or project photo yet — link uses TLC official brand preview.'}
+                      ? `Eligible local project fallback: ${resolvedThumbnail.category} (${resolvedThumbnail.projectName}) — not unit interior.`
+                      : `Eligible local unit cover: ${resolvedThumbnail.category}.`
+                  : 'No approved unit or project photo found locally. The server selects the eligible cover or TLC brand fallback.'}
               </p>
+              <p className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Cover is served by the public preview endpoint. WhatsApp may cache an earlier preview.</p>
             </div>
           </div>
-        )}
+        )
 
         <div>
           <label className="block text-xs font-medium mb-1">
@@ -249,6 +254,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           <label className="block text-xs font-medium mb-1">Preview Message</label>
           {blocked && <p role="alert" className="text-xs text-red-600">Signed broker link unavailable or loading. Close and reopen to retry before sharing.</p>}
           <textarea
+            aria-label="Preview message"
             readOnly={brokerShare}
             rows={10}
             value={text}
@@ -257,7 +263,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+        <div className="grid grid-cols-2 gap-2 pt-2 sm:flex sm:flex-wrap sm:justify-end">
           <button
             type="button"
             disabled={blocked || !text.trim()}
@@ -278,7 +284,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 rounded-lg bg-[#25D366] hover:bg-[#1FB855] text-white text-xs font-semibold transition-colors"
           >
             <WhatsAppIcon className="w-4 h-4" />
-            <span>WhatsApp</span>
+            <span>Send via WhatsApp</span>
           </a>
         </div>
       </div>
