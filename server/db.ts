@@ -681,6 +681,10 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           WHERE lower(payload->>'id')=$1 OR lower(btrim(payload->>'propertyCode'))=$1
         )
         SELECT p.payload FROM tlc_properties p WHERE EXISTS (
+          SELECT 1 FROM tlc_properties unusual WHERE
+            (unusual.payload->>'id') COLLATE "C" ~ '[^ -~]' OR
+            (unusual.payload->>'propertyCode') COLLATE "C" ~ '[^ -~]'
+        ) OR EXISTS (
           SELECT 1 FROM candidates c WHERE
           btrim(p.payload->>'id')=btrim(c.payload->>'id') OR
           upper(btrim(p.payload->>'propertyCode'))=upper(btrim(c.payload->>'propertyCode'))
