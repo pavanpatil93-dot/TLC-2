@@ -77,6 +77,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     theme,
     toggleTheme,
     properties,
+    ownListingSummaries = [],
     enquiries,
     shortlistIds,
     activeAccount,
@@ -162,8 +163,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
   );
 
   const myListings = useMemo(
-    () => getListingsForAccount(properties, activeAccount.id, activeAccount.name),
-    [properties, activeAccount.id, activeAccount.name]
+    () => getListingsForAccount(ownListingSummaries, activeAccount.id, activeAccount.name),
+    [ownListingSummaries, activeAccount.id, activeAccount.name]
   );
 
   const myListingIds = useMemo(() => new Set(myListings.map((p) => p.id)), [myListings]);
