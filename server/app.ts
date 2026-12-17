@@ -121,6 +121,11 @@ export interface TlcServerDeps {
   masterSheet: MasterSheetService;
   // Trusted server capability only; absent until canonical evidence readers are approved.
   operationalSourceReader?: OperationalSourceReader;
+  // Explicitly injected only after the durable video and evidence schema is approved.
+  shortsRuntime?: {
+    publicRequest(method:string,target:string):Promise<{status:number;headers:Record<string,string>;body:unknown}>;
+    moderate(actorId:string,command:{id:string;action:string;expectedVersion:number}):Promise<unknown>;
+  };
   publicationCandidate?: CandidateAuthority & { dependencies: Parameters<typeof createSuperAdminRuntime>[0] };
 }
 
@@ -256,6 +261,32 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  // Do not advertise an unprovisioned video store as an empty, functioning feed.
+  app.get('/api/public/shorts/status', (_req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    res.json({ok:true,available:Boolean(deps.shortsRuntime)});
+  });
+  app.use('/api/public/shorts', async (req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    if(!deps.shortsRuntime){res.status(503).json({error:'shorts-unavailable'});return;}
+    try{
+      const result=await deps.shortsRuntime.publicRequest(req.method,req.originalUrl);
+      for(const [key,value] of Object.entries(result.headers))res.set(key,value);
+      res.status(result.status).json(result.body);
+    }catch{res.status(503).json({error:'shorts-unavailable'});}
+  });
+  app.post('/api/admin/shorts/moderate',requirePermission(p=>p.tokenVerified===true && p.status==='Active' && [UserRole.ADMIN,UserRole.SUPER_ADMIN].includes(p.role)),async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    const command=req.body;
+    if(!command||typeof command!=='object'||Array.isArray(command)||Object.keys(command).length!==3||
+       !['approve','reject','publish','withdraw'].includes(command.action)||typeof command.id!=='string'||
+       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(command.id)||!Number.isSafeInteger(command.expectedVersion)||command.expectedVersion<1){
+      res.status(400).json({ok:false,code:'INVALID_SHORTS_COMMAND'});return;
+    }
+    if(!deps.shortsRuntime){res.status(503).json({ok:false,code:'SHORTS_RUNTIME_UNAVAILABLE'});return;}
+    try{res.json(await deps.shortsRuntime.moderate(req.principal!.id,command));}
+    catch{res.status(409).json({ok:false,code:'SHORTS_MODERATION_NOT_CONFIRMED'});}
+  });
   if (deps.publicationCandidate) {
     if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
       throw new Error('Publication candidate requires isolated non-production configuration');
