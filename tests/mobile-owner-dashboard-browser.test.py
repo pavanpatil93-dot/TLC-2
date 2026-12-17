@@ -37,9 +37,11 @@ with sync_playwright() as p:
                 elif path.endswith('/api/properties/fixture-owner-listing'):
                     assert route.request.method == 'PATCH'
                     body=route.request.post_data_json
-                    assert set(body)=={'availabilityStatus'}
+                    assert set(body) in ({'availabilityStatus'},{'priceOrRent','builtUpAreaSqFt'})
                     writes.append(body)
                     listing.update(body)
+                    if 'priceOrRent' in body:
+                        listing.update(approvalStatus='Pending Review',verificationStatus='Pending',isLive=False)
                     route.fulfill(json={'ok':True,'item':listing})
                 elif path.endswith('/api/enquiries'):
                     route.fulfill(json={'ok':True,'items':[]})
@@ -74,6 +76,13 @@ with sync_playwright() as p:
         page.get_by_label('Availability for OWNER-FIXTURE').select_option(label='On Hold')
         expect(page.get_by_label('Availability for OWNER-FIXTURE')).to_have_value('On Hold')
         assert writes == [{'availabilityStatus':'On Hold'}]
+        page.get_by_role('button',name='Edit price & specifications').click()
+        page.get_by_label('New monthly rent (₹)' if listing['tab'] in ['Off Lease','Shop Lease'] else 'New asking sale price (₹)').fill('1234567')
+        page.get_by_label('New built-up area (sq.ft)').fill('9876')
+        page.get_by_role('button',name='Submit changes for review').click()
+        expect(page.get_by_role('button',name='Submit changes for review')).to_have_count(0,timeout=20000)
+        assert writes == [{'availabilityStatus':'On Hold'},{'priceOrRent':1234567,'builtUpAreaSqFt':9876}],writes
+        expect(page.get_by_text('Not live',exact=False)).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Owner workspace overflow'
         print(device, 'owner summary, publication status and simulated availability update passed')
         browser.close()
