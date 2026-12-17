@@ -191,6 +191,24 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     setSaveError('');
   };
 
+  const [reviewBusy,setReviewBusy]=useState(false);
+  const [reviewError,setReviewError]=useState('');
+  const [reviewReason,setReviewReason]=useState('');
+  const [reviewId,setReviewId]=useState('');
+  const changeReview=async(project:DirectoryProject,action:'submit'|'withdraw')=>{
+    if(!canEdit||reviewBusy||!reviewReason.trim())return;
+    const session=getSessionGeneration();
+    setReviewBusy(true);setReviewError('');
+    try{
+      const result=await apiRequest<{state:string}>('/api/admin/projects/'+encodeURIComponent(project.id)+'/publication',{method:'POST',body:JSON.stringify({action,reason:reviewReason.trim()})});
+      if(session!==getSessionGeneration())return;
+      if(!result.ok||!result.data?.state){setReviewError(result.message||'Transition not confirmed.');return;}
+      upsertProject({...project,publicationState:result.data.state} as DirectoryProject);
+      setReviewReason('');setReviewId('');
+    }catch{if(session===getSessionGeneration())setReviewError('Transition not confirmed. Refresh before retrying.');}
+    finally{setReviewBusy(false);}
+  };
+
   const handleAddProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit || !officialName.trim() || !locality.trim() || !constructionStatus || saving) return;
@@ -341,6 +359,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                       : undefined
                   }
                 />
+                {canEdit && prj.id.startsWith('TLC-PRJ-DRAFT-') && <div className="rounded-lg border p-3 text-sm">
+                  <p className="font-semibold">Private project · {(prj as DirectoryProject & {publicationState?:string}).publicationState||'Draft'}</p>
+                  <button type="button" className="min-h-11 underline" disabled={reviewBusy} onClick={()=>{setReviewId(prj.id);setReviewReason('');setReviewError('');}}>Manage review</button>
+                  {reviewId===prj.id && <div className="space-y-2"><label className="block">Review reason<textarea maxLength={500} className="block w-full rounded border p-2" value={reviewReason} onChange={e=>setReviewReason(e.target.value)}/></label>
+                  <div className="flex flex-wrap gap-2"><button type="button" disabled={reviewBusy||!reviewReason.trim()} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'submit')}>Submit for review</button><button type="button" disabled={reviewBusy||!reviewReason.trim()} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'withdraw')}>Withdraw</button></div>
+                  {reviewError && <p role="alert">{reviewError}</p>}<p className="text-xs">Approval and public publication are not enabled.</p></div>}
+                </div>}
                 {prj.developerStockStatus === 'Sold Out' && <div className="rounded-lg border p-3 text-sm"><p className="font-semibold">Developer stock sold out</p><p className="mt-1">Lease, resale and pre-leased opportunities may still be available.</p><a className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+prj.officialName+' in '+prj.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}
                 </div>
               );
