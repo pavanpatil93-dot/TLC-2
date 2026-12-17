@@ -350,6 +350,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     [browsableProps, shortlistIds]
   );
 
+  const giaProject = projects.find(project => project.id === 'prj-cp-0197' && project.division === 'Commercial');
+  const hasGiaInventory = giaProject && browsableProps.some(property =>
+    property.availabilityStatus === AvailabilityStatus.AVAILABLE &&
+    property.verificationStatus === VerificationStatus.VERIFIED &&
+    property.projectName?.trim().toLowerCase() === giaProject.officialName.trim().toLowerCase()
+  );
+
   const featuredProjects = useMemo(() => {
     const commercialProjects = projects.filter(p => p.division === 'Commercial' && p.verificationStatus === 'Developer Verified');
     const counts = new Map<string, number>();
@@ -759,6 +766,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>}
       </section>
       {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory could not refresh. Displayed listings may be out of date.</span><button type="button" className="min-h-11 rounded-lg border border-current px-3 font-semibold" onClick={() => void retryInventory()} disabled={refreshingInventory}>{refreshingInventory ? 'Refreshing…' : 'Retry'}</button></div>}
+      {giaProject && hasGiaInventory && !inventoryLoadError && !hasActiveFilters && (
+        <button type="button" onClick={() => openProjectPage(giaProject)}
+          className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#182c32] px-4 py-4 text-left text-white hover:bg-[#213b43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] sm:px-6">
+          <span>
+            <span className="block text-xs font-semibold tracking-wide text-[#ffb48c]">TLC Leasing Mandate · Kharadi</span>
+            <span className="mt-1 block text-lg font-bold sm:text-xl">{giaProject.officialName}</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold sm:text-sm">
+            View units <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          </span>
+        </button>
+      )}
       {/* Results Count + Shortlist / Compare Bar */}
       <div id="home-property-results" tabIndex={-1} aria-busy={searchPending} className="flex flex-wrap items-end justify-between gap-2 px-1 text-xs scroll-mt-20 focus-visible:outline-2 focus-visible:outline-[#E96932]">
         <div className="min-w-0">

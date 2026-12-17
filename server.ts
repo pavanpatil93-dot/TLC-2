@@ -11,6 +11,12 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const { config, app, db, masterSheet } = getServerRuntime();
 
+  app.get('/projects/gera-imperium-alpha', (req, res) => {
+    const queryStart = req.originalUrl.indexOf('?');
+    const query = queryStart < 0 ? '' : req.originalUrl.slice(queryStart);
+    res.redirect(308, '/projects/prj-cp-0197' + query);
+  });
+
   if (!config.isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
