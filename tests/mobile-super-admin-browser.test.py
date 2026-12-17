@@ -40,6 +40,10 @@ with sync_playwright() as p:
                     route.fulfill(json={'ok':True,'vault':{'propertyId':pid,'unitNumber':'SYN-01','ownerName':'Synthetic Owner','ownerPhone':'9999999999','source':'Fixture only'}})
                 elif path.endswith('/api/admin/dashboard-summary'):
                     route.fulfill(json={'ok':True,'stats':{},'projectsSource':'fixture','masterSheetSync':None})
+                elif path.endswith('/api/admin/traffic'):
+                    route.fulfill(json={'ok':True,'report':{'visitors':0,'live':0,'views':0,'seconds':0,'whatsapp':0,'calls':0,'trend':[],'sources':[],'listings':[]}})
+                elif path.endswith('/api/admin/operational-dashboard'):
+                    route.fulfill(status=503,json={'ok':False,'code':'OPERATIONAL_SOURCE_UNAVAILABLE'})
                 elif path.endswith('/api/admin/users'):
                     route.fulfill(json={'ok':True,'users':[principal]})
                 elif path.endswith(('/api/enquiries','/api/reverification-requests','/api/properties/reverification','/api/brokers','/api/broker-requirements','/api/admin/central-media','/api/admin/properties/source-missing')):
@@ -53,6 +57,7 @@ with sync_playwright() as p:
                 elif route.request.method == 'GET' and path.endswith('/api/projects'):
                     route.fulfill(json=projects)
                 else:
+                    print('Unhandled synthetic API route:', route.request.method, path.replace(LOCAL,''),flush=True)
                     route.fulfill(status=401, json={'ok': False})
             elif route.request.url.startswith(LOCAL + '/'):
                 route.continue_()
