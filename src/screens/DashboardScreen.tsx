@@ -698,10 +698,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   // ============================================================================
   return (
     <div className="space-y-3 sm:space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-2 px-1">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-1 py-1 sm:py-0">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Explore offices, shops, showrooms and pre-leased investments across Pune.</p>
+          <h1 className="text-2xl leading-tight sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
+          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Offices, shops, showrooms and pre-leased investments.</p>
         </div>
 
       </header>
@@ -712,9 +712,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <input type="search" aria-label="Search commercial properties" placeholder="Search project or location" value={quickSearch} onChange={e => setQuickSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent px-1 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"/>
           <button type="submit" className="min-h-11 rounded-lg bg-[#E96932] text-[#121619] px-3 sm:px-5 font-semibold text-sm">Search</button>
         </form>
-        <div className="grid gap-2.5 lg:grid-cols-[1.2fr_1fr] lg:items-end">
+        <div className="grid gap-2 lg:gap-2.5 lg:grid-cols-[1.2fr_1fr] lg:items-end">
           <div>
-            <h2 className="text-sm font-semibold mb-2">Property type</h2>
+            <h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Property type</h2>
             <div className="grid grid-cols-4 gap-1">
               {([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon}) => (
                 <button key={label} type="button" aria-pressed={typeFilter === label} onClick={() => setTypeFilter(label)} className={`min-h-11 flex flex-col sm:flex-row items-center justify-center gap-1 rounded-lg border px-1 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E96932] ${typeFilter === label ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`}>
@@ -725,7 +725,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           </div>
           <div>
-            <h2 className="text-sm font-semibold mb-2">Transaction</h2>
+            <h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Transaction</h2>
             <div className="grid grid-cols-4 gap-1.5">
               {(['All','Lease','Sale','Pre-Leased'] as const).map(tx => <button key={tx} type="button" aria-pressed={txFilter===tx} className={chipClass(txFilter===tx)+' !px-1 !text-[11px] sm:!text-xs'} onClick={() => {setTxFilter(tx);setMaxBudget(null);if(tx==='All' && (sortBy==='PriceLowHigh' || sortBy==='PriceHighLow')) setSortBy('Newest');}}>{tx}</button>)}
             </div>
@@ -740,8 +740,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <button type="button" aria-expanded={moreFilters} aria-controls="home-advanced-filters" className={chipClass(moreFilters)+' ml-auto lg:ml-0 inline-flex items-center gap-1.5'} onClick={()=>setMoreFilters(v=>!v)}><SlidersHorizontal className="w-4 h-4"/>More filters{advancedCount > 0 ? ` (${advancedCount})` : ''}</button>
           {hasActiveFilters && <button type="button" className="text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold min-h-10 px-2" onClick={resetHomeFilters}>Clear all</button>}
         </div>
-        <div role="group" aria-label="Furnishing" className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E3] pt-3 dark:border-[#2F373D]">
-        <h2 className="text-sm font-semibold">Furnishing</h2>
+        <div role="group" aria-label="Furnishing" className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E3] pt-2 sm:pt-3 dark:border-[#2F373D]">
+        <h2 className="text-xs sm:text-sm font-semibold">Furnishing</h2>
         <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {(['All', ...Object.values(FurnishingType)] as const).map(option => (
             <button key={option} type="button" aria-pressed={furnishingFilter === option}
@@ -766,28 +766,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           {([['Search', quickSearch.trim(), () => setQuickSearch('')], ['Type', typeFilter !== 'All' ? typeFilter : '', () => setTypeFilter('All')], ['Transaction', txFilter !== 'All' ? txFilter : '', () => { setTxFilter('All'); setMaxBudget(null); setSortBy('Newest'); }], ['Location', selectedLocation !== 'All' ? selectedLocation : '', () => setSelectedLocation('All')], ['Fit-out', furnishingFilter !== 'All' ? furnishingFilter : '', () => setFurnishingFilter('All')], ['Budget', maxBudget != null ? 'Up to ₹' + formatNumber(maxBudget) : '', () => setMaxBudget(null)], ['Area', areaRangeKey !== '-' ? AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || areaRangeKey : '', () => setAreaRangeKey('-')]] as [string, string, () => void][]).filter(([,value])=>Boolean(value)).map(([label,value,clear])=><button key={label} type="button" onClick={clear} aria-label={'Remove '+label+' filter: '+value} className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-lg border border-[#E6E3DD] dark:border-[#343D44] px-2 text-left text-[#525A5F] dark:text-[#B4BDC2] focus-visible:outline-2 focus-visible:outline-[#E96932]"><span className="truncate">{value}</span><span aria-hidden="true" className="shrink-0">×</span></button>)}
         </div>}
       </section>
-        <a href="https://wa.me/919766880099?text=Hi%20TLC%2C%20I%20need%20help%20finding%20a%20commercial%20property%20in%20Pune."
-          target="_blank" rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#166534] text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC] text-xs font-semibold">
-          <WhatsAppIcon className="w-4 h-4" /> Send requirement
-        </a>
       {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory could not refresh. Displayed listings may be out of date.</span><button type="button" className="min-h-11 rounded-lg border border-current px-3 font-semibold" onClick={() => void retryInventory()} disabled={refreshingInventory}>{refreshingInventory ? 'Refreshing…' : 'Retry'}</button></div>}
-      {giaProject && hasGiaInventory && !inventoryLoadError && !hasActiveFilters && (
-        <button type="button" onClick={() => openProjectPage(giaProject)}
-          className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#182c32] px-4 py-4 text-left text-white hover:bg-[#213b43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] sm:px-6">
-          <span>
-            <span className="block text-xs font-semibold tracking-wide text-[#ffb48c]">TLC Leasing Mandate · Kharadi</span>
-            <span className="mt-1 block text-lg font-bold sm:text-xl">{giaProject.officialName}</span>
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold sm:text-sm">
-            View units <ArrowRight aria-hidden="true" className="h-4 w-4" />
-          </span>
-        </button>
-      )}
       {/* Results Count + Shortlist / Compare Bar */}
       <div id="home-property-results" tabIndex={-1} aria-busy={searchPending} className="flex flex-wrap items-end justify-between gap-2 px-1 text-xs scroll-mt-20 focus-visible:outline-2 focus-visible:outline-[#E96932]">
         <div className="min-w-0">
-          <h2 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">{hasActiveFilters ? 'Matching commercial properties' : 'Featured commercial properties'}</h2>
+          <h2 className="text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">{hasActiveFilters ? 'Matching commercial properties' : 'Featured commercial properties'}</h2>
           <div className="flex flex-wrap items-center gap-2 text-[#646D72] dark:text-[#9AA3A8]">
           <span role="status" aria-live="polite">
             Showing{' '}
@@ -837,7 +820,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             onClick={() => setRoute('explore')}
             className="inline-flex min-h-11 items-center font-medium text-[#525A5F] dark:text-[#A5AEB4] hover:text-[#202629] dark:hover:text-[#F5F5F2]"
           >
-            Full inventory →
+            View all →
           </button>
         </div>
       </div>
@@ -890,10 +873,22 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       {homeFilteredProperties.length > visibleCount && <div className="flex justify-center"><button type="button" onClick={() => setVisibleCount(n => n + HOME_BATCH_SIZE)} className="min-h-11 rounded-xl border border-[#DCD8D0] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-6 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932]">Show {Math.min(HOME_BATCH_SIZE, homeFilteredProperties.length - visibleCount)} more properties</button></div>}
 
-      <section aria-label="Property assistance" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 py-3">
+      <section aria-label="Property assistance" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3">
         <div className="min-w-0"><h2 className="text-sm font-bold">Need help finding or listing a property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Send your current search criteria to TLC or submit a listing for review.</p></div>
         <div className="flex flex-wrap items-center gap-2"><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>List Property Free</button></div>
       </section>
+      {giaProject && hasGiaInventory && !inventoryLoadError && !hasActiveFilters && (
+        <button type="button" onClick={() => openProjectPage(giaProject)}
+          className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#182c32] px-4 py-4 text-left text-white hover:bg-[#213b43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] sm:px-6">
+          <span>
+            <span className="block text-xs font-semibold tracking-wide text-[#ffb48c]">TLC Leasing Mandate · Kharadi</span>
+            <span className="mt-1 block text-lg font-bold sm:text-xl">{giaProject.officialName}</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold sm:text-sm">
+            View units <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          </span>
+        </button>
+      )}
       <section aria-label="Commercial projects" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">
           <div><h2 className="text-lg sm:text-xl font-bold">Commercial projects in Pune</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Developer-verified projects with available published units.</p></div>
