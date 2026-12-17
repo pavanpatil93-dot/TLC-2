@@ -251,7 +251,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
       {/* Verified Partner Attribution Banner */}
       {activeReferral && (
-        <div className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#1E1917] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="rounded-xl border-l-4 border border-[#E96932]/60 bg-[#FFF8F5] dark:bg-[#1E1917] px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-[#E96932] text-[#121619] flex items-center justify-center shrink-0">
               <Award className="w-4 h-4" />
