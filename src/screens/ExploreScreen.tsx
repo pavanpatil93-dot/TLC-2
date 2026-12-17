@@ -330,7 +330,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 <button type="button" className="min-h-11 px-2 text-xs sm:text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]" onClick={()=>{setPublicType('All');setTxMode('All');resetFilter();}}>Clear all</button>
               </div>
             </div>
-            <div role="group" aria-labelledby="explore-top-locations" className="flex w-full min-w-0 max-w-full gap-1.5 overflow-x-auto px-1 py-1.5">
+            <div role="group" aria-labelledby="explore-top-locations" className="flex w-full min-w-0 max-w-full gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <button type="button" aria-pressed={!filter.locations.length} className={chip(!filter.locations.length)+' shrink-0 whitespace-nowrap'} onClick={()=>setFilter(f=>({...f,locations:[]}))}>All Pune</button>
               {CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0 whitespace-nowrap'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}
             </div>
@@ -802,7 +802,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           </div>
         )
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-5">
           {displayedProperties.map((p) => (
             <PropertyCard
               key={p.id}
