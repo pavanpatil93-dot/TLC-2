@@ -56,4 +56,22 @@ with sync_playwright() as p:
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Horizontal page overflow'
         assert page.locator('#home-property-results').evaluate('(e) => e.compareDocumentPosition(document.querySelector("[aria-label=\\\"Property assistance\\\"]")) & Node.DOCUMENT_POSITION_FOLLOWING'), 'Assistance precedes results'
         print(device, 'mobile homepage passed; public inventory count:', len(inventory['items']))
+        nav = page.get_by_role('navigation', name='Mobile navigation')
+        for label in ['Home','Explore','Projects','Saved','Account']:
+            expect(nav.get_by_role('button', name=label, exact=True)).to_be_visible()
+        expect(nav.get_by_role('button', name='Home', exact=True)).to_have_attribute('aria-current','page')
+        nav.get_by_role('button', name='Account', exact=True).click()
+        expect(page.get_by_role('dialog', name='Navigation menu')).to_be_visible()
+        page.get_by_role('button', name='Close navigation menu').click()
+        expect(page.get_by_role('dialog', name='Navigation menu')).not_to_be_visible()
+        nav.get_by_role('button', name='Explore', exact=True).click()
+        expect(nav.get_by_role('button', name='Explore', exact=True)).to_have_attribute('aria-current','page')
+        nav.get_by_role('button', name='Home', exact=True).click()
+        expect(nav.get_by_role('button', name='Home', exact=True)).to_have_attribute('aria-current','page')
+        page.set_viewport_size({'width':320,'height':720})
+        header = page.locator('header').first
+        expect(header.get_by_role('button', name='List Property Free')).to_be_visible()
+        assert header.evaluate('(e) => e.scrollWidth <= e.clientWidth + 1'), 'Compact header overflow'
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), '320px page overflow'
+        print(device, 'mobile shell passed, including 320px header and navigation')
         browser.close()
