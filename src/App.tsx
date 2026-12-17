@@ -88,6 +88,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
       case 'explore':
         return (
           <ExploreScreen
+            key={JSON.stringify([activeAccount.id, activeAccount.role, portalView])}
             onOpenProperty={(p) => setDetailPropertyId(p.id)}
             onShareProperties={(list) => setShareProperties(list)}
           />
@@ -99,7 +100,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
           />
         );
       case 'upload':
-        return <PropertyUploadScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
+        return <PropertyUploadScreen key={JSON.stringify([activeAccount.id, activeAccount.role, portalView])} onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
       case 'my-listings':
         return (
           <MyListingsScreen
