@@ -33,6 +33,9 @@ import {
 } from '../types/tlc';
 import { IncompleteInventoryRecord } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
+import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
+import { uniqueShortlistInventory } from '../utils/publicShortlist';
+import { comparisonSelection } from '../utils/propertyComparison';
 import {
   canApprovePublish,
   getPrimaryRoleCategory,
@@ -81,6 +84,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     brokerProfiles,
     enquiries,
     shortlistIds,
+    compareIds,
+    toggleFavorite,
     adminSummary,
     sourceMissingProperties,
     reconfirmSourceMissingProperty,
@@ -232,13 +237,16 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   // CLIENT DASHBOARD
   if (roleCategory === 'client') {
-    const scheduledVisits = roleEnquiries.filter(
-      (e) => e.kind === 'Site Visit' || e.status === 'Site Visit Scheduled'
-    );
+    const scheduledVisits = roleEnquiries.filter(e => e.status === 'Site Visit Scheduled');
+    const requestedVisits = roleEnquiries.filter(e => e.kind === 'Site Visit' && e.status !== 'Site Visit Scheduled' && e.status !== 'Closed');
+    const publicRows = uniqueShortlistInventory(properties).filter(isPublicDiscoveryRow);
+    const clientSaved = publicRows.filter(p => p.isFavorite || shortlistIds.includes(p.id));
+    const compared = comparisonSelection(properties, compareIds);
+    const openEnquiries = roleEnquiries.filter(e=>e.status!=='Closed');
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
+      <div className="space-y-3 sm:space-y-6">
+        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
           <div>
             <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
               Client Workspace · {activeAccount.company || 'theleasingcompany.in'}
@@ -246,20 +254,21 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
               Welcome back, {activeAccount.name}
             </h2>
+            <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">Find your next commercial space, compare verified options and keep track of your enquiries and visits.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setRoute('enquiries')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-2 sm:px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <Calendar className="w-3.5 h-3.5 text-[#E96932]" />
-              <span>Schedule Site Visit</span>
+              <span>Request Site Visit</span>
             </button>
             <button
               type="button"
               onClick={() => setRoute('explore')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-2 sm:px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <Compass className="w-3.5 h-3.5" />
               <span>Explore Properties</span>
@@ -287,19 +296,22 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           </div>
         )}
 
-        {/* 4-column KPI strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <section aria-label="Client quick actions" className="grid grid-cols-2 sm:grid-cols-4 gap-2">{([{label:"My requirements",route:"matcher",Icon:Compass},{label:"Saved properties",route:"saved",Icon:Bookmark},{label:"Compare properties",route:"compare",Icon:Building2},{label:"Enquiries & visits",route:"enquiries",Icon:Calendar}] as const).map(({label,route,Icon})=><button key={route} type="button" onClick={()=>setRoute(route)} className="flex min-h-12 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold"><Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</section>
+        {/* Recorded activity */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
           {[
-            { label: 'Verified Properties', value: verifiedInventory.length, action: () => setRoute('explore') },
-            { label: 'Shortlisted Units', value: shortlistedProperties.length, action: () => setRoute('saved') },
+            { label: 'Verified Properties', value: inventoryLoadError ? '—' : publicRows.length, action: () => setRoute('explore') },
+            { label: 'Saved & Shortlisted', value: inventoryLoadError ? '—' : clientSaved.length, action: () => setRoute('saved') },
+            { label: 'Compare Selection', value: inventoryLoadError ? '—' : compared.length, action: () => setRoute('compare') },
+            { label: 'Open Enquiries', value: openEnquiries.length, action: () => setRoute('enquiries') },
+            { label: 'Visit Requests', value: requestedVisits.length, action: () => setRoute('enquiries') },
             { label: 'Scheduled Visits', value: scheduledVisits.length, action: () => setRoute('enquiries') },
-            { label: 'Pune Projects', value: projects.length, action: () => setRoute('projects') },
           ].map((stat) => (
             <button
               key={stat.label}
               type="button"
               onClick={stat.action}
-              className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 hover:border-[#E96932]/50 transition-colors"
+              className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 hover:border-[#E96932]/50 transition-colors"
             >
               <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{stat.label}</div>
               <div className="mt-1.5 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
@@ -310,12 +322,12 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </div>
 
         {/* Two operational panels */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-5">
           {/* Shortlisted Properties */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
-                <h3 className="text-sm font-semibold">Shortlisted Properties</h3>
+                <h3 className="text-sm font-semibold">Saved &amp; Shortlisted Properties</h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
                   Units saved for review and site visits
                 </p>
@@ -330,10 +342,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
             </div>
 
-            {shortlistedProperties.length === 0 ? (
+            {clientSaved.length === 0 ? (
               <div className="p-6 text-center space-y-2.5">
                 <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">
-                  No properties shortlisted yet.
+                  {inventoryLoadError ? "Saved properties cannot be confirmed right now." : "No saved or shortlisted properties in this session yet."}
                 </p>
                 <button
                   type="button"
@@ -346,10 +358,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                {shortlistedProperties.slice(0, 5).map((item) => (
+                {clientSaved.slice(0, 5).map((item) => (
                   <div
                     key={item.id}
-                    className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+                    className="px-3 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2 hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
                   >
                     <button
                       type="button"
@@ -369,8 +381,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => toggleShortlist(item.id)}
-                        className="mt-0.5 text-[11px] text-[#646D72] hover:text-[#DC2626]"
+                        onClick={() => { if(shortlistIds.includes(item.id)) toggleShortlist(item.id); if(item.isFavorite) toggleFavorite(item.id); }}
+                        aria-label={`Remove saved selection ${item.propertyCode}`} className="min-h-11 text-xs text-[#646D72] hover:text-[#DC2626]"
                       >
                         Remove
                       </button>
@@ -383,7 +395,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
           {/* Enquiries & Site Visits */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
                 <h3 className="text-sm font-semibold">My Enquiries &amp; Site Visits</h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -417,7 +429,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             ) : (
               <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
                 {roleEnquiries.slice(0, 5).map((enq) => (
-                  <div key={enq.id} className="px-5 py-3.5 space-y-1">
+                  <div key={enq.id} className="px-3 py-3 sm:px-5 sm:py-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
                         {enq.projectName}
@@ -428,7 +440,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                     </div>
                     <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
                       {enq.kind} · {enq.location}
-                      {enq.preferredDate ? ` · Visit ${enq.preferredDate}` : ''}
+                      {enq.preferredDate ? ` · ${enq.status === "Site Visit Scheduled" ? "Scheduled" : "Requested"} ${enq.preferredDate}` : ''}
                       {enq.preferredTime ? ` at ${enq.preferredTime}` : ''}
                     </div>
                     <p className="text-xs text-[#444D52] dark:text-[#B4BDC2] line-clamp-2">
