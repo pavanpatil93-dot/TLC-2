@@ -32,6 +32,7 @@ const UPLOAD_ROLES = new Set<UserRole>([
 
 const PUBLIC_SAFE_ROUTES = new Set<AppRoute>([
   'dashboard',
+  'shorts',
   'explore',
   'projects',
   'property-detail',
