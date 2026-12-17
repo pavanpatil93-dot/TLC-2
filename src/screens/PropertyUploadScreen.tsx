@@ -1717,7 +1717,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       Open Centralized Project Library &rarr;
                     </button>
                   </div>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {reusableProjectPhotos.map((rp) => (
                       <div
                         key={rp.id}
@@ -2245,7 +2245,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
       {/* MODE 2: WHATSAPP / SMART TEXT EXTRACTOR */}
       {ENABLE_WHATSAPP_INTAKE && mode === 'whatsapp' && (
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-4 text-xs max-w-4xl">
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-6 space-y-4 text-xs max-w-4xl">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F0EDE7] dark:border-[#232A30]">
             <div>
               <h3 className="text-base font-bold">WhatsApp &amp; Message Property Extractor</h3>

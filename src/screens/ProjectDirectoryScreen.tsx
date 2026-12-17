@@ -464,7 +464,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           <div className="fixed inset-0 bg-black/45" onClick={closeEditor} />
           <form
             onSubmit={handleAddProject}
-            className="relative z-10 max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 space-y-3 text-xs"
+            className="relative z-10 max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold">{editing ? 'Edit project' : 'Add Directory Project'}</h3>

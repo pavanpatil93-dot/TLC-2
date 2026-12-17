@@ -208,7 +208,7 @@ const AuthDialog: React.FC<{
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      className="fixed inset-0 m-auto w-[92vw] max-w-xl max-h-[92dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] p-6 space-y-5 backdrop:bg-black/50 no-print"
+      className="fixed inset-0 m-auto w-[92vw] max-w-xl max-h-[92dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] p-4 sm:p-6 space-y-4 sm:space-y-5 backdrop:bg-black/50 no-print"
       onClick={(event) => {
         if (event.target !== event.currentTarget) return;
         const bounds = event.currentTarget.getBoundingClientRect();
