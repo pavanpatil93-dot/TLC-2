@@ -1,3 +1,4 @@
+import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
@@ -1378,6 +1379,36 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if(projectDraftDuplicate(draft,[...live.projects,...stored])||!await db.createProjectDraft(draft)){res.status(409).json({ok:false,message:'Matching project exists. Search the directory and edit it instead.'});return;}
       res.status(201).json({ok:true,project:draft});
     }catch(err){handleRouteError(res,err);}
+  });
+  // Review and withdrawal are safe to mount while evidence and public route
+  // integration are incomplete. Approval and publication deliberately fail closed.
+  app.post('/api/admin/projects/:id/publication', requirePermission(
+    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+  ), async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const id=String(req.params.id);
+      const body=req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(k=>!['action','reason'].includes(k)) ||
+          !['submit','withdraw'].includes(body.action) || typeof body.reason !== 'string' ||
+          !body.reason.trim() || body.reason.length>500) {
+        res.status(400).json({ok:false,message:'Only review submission and withdrawal are currently enabled.'}); return;
+      }
+      if (!id.startsWith('TLC-PRJ-DRAFT-') || !db.transitionProjectDraft) {
+        res.status(404).json({ok:false,message:'Draft workflow unavailable.'}); return;
+      }
+      const project=(await db.listProjects()).find(p=>p.id===id && p.division==='Commercial');
+      if (!project) {res.status(404).json({ok:false,message:'Draft not found.'});return;}
+      const state=(project as DirectoryProject & {publicationState?: import('./projectPublication.js').ProjectPublicationState}).publicationState ?? 'Draft';
+      const event=projectPublicationTransition({state,action:body.action,actorId:req.principal!.id,
+        role:'SUPER_ADMIN',active:true,commercial:true,duplicate:false,evidenceConfirmed:false,
+        reason:body.reason,at:new Date().toISOString()});
+      if (!event || !await db.transitionProjectDraft(id,state,event)) {
+        res.status(409).json({ok:false,message:'Invalid or conflicting draft transition.'});return;
+      }
+      res.json({ok:true,state:event.to});
+    } catch(err){handleRouteError(res,err);}
   });
   app.patch('/api/admin/projects/:id', requirePermission(
     p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
