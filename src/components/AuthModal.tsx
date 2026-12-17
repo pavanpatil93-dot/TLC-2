@@ -87,6 +87,7 @@ const AuthDialog: React.FC<{
     }
   }, [authModalOpen, authModalTab]);
 
+  const loginLock = useRef(false);
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -117,21 +118,29 @@ const AuthDialog: React.FC<{
   const isTeamTab = authModalTab === 'team';
   const isResetConfirmTab = authModalTab === 'reset-confirm';
 
-  const handlePublicEmailSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitLogin = async (event: React.FormEvent, staff: boolean) => {
+    event.preventDefault();
+    if (submitting || loginLock.current) return;
+    loginLock.current = true;
     setSubmitting(true);
-    const res = await signInWithEmail(email, password, false);
-    setSubmitting(false);
-    if (!res.ok) setFeedback({ type: 'error', text: res.message });
+    setFeedback(null);
+    try {
+      const result = await signInWithEmail(
+        (staff ? teamEmail : email).trim(),
+        staff ? teamPin : password,
+        staff
+      );
+      if (!result.ok) setFeedback({ type: 'error', text: result.message });
+    } catch {
+      setFeedback({ type: 'error', text: 'Sign-in could not be confirmed. Check your connection and try again.' });
+    } finally {
+      loginLock.current = false;
+      setSubmitting(false);
+    }
   };
 
-  const handleTeamLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    const res = await signInWithEmail(teamEmail, teamPin, true);
-    setSubmitting(false);
-    if (!res.ok) setFeedback({ type: 'error', text: res.message });
-  };
+  const handlePublicEmailSubmit = (e: React.FormEvent) => submitLogin(e, false);
+  const handleTeamLoginSubmit = (e: React.FormEvent) => submitLogin(e, true);
 
   const handleSendOtp = async () => {
     setSubmitting(true);
@@ -323,8 +332,8 @@ const AuthDialog: React.FC<{
           <div className="space-y-4">
             <form onSubmit={handlePublicEmailSubmit} className="space-y-3 text-xs">
               <div>
-                <label className="block font-medium mb-1">Email Address</label>
-                <input
+                <label htmlFor={titleId + '-email'} className="block font-medium mb-1">Email Address</label>
+                <input id={titleId + '-email'} autoComplete="username" name="email"
                   type="email"
                   required
                   placeholder="name@company.in"
@@ -335,7 +344,7 @@ const AuthDialog: React.FC<{
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="font-medium">Password</label>
+                  <label htmlFor={titleId + '-password'} className="font-medium">Password</label>
                   <button
                     type="button"
                     onClick={() => openAuthModal('reset')}
@@ -344,7 +353,7 @@ const AuthDialog: React.FC<{
                     Forgot password?
                   </button>
                 </div>
-                <input
+                <input id={titleId + '-password'} autoComplete="current-password" name="password"
                   type="password"
                   required
                   placeholder="Enter your password"
@@ -720,8 +729,8 @@ const AuthDialog: React.FC<{
             <form onSubmit={handleTeamLoginSubmit} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-medium mb-1">TLC Work Email</label>
-                  <input
+                  <label htmlFor={titleId + '-teamEmail'} className="block font-medium mb-1">TLC Work Email</label>
+                  <input id={titleId + '-teamEmail'} autoComplete="username" name="teamEmail"
                     type="email"
                     required
                     placeholder="pavan@theleasingcompany.in"
@@ -731,8 +740,8 @@ const AuthDialog: React.FC<{
                   />
                 </div>
                 <div>
-                  <label className="block font-medium mb-1">Team Password</label>
-                  <input
+                  <label htmlFor={titleId + '-teamPin'} className="block font-medium mb-1">Team Password</label>
+                  <input id={titleId + '-teamPin'} autoComplete="current-password" name="teamPin"
                     type="password"
                     required
                     placeholder="Enter TLC staff password"
