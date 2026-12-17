@@ -10,3 +10,16 @@ test('reject invented status, publication, ID and residential override',()=>{for
 test('stock status independent of construction status and stored specifications',()=>{const p=parseProjectDraft({...input,developerStockStatus:'Sold Out',floorPlateDetails:'5000 sq.ft. built-up'})!;assert.equal(p.constructionStatus,'Completed');assert.equal(p.developerStockStatus,'Sold Out');assert.equal(p.floorPlateDetails,'5000 sq.ft. built-up');assert.equal(parseProjectDraft({...input,developerStockStatus:'Published'}),null);});
 
 test('public directory exposes recorded sold-out stock without private draft or contact leakage',()=>{const draft=parseProjectDraft({...input,developerStockStatus:'Sold Out'})!;const published={...draft,id:'prj-example',ownerPhone:'private'};const rows=directoryProjects([draft,published],false);assert.equal(rows.length,1);assert.equal(rows[0].developerStockStatus,'Sold Out');assert.equal(Object.hasOwn(rows[0],'ownerPhone'),false);});
+
+import {projectPublicationTransition, type PublicationContext} from '../server/projectPublication.ts';
+const publication:PublicationContext={state:'Draft',action:'submit',actorId:'admin-fixture',role:'SUPER_ADMIN',active:true,commercial:true,duplicate:false,evidenceConfirmed:true,reason:'Reviewed fixture',at:'2026-12-17T00:00:00Z'};
+test('publication requires sequential review, approval and publish; withdrawal is recorded',()=>{
+ let state=publication.state;
+ for(const [action,to] of [['submit','Under Review'],['approve','Approved'],['publish','Published'],['withdraw','Withdrawn']] as const){
+  const event=projectPublicationTransition({...publication,state,action});
+  assert.equal(event?.to,to);assert.equal(event?.actorId,publication.actorId);state=to;
+ }
+});
+test('publication denies bypass, unauthorized actor, duplicate and missing evidence',()=>{
+ for(const patch of [{action:'publish'},{role:'BROKER'},{active:false},{commercial:false},{actorId:''},{reason:''},{state:'Under Review',action:'approve',duplicate:true},{state:'Approved',action:'publish',evidenceConfirmed:false}] as Partial<PublicationContext>[]) assert.equal(projectPublicationTransition({...publication,...patch}),null);
+});
