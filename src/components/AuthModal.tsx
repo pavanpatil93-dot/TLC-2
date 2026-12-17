@@ -54,6 +54,8 @@ const AuthDialog: React.FC<{
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showRegPassword, setShowRegPassword] = useState(false);
 
   const [teamEmail, setTeamEmail] = useState('');
   const [teamPin, setTeamPin] = useState('');
@@ -79,6 +81,8 @@ const AuthDialog: React.FC<{
   useEffect(() => {
     if (authModalOpen) {
       setFeedback(null);
+      setShowPassword(false);
+      setShowRegPassword(false);
       if (authModalTab === 'reset-confirm') {
         setResetCompleted(false);
         setNewPassword('');
@@ -208,7 +212,7 @@ const AuthDialog: React.FC<{
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      className="fixed inset-0 m-auto w-[92vw] max-w-xl max-h-[92dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] p-4 sm:p-6 space-y-4 sm:space-y-5 backdrop:bg-black/50 no-print"
+      className="fixed inset-0 m-auto w-[92vw] max-w-xl max-h-[92dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] p-3 sm:p-6 space-y-3 sm:space-y-5 backdrop:bg-black/50 no-print"
       onClick={(event) => {
         if (event.target !== event.currentTarget) return;
         const bounds = event.currentTarget.getBoundingClientRect();
@@ -219,15 +223,15 @@ const AuthDialog: React.FC<{
       }}
     >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+        <div className="flex items-start justify-between gap-2 pb-3 sm:pb-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
           <div>
-            <TlcLogo className="w-36 mb-2" />
+            <TlcLogo className="w-28 sm:w-36 mb-2" />
             <div className="text-xs font-semibold text-[#E96932]">
               {isTeamTab
                 ? 'The Leasing Company · Internal Team & Admin Portal'
                 : 'theleasingcompany.in · Account Access'}
             </div>
-            <h2 id={titleId} className="mt-0.5 text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
+            <h2 id={titleId} className="mt-0.5 text-xl sm:text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
               {isTeamTab
                 ? 'TLC Team & Admin Sign In'
                 : isResetConfirmTab
@@ -302,7 +306,8 @@ const AuthDialog: React.FC<{
                 key={id}
                 type="button"
                 onClick={() => openAuthModal(id)}
-                className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md font-medium transition-colors ${
+                aria-pressed={authModalTab === id}
+                className={`min-h-11 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md font-medium transition-colors ${
                   authModalTab === id
                     ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                     : 'text-[#646D72] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -317,6 +322,7 @@ const AuthDialog: React.FC<{
 
         {feedback && (
           <div
+            role={feedback.type === "error" ? "alert" : "status"}
             className={`rounded-lg px-3.5 py-2.5 text-xs font-medium border ${
               feedback.type === 'error'
                 ? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#2B1616] dark:border-[#7F1D1D] dark:text-[#FCA5A5]'
@@ -339,7 +345,7 @@ const AuthDialog: React.FC<{
                   placeholder="name@company.in"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                 />
               </div>
               <div>
@@ -354,20 +360,21 @@ const AuthDialog: React.FC<{
                   </button>
                 </div>
                 <input id={titleId + '-password'} autoComplete="current-password" name="password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   required
                   placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                 />
+                <button type="button" aria-pressed={showPassword} onClick={()=>setShowPassword(v=>!v)} className="min-h-11 px-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]">{showPassword ? "Hide password" : "Show password"}</button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 pt-1">
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
+                  className="min-h-11 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
                 >
                   {submitting ? 'Signing In...' : 'Sign In'}
                 </button>
@@ -411,14 +418,14 @@ const AuthDialog: React.FC<{
             <form onSubmit={handleVerifyOtp} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                 <div className="sm:col-span-2">
-                  <label className="block font-medium mb-1">10-Digit Mobile Number</label>
-                  <input
+                  <label htmlFor={titleId+"-otpPhone"} className="block font-medium mb-1">10-Digit Mobile Number</label>
+                  <input id={titleId+"-otpPhone"} autoComplete="tel"
                     type="tel"
                     required
                     placeholder="10-digit mobile number"
                     value={otpPhone}
                     onChange={(e) => setOtpPhone(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm font-mono-num"
                   />
                 </div>
                 <button
@@ -432,22 +439,22 @@ const AuthDialog: React.FC<{
               </div>
 
               <div>
-                <label className="block font-medium mb-1">Enter 6-Digit OTP</label>
-                <input
+                <label htmlFor={titleId+"-otpCode"} className="block font-medium mb-1">Enter 6-Digit OTP</label>
+                <input id={titleId+"-otpCode"} autoComplete="one-time-code"
                   type="text"
                   required
                   maxLength={6}
                   placeholder="6-digit OTP"
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm font-mono-num"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                className="min-h-11 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
               >
                 Verify OTP &amp; Sign In
               </button>
@@ -472,8 +479,9 @@ const AuthDialog: React.FC<{
                   <button
                     key={roleVal}
                     type="button"
-                    onClick={() => setRegRole(roleVal)}
-                    className={`px-3 py-2 rounded-lg border text-left font-medium transition-colors ${
+                    onClick={() => {setRegRole(roleVal); if(roleVal !== UserRole.BROKER && roleVal !== UserRole.DEVELOPER) setRegRera("");}}
+                    aria-pressed={regRole===roleVal}
+                    className={`min-h-12 px-2.5 sm:px-3 py-2 rounded-lg border text-left font-medium transition-colors ${
                       regRole === roleVal
                         ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
                         : 'border-[#DCD8D0] dark:border-[#2F373D]'
@@ -487,49 +495,51 @@ const AuthDialog: React.FC<{
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-medium mb-1">Full Name *</label>
-                <input
+                <label htmlFor={titleId+"-regName"} className="block font-medium mb-1">Full Name *</label>
+                <input id={titleId+"-regName"} autoComplete="name"
                   type="text"
                   required
                   value={regName}
                   onChange={(e) => setRegName(e.target.value)}
                   placeholder="e.g. Rajesh Kulkarni"
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Mobile Number *</label>
-                <input
+                <label htmlFor={titleId+"-regPhone"} className="block font-medium mb-1">Mobile Number *</label>
+                <input id={titleId+"-regPhone"} autoComplete="tel"
                   type="tel"
                   required
                   value={regPhone}
                   onChange={(e) => setRegPhone(e.target.value)}
                   placeholder="10-digit mobile"
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm font-mono-num"
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Email Address *</label>
-                <input
+                <label htmlFor={titleId+"-regEmail"} className="block font-medium mb-1">Email Address *</label>
+                <input id={titleId+"-regEmail"} autoComplete="email"
                   type="email"
                   required
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
                   placeholder="name@company.in"
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Create Password *</label>
-                <input
-                  type="password"
+                <label htmlFor={titleId+"-regPassword"} className="block font-medium mb-1">Create Password *</label>
+                <input id={titleId+"-regPassword"} 
+                  type={showRegPassword ? "text" : "password"}
+                  autoComplete="new-password"
                   required
                   minLength={8}
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
                   placeholder="Minimum 8 characters"
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                 />
+                <button type="button" aria-pressed={showRegPassword} onClick={()=>setShowRegPassword(v=>!v)} className="min-h-11 px-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]">{showRegPassword?"Hide password":"Show password"}</button>
               </div>
 
               <div>
@@ -541,19 +551,19 @@ const AuthDialog: React.FC<{
                   value={regCompany}
                   onChange={(e) => setRegCompany(e.target.value)}
                   placeholder="e.g. Pune Prime Realty"
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                 />
               </div>
 
               {(regRole === UserRole.BROKER || regRole === UserRole.DEVELOPER) && (
                 <div>
-                  <label className="block font-medium mb-1">MahaRERA Registration No.</label>
-                  <input
+                  <label htmlFor={titleId+"-regRera"} className="block font-medium mb-1">MahaRERA Registration No.</label>
+                  <input id={titleId+"-regRera"} autoComplete="off"
                     type="text"
                     value={regRera}
                     onChange={(e) => setRegRera(e.target.value)}
                     placeholder="e.g. A52100012345"
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm font-mono-num"
                   />
                 </div>
               )}
@@ -563,8 +573,8 @@ const AuthDialog: React.FC<{
               <ShieldCheck className="w-4 h-4 text-[#E96932] shrink-0 mt-0.5" />
               <span>
                 {regRole === UserRole.CLIENT
-                  ? 'Buyer & tenant accounts activate immediately with saved shortlists, comparison, and requirement matching.'
-                  : `${regRole} accounts can upload property listings right away; submissions go to TLC Admin verification before going live.`}
+                  ? 'Confirm your email if requested, then save shortlists, compare properties and arrange visits.'
+                  : `${regRole} accounts can submit listings after authentication. Publication follows TLC verification rules.`}
               </span>
             </div>
 
@@ -572,7 +582,7 @@ const AuthDialog: React.FC<{
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>Create Account</span>
@@ -592,14 +602,14 @@ const AuthDialog: React.FC<{
         {authModalTab === 'reset' && (
           <form onSubmit={handleReset} className="space-y-3 text-xs">
             <div>
-              <label className="block font-medium mb-1">Registered Email Address</label>
-              <input
+              <label htmlFor={titleId+"-resetIdentifier"} className="block font-medium mb-1">Registered Email Address</label>
+              <input id={titleId+"-resetIdentifier"} autoComplete="email"
                 type="email"
                 required
                 value={resetIdentifier}
                 onChange={(e) => setResetIdentifier(e.target.value)}
                 placeholder="name@company.in"
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
               />
             </div>
             <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
@@ -608,7 +618,7 @@ const AuthDialog: React.FC<{
             <button
               type="submit"
               disabled={submitting}
-              className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
+              className="min-h-11 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
             >
               Send Verified Reset Link
             </button>
@@ -626,7 +636,7 @@ const AuthDialog: React.FC<{
                 <button
                   type="button"
                   onClick={() => openAuthModal('signin')}
-                  className="px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                  className="min-h-11 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
                 >
                   Continue to Sign In
                 </button>
@@ -674,7 +684,7 @@ const AuthDialog: React.FC<{
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                   />
                 </div>
                 <div>
@@ -687,14 +697,14 @@ const AuthDialog: React.FC<{
                     value={confirmNewPassword}
                     onChange={(e) => setConfirmNewPassword(e.target.value)}
                     placeholder="Re-enter your new password"
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-60"
                   >
                     <KeyRound className="w-3.5 h-3.5" />
                     <span>{submitting ? 'Updating Password...' : 'Update Password'}</span>
@@ -736,7 +746,7 @@ const AuthDialog: React.FC<{
                     placeholder="pavan@theleasingcompany.in"
                     value={teamEmail}
                     onChange={(e) => setTeamEmail(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                   />
                 </div>
                 <div>
@@ -747,7 +757,7 @@ const AuthDialog: React.FC<{
                     placeholder="Enter TLC staff password"
                     value={teamPin}
                     onChange={(e) => setTeamPin(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
                   />
                 </div>
               </div>
@@ -756,7 +766,7 @@ const AuthDialog: React.FC<{
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold"
                 >
                   <Lock className="w-3.5 h-3.5" />
                   <span>Enter Admin Portal</span>
