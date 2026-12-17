@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccountStatus,
   AppRoute,
@@ -308,6 +308,9 @@ interface TlcContextValue {
   setFilter: React.Dispatch<React.SetStateAction<SmartFilterCriteria>>;
   resetFilter: () => void;
   properties: PropertyItem[];
+  ownListingSummaries?: Array<PropertyItem & {isLive:boolean|null}>;
+  ownListingSummaryStatus?: 'loading'|'ready'|'error';
+  refreshOwnListingSummaries?: () => Promise<void>;
   centralMediaLibrary: PropertyMediaItem[];
   upsertCentralMedia: (item: PropertyMediaItem) => Promise<boolean>;
   deleteCentralMedia: (mediaId: string) => Promise<void>;
@@ -578,6 +581,8 @@ const TlcContext = createContext<TlcContextValue | null>(null);
 export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialLocation = useMemo(() => parseBrowserLocationState(), []);
   const [state, setState] = useState<PersistedWorkspace>(() => loadState());
+  const [ownListingData,setOwnListingData] = useState<{accountId:string;items:Array<PropertyItem & {isLive:boolean|null}>;status:'loading'|'ready'|'error'}|null>(null);
+  const ownListingRequest = useRef(0);
   const [route, setRouteRaw] = useState<AppRoute>(initialLocation.route);
   const [selectedPropertySlug, setSelectedPropertySlug] = useState<string | null>(
     initialLocation.propertySlug
@@ -1050,6 +1055,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, message: 'Updated.' };
   };
 
+  const loadOwnListingSummaries = async (accountId:string, role:UserRole, status:string) => {
+    if (!([UserRole.OWNER,UserRole.BROKER,UserRole.DEVELOPER] as UserRole[]).includes(role) || status !== 'Active') return;
+    const generation = getSessionGeneration();
+    const request = ++ownListingRequest.current;
+    setOwnListingData({accountId,items:[],status:'loading'});
+    const result = await tlcApi.getMyPropertySummaries().catch(()=>null);
+    if (request !== ownListingRequest.current || generation !== getSessionGeneration()) return;
+    if (result?.ok && Array.isArray(result.data?.items)) {
+      setOwnListingData({accountId,status:'ready',items:result.data.items.filter(p=>p.submittedById===accountId && p.portfolio==='Commercial')});
+    } else setOwnListingData({accountId,items:[],status:'error'});
+  };
+  const refreshOwnListingSummaries = async () => {
+    if (!enquiryCurrent()) return;
+    await loadOwnListingSummaries(activeAccount.id,activeAccount.role,activeAccount.status);
+  };
+
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
     const sessionGeneration = getSessionGeneration();
     const canSeeBrokerData =
@@ -1058,6 +1079,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isStaff = isInternalStaffRole(principal.role);
     const canAdminUsers = canApprovePublish(principal.role);
     const canSignReferral = principal.role === UserRole.BROKER || isStaff;
+    void loadOwnListingSummaries(principal.id, principal.role, principal.status);
 
     const [
       pubRes,
@@ -1199,6 +1221,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const applyAuthenticatedPrincipal = async (principal: ServerPrincipal, preservePublicRoute = false) => {
     const acc = principalToUserAccount(principal);
+    ownListingRequest.current++;
+    setOwnListingData(null);
     setAdminSummary(null);
     setSourceMissingProperties([]);
     setIncompleteInventory([]);
@@ -1397,6 +1421,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const clearAuthenticatedWorkspace = () => {
+    ownListingRequest.current++;
+    setOwnListingData(null);
     setAdminSummary(null);
     setEditingUploadProperty(null);
     setSourceMissingProperties([]);
@@ -1642,6 +1668,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ...s, properties: companion ? [companion,...nextList.filter(p=>p.id!==companion.id)] : nextList, centralMediaLibrary: nextCentral };
     });
     void refreshAdminSummary();
+    void refreshOwnListingSummaries();
     return persisted;
   };
 
@@ -2173,7 +2200,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updatePropertyAvailability = async (id: string, status: AvailabilityStatus) => {
     const today = new Date().toISOString().slice(0, 10);
     if (isAuthenticated) {
+      if (!enquiryCurrent()) return;
       const res = await tlcApi.updateProperty(id, { availabilityStatus: status });
+      if (!enquiryCurrent()) return;
       if (!res.ok || !res.data?.item) {
         notify(res.message || 'Unable to update property availability.', 'warning');
         return;
@@ -2193,6 +2222,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     notify(`Availability updated to ${status}`, 'success');
     void refreshAdminSummary();
+    void refreshOwnListingSummaries();
   };
 
   const archiveProperty = async (id: string) => {
@@ -2927,6 +2957,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setFilter,
         resetFilter,
         properties: commercialProperties,
+        ownListingSummaries: ownListingData?.accountId===activeAccount.id && isAuthenticated ? ownListingData.items : [],
+        ownListingSummaryStatus: ownListingData?.accountId===activeAccount.id ? ownListingData.status : 'loading',
+        refreshOwnListingSummaries,
         centralMediaLibrary: state.centralMediaLibrary,
         upsertCentralMedia,
         deleteCentralMedia,

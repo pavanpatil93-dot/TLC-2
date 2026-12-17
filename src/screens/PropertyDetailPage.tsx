@@ -331,8 +331,8 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   return (
     <div className="max-w-6xl mx-auto space-y-3 sm:space-y-5">
       {/* Top Navigation & Share Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-xs sm:w-auto sm:gap-2">
           <button
             type="button"
             onClick={() => setRoute('explore')}
@@ -349,19 +349,19 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-medium hover:border-[#E96932]"
             >
               <Building2 className="w-3.5 h-3.5 text-[#E96932]" />
-              <span>{parentProject.officialName} Project Page</span>
+              <span className="sm:hidden">Project page</span><span className="hidden sm:inline">{parentProject.officialName} Project Page</span>
             </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={handleCopyCanonicalUrl}
             className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedLink ? 'Link Copied' : 'Copy Share Link'}</span>
+            <span>{copiedLink ? 'Link Copied' : 'Copy link'}</span>
           </button>
           <button
             type="button"
@@ -415,7 +415,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-5 items-start">
         <div className="min-w-0 lg:col-span-8 space-y-3 sm:space-y-5">
           {/* Property Architectural Masthead */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3">
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-2.5 sm:space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -449,7 +449,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   </span>
                 </div>
 
-                <h1 className="mt-1.5 text-xl sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
+                <h1 className="mt-1.5 text-2xl leading-tight sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
                   {property.projectName || property.propertyType}
                 </h1>
 
@@ -482,15 +482,15 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               </div>
             </div>
             {/* Key decision information, sourced from the same listing as the full financial breakdown. */}
-            <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-3 sm:p-4">
+            <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FFF5EF] dark:bg-[#28201C] p-3 sm:p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">{isLease ? 'Monthly asking rent' : 'Asking sale price'}</div>
-                  <div className="mt-1 text-3xl sm:text-4xl font-bold tracking-tight font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">{askingAmount > 0 ? formatIndianCurrency(askingAmount, isLease) : 'Price on Request'}</div>
+                  <div className="mt-1 text-[clamp(1.5rem,7vw,1.875rem)] sm:text-4xl font-bold tracking-tight font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">{askingAmount > 0 ? formatIndianCurrency(askingAmount, isLease) : 'Price on Request'}</div>
                 </div>
                 {builtUpRate != null && Number.isFinite(builtUpRate) && builtUpRate > 0 && <div className="text-xs font-semibold text-[#525A5F] dark:text-[#B4BDC2]">{formatRateValue(builtUpRate)}/sq.ft{isLease ? '/month' : ''} <span className="block font-normal">Built-up basis</span></div>}
               </div>
-              <dl className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3 border-t border-[#E6E3DD] dark:border-[#2F373D] pt-3">
+              <dl className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3 border-t border-[#E6E3DD] dark:border-[#2F373D] pt-3">
                 <div className="min-w-0"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Carpet area</dt><dd className="mt-1 text-sm font-semibold">{hasCarpet ? `${formatNumber(property.carpetAreaSqFt)} sq.ft` : 'Not provided'}</dd></div>
                 <div className="min-w-0"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Built-up area</dt><dd className="mt-1 text-sm font-semibold">{hasBuiltUp ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft` : 'Not provided'}</dd></div>
                 <div className="min-w-0 col-span-2 sm:col-span-1"><dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Furnishing / Fit-out</dt><dd className="mt-1 text-sm font-semibold break-words">{property.furnishing || 'Not provided'}</dd></div>
@@ -499,9 +499,9 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           </section>
 
           {!isStaff && (
-            <div className="grid grid-cols-2 gap-2 lg:hidden">
-              <a href="#tlc-property-enquiry" className="flex items-center justify-center rounded-lg min-h-11 px-2 bg-[#E96932] text-[#121619] font-semibold text-sm">Request site visit</a>
-              <a href={deskLink} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-1.5 rounded-lg min-h-11 px-2 bg-[#166534] text-white font-semibold text-sm"><WhatsAppIcon className="w-4 h-4"/> Enquire</a>
+            <div aria-label="Property contact actions" className="grid grid-cols-2 gap-2 lg:hidden">
+              <a href="#tlc-property-enquiry" className="flex items-center justify-center rounded-lg min-h-12 px-2 bg-[#E96932] text-[#121619] font-semibold text-xs sm:text-sm">Request site visit</a>
+              <a href={deskLink} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-1.5 rounded-lg min-h-12 px-2 bg-[#166534] text-white font-semibold text-xs sm:text-sm"><WhatsAppIcon className="w-4 h-4 shrink-0"/> WhatsApp enquiry</a>
             </div>
           )}
           {/* Interactive Multi-Photo Gallery + Fullscreen Lightbox */}
@@ -512,7 +512,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             propertyCode={property.propertyCode}
             actualUnitPhotos={resolvedMedia.actualUnitPhotos}
             projectBuildingPhotos={resolvedMedia.projectBuildingPhotos}
-            aspectClassName="aspect-[16/10] sm:aspect-[16/9]"
+            aspectClassName="aspect-[4/3] sm:aspect-[16/9]"
           />
 
           {/* Interactive Pricing, Rate Per Sq.Ft. & Yield Breakdown */}
@@ -523,11 +523,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           />
 
           {/* Verified Specifications Grid */}
-          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3.5">
-            <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3.5">
+            <h2 className="text-base sm:text-sm font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
               {property.verificationStatus === VerificationStatus.VERIFIED ? 'Verified Specifications & Commercial Terms' : 'Advertised Specifications & Commercial Terms'}
             </h2>
-            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-0">
+            <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-2 sm:gap-x-3 gap-y-0">
               {specRows.map((row) => (
                 <div key={row.label} className="min-w-0 py-2.5 border-b border-[#ECE9E3] dark:border-[#252C32]">
                   <dt className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{row.label}</dt>
@@ -558,7 +558,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
           {/* Parent Building Editorial Summary */}
           {parentProject && (
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
               <div className="space-y-1">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                   Parent Project Overview
@@ -575,7 +575,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               <button
                 type="button"
                 onClick={() => openProjectPage(parentProject)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold shrink-0 hover:opacity-90"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold shrink-0 hover:opacity-90"
               >
                 <span>Open Project Page</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />

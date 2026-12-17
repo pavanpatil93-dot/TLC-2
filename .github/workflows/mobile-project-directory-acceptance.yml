@@ -1,0 +1,31 @@
+name: TLC mobile project directory acceptance
+on:
+  pull_request:
+    paths:
+      - 'src/screens/ProjectDirectoryScreen.tsx'
+      - 'src/screens/ProjectDetailPage.tsx'
+      - 'src/components/ProjectCard.tsx'
+      - 'src/components/ProjectUnitMatrix.tsx'
+      - 'tests/mobile-project-directory-browser.test.py'
+      - '.github/workflows/mobile-project-directory-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx --no-install vite build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: |
+          npx --no-install vite preview --host 127.0.0.1 --port 4173 > /tmp/tlc-preview.log 2>&1 &
+          python tests/mobile-project-directory-browser.test.py

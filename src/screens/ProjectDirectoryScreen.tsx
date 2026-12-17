@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient';
+import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import React, { useMemo, useState } from 'react';
 import {
   ExternalLink,
@@ -90,6 +91,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
     return projects.filter((prj) => {
+      if (!isStaff && prj.division !== 'Commercial') return false;
       if (divisionFilter !== 'All' && prj.division !== divisionFilter) return false;
       if (statusFilter && prj.constructionStatus !== statusFilter) return false;
       if (q) {
@@ -98,7 +100,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       }
       return true;
     });
-  }, [projects, divisionFilter, search, statusFilter]);
+  }, [projects, divisionFilter, search, statusFilter, isStaff]);
 
   const visibleProjects = useMemo(
     () => filteredProjects.slice(0, visibleCount),
@@ -107,6 +109,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 
   const linkedUnitsForProject = (prj: DirectoryProject) => {
     return properties.filter((p) => {
+      if (!isStaff && !isPublicDiscoveryRow(p)) return false;
       const matched = matchProjectForProperty(p, projects);
       if (matched) return matched.id === prj.id;
       const needle = prj.officialName.trim().toLowerCase();
@@ -234,8 +237,9 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div className="space-y-3 sm:space-y-4">
+      <div className="sm:hidden px-1"><h1 className="text-2xl font-bold tracking-tight">Commercial projects</h1><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Explore Pune buildings, developers and available spaces.</p></div>
+      <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-2 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619]">
             <button
@@ -248,7 +252,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
               }`}
             >
-              Projects ({totalProjectCount})
+              Projects ({isStaff ? totalProjectCount : commercialProjectCount})
             </button>
             <button
               type="button"
@@ -294,7 +298,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
-              placeholder="Project, developer, locality or RERA"
+              placeholder="Project, developer or locality"
               aria-label="Search projects and developers"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setVisibleCount(48); }}
@@ -317,11 +321,11 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 space-y-2">
             <fieldset className="min-w-0">
               <legend className="mb-2 text-xs font-semibold">Construction status</legend>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap">
                 {['', ...statusOptions].map(status => (
                   <button key={status || 'all'} type="button" aria-pressed={statusFilter === status}
                     onClick={() => { setStatusFilter(status); setVisibleCount(48); }}
-                    className={`min-h-11 rounded-lg border px-3 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-[#E96932] ${statusFilter === status ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4]'}`}>
+                    className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg border px-3 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-[#E96932] ${statusFilter === status ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4]'}`}>
                     {status || 'All statuses'}
                   </button>
                 ))}
