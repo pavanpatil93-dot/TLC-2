@@ -19,7 +19,7 @@ type Option<T extends string>={value:T;count:number};
 const normalize=(value:unknown)=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 
 export function publicAvailableRows(rows:readonly PropertyItem[]){
- return uniqueShortlistInventory(rows.filter(p=>isPublicDiscoveryRow(p)&&p.availabilityStatus===AvailabilityStatus.AVAILABLE));
+ return uniqueShortlistInventory(rows).filter(p=>isPublicDiscoveryRow(p)&&p.availabilityStatus===AvailabilityStatus.AVAILABLE);
 }
 export function propertyTypeOf(p:PropertyItem):Exclude<PropertyType,'All'>|null{
  const type=normalize(p.propertyType);
