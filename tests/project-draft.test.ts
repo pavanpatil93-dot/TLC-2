@@ -23,3 +23,10 @@ test('publication requires sequential review, approval and publish; withdrawal i
 test('publication denies bypass, unauthorized actor, duplicate and missing evidence',()=>{
  for(const patch of [{action:'publish'},{role:'BROKER'},{active:false},{commercial:false},{actorId:''},{reason:''},{state:'Under Review',action:'approve',duplicate:true},{state:'Approved',action:'publish',evidenceConfirmed:false}] as Partial<PublicationContext>[]) assert.equal(projectPublicationTransition({...publication,...patch}),null);
 });
+
+test('withdrawn drafts can reopen for editing with an audit event, but cannot bypass review',()=>{
+ const event=projectPublicationTransition({...publication,state:'Withdrawn',action:'reopen'});
+ assert.equal(event?.to,'Draft');assert.equal(event?.from,'Withdrawn');
+ assert.equal(projectPublicationTransition({...publication,state:'Approved',action:'reopen'}),null);
+ assert.equal(projectPublicationTransition({...publication,state:'Withdrawn',action:'publish'}),null);
+});
