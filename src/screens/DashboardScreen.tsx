@@ -19,7 +19,6 @@ import {
   ArchiveStatus,
   AreaRateBasis,
   AvailabilityStatus,
-  FurnishingType,
   InventoryTab,
   PropertyItem,
   VerificationAgeState,
@@ -45,6 +44,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
+import { deriveCascade, EMPTY_CASCADE, chooseType, chooseTransaction, chooseLocation, publicAvailableRows, type Cascade, type PropertyType, type Transaction, type FitOut } from '../utils/homeSearchCascade';
 
 const HOME_BATCH_SIZE = 12;
 
@@ -119,15 +119,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [refreshingInventory, setRefreshingInventory] = useState(false);
   const [moreFilters, setMoreFilters] = useState(false);
   const [visibleCount, setVisibleCount] = useState(HOME_BATCH_SIZE);
-  const [txFilter, setTxFilter] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
+  const [cascade, setCascade] = useState<Cascade>(EMPTY_CASCADE);
   const [portfolioFilter, setPortfolioFilter] = useState<
     'All' | 'Commercial' | 'Residential' | 'Land' | 'Investment'
   >('All');
-  const [typeFilter, setTypeFilter] = useState<string>('All');
-  const [selectedLocation, setSelectedLocation] = useState<string>('All');
   const [maxBudget, setMaxBudget] = useState<number | null>(null);
   const [areaRangeKey, setAreaRangeKey] = useState<string>('-');
-  const [furnishingFilter, setFurnishingFilter] = useState<FurnishingType | 'All'>('All');
   const [verificationMode, setVerificationMode] = useState<
     'All' | 'Verified' | 'Reverification Required'
   >('All');
@@ -153,10 +150,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     [properties]
   );
 
-  const browsableProps = useMemo(
-    () => activeProps.filter((p) => p.portfolio === 'Commercial' && p.approvalStatus === 'Approved' && (p.verificationStatus === VerificationStatus.VERIFIED || (/^WA-/i.test(p.propertyCode) && p.availabilityStatus === AvailabilityStatus.AVAILABLE)) && !p.sourceMissingFromMasterSheet),
-    [activeProps]
-  );
+  const browsableProps = useMemo(() => publicAvailableRows(activeProps), [activeProps]);
+  const cascadeRows = useMemo(() => inventoryLoadError ? [] : browsableProps, [browsableProps, inventoryLoadError]);
+  const flow = useMemo(() => deriveCascade(cascadeRows, cascade), [cascadeRows, cascade]);
+  const {type:typeFilter,transaction:txFilter,location:selectedLocation,furnishing:furnishingFilter}=flow.selection;
+  const resetAdvanced = () => {setMaxBudget(null);setAreaRangeKey('-');setSortBy('Newest');setMoreFilters(false);};
+  const selectType = (value:PropertyType|null) => {setCascade(chooseType(value));resetAdvanced();};
+  const selectTransaction = (value:Transaction|null) => {setCascade(chooseTransaction(flow.selection,value));resetAdvanced();};
+  const selectLocation = (value:string|null) => {setCascade(chooseLocation(flow.selection,value));resetAdvanced();};
+  const selectFurnishing = (value:FitOut|'All'|null) => {setCascade({...flow.selection,furnishing:value});resetAdvanced();};
+  // A refresh can remove a choice. Clear its descendants instead of silently keeping stale filters.
+  useEffect(() => {
+    if(cascade.type!==typeFilter||cascade.transaction!==txFilter||cascade.location!==selectedLocation||cascade.furnishing!==furnishingFilter){
+      setCascade(flow.selection);setMaxBudget(null);setAreaRangeKey('-');setSortBy('Newest');setMoreFilters(false);
+    }
+  },[cascade,flow.selection,typeFilter,txFilter,selectedLocation,furnishingFilter]);
 
   const commercialCount = activeProps.filter((p) => p.portfolio === 'Commercial').length;
   const verifiedLiveProps = activeProps.filter((p) => isStrictlyLive(p));
@@ -190,13 +198,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const resetHomeFilters = () => {
     setQuickSearch('');
-    setTxFilter('All');
+    setCascade(EMPTY_CASCADE);
     setPortfolioFilter('All');
-    setTypeFilter('All');
-    setSelectedLocation('All');
     setMaxBudget(null);
     setAreaRangeKey('-');
-    setFurnishingFilter('All');
     setVerificationMode('All');
     setSortBy('Newest');
     setMoreFilters(false);
@@ -204,13 +209,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const hasActiveFilters =
     Boolean(quickSearch.trim()) ||
-    txFilter !== 'All' ||
+    txFilter !== null ||
     portfolioFilter !== 'All' ||
-    typeFilter !== 'All' ||
-    selectedLocation !== 'All' ||
+    typeFilter !== null ||
+    selectedLocation !== null ||
     maxBudget != null ||
     areaRangeKey !== '-' ||
-    furnishingFilter !== 'All' ||
+    furnishingFilter !== null ||
     verificationMode !== 'All';
 
   const homeFilteredProperties = useMemo(() => {
@@ -219,7 +224,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     const minArea = minAreaStr ? Number(minAreaStr) : null;
     const maxArea = maxAreaStr ? Number(maxAreaStr) : null;
 
-    const list = browsableProps.filter((p) => {
+    const list = flow.results.filter((p) => {
       if (portfolioFilter === 'Commercial') {
         if (p.portfolio !== 'Commercial') return false;
       } else if (portfolioFilter === 'Residential') {
@@ -236,32 +241,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           (p.roiPercent != null && p.roiPercent > 0) ||
           Boolean(p.tenantName);
         if (!isInvestment) return false;
-      }
-
-      if (txFilter === 'Lease' && !isRentalTab(p.tab)) return false;
-      if (txFilter === 'Pre-Leased' && p.tab !== InventoryTab.PRE_LEASED) return false;
-      if (txFilter === 'Sale' && (isRentalTab(p.tab) || p.tab === InventoryTab.PRE_LEASED)) {
-        return false;
-      }
-
-      if (typeFilter !== 'All') {
-        const pt = (p.propertyType || p.tab).toLowerCase();
-        if (typeFilter === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
-        if (typeFilter === 'Shop' && (!/shop|retail/.test(pt) || /showroom/.test(pt))) return false;
-        if (typeFilter === 'Showroom' && !/showroom/.test(pt)) return false;
-        if (typeFilter === 'Commercial Building' && !/building|\bbts\b/.test(pt)) return false;
-        if (typeFilter === 'Land / Plot' && !/land|plot/.test(pt)) return false;
-        if (typeFilter === 'Warehouse' && !/warehouse|industrial|godown/.test(pt)) return false;
-      }
-
-      if (selectedLocation !== 'All') {
-        const match = classifyLocationMatch(p.location, [selectedLocation], false);
-        if (match !== 'EXACT') return false;
-      }
-
-      if (furnishingFilter !== 'All') {
-        const fit = (p.furnishing || '').toLowerCase();
-        if (furnishingFilter === FurnishingType.FURNISHED ? !['furnished','fully furnished','plug & play','plug and play'].includes(fit) : p.furnishing !== furnishingFilter) return false;
       }
 
       const builtUp = p.builtUpAreaSqFt ?? 0;
@@ -328,7 +307,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }
     return sorted;
   }, [
-    browsableProps,
+    flow.results,
     deferredSearch,
     portfolioFilter,
     txFilter,
@@ -392,18 +371,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const selectMarket = (location: string) => {
     resetHomeFilters();
-    setSelectedLocation(location);
+    setQuickSearch(location);
     focusResults();
   };
 
   const budgetPresets =
-    txFilter === 'Sale' || txFilter === 'Pre-Leased' || portfolioFilter === 'Investment' || typeFilter === 'Pre-Leased'
+    txFilter === 'Sale' || txFilter === 'Prelease' || portfolioFilter === 'Investment'
       ? SALE_BUDGET_PRESETS
       : LEASE_BUDGET_PRESETS;
 
-  const budgetEnabled = txFilter !== 'All' || portfolioFilter === 'Investment' || typeFilter === 'Pre-Leased';
-  const advancedCount = Number(maxBudget != null) + Number(areaRangeKey !== '-') + Number(['Commercial Building','Land / Plot','Warehouse'].includes(typeFilter));
-  const requirementUrl = `https://wa.me/919766880099?text=${encodeURIComponent(['Hi TLC, I need help finding a commercial property in Pune.', txFilter !== 'All' ? `Transaction: ${txFilter}` : '', typeFilter !== 'All' ? `Property type: ${typeFilter}` : '', selectedLocation !== 'All' ? `Location: ${selectedLocation}` : '', furnishingFilter !== 'All' ? `Fit-out: ${furnishingFilter}` : '', maxBudget != null ? `Maximum budget: ₹${formatNumber(maxBudget)}${txFilter === 'Lease' ? ' per month' : ''}` : '', areaRangeKey !== '-' ? `Built-up area: ${AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || 'To discuss'}` : ''].filter(Boolean).join('\n'))}`;
+  const budgetEnabled = txFilter === 'Lease' || txFilter === 'Sale' || txFilter === 'Prelease';
+  const advancedCount = Number(maxBudget != null) + Number(areaRangeKey !== '-');
+  const requirementUrl = `https://wa.me/919766880099?text=${encodeURIComponent(['Hi TLC, I need help finding a commercial property in Pune.', txFilter && txFilter !== 'All' ? `Transaction: ${txFilter}` : '', typeFilter && typeFilter !== 'All' ? `Property type: ${typeFilter}` : '', selectedLocation && selectedLocation !== 'All' ? `Location: ${selectedLocation}` : '', furnishingFilter && furnishingFilter !== 'All' ? `Fit-out: ${furnishingFilter}` : '', maxBudget != null ? `Maximum budget: ₹${formatNumber(maxBudget)}${txFilter === 'Lease' ? ' per month' : ''}` : '', areaRangeKey !== '-' ? `Built-up area: ${AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || 'To discuss'}` : ''].filter(Boolean).join('\n'))}`;
 
   const chipClass = (selected: boolean) => `min-h-11 rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${selected ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
 
@@ -712,61 +691,45 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <input type="search" aria-label="Search commercial properties" placeholder="Search project or location" value={quickSearch} onChange={e => setQuickSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent px-1 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"/>
           <button type="submit" className="min-h-11 rounded-lg bg-[#E96932] text-[#121619] px-3 sm:px-5 font-semibold text-sm">Search</button>
         </form>
-        <div className="grid gap-2 lg:gap-2.5 lg:grid-cols-[1.2fr_1fr] lg:items-end">
-          <div>
-            <h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Property type</h2>
-            <div className="grid grid-cols-4 gap-1">
-              {([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon}) => (
-                <button key={label} type="button" aria-pressed={typeFilter === label} onClick={() => setTypeFilter(label)} className={`min-h-11 flex flex-col sm:flex-row items-center justify-center gap-1 rounded-lg border px-1 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E96932] ${typeFilter === label ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`}>
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true"/><span className="break-words">{label}</span>
-                </button>
-              ))}
-            </div>
-
-          </div>
-          <div>
-            <h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Transaction</h2>
+        <div className="space-y-3">
+          <div role="group" aria-label="Step 1: Property type">
+            <div className="flex items-center justify-between gap-2 mb-1.5"><h2 className="text-xs sm:text-sm font-semibold">1. Property type</h2>{hasActiveFilters && <button type="button" className="min-h-11 px-2 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]" onClick={resetHomeFilters}>Clear all</button>}</div>
             <div className="grid grid-cols-4 gap-1.5">
-              {(['All','Lease','Sale','Pre-Leased'] as const).map(tx => <button key={tx} type="button" aria-pressed={txFilter===tx} className={chipClass(txFilter===tx)+' !px-1 !text-[11px] sm:!text-xs'} onClick={() => {setTxFilter(tx);setMaxBudget(null);if(tx==='All' && (sortBy==='PriceLowHigh' || sortBy==='PriceHighLow')) setSortBy('Newest');}}>{tx}</button>)}
+              {flow.types.map(({value,count})=>{
+                const Icon=value==='Shop'?Store:value==='Showroom'?ShoppingBag:Building2;
+                return <button key={value} type="button" disabled={count===0} aria-label={value} aria-pressed={typeFilter===value} onClick={()=>selectType(value)} className={chipClass(typeFilter===value)+' min-w-0 !px-1 flex flex-col items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[#E96932]'}><Icon className="w-4 h-4" aria-hidden="true"/><span className="text-[11px] sm:text-xs">{value}</span><span className="text-[10px] font-normal tabular-nums">{count} available</span></button>
+              })}
             </div>
+            {!typeFilter&&<p className="mt-1.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">{cascadeRows.length?'Select a property type to see available transactions.':'Available inventory could not be confirmed.'}</p>}
           </div>
-
+          {typeFilter!==null&&<div role="group" aria-label="Step 2: Transaction type" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2.5">
+            <h2 className="text-xs sm:text-sm font-semibold mb-1.5">2. Transaction type</h2>
+            <div className="flex flex-wrap gap-1.5">{flow.transactions.map(({value,count})=><button key={value} type="button" aria-label={value} aria-pressed={txFilter===value} onClick={()=>selectTransaction(value)} className={chipClass(txFilter===value)+' flex-1 min-w-[62px] !px-2 focus-visible:outline-2 focus-visible:outline-[#E96932]'}>{value}<span className="block text-[10px] font-normal tabular-nums">{count}</span></button>)}</div>
+          </div>}
+          {txFilter!==null&&<div role="group" aria-label="Step 3: Location" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2.5">
+            <h2 className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold mb-1.5"><MapPin className="w-4 h-4" aria-hidden="true"/>3. Location</h2>
+            <div className="flex flex-wrap gap-1.5">{flow.locations.map(({value,count})=><button key={value} type="button" aria-label={value==='All'?'All Pune':value} aria-pressed={selectedLocation===value} className={chipClass(selectedLocation===value)+' focus-visible:outline-2 focus-visible:outline-[#E96932]'} onClick={()=>selectLocation(value)}>{value==='All'?'All Pune':value}<span className="ml-1 text-[10px] tabular-nums">({count})</span></button>)}</div>
+          </div>}
+          {selectedLocation!==null&&<div role="group" aria-label="Step 4: Furnishing" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2.5">
+            <h2 className="text-xs sm:text-sm font-semibold mb-1.5">4. Furnishing</h2>
+            <div className="flex flex-wrap gap-1.5">{flow.furnishingOptions.map(({value,count})=><button key={value} type="button" aria-label={value==='All'?'All fit-outs':value} aria-pressed={furnishingFilter===value} className={chipClass(furnishingFilter===value)+' focus-visible:outline-2 focus-visible:outline-[#E96932]'} onClick={()=>selectFurnishing(value)}>{value==='All'?'All fit-outs':value}<span className="ml-1 text-[10px] tabular-nums">({count})</span></button>)}</div>
+            {flow.furnishingOptions.length===1&&<p className="mt-1.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">Specific fit-out data is not recorded in the matching listings. Choose All fit-outs to continue.</p>}
+          </div>}
+          {furnishingFilter!==null&&<div className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2">
+            <button type="button" className="min-h-11 rounded-lg bg-[#E96932] px-4 text-[#121619] text-xs font-semibold" onClick={focusResults}>View {homeFilteredProperties.length} properties</button>
+            <button type="button" aria-expanded={moreFilters} aria-controls="home-advanced-filters" className={chipClass(moreFilters)+' inline-flex items-center gap-1.5'} onClick={()=>setMoreFilters(v=>!v)}><SlidersHorizontal className="w-4 h-4"/>More filters{advancedCount>0?` (${advancedCount})`:''}</button>
+          </div>}
         </div>
-        <div className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2 flex flex-wrap items-center gap-1.5">
-          <span className="flex items-center gap-1.5 text-xs font-semibold"><MapPin className="w-4 h-4"/>Top locations</span>
-          <div className="order-3 lg:order-none flex w-full lg:w-auto lg:flex-1 min-w-0 overflow-x-auto gap-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {['All',...PRIORITY_LOCATIONS].map(loc => <button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)+' shrink-0'} onClick={() => setSelectedLocation(loc)}>{loc==='All'?'All Pune':loc}</button>)}
-          </div>
-          <button type="button" aria-expanded={moreFilters} aria-controls="home-advanced-filters" className={chipClass(moreFilters)+' ml-auto lg:ml-0 inline-flex items-center gap-1.5'} onClick={()=>setMoreFilters(v=>!v)}><SlidersHorizontal className="w-4 h-4"/>More filters{advancedCount > 0 ? ` (${advancedCount})` : ''}</button>
-          {hasActiveFilters && <button type="button" className="text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold min-h-10 px-2" onClick={resetHomeFilters}>Clear all</button>}
-        </div>
-        <div role="group" aria-label="Furnishing" className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E3] pt-2 sm:pt-3 dark:border-[#2F373D]">
-        <h2 className="text-xs sm:text-sm font-semibold">Furnishing</h2>
-        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {(['All', ...Object.values(FurnishingType)] as const).map(option => (
-            <button key={option} type="button" aria-pressed={furnishingFilter === option}
-              className={chipClass(furnishingFilter === option) + ' shrink-0 min-h-11'}
-              onClick={() => setFurnishingFilter(option)}>{option}</button>
-          ))}
-        </div>
-      </div>
-      {moreFilters && <div id="home-advanced-filters" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3 space-y-3">
-          <div><h3 className="text-sm font-semibold">Other property types</h3>            <div className="flex flex-wrap gap-1.5 mt-2">
-              {['Commercial Building','Land / Plot','Warehouse'].map(label => (
-                <button key={label} type="button" aria-pressed={typeFilter===label} onClick={() => setTypeFilter(typeFilter===label?'All':label)} className={chipClass(typeFilter===label)}>{label}</button>
-              ))}
-            </div></div>
-
-          <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)} onClick={()=>setSelectedLocation(selectedLocation===loc?'All':loc)}>{loc}</button>)}</div></div>
-          <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{budgetEnabled?<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={maxBudget===bp.value} className={chipClass(maxBudget===bp.value)} onClick={()=>setMaxBudget(maxBudget === bp.value ? null : bp.value)}>{bp.label}</button>)}</div>:<p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Choose Lease, Sale or Pre-Leased first.</p>}</div>
-          <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=>{const key=`${ap.min??''}-${ap.max??''}`;return <button key={key} type="button" aria-pressed={areaRangeKey===key} className={chipClass(areaRangeKey===key)} onClick={()=>setAreaRangeKey(areaRangeKey === key ? '-' : key)}>{ap.label}</button>})}</div></div>
+        {furnishingFilter!==null&&moreFilters&&<div id="home-advanced-filters" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3 space-y-3">
+          <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{budgetEnabled?<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={maxBudget===bp.value} className={chipClass(maxBudget===bp.value)} onClick={()=>setMaxBudget(maxBudget===bp.value?null:bp.value)}>{bp.label}</button>)}</div>:<p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Choose a specific transaction to apply a comparable budget.</p>}</div>
+          <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=>{const key=`${ap.min??''}-${ap.max??''}`;return <button key={key} type="button" aria-pressed={areaRangeKey===key} className={chipClass(areaRangeKey===key)} onClick={()=>setAreaRangeKey(areaRangeKey===key?'-':key)}>{ap.label}</button>})}</div></div>
         </div>}
         {hasActiveFilters && <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2 text-xs" aria-label="Applied search filters">
           <span className="text-[#646D72] dark:text-[#9AA3A8] font-medium">Applied:</span>
-          {([['Search', quickSearch.trim(), () => setQuickSearch('')], ['Type', typeFilter !== 'All' ? typeFilter : '', () => setTypeFilter('All')], ['Transaction', txFilter !== 'All' ? txFilter : '', () => { setTxFilter('All'); setMaxBudget(null); setSortBy('Newest'); }], ['Location', selectedLocation !== 'All' ? selectedLocation : '', () => setSelectedLocation('All')], ['Fit-out', furnishingFilter !== 'All' ? furnishingFilter : '', () => setFurnishingFilter('All')], ['Budget', maxBudget != null ? 'Up to ₹' + formatNumber(maxBudget) : '', () => setMaxBudget(null)], ['Area', areaRangeKey !== '-' ? AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || areaRangeKey : '', () => setAreaRangeKey('-')]] as [string, string, () => void][]).filter(([,value])=>Boolean(value)).map(([label,value,clear])=><button key={label} type="button" onClick={clear} aria-label={'Remove '+label+' filter: '+value} className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-lg border border-[#E6E3DD] dark:border-[#343D44] px-2 text-left text-[#525A5F] dark:text-[#B4BDC2] focus-visible:outline-2 focus-visible:outline-[#E96932]"><span className="truncate">{value}</span><span aria-hidden="true" className="shrink-0">×</span></button>)}
+          {([['Search', quickSearch.trim(), () => setQuickSearch('')], ['Type', typeFilter || '', () => selectType(null)], ['Transaction', txFilter || '', () => selectTransaction(null)], ['Location', selectedLocation==='All'?'All Pune':selectedLocation || '', () => selectLocation(null)], ['Fit-out', furnishingFilter==='All'?'All fit-outs':furnishingFilter || '', () => selectFurnishing(null)], ['Budget', maxBudget != null ? 'Up to ₹' + formatNumber(maxBudget) : '', () => setMaxBudget(null)], ['Area', areaRangeKey !== '-' ? AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || areaRangeKey : '', () => setAreaRangeKey('-')]] as [string, string, () => void][]).filter(([,value])=>Boolean(value)).map(([label,value,clear])=><button key={label} type="button" onClick={clear} aria-label={'Remove '+label+' filter: '+value} className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-lg border border-[#E6E3DD] dark:border-[#343D44] px-2 text-left text-[#525A5F] dark:text-[#B4BDC2] focus-visible:outline-2 focus-visible:outline-[#E96932]"><span className="truncate">{value}</span><span aria-hidden="true" className="shrink-0">×</span></button>)}
         </div>}
       </section>
-      {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory could not refresh. Displayed listings may be out of date.</span><button type="button" className="min-h-11 rounded-lg border border-current px-3 font-semibold" onClick={() => void retryInventory()} disabled={refreshingInventory}>{refreshingInventory ? 'Refreshing…' : 'Retry'}</button></div>}
+      {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory could not refresh. Available listings and filter choices cannot be confirmed.</span><button type="button" className="min-h-11 rounded-lg border border-current px-3 font-semibold" onClick={() => void retryInventory()} disabled={refreshingInventory}>{refreshingInventory ? 'Refreshing…' : 'Retry'}</button></div>}
       {/* Results Count + Shortlist / Compare Bar */}
       <div id="home-property-results" tabIndex={-1} aria-busy={searchPending} className="flex flex-wrap items-end justify-between gap-2 px-1 text-xs scroll-mt-20 focus-visible:outline-2 focus-visible:outline-[#E96932]">
         <div className="min-w-0">
@@ -901,7 +864,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       </section>
       <section aria-label="Pune micro-markets" className="space-y-3">
         <div className="px-1"><h2 className="text-lg sm:text-xl font-bold">Explore by location</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Find offices, shops and showrooms across Pune's commercial micro-markets.</p></div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">{visibleMarkets.map(({location,count}) => <button key={location} type="button" onClick={() => selectMarket(location)} aria-label={`Browse all commercial listings in ${location}: ${count} published`} aria-pressed={selectedLocation===location} className="flex items-center gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3 min-h-14 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"><MapPin className="w-4 h-4 shrink-0 text-[#E96932]" aria-hidden="true"/><span className="min-w-0"><span className="block text-sm font-semibold break-words">{location}</span><span className="block text-xs text-[#646D72] dark:text-[#9AA3A8]">{count} published {count === 1 ? 'listing' : 'listings'}</span></span></button>)}</div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">{visibleMarkets.map(({location,count}) => <button key={location} type="button" onClick={() => selectMarket(location)} aria-label={`Search commercial listings in ${location}: ${count} published`} aria-pressed={selectedLocation===location} className="flex items-center gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3 min-h-14 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"><MapPin className="w-4 h-4 shrink-0 text-[#E96932]" aria-hidden="true"/><span className="min-w-0"><span className="block text-sm font-semibold break-words">{location}</span><span className="block text-xs text-[#646D72] dark:text-[#9AA3A8]">{count} published {count === 1 ? 'listing' : 'listings'}</span></span></button>)}</div>
         {locationCounts.length > 12 && <button type="button" aria-expanded={showAllMarkets} onClick={() => setShowAllMarkets(v=>!v)} className="min-h-11 px-3 text-sm font-semibold text-[#B84514] dark:text-[#F48A5D] focus-visible:outline-2 focus-visible:outline-[#E96932]">{showAllMarkets ? 'Show fewer locations' : 'Explore all ' + locationCounts.length + ' locations'}</button>}
       </section>
       <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3 text-center">
