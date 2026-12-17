@@ -33,4 +33,23 @@ jobs:
           items = body.get('items',body.get('properties',[]))
           print('Inventory:', status, 'code:', body.get('code'), 'count:', len(items) if isinstance(items,list) else None)
           assert status == 200 and isinstance(items,list) and len(items)>0, 'Public inventory not confirmed'
+          status, body = read('/api/public/projects/prj-cp-0197')
+          props = body.get('properties', [])
+          media = body.get('centralMedia', [])
+          print('GIA:', status, 'project:', body.get('project', {}).get('id'), 'inventory:', len(props), 'media:', len(media))
+          from collections import Counter
+          print('GIA transactions:', dict(Counter(x.get('transactionType') for x in props)))
+          assert status == 200 and body.get('project', {}).get('id') == 'prj-cp-0197' and props, 'GIA project inventory unavailable'
+          from html.parser import HTMLParser
+          class Meta(HTMLParser):
+              def __init__(self): super().__init__(); self.tags = {}
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'meta' and a.get('property','').startswith('og:'): self.tags[a['property']] = a.get('content')
+          url = 'https://www.theleasingcompany.in/projects/prj-cp-0197'
+          with urllib.request.urlopen(url, timeout=90) as response:
+              parser = Meta(); parser.feed(response.read().decode('utf-8','replace'))
+              print('GIA page:', response.status, 'OG title:', parser.tags.get('og:title'), 'OG image present:', bool(parser.tags.get('og:image')))
+          with urllib.request.urlopen(base+'/api/og/image/project/prj-cp-0197',timeout=60) as response:
+              print('GIA cover:',response.status,response.headers.get('Content-Type'), 'bytes:',len(response.read()))
           PY
