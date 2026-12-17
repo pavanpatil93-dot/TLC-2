@@ -35,3 +35,6 @@
 @media(prefers-reduced-motion:reduce){.tlc-shorts__list{scroll-snap-type:none;scroll-behavior:auto}}
 
 .tlc-shorts__attempt{display:flex;flex-direction:column;align-items:stretch;gap:.5rem;min-width:0}.tlc-shorts__attempt[aria-busy=true]{min-height:3rem}.tlc-shorts__attempt [role=alert]{color:#fecaca}
+
+/* Mobile-first TLC watch surface: narrow swipeable filters, one vertical card per snap. */
+@media(max-width:640px){.tlc-shorts{padding:.65rem;border-radius:.85rem}.tlc-shorts__filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:.65rem 0}.tlc-shorts__filters button{flex-shrink:0;white-space:nowrap}.tlc-shorts__list{max-height:72dvh;padding:3px;gap:.65rem}.tlc-shorts__poster{max-height:48dvh;min-height:210px}.tlc-shorts__details{padding:.75rem}.tlc-shorts__steps button{flex:1;min-width:0}.tlc-shorts__actions button{flex:1;min-width:0}}
