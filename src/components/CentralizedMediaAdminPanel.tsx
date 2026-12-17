@@ -81,7 +81,8 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
 
   // Centralized Multi-Photo Upload State
   const [showCentralUploader, setShowCentralUploader] = useState(false);
-  const [uploadProjectName, setUploadProjectName] = useState('');
+  const [uploadProjectId,setUploadProjectId]=useState('');
+  const uploadProjectName=projects.find(p=>p.id===uploadProjectId)?.officialName||'';
   const [uploadCategory, setUploadCategory] = useState<MediaCategory>('Building Elevation');
   const [uploadScope, setUploadScope] = useState<MediaScope>('PROJECT');
   const [uploadTowerName, setUploadTowerName] = useState('');
@@ -103,7 +104,7 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
   const handleCentralUploadFiles = async (files: FileList | File[]) => {
     const fileList = Array.from(files);
     if (!fileList.length || uploadBusyRef.current) return;
-    const matchedProj = projects.find((p) => normalizeProjectKey(p.officialName) === normalizeProjectKey(uploadProjectName));
+    const matchedProj = projects.find((p) => p.id === uploadProjectId && p.division==='Commercial' && !p.id.startsWith('TLC-PRJ-DRAFT-'));
     if (!uploadProjectName.trim() || !matchedProj) {
       notify('Select a canonical project before uploading common photos.', 'warning');
       return;
@@ -694,12 +695,12 @@ export const CentralizedMediaAdminPanel: React.FC<CentralizedMediaAdminPanelProp
               <label className="block font-medium mb-1">Canonical Project *</label>
               <select
                 disabled={centralUploading}
-                  value={uploadProjectName}
-                onChange={(e) => setUploadProjectName(e.target.value)}
+                  value={uploadProjectId}
+                onChange={(e) => setUploadProjectId(e.target.value)}
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] min-h-11 px-2.5"
               >
                 <option value="">Choose project</option>
-                {projects.map((project) => <option key={project.id} value={project.officialName}>{project.officialName}</option>)}
+                {projects.filter(p=>p.division==='Commercial'&&!p.id.startsWith('TLC-PRJ-DRAFT-')).map((project) => <option key={project.id} value={project.id}>{project.officialName} · {project.locality}</option>)}
               </select>
             </div>
 

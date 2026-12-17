@@ -1,3 +1,4 @@
+import { projectSpecificationFields, developerStockStates } from '../utils/operationalSpecificationFields';
 import { apiRequest, getSessionGeneration } from '../lib/apiClient';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import React, { useMemo, useState } from 'react';
@@ -160,10 +161,11 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     };
   };
 
+  const [projectSpecs,setProjectSpecs]=useState<Record<string,string>>({});
   const [expectedPossession,setExpectedPossession]=useState('');
   const [configurationsSummary,setConfigurationsSummary]=useState('');
   const openEditor = (project: DirectoryProject) => {
-    setEditing(project);
+    setEditing(project);setProjectSpecs(Object.fromEntries([...projectSpecificationFields.map(([k])=>[k,project[k]||'']),['developerStockStatus',project.developerStockStatus||'']]));
     setOfficialName(project.officialName);
     setDeveloperName(project.developerName);
     setLocality(project.locality);
@@ -177,7 +179,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   };
 
   const closeEditor = () => {
-    setEditing(null);
+    setEditing(null);setProjectSpecs({});
     setAddOpen(false);
     setOfficialName('');
     setDeveloperName('');
@@ -193,7 +195,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     e.preventDefault();
     if (!canEdit || !officialName.trim() || !locality.trim() || !constructionStatus || saving) return;
     const session=getSessionGeneration();
-    const fields={officialName,developerName,locality,reraNumber,constructionStatus,areaRange,priceRange,expectedPossession,configurationsSummary};
+    const fields={officialName,developerName,locality,reraNumber,constructionStatus,areaRange,priceRange,expectedPossession,configurationsSummary,...projectSpecs};
     const changes=editing?Object.fromEntries(Object.entries(fields).filter(([k,v])=>v!==editing[k as keyof typeof fields])):fields;
     if(editing&&!Object.keys(changes).length){closeEditor();return;}
     setSaving(true);setSaveError('');
@@ -537,6 +539,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             </div>
             <label className="block font-medium">Expected possession<input className="mt-1 w-full min-h-11 rounded-lg border px-3 text-base bg-transparent" value={expectedPossession} onChange={e=>setExpectedPossession(e.target.value)}/></label>
             <label className="block font-medium">Configurations / specifications<textarea className="mt-1 w-full min-h-20 rounded-lg border p-3 text-base bg-transparent" value={configurationsSummary} onChange={e=>setConfigurationsSummary(e.target.value)}/></label>
+            <fieldset className="space-y-3 border-t pt-3"><legend className="font-semibold text-sm">Building specifications &amp; developer stock</legend><label className="block font-medium">Developer stock<select className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs.developerStockStatus||''} onChange={e=>setProjectSpecs(v=>({...v,developerStockStatus:e.target.value}))}>{developerStockStates.map(x=><option key={x} value={x}>{x||'Not recorded'}</option>)}</select></label><p className="text-xs text-slate-500">Sold out affects developer stock only, not leasing or resale listings.</p>{projectSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<input maxLength={240} className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs[key]||''} onChange={e=>setProjectSpecs(v=>({...v,[key]:e.target.value}))}/></label>)}</fieldset>
             {!editing && <p className="text-xs text-slate-600">New projects are saved privately for review. They are not published automatically.</p>}
             {saveError && <p role="alert" className="text-red-600">{saveError}</p>}
             <div className="flex justify-end gap-2 pt-2">
