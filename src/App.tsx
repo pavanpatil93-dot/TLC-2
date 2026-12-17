@@ -8,6 +8,7 @@ import { AddEditPropertyModal } from './components/AddEditPropertyModal';
 import { AuthModal } from './components/AuthModal';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { DashboardScreen } from './screens/DashboardScreen';
+import { ShortsScreen } from './screens/ShortsScreen';
 import { RoleDashboardScreen } from './screens/RoleDashboardScreen';
 import { RoleEnquiriesScreen } from './screens/RoleEnquiriesScreen';
 import { MyListingsScreen } from './screens/MyListingsScreen';
@@ -71,6 +72,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
 
   const renderScreen = () => {
     switch (route) {
+      case 'shorts': return <ShortsScreen key={activeAccount.id+':'+activeAccount.role+':'+activeAccount.status}/>;
       case 'role-dashboard':
         return (
           <RoleDashboardScreen
