@@ -226,9 +226,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setResult('');
     if (canApprovePublish(activeAccount.role)) {
       setLoadingEdit(true);
-      const response = await tlcApi.getListingEditor(item.id);
-      if (request !== requestId.current || getSessionGeneration() !== session) return;
+      const response = await tlcApi.getListingEditor(item.id).catch(() => null);
+      if (request !== requestId.current) return;
       setLoadingEdit(false);
+      if (getSessionGeneration() !== session) return;
+      if (!response) {
+        notify('Could not load the listing. Check your connection and reopen it.', 'warning');
+        return;
+      }
       if (!response.ok || response.data?.item?.id !== item.id) {
         notify(response.message || 'Unable to load full listing. Edit cancelled to protect saved details.', 'warning');
         return;
@@ -837,8 +842,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const saveListing = async (intent: 'draft' | 'review' | 'publish') => {
     if (savingRef.current || saving || photoBatchLock.current || mediaUploading || loadingEdit) return;
     const session = getSessionGeneration();
-    const request = requestId.current;
-    const isCurrent = () => session === getSessionGeneration() && request === requestId.current;
+    const formVersion = requestId.current;
+    const isCurrent = () => session === getSessionGeneration() && formVersion === requestId.current;
     if(!editingId && (!picked||!kindPicked)){notify('Choose transaction and property type first.','warning');return;}
     if(paired && (intent!=='review'||!Number.isSafeInteger(secondAmount)||secondAmount<=(isRental?500:0)||amountNum<=0)){
       notify('Enter both asking amounts in full rupees before submitting for review.','warning');return;
@@ -892,7 +897,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         return;
       }
       const pending = saved.mediaItems?.filter(m => !m.approvedForPublic || m.approvalStatus !== 'Approved').length || 0;
-      const status = intent === 'publish' ? 'approved and verified. Check the public listing for visibility' : saved.approvalStatus === 'Draft' ? 'saved as draft' : 'submitted for review';
+      const status = intent === 'publish' ? 'approved and verified' : saved.approvalStatus === 'Draft' ? 'saved as draft' : 'submitted for review';
       const message = paired?'Both listings submitted for separate review.':`${saved.propertyCode} ${status}.` + (pending ? ` ${pending} photos still need approval.` : '');
       if (!editingId) resetForm(tab);
       setResult(message);
@@ -1318,7 +1323,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   {amountNum > 0 && (
                     <div role="status" className="mt-1 text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold font-mono-num">
                       ₹{amountNum.toLocaleString('en-IN')} · {formatIndianCurrency(amountNum, isRental)}
-                    {buaNum > 0 && <span className="block">₹{(amountNum / buaNum).toLocaleString('en-IN', { maximumFractionDigits: 2 })} / built-up sq.ft.</span>}
+                    {rateBua && <span className="block">₹{rateBua.toLocaleString('en-IN', { maximumFractionDigits: 2 })} / built-up sq.ft.</span>}
                     </div>
                   )}
                 </div>
