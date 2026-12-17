@@ -43,6 +43,33 @@ class StoreSessionTests(unittest.TestCase):
         return self.js("id=>fixture.result(id)",id)
     def read(self):
         return self.js("fixture.read()")
+    def test_old_editor_cannot_submit_after_account_change(self):
+        self.login('staff-a')
+        self.js("fixture.rememberEditor()")
+        self.login('staff-b')
+        self.js("fixture.edit('old', true)")
+        self.assertEqual(self.result('old'), {'saved': False})
+        self.assertEqual(self.js("fixture.count('PATCH /api/properties/fixture-unit')"), 0)
+
+    def test_delayed_save_does_not_enter_new_account(self):
+        self.login('staff-a')
+        index = self.hold('PATCH /api/properties/fixture-unit')
+        self.js("fixture.edit('delayed')")
+        self.pending(index)
+        self.login('staff-b')
+        self.complete(index, {'ok': True, 'item': {'id':'fixture-unit', 'approvalStatus':'Draft'}})
+        self.assertEqual(self.result('delayed'), {'saved': False})
+        self.assertNotIn('fixture-unit', self.js("fixture.propertyIds()"))
+
+    def test_current_editor_receives_confirmed_save(self):
+        self.login('staff-a')
+        index = self.hold('PATCH /api/properties/fixture-unit')
+        self.js("fixture.edit('current')")
+        self.pending(index)
+        self.complete(index, {'ok': True, 'item': {'id':'fixture-unit', 'projectName':'Synthetic Project', 'approvalStatus':'Draft'}})
+        self.assertEqual(self.result('current'), {'saved': True})
+        self.wait("fixture.propertyIds().includes('fixture-unit')")
+
     def test_authenticated_share_response_after_account_switch_silent(self):
         self.login('a')
         i=self.hold('POST /api/enquiries/public')
