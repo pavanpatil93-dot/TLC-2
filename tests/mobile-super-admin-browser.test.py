@@ -24,6 +24,8 @@ with sync_playwright() as p:
         browser = engine.launch()
         ctx = browser.new_context(**p.devices[device], service_workers='block')
         page = ctx.new_page()
+        page_errors = []
+        page.on('pageerror', lambda error: page_errors.append(str(error)))
         principal = {'id':'synthetic-admin','email':'fixture@theleasingcompany.in','name':'Synthetic Admin','phone':'9999999999','role':'Super Administrator','status':'Active','division':'Commercial','authProvider':'email','tokenVerified':True}
         sample = inventory['items'][0]
         code = sample['propertyCode']
@@ -76,6 +78,7 @@ with sync_playwright() as p:
         expect(nav.get_by_role('button', name='Inventory', exact=True)).to_be_visible(timeout=20000)
         page.get_by_role('button', name='Open menu').click()
         page.get_by_role('dialog',name='Navigation menu').get_by_role('button', name='Users & Access', exact=True).click()
+        expect(page.get_by_role('heading',name='Workspace controls')).to_be_visible(timeout=20000)
         page.get_by_label('Show full contacts where already permitted').check()
         nav.get_by_role('button', name='Inventory', exact=True).click()
         row = page.get_by_role('list', name='Super Admin inventory').get_by_role('listitem').filter(has=page.get_by_role('button', name='Private contacts for '+code))
@@ -91,5 +94,6 @@ with sync_playwright() as p:
         row.get_by_role('button', name='Private contacts for '+code).click()
         expect(row.get_by_text('Synthetic Owner', exact=True)).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Admin mobile overflow'
+        assert not page_errors, page_errors
         print(device, 'Super Admin private contacts and review controls passed; no live writes')
         browser.close()
