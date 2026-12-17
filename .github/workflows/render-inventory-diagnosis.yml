@@ -43,12 +43,15 @@ jobs:
           print('Custom domain health:',status,{k:integrations[k] for k in keys})
           for attempt in range(10):
               status, h, raw = read('/')
-              if status == 200 and b'index-C6JPFki3.js' in raw: break
+              if status == 200 and b'index-BRGSSmiz.js' in raw: break
               time.sleep(5)
-          assert status == 200 and b'index-C6JPFki3.js' in raw, 'New Render bundle not yet served by custom domain'
-          asset_status, asset_headers, asset = read('/assets/index-C6JPFki3.js')
-          assert asset_status == 200 and b'Edit price & specifications' in asset and b'Submit changes for review' in asset
-          print('Custom domain homepage and new reviewed-edit bundle:',status,asset_status)
+          assert status == 200 and b'index-BRGSSmiz.js' in raw, 'New Render bundle not yet served by custom domain'
+          asset_status, asset_headers, asset = read('/assets/index-BRGSSmiz.js')
+          assert asset_status == 200 and b'Full edit' in asset and b'Save private draft' in asset
+          print('Custom domain homepage and new posting editor bundle:',status,asset_status)
+          status, _, xml = read('/api/sitemap.xml')
+          assert status == 200 and b'TLC-PRJ-DRAFT-' not in xml, 'Private project draft leaked into sitemap'
+          print('Sitemap draft exclusion:',status)
           status, inv = data('/api/properties/public')
           items = inv.get('items',[])
           assert status == 200 and items and inv.get('count') == len(items)
