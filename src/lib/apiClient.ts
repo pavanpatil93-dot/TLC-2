@@ -557,6 +557,10 @@ export const tlcApi = {
     );
   },
 
+  async getMyPropertySummaries() {
+    return apiRequest<{ ok: boolean; items: Array<PropertyItem & { isLive: boolean | null }> }>('/api/properties/mine');
+  },
+
   async getReverificationProperties() {
     return apiRequest<{
       ok: boolean;
