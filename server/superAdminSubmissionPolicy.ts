@@ -18,6 +18,7 @@ const textFields = [
   'projectName','location','towerName','unitNumber','floor','propertyType','subType','depositText',
   'possession','ownerName','ownerPhone','brokerName','brokerPhone','remarks','parking','tenantName',
   'escalationText','maintenanceText','brochureName','developerName','fsiPotential','zoningType',
+  'pantryStatus','powerBackupStatus','waterSupplyStatus','fireNocStatus','occupancyCertificateStatus','societyNocStatus',
 ] as const satisfies readonly (keyof PropertyItem)[];
 const numberFields = [
   'carpetAreaSqFt','builtUpAreaSqFt','saleableAreaSqFt','priceOrRent','priceSale','rent','deposit',
@@ -69,6 +70,7 @@ export function sanitizeNonAdminPropertyPayload(raw:unknown,ctx:Context):Result 
   const accept=(key:string,value:unknown)=>{out[key]=value;used.add(key);};
   for(const key of textFields) if(own(raw,key)) {
     const v=raw[key];if(!cleanText(v,key==='remarks'?4000:500)) return {ok:false,field:key};
+    if (['fireNocStatus','occupancyCertificateStatus','societyNocStatus'].includes(key) && v.trim()==='Verified by TLC') return {ok:false,field:key};
     accept(key,v.trim());
   }
   for(const key of numberFields) if(own(raw,key)) {

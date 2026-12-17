@@ -61,7 +61,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
   };
 
   const openAddModal = () => {
-    openAuthModal('register');
+    startUploadProperty();
   };
 
   const openEditModal = (p: PropertyItem) => {

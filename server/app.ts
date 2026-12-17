@@ -1,6 +1,8 @@
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
+import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
+import { parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
@@ -929,6 +931,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (isAdmin && payload.priceMode !== undefined && !['public','on-request'].includes(payload.priceMode)) {
           res.status(400).json({ok:false,message:'Invalid price visibility.'}); return;
         }
+        for(const [field] of unitSpecificationFields){if(!Object.hasOwn(payload,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof payload[field]!=='string'||!allowed.includes(payload[field]!)||(!isAdmin&&payload[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
         const priceMode = isAdmin && payload.priceMode === 'public' ? 'public' : 'on-request';
         const today = new Date().toISOString().slice(0, 10);
         const generatedId = `prop-${crypto.randomUUID()}`;
@@ -1070,6 +1073,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid edit field.',field:clean.field});return;}
           patch=clean.patch;
         }
+        for(const [field] of unitSpecificationFields){if(!Object.hasOwn(patch,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof patch[field]!=='string'||!allowed.includes(patch[field]!)||(!isAdmin&&patch[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
         const pricing=commercialFormPrice(patch,existing);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         patch={...patch,...pricing};
@@ -1364,12 +1368,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // TLC Master Sheet without mandatory project verification (individual
   // property verification & confidential data protections remain enforced).
   // =========================================================================
+  app.post('/api/admin/projects', requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'), async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const draft=parseProjectDraft(req.body);
+      if(!draft){res.status(400).json({ok:false,message:'Enter project name, locality and confirmed construction status.'});return;}
+      if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicates.'});return;}
+      const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+      if(projectDraftDuplicate(draft,[...live.projects,...stored])||!await db.createProjectDraft(draft)){res.status(409).json({ok:false,message:'Matching project exists. Search the directory and edit it instead.'});return;}
+      res.status(201).json({ok:true,project:draft});
+    }catch(err){handleRouteError(res,err);}
+  });
   app.patch('/api/admin/projects/:id', requirePermission(
     p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ), async (req, res) => {
     try {
       const fields = ['officialName', 'developerName', 'locality', 'reraNumber',
-        'constructionStatus', 'areaRange', 'priceRange'] as const;
+        'constructionStatus', 'areaRange', 'priceRange', 'expectedPossession', 'configurationsSummary','floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails','waterStpDetails','liftDetails','hvacDetails','developerStockStatus'] as const;
       const changes: Partial<DirectoryProject> = {};
       const body = req.body ?? {};
       for (const field of fields) {
@@ -1377,6 +1392,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const value = body[field];
         if (typeof value !== 'string' || value.trim().length > 240 ||
           (['officialName', 'developerName', 'locality'].includes(field) && !value.trim()) ||
+          (field === 'developerStockStatus' && !['','Unknown','Available','Sold Out'].includes(value)) ||
           (field === 'constructionStatus' && !['Ready to Move', 'Completed', 'Under Construction', 'New Launch'].includes(value))) {
           res.status(400).json({ ok: false, message: 'Check the project details and try again.' });
           return;
@@ -1581,7 +1597,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const today = new Date().toISOString().slice(0, 10);
-        const approveNow = isApprover && Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
+        const approveNow = isApprover && !String(body.projectId||'').startsWith('TLC-PRJ-DRAFT-') && Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
 
         const record: PropertyMediaItem = {
           id: body.id?.trim() || `cm-${crypto.randomUUID().slice(0, 12)}`,
@@ -1829,7 +1845,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const edited = await db.applyProjectEdits(projects).catch(() => projects);
       const original = findProjectBySlugOrId(projects, idOrSlug);
       const project = original ? edited.find(item => item.id === original.id) : findProjectBySlugOrId(edited, idOrSlug);
-      if (!project || project.division !== 'Commercial') {
+      if (!project || project.division !== 'Commercial' || isPrivateProjectDraft(project)) {
         res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
       }

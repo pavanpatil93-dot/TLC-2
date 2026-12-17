@@ -146,6 +146,7 @@ export interface TlcDataRepository {
     }
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
+  createProjectDraft(project: DirectoryProject): Promise<boolean>;
   applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
   saveProjectEdit(project: DirectoryProject, changes: Partial<DirectoryProject>): Promise<Partial<DirectoryProject>>;
 
@@ -1018,6 +1019,12 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `SELECT payload FROM tlc_projects ORDER BY official_name ASC`
       );
       return rows.map((r) => r.payload);
+    },
+
+    async createProjectDraft(project) {
+      if (!project.id.startsWith('TLC-PRJ-DRAFT-') || project.division !== 'Commercial' || project.verificationStatus !== 'Needs Review') throw Error('Invalid project draft');
+      const rows = await safeQuery<{id:string}>(`INSERT INTO tlc_projects (id, official_name, location, payload, updated_at) VALUES ($1,$2,$3,$4::jsonb,NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,[project.id,project.officialName,project.locality,JSON.stringify(project)]);
+      return rows.length===1;
     },
 
     async bulkUpsertProjects(projects: DirectoryProject[]): Promise<number> {

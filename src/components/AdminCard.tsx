@@ -33,7 +33,7 @@ const iconAction =
 
 export function AdminCard({ property: p }: { property: PropertyItem }) {
   const { ref, visible } = useVisible<HTMLDivElement>();
-  const { refreshLiveWorkspace, notify, activeAccount, canRevealPhones } = useTlcStore();
+  const { refreshLiveWorkspace, notify, activeAccount, canRevealPhones, startUploadProperty } = useTlcStore();
   const [vault, setVault] = useState<ConfidentialVaultPayload>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -238,6 +238,7 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
           aria-label={'Edit ' + p.propertyCode} onClick={() => show()}>
           <Pencil size={16} />
         </button>
+        <button type="button" className={action} disabled={busy} onClick={()=>startUploadProperty(p)}>Full edit · photos &amp; terms</button>
         <button type="button" className={iconAction} title={'Mark ' + closed}
           aria-label={'Mark ' + closed} disabled={busy} onClick={() => save({ availabilityStatus: closed })}>
           <CircleCheck size={16} />

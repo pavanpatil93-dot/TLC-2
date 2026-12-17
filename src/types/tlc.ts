@@ -249,6 +249,12 @@ export interface PropertyItem {
   powerLoadKw?: number | null;
   ceilingHeightFt?: number | null;
   leaseTenureMonths?: number | null;
+  pantryStatus?: string;
+  powerBackupStatus?: string;
+  waterSupplyStatus?: string;
+  fireNocStatus?: string;
+  occupancyCertificateStatus?: string;
+  societyNocStatus?: string;
   noticePeriodMonths?: number | null;
   rentFreeDays?: number | null;
   agreementValue?: number | null;
@@ -386,6 +392,14 @@ export interface DirectoryProject {
   priceRange: string;
   configurationsSummary: string;
   officialUrl?: string;
+  floorPlateDetails?: string;
+  parkingRatioDetails?: string;
+  visitorParkingDetails?: string;
+  powerBackupDetails?: string;
+  waterStpDetails?: string;
+  liftDetails?: string;
+  hvacDetails?: string;
+  developerStockStatus?: string;
   builderPocName?: string;
   builderPocPhone?: string;
   towers?: string[];

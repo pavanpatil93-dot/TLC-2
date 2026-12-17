@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {isPrivateProjectDraft} from './projectDraft.js';
 import path from 'node:path';
 import { Request } from 'express';
 import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc.js';
@@ -119,7 +120,7 @@ export function findProjectBySlugOrId(
   projects: DirectoryProject[],
   identifier: string
 ): DirectoryProject | null {
-  projects = projects.filter((p) => p.division === 'Commercial');
+  projects = projects.filter((p) => p.division === 'Commercial' && !isPrivateProjectDraft(p));
   const clean = decodeURIComponent(String(identifier || '')).trim().toLowerCase();
   if (!clean) return null;
 

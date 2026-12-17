@@ -1,3 +1,4 @@
+import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../utils/operationalSpecificationFields';
 import { getSessionGeneration, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -87,7 +88,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     centralMediaLibrary,
     upsertProperty,
     bulkUpsertProperties,
-    upsertProject,
     reviewPropertySubmission,
     activeAccount,
     editingUploadProperty,
@@ -163,6 +163,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [stampDutyPct, setStampDutyPct] = useState('7');
   const [gstApplicable, setGstApplicable] = useState(false);
 
+  const [unitSpecs,setUnitSpecs]=useState<Record<string,string>>({});
+  const [brokerName,setBrokerName]=useState('');
+  const [brokerPhone,setBrokerPhone]=useState('');
+  const [originalEdit,setOriginalEdit]=useState<PropertyItem|null>(null);
   const [ownerName, setOwnerName] = useState('');
   const [ownerPhone, setOwnerPhone] = useState('');
   const [source, setSource] = useState(() =>
@@ -241,7 +245,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       item = response.data.item;
     }
     setMode('single');
-    setEditingId(item.id);
+    setEditingId(item.id);setOriginalEdit(item);
+    setUnitSpecs(Object.fromEntries(unitSpecificationFields.map(([k])=>[k,item[k]||''])));
+    setBrokerName(item.brokerName||'');setBrokerPhone(item.brokerPhone||'');
     setTab(item.tab);
     clearOffer();setPicked(true);setKindPicked(true);
     setPropertyCode(item.propertyCode);
@@ -331,7 +337,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     clearOffer();setPicked(false);setKindPicked(false);setLocation('');setLocalSearch(false);
     setLoadingEdit(false);
     setResult('');
-    setEditingId(null);
+    setEditingId(null);setOriginalEdit(null);setUnitSpecs({});setBrokerName('');setBrokerPhone('');
     setTab(nextTab);
     setPropertyCode('TLC-'+crypto.randomUUID());
     setProjectSearch('');
@@ -411,9 +417,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     return projects
       .filter(
         (pr) =>
-          pr.officialName.toLowerCase().includes(q) ||
+          pr.division==='Commercial' && !pr.id.startsWith('TLC-PRJ-DRAFT-') && (pr.officialName.toLowerCase().includes(q) ||
           pr.locality.toLowerCase().includes(q) ||
-          pr.developerName.toLowerCase().includes(q)
+          pr.developerName.toLowerCase().includes(q))
       )
       .slice(0, 6);
   }, [projects, projectSearch]);
@@ -444,7 +450,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     return {
       id: editingId ?? 'draft-preview',
       propertyCode: propertyCode.trim().toUpperCase(),
-      dateAdded: today,
+      dateAdded: originalEdit?.dateAdded || today,
       tab,
       portfolio: meta.portfolio,
       transactionType:
@@ -485,11 +491,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       furnishing,
       availabilityStatus: availability,
       verificationStatus: VerificationStatus.PENDING,
-      archiveStatus: ArchiveStatus.ACTIVE,
+      archiveStatus: originalEdit?.archiveStatus || ArchiveStatus.ACTIVE,
       lastVerifiedDate: '',
       verifiedBy: activeAccount.name,
       ownerName: ownerName.trim(),
       ownerPhone: ownerPhone.trim(),
+      ...(canApprove?{brokerName:brokerName.trim(),brokerPhone:brokerPhone.trim()}:{}),
+      ...unitSpecs,
       source: source.trim(),
       parking: parking.trim() || undefined,
       workstations: !isShop && furnishing!==FurnishingType.BARE_SHELL && workstations ? Number(workstations) || undefined : undefined,
@@ -526,6 +534,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     };
   }, [
     editingId,
+    originalEdit, unitSpecs, brokerName, brokerPhone,
     propertyCode,
     tab,
     meta.portfolio,
@@ -632,32 +641,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   };
 
   const handleCreateInlineProject = () => {
-    if (!projectName.trim()) {
-      notify('Enter a project or building name first.', 'warning');
-      return;
-    }
-    const newId = `PRJ-${Date.now().toString().slice(-5)}`;
-    upsertProject({
-      id: newId,
-      officialName: projectName.trim(),
-      developerId: `DEV-${Date.now().toString().slice(-4)}`,
-      developerName: developerName.trim() || 'Independent Developer',
-      division: meta.portfolio,
-      category: propertyType,
-      subcategory: tab,
-      zone: 'Pune',
-      locality: location,
-      reraNumber: newProjRera.trim() || 'Pending RERA',
-      verificationStatus: 'Needs Review',
-      constructionStatus: tab === InventoryTab.UNDER_CONSTRUCTION ? 'Under Construction' : 'Completed',
-      expectedPossession: possession || 'Immediate',
-      areaRange: carpetArea ? `${carpetArea} sq.ft.` : 'Custom',
-      priceRange: amountNum ? formatIndianCurrency(amountNum, isRental) : 'On Request',
-      configurationsSummary: `${propertyType} · ${location}`,
-    });
-    setSelectedProjectId(newId);
+    notify('Enter the building name without a directory ID. TLC can register the project separately from Add Project in the project directory.','info');
     setShowNewProject(false);
-    setNewProjRera('');
   };
 
   // Reusable approved Project & Tower photographs for the currently selected project
@@ -1225,7 +1210,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       onClick={handleCreateInlineProject}
                       className="px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
                     >
-                      Save &amp; Link Project
+                      Continue without directory link
                     </button>
                   </div>
                 )}
@@ -1420,6 +1405,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <label className="block font-medium">Power load (kW)<input type="number" min="0" step="any" value={powerLoadKw} onChange={e=>setPowerLoadKw(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label></>}
               </div>}
 
+              {!isResi && <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t pt-3"><legend className="font-semibold text-sm">Unit facilities &amp; compliance</legend>{unitSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<select value={unitSpecs[key]||''} onChange={e=>setUnitSpecs(v=>({...v,[key]:e.target.value}))} className="mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base">{(legalSpecificationField(key)?legalEvidenceStates:specificationStates).filter(v=>v!=='Verified by TLC'||canApprove).map(v=><option key={v} value={v}>{v||'Not recorded'}</option>)}</select></label>)}<p className="text-xs text-slate-500 sm:col-span-2">Compliance status is an internal record, not a certification. Confirm source documents before verification.</p></fieldset>}
               {/* Dynamic Commercial Office Specs */}
               {!isResi && !isShop && (
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -2076,6 +2062,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
               </div>
               <div>
+                {canApprove && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3"><label className="block font-medium">Broker / CP name<input className="mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base" value={brokerName} onChange={e=>setBrokerName(e.target.value)}/></label><label className="block font-medium">Broker / CP mobile<input type="tel" className="mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base" value={brokerPhone} onChange={e=>setBrokerPhone(e.target.value)}/></label></div>}
                 <label className="block font-medium mb-1">Internal Verification &amp; Brokerage Remarks</label>
                 <textarea
                   rows={2}
@@ -2178,12 +2165,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               <button type="button" className="w-full min-h-11 border rounded-lg font-semibold" aria-expanded={preview} onClick={()=>setPreview(!preview)}>{preview?'Hide preview':paired?'Preview both listings':'Preview listing'}</button>
               {preview && <div className="grid sm:grid-cols-2 gap-3">{(paired?[amountNum,secondAmount]:[amountNum]).map((amount,index)=>{
                 const lease=index?!isRental:isRental;
-                const cover=mediaItems.find(m=>m.isCover)??mediaItems[0];
+                const publicMedia=mediaItems.filter(m=>m.approvedForPublic&&m.approvalStatus==='Approved');
+                const cover=publicMedia.find(m=>m.isCover)??publicMedia[0];
                 return <article key={index} className="rounded-xl border p-3 space-y-2">
                   {cover && <img src={cover.url} alt="Listing cover" className="w-full h-40 object-cover rounded-lg"/>}
                   <b>{projectName} · {location}</b><p>{propertyType} · {index?(lease?'Lease':'Sale'):transaction}</p>
-                  <p>{carpetNum} sq.ft. carpet · {furnishing}</p>
-                  <strong>{amount>0?formatIndianCurrency(amount,lease):'Enter asking amount'}</strong>
+                  <p>{carpetNum} sq.ft. carpet · {buaNum?buaNum+' sq.ft. built-up · ':''}{furnishing}</p>
+                  <strong>{(!canApprove||priceMode==='on-request')?'Price on request':amount>0?formatIndianCurrency(amount,lease):'Enter asking amount'}</strong>
                 </article>})}</div>}
               <section id="tlc-upload-review" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">

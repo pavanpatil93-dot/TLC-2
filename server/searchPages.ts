@@ -1,3 +1,4 @@
+import {isPrivateProjectDraft} from './projectDraft.js';
 import type { TlcDataRepository } from './db.js';
 import { isVerifiedPublicAvailable } from './projections.js';
 import { escapeHtmlAttr } from './og.js';
@@ -11,7 +12,7 @@ export async function directoryLinks(db: TlcDataRepository, kind: 'properties' |
       label: [p.projectName, p.location, p.propertyType, p.transactionType, p.propertyCode].filter(Boolean).join(' · ')
     }));
   }
-  return (await db.listProjects()).filter(p => p.division === 'Commercial').map(p => ({
+  return (await db.listProjects()).filter(p => p.division === 'Commercial' && !isPrivateProjectDraft(p)).map(p => ({
     path: '/projects/' + encodeURIComponent(p.id),
     label: [p.officialName, p.locality].filter(Boolean).join(' · ')
   }));
