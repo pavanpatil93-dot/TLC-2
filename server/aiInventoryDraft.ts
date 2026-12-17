@@ -35,7 +35,8 @@ export function validateInventoryDraft(projectId:string,source:string,raw:unknow
   if(seen.has(key))throw Error('Duplicate extraction; review source');seen.add(key);
   const changes=row.changes.map(c=>validatedChange(c,source));
   if(changes.some(c=>!c)||new Set(changes.map(c=>c?.field)).size!==changes.length)throw Error('Invalid or conflicting field evidence');
-  const sameUnit=existing.filter(x=>x.projectId===projectId&&norm(x.unit)===norm(row.unit));
+  const unit=row.unit;
+  const sameUnit=existing.filter(x=>x.projectId===projectId&&norm(x.unit)===norm(unit));
   const matches=transaction===null?[]:sameUnit.filter(x=>x.transaction===transaction);
   // A unit can have both lease and sale records. Never infer which listing to update.
   const candidateId=matches.length===1&&id(matches[0].id)&&id(matches[0].sourceRevision)?matches[0].id:null;
