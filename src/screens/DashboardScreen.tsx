@@ -402,7 +402,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       : LEASE_BUDGET_PRESETS;
 
   const budgetEnabled = txFilter !== 'All' || portfolioFilter === 'Investment' || typeFilter === 'Pre-Leased';
-  const advancedCount = Number(furnishingFilter !== 'All') + Number(maxBudget != null) + Number(areaRangeKey !== '-') + Number(['Commercial Building','Land / Plot','Warehouse'].includes(typeFilter));
+  const advancedCount = Number(maxBudget != null) + Number(areaRangeKey !== '-') + Number(['Commercial Building','Land / Plot','Warehouse'].includes(typeFilter));
   const requirementUrl = `https://wa.me/919766880099?text=${encodeURIComponent(['Hi TLC, I need help finding a commercial property in Pune.', txFilter !== 'All' ? `Transaction: ${txFilter}` : '', typeFilter !== 'All' ? `Property type: ${typeFilter}` : '', selectedLocation !== 'All' ? `Location: ${selectedLocation}` : '', furnishingFilter !== 'All' ? `Fit-out: ${furnishingFilter}` : '', maxBudget != null ? `Maximum budget: ₹${formatNumber(maxBudget)}${txFilter === 'Lease' ? ' per month' : ''}` : '', areaRangeKey !== '-' ? `Built-up area: ${AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || 'To discuss'}` : ''].filter(Boolean).join('\n'))}`;
 
   const chipClass = (selected: boolean) => `min-h-11 rounded-xl border px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${selected ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
@@ -741,21 +741,26 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <div className="order-3 lg:order-none flex w-full lg:w-auto lg:flex-1 min-w-0 overflow-x-auto gap-1.5 pb-1">
             {['All',...PRIORITY_LOCATIONS].map(loc => <button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)+' shrink-0'} onClick={() => setSelectedLocation(loc)}>{loc==='All'?'All Pune':loc}</button>)}
           </div>
-          <button type="button" aria-expanded={moreFilters} aria-controls="home-advanced-filters" className={chipClass(moreFilters)+' ml-auto lg:ml-0 inline-flex items-center gap-1.5'} onClick={()=>setMoreFilters(v=>!v)}><SlidersHorizontal className="w-4 h-4"/>Filters{advancedCount > 0 ? ` (${advancedCount})` : ''}</button>
+          <button type="button" aria-expanded={moreFilters} aria-controls="home-advanced-filters" className={chipClass(moreFilters)+' ml-auto lg:ml-0 inline-flex items-center gap-1.5'} onClick={()=>setMoreFilters(v=>!v)}><SlidersHorizontal className="w-4 h-4"/>More filters{advancedCount > 0 ? ` (${advancedCount})` : ''}</button>
           {hasActiveFilters && <button type="button" className="text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold min-h-10 px-2" onClick={resetHomeFilters}>Clear all</button>}
         </div>
-        {moreFilters && <div id="home-advanced-filters" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3 space-y-3">
+        <div role="group" aria-label="Furnishing" className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E3] pt-3 dark:border-[#2F373D]">
+        <h2 className="text-sm font-semibold">Furnishing</h2>
+        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-1">
+          {(['All', ...Object.values(FurnishingType)] as const).map(option => (
+            <button key={option} type="button" aria-pressed={furnishingFilter === option}
+              className={chipClass(furnishingFilter === option) + ' shrink-0 min-h-11'}
+              onClick={() => setFurnishingFilter(option)}>{option}</button>
+          ))}
+        </div>
+      </div>
+      {moreFilters && <div id="home-advanced-filters" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3 space-y-3">
           <div><h3 className="text-sm font-semibold">Other property types</h3>            <div className="flex flex-wrap gap-1.5 mt-2">
               {['Commercial Building','Land / Plot','Warehouse'].map(label => (
                 <button key={label} type="button" aria-pressed={typeFilter===label} onClick={() => setTypeFilter(typeFilter===label?'All':label)} className={chipClass(typeFilter===label)}>{label}</button>
               ))}
             </div></div>
-          <div>
-            <h2 className="text-sm font-semibold mb-2">Furnishing</h2>
-            <div className="flex flex-wrap gap-1.5">
-              {(['All',...Object.values(FurnishingType)] as const).map(ft => <button key={ft} type="button" aria-pressed={furnishingFilter===ft} className={chipClass(furnishingFilter===ft)} onClick={() => setFurnishingFilter(ft)}>{ft}</button>)}
-            </div>
-          </div>
+
           <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)} onClick={()=>setSelectedLocation(selectedLocation===loc?'All':loc)}>{loc}</button>)}</div></div>
           <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{budgetEnabled?<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={maxBudget===bp.value} className={chipClass(maxBudget===bp.value)} onClick={()=>setMaxBudget(maxBudget === bp.value ? null : bp.value)}>{bp.label}</button>)}</div>:<p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Choose Lease, Sale or Pre-Leased first.</p>}</div>
           <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=>{const key=`${ap.min??''}-${ap.max??''}`;return <button key={key} type="button" aria-pressed={areaRangeKey===key} className={chipClass(areaRangeKey===key)} onClick={()=>setAreaRangeKey(areaRangeKey === key ? '-' : key)}>{ap.label}</button>})}</div></div>
