@@ -1386,12 +1386,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const fields = ['officialName', 'developerName', 'locality', 'reraNumber',
         'constructionStatus', 'areaRange', 'priceRange', 'expectedPossession', 'configurationsSummary','floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails','waterStpDetails','liftDetails','hvacDetails','developerStockStatus'] as const;
       const changes: Partial<DirectoryProject> = {};
-      const body = req.body ?? {};
+      res.set('Cache-Control','private, no-store');
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some(field => !(fields as readonly string[]).includes(field))) {
+        res.status(400).json({ok:false,message:'Invalid project edit fields.'}); return;
+      }
       for (const field of fields) {
         if (!Object.hasOwn(body, field)) continue;
         const value = body[field];
         if (typeof value !== 'string' || value.trim().length > 240 ||
-          (['officialName', 'developerName', 'locality'].includes(field) && !value.trim()) ||
+          (['officialName', 'locality'].includes(field) && !value.trim()) ||
           (field === 'developerStockStatus' && !['','Unknown','Available','Sold Out'].includes(value)) ||
           (field === 'constructionStatus' && !['Ready to Move', 'Completed', 'Under Construction', 'New Launch'].includes(value))) {
           res.status(400).json({ ok: false, message: 'Check the project details and try again.' });
