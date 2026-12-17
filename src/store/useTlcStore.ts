@@ -1575,6 +1575,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notify('Sign in again to save. Your form is still open.', 'warning');
       return null;
     }
+    // An editor retained across an account switch must not submit as the next user.
+    const listingSessionCurrent = () => isSessionContextCurrent(enquiryGeneration, enquiryPrincipal);
+    if (!listingSessionCurrent()) return null;
     const exists = editing || state.properties.some(p => p.id === item.id);
     if (!exists) {
       const dup = findDuplicateProperty(item, state.properties);
@@ -1587,6 +1590,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const res = exists
       ? await tlcApi.updateProperty(item.id, item, publish)
       : await tlcApi.createProperty(item, publish);
+    if (!listingSessionCurrent()) return null;
     const persisted = res.data?.item;
     const companion = !exists && 'secondListing' in item ? (res.data as {companion?:PropertyItem}|undefined)?.companion : undefined;
     if ('secondListing' in item && (!companion?.id || companion.id===persisted?.id)) {
@@ -1600,6 +1604,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     setState((s) => {
+      if (s.activeAccountId !== activeAccount.id) return s;
       const hasExisting = s.properties.some((p) => p.id === persisted.id);
       const nextList = hasExisting
         ? s.properties.map((p) => (p.id === persisted.id ? { ...persisted, lastUpdated: nowDate } : p))

@@ -1,4 +1,4 @@
-import { tlcApi } from '../lib/apiClient';
+import { getSessionGeneration, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -218,14 +218,22 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [loadingEdit, setLoadingEdit] = useState(false);
   const [result, setResult] = useState('');
   const requestId = useRef(0);
+  const savingRef = useRef(false);
+  useEffect(() => () => { requestId.current++; }, [activeAccount.id]);
   const loadPropertyIntoForm = async (item: PropertyItem) => {
     const request = ++requestId.current;
+    const session = getSessionGeneration();
     setResult('');
     if (canApprovePublish(activeAccount.role)) {
       setLoadingEdit(true);
-      const response = await tlcApi.getListingEditor(item.id);
+      const response = await tlcApi.getListingEditor(item.id).catch(() => null);
       if (request !== requestId.current) return;
       setLoadingEdit(false);
+      if (getSessionGeneration() !== session) return;
+      if (!response) {
+        notify('Could not load the listing. Check your connection and reopen it.', 'warning');
+        return;
+      }
       if (!response.ok || response.data?.item?.id !== item.id) {
         notify(response.message || 'Unable to load full listing. Edit cancelled to protect saved details.', 'warning');
         return;
@@ -832,7 +840,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   };
 
   const saveListing = async (intent: 'draft' | 'review' | 'publish') => {
-    if (saving || mediaUploading || loadingEdit) return;
+    if (savingRef.current || saving || photoBatchLock.current || mediaUploading || loadingEdit) return;
+    const session = getSessionGeneration();
+    const formVersion = requestId.current;
+    const isCurrent = () => session === getSessionGeneration() && formVersion === requestId.current;
     if(!editingId && (!picked||!kindPicked)){notify('Choose transaction and property type first.','warning');return;}
     if(paired && (intent!=='review'||!Number.isSafeInteger(secondAmount)||secondAmount<=(isRental?500:0)||amountNum<=0)){
       notify('Enter both asking amounts in full rupees before submitting for review.','warning');return;
@@ -874,22 +885,27 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       lastUpdated: today,
     };
 
+    savingRef.current = true;
     setSaving(true);
     setResult('');
     try {
       const request=paired?{...finalItem,secondListing:{...Object.fromEntries(Object.entries(terms).filter(([,v])=>v.trim())),amount:secondAmount}}:finalItem;
       const saved = await upsertProperty(request, !!editingId);
+      if (!isCurrent()) return;
       if (!saved) {
         setResult('Save not confirmed. Your entries are still here.');
         return;
       }
       const pending = saved.mediaItems?.filter(m => !m.approvedForPublic || m.approvalStatus !== 'Approved').length || 0;
-      const status = intent === 'publish' ? 'published live' : saved.approvalStatus === 'Draft' ? 'saved as draft' : 'submitted for review';
+      const status = intent === 'publish' ? 'approved and verified' : saved.approvalStatus === 'Draft' ? 'saved as draft' : 'submitted for review';
       const message = paired?'Both listings submitted for separate review.':`${saved.propertyCode} ${status}.` + (pending ? ` ${pending} photos still need approval.` : '');
       if (!editingId) resetForm(tab);
       setResult(message);
       notify(message, 'success');
+    } catch {
+      if (isCurrent()) setResult('Save could not be confirmed. Check My Listings before retrying.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -1293,10 +1309,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-medium mb-1">
+                  <label htmlFor="posting-amount" className="block font-medium mb-1">
                     {isRental ? 'Monthly Rent (INR) *' : 'Asking Price (INR) *'}
                   </label>
-                  <input
+                  <input id="posting-amount" inputMode="numeric"
                     type="number"
                     min="1"
                     step="any"
@@ -1306,7 +1322,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   />
                   {amountNum > 0 && (
                     <div role="status" className="mt-1 text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold font-mono-num">
-                      {formatIndianCurrency(amountNum, isRental)}
+                      ₹{amountNum.toLocaleString('en-IN')} · {formatIndianCurrency(amountNum, isRental)}
+                    {rateBua && <span className="block">₹{rateBua.toLocaleString('en-IN', { maximumFractionDigits: 2 })} / built-up sq.ft.</span>}
                     </div>
                   )}
                 </div>
@@ -1957,7 +1974,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                                 type="button"
                                 disabled={mediaUploading}
                                 onClick={() => setAsCover(idx)}
-                                className="px-1.5 py-0.5 rounded text-[10px] font-medium text-[#E96932] hover:underline"
+                                aria-label={'Make photo ' + (idx + 1) + ' the cover'}
+                              className="min-h-11 rounded-lg border px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
                               >
                                 Make Cover
                               </button>
@@ -2208,7 +2226,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         : 'bg-[#E96932] hover:bg-[#D85A24] text-[#121619]'
                     }`}
                   >
-                    {paired?'Submit 2 listings for review':'Submit for approval review'}
+                    {paired?'Submit 2 listings for review':'Submit for review'}
                   </button>
                   <button
                     type="button"

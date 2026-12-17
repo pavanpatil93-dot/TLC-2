@@ -7,6 +7,8 @@ import {
   ShoppingBag,
   LayoutGrid,
   List,
+  Bookmark,
+  Pencil,
   RotateCcw,
   Search,
 } from 'lucide-react';
@@ -73,6 +75,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     clearShortlist,
     toggleFavorite,
     canRevealPhones,
+    startUploadProperty,
     setRoute,
     openPropertyPage,
     activeAccount,
@@ -126,6 +129,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
 
   const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
+  const showOwner = canSearchPrivate && canRevealPhones;
   const searchQuery = filter.query.trim();
   const [privateSearch, setPrivateSearch] = useState<{ accountId: string; query: string; ids: Set<string>; failed: boolean }>();
   const privateResult = canSearchPrivate && privateSearch?.accountId === activeAccount.id && privateSearch.query === searchQuery ? privateSearch : undefined;
@@ -815,6 +819,48 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             />
           ))}
         </div>
+      ) : canSearchPrivate ? (
+        <ul aria-label="Super Admin inventory" className="divide-y divide-[#E6E3DD] rounded-xl border border-[#E6E3DD] bg-white dark:divide-[#343D44] dark:border-[#343D44] dark:bg-[#171C20]">
+          {filteredProperties.map(p => {
+            const amount = primaryAmountForProperty(p);
+            const verified = p.verificationStatus === VerificationStatus.VERIFIED;
+            return (
+              <li key={p.id} className="grid grid-cols-2 items-center gap-x-3 gap-y-2 px-3 py-3 text-xs lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <button type="button" onClick={() => onOpenProperty(p)} className="col-span-2 min-h-11 break-words text-left lg:col-span-1">
+                  <span className="block text-sm font-semibold">{p.projectName}{p.unitNumber && ' · ' + p.unitNumber}</span>
+                  <span>{p.propertyCode} · {p.location} · {p.transactionType}</span>
+                </button>
+                <div className="break-words">
+                  <span className="block font-semibold">{showOwner && p.ownerName ? p.ownerName : 'Owner details protected'}</span>
+                  <span className="block">{p.propertyType} · {p.furnishing || '—'}</span>
+                  {p.carpetAreaSqFt > 0 ? formatNumber(p.carpetAreaSqFt) + ' sq.ft carpet' : '—'}{p.builtUpAreaSqFt ? ' · ' + formatNumber(p.builtUpAreaSqFt) + ' sq.ft BUA' : ''}
+                </div>
+                <div>
+                  <span className="block font-semibold">{amount > 0 ? formatIndianCurrency(amount, isRentalTab(p.tab)) : 'Price on Request'}</span>
+                  {formatRateForBasis(p, AreaRateBasis.BUILT_UP, false)}
+                </div>
+                <div>
+                  <span className={verified ? 'font-semibold text-green-700 dark:text-green-300' : 'font-semibold text-amber-800 dark:text-amber-300'}>
+                    {verified ? 'TLC Verified' : 'Needs verification'}
+                  </span>
+                  <span className="block">{p.approvalStatus} · {p.availabilityStatus}</span>
+                </div>
+                <div className="flex flex-wrap justify-end gap-1">
+                  <button type="button" aria-label={'Shortlist ' + p.propertyCode} aria-pressed={shortlistIds.includes(p.id)}
+                    onClick={() => toggleShortlist(p.id)} className="grid h-11 w-11 place-items-center rounded-lg border">
+                    <Bookmark className="h-4 w-4" fill={shortlistIds.includes(p.id) ? 'currentColor' : 'none'} />
+                  </button>
+                  <button type="button" aria-label={'Edit ' + p.propertyCode} title="Edit listing" onClick={() => startUploadProperty(p)} className="grid h-11 w-11 place-items-center rounded-lg border">
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button type="button" aria-label={'Share ' + p.propertyCode + ' on WhatsApp'} title="Share on WhatsApp" onClick={() => onShareProperties([p])} className="grid h-11 w-11 place-items-center rounded-lg bg-green-800 text-white">
+                    <WhatsAppIcon className="h-5 w-5" />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       ) : (
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-x-auto">
           <table className="w-full text-left text-xs">
