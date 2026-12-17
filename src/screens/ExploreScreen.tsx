@@ -819,9 +819,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             />
           ))}
         </div>
-       ) : canSearchPrivate ? (
+      ) : canSearchPrivate ? (
         <ul aria-label="Super Admin inventory" className="divide-y divide-[#E6E3DD] rounded-xl border border-[#E6E3DD] bg-white dark:divide-[#343D44] dark:border-[#343D44] dark:bg-[#171C20]">
-          {displayedProperties.map(p => {
+          {filteredProperties.map(p => {
             const amount = primaryAmountForProperty(p);
             const verified = p.verificationStatus === VerificationStatus.VERIFIED;
             return (
