@@ -147,6 +147,7 @@ export interface TlcDataRepository {
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
   createProjectDraft(project: DirectoryProject): Promise<boolean>;
+  transitionProjectDraft?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
   applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
   saveProjectEdit(project: DirectoryProject, changes: Partial<DirectoryProject>): Promise<Partial<DirectoryProject>>;
 
@@ -1019,6 +1020,21 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `SELECT payload FROM tlc_projects ORDER BY official_name ASC`
       );
       return rows.map((r) => r.payload);
+    },
+
+    // Atomic state and audit append for private draft records. Publication remains
+    // disabled at public routes until the full authorization integration is mounted.
+    async transitionProjectDraft(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean> {
+      if (!id.startsWith('TLC-PRJ-DRAFT-') || event.from !== expected) return false;
+      const rows = await safeQuery<{id:string}>(
+        `UPDATE tlc_projects SET payload = jsonb_set(
+          jsonb_set(payload, '{publicationState}', to_jsonb($3::text)),
+          '{publicationHistory}', COALESCE(payload->'publicationHistory', '[]'::jsonb) || jsonb_build_array($4::jsonb)),
+          updated_at = NOW()
+          WHERE id = $1 AND payload->>'division' = 'Commercial'
+          AND COALESCE(payload->>'publicationState', 'Draft') = $2
+          RETURNING id`, [id, expected, event.to, JSON.stringify(event)]);
+      return rows.length === 1;
     },
 
     async createProjectDraft(project) {
