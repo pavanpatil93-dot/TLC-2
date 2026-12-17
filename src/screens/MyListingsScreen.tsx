@@ -3,6 +3,7 @@ import { Building2, Edit3, Plus, Search, Share2 } from 'lucide-react';
 import {
   ArchiveStatus,
   AvailabilityStatus,
+  FurnishingType,
   PropertyItem,
   VerificationStatus,
   UserRole,
@@ -33,6 +34,36 @@ function promotionReady(item: PropertyItem): boolean {
     primaryAmountForProperty(item) > 0 && Boolean(item.builtUpAreaSqFt && item.builtUpAreaSqFt > 0);
 }
 
+type EditPatch = Partial<Pick<PropertyItem,'priceOrRent'|'carpetAreaSqFt'|'builtUpAreaSqFt'|'furnishing'|'bathrooms'|'ceilingHeightFt'|'powerLoadKw'>>;
+function ReviewedListingEdit({item,submit}:{item:PropertyItem;submit:(id:string,patch:EditPatch)=>Promise<boolean>}){
+  const [expanded,setExpanded]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [draft,setDraft]=useState<Record<string,string>>({});
+  const fields=[['priceOrRent',isRentalTab(item.tab)?'New monthly rent (₹)':'New asking sale price (₹)'],['carpetAreaSqFt','New carpet area (sq.ft)'],['builtUpAreaSqFt','New built-up area (sq.ft)'],['bathrooms','Washrooms'],['ceilingHeightFt','Ceiling height (ft)'],['powerLoadKw','Power load (kW)']] as const;
+  const save=async(e:React.FormEvent)=>{
+    e.preventDefault();if(busy)return;setError('');
+    const patch:EditPatch={};
+    for(const [key,label] of fields){
+      const raw=draft[key]?.trim();if(!raw)continue;
+      const n=Number(raw);
+      if(!Number.isFinite(n)||n<0||(['priceOrRent','carpetAreaSqFt','builtUpAreaSqFt'].includes(key)&&n<=0)|| (key==='bathrooms'&&!Number.isInteger(n))){setError('Enter a valid '+label.toLowerCase()+'.');return;}
+      if(n!==item[key]) Object.assign(patch,{[key]:n});
+    }
+    if(draft.furnishing&&draft.furnishing!==item.furnishing)patch.furnishing=draft.furnishing as FurnishingType;
+    if(!Object.keys(patch).length){setError('Enter at least one changed value.');return;}
+    setBusy(true);try{if(await submit(item.id,patch)){setExpanded(false);setDraft({});}else setError('Changes were not confirmed. Refresh your listing before retrying.');}catch{setError('Changes were not confirmed. Refresh before retrying.');}finally{setBusy(false);}
+  };
+  return <div className="w-full">
+    <button type="button" aria-expanded={expanded} onClick={()=>{setExpanded(v=>!v);setError('');}} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Edit price &amp; specifications</button>
+    {expanded&&<form onSubmit={save} className="mt-2 grid gap-2 rounded-lg border p-3 text-xs sm:grid-cols-2">
+      <p className="sm:col-span-2">Enter only the values you want to change. Updated listings return to TLC verification before going live. Existing photos and confidential details are not overwritten.</p>
+      {fields.map(([key,label])=><label key={key} className="space-y-1">{label}<input type="number" min="0" step={key==='bathrooms'?'1':'any'} value={draft[key]??''} placeholder={item[key]==null?'Not recorded':String(item[key])} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2 text-base"/></label>)}
+      <label className="space-y-1">New furnishing<select value={draft.furnishing??''} onChange={e=>setDraft(d=>({...d,furnishing:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2"><option value="">Keep current</option>{Object.values(FurnishingType).map(v=><option key={v}>{v}</option>)}</select></label>
+      {error&&<p role="alert" className="sm:col-span-2 text-[#B84514]">{error}</p>}
+      <button disabled={busy} className="min-h-11 rounded-lg bg-[#E96932] px-3 font-semibold disabled:opacity-50" type="submit">{busy?'Submitting…':'Submit changes for review'}</button>
+    </form>}
+  </div>
+}
+
 export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
   onOpenProperty,
   onShareProperties,
@@ -42,6 +73,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
     ownListingSummaries = [],
     ownListingSummaryStatus = 'loading',
     refreshOwnListingSummaries,
+    submitOwnListingEdit,
     properties,
     enquiries,
     setRoute,
@@ -144,7 +176,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Promotion checks use recorded approval, verification, availability, price and built-up area; not a guarantee of publication or ranking. Paid promotion and lead billing are not enabled by this workspace. Project-only enquiries without an account-linked property are not attributed here.</p>
       </section>}
       {roleCategory!=='admin' && ownListingSummaryStatus!=='ready' && <div role="status" className="rounded-lg border p-3 text-xs">{ownListingSummaryStatus==='loading'?'Loading your account listings…':'Unable to load your account listings.'}<button type="button" onClick={()=>void refreshOwnListingSummaries?.()} className="min-h-11 px-3 font-semibold text-[#B84514]">Retry</button></div>}
-      {roleCategory!=='admin' && <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">For pricing, unit details or photo corrections, contact TLC for a reviewed edit. Availability updates do not approve a listing.</p>}
+      {roleCategory!=='admin' && <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit changed pricing and specifications for TLC review. For unit details or photo corrections, use Request edit. Availability updates do not approve a listing.</p>}
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34]">
@@ -277,6 +309,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                       <span>Edit &amp; Photos</span>
                     </button> : <a href={'https://wa.me/919766880099?text='+encodeURIComponent('Hi TLC, please help me review changes for listing '+item.propertyCode)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Request edit</a>}
 
+                    {roleCategory!=='admin' && submitOwnListingEdit && <ReviewedListingEdit key={activeAccount.id+':'+item.id} item={item} submit={submitOwnListingEdit}/>}
                     {(roleCategory === 'admin' || (roleCategory === 'broker' && ownListingSummaries.some(p=>p.id===item.id && p.isLive===true))) && (
                       <button
                         type="button"
