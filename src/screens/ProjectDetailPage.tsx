@@ -219,7 +219,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   return (
     <div className="max-w-6xl mx-auto space-y-3 sm:space-y-5">
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <button
           type="button"
           onClick={() => setRoute('projects')}
@@ -229,7 +229,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <span>Back to Project Directory</span>
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={handleCopyCanonicalUrl}
@@ -311,7 +311,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               </div>
 
               {project.id === 'prj-cp-0197' && <p className="text-xs font-bold uppercase tracking-wide text-[#B84514] dark:text-[#F48A5D]">TLC Leasing Mandate</p>}
-              <h1 className="text-xl sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
+              <h1 className="text-2xl leading-tight sm:text-3xl font-bold tracking-tight break-words text-[#202629] dark:text-[#F5F5F2]">
                 {project.officialName}
               </h1>
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] flex flex-wrap items-center gap-1.5">
@@ -329,7 +329,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               </div>
             </div>
 
-            <div className="border-t border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] grid grid-cols-2 sm:grid-cols-3 gap-px text-xs">
+            <div className="border-t border-[#ECE9E3] dark:border-[#252C32] bg-[#FFF5EF] dark:bg-[#28201C] grid grid-cols-2 sm:grid-cols-3 gap-px text-xs">
               <div className="min-w-0 border-t border-[#ECE9E3] dark:border-[#252C32] p-3 sm:p-4">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Verified listings</div>
                 <div className="mt-0.5 text-lg font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
@@ -398,12 +398,12 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             subtitle={`${project.locality}, Pune`}
             projectGallery={media.projectGallery}
             towerGalleries={media.towerGalleries}
-            aspectClassName="aspect-[16/10] sm:aspect-[16/9]"
+            aspectClassName="aspect-[4/3] sm:aspect-[16/9]"
           />
 
           {/* Structured Building Specifications */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 space-y-3">
-            <h2 className="text-sm font-bold flex items-center gap-1.5 text-[#202629] dark:text-[#F5F5F2]">
+            <h2 className="text-base sm:text-sm font-bold flex items-center gap-1.5 text-[#202629] dark:text-[#F5F5F2]">
               <Building2 className="w-4 h-4 text-[#E96932]" />
               <span>Building Specifications &amp; Campus Profile</span>
             </h2>
@@ -432,6 +432,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   <div className="mt-0.5 font-mono-num font-semibold">{project.totalFloors}</div>
                 </div>
               )}
+              {project.areaRange && <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words"><div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Recorded project area range</div><div className="mt-0.5 font-semibold">{project.areaRange}</div></div>}
               {project.configurationsSummary && (
                 <div className="min-w-0 p-2.5 sm:p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] break-words">
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Configurations</div>
