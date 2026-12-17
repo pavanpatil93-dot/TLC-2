@@ -57,7 +57,7 @@ class StoreSessionTests(unittest.TestCase):
         self.js("fixture.edit('delayed')")
         self.pending(index)
         self.login('staff-b')
-        self.complete(index, {'ok': True, 'item': {'id':'fixture-unit', 'approvalStatus':'Draft'}})
+        self.complete(index, {'ok': True, 'item': {'id':'fixture-unit', 'portfolio':'Commercial', 'approvalStatus':'Draft'}})
         self.assertEqual(self.result('delayed'), {'saved': False})
         self.assertNotIn('fixture-unit', self.js("fixture.propertyIds()"))
 
@@ -66,7 +66,7 @@ class StoreSessionTests(unittest.TestCase):
         index = self.hold('PATCH /api/properties/fixture-unit')
         self.js("fixture.edit('current')")
         self.pending(index)
-        self.complete(index, {'ok': True, 'item': {'id':'fixture-unit', 'projectName':'Synthetic Project', 'approvalStatus':'Draft'}})
+        self.complete(index, {'ok': True, 'item': {'id':'fixture-unit', 'portfolio':'Commercial', 'projectName':'Synthetic Project', 'approvalStatus':'Draft'}})
         self.assertEqual(self.result('current'), {'saved': True})
         self.wait("fixture.propertyIds().includes('fixture-unit')")
 
