@@ -324,6 +324,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               const towerCount = Object.keys(media.towerGalleries).length;
 
               return (
+                <div key={prj.id} className="flex min-w-0 flex-col gap-2">
                 <ProjectCard
                   key={prj.id}
                   project={prj}
@@ -340,6 +341,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                       : undefined
                   }
                 />
+                {prj.developerStockStatus === 'Sold Out' && <div className="rounded-lg border p-3 text-sm"><p className="font-semibold">Developer stock sold out</p><p className="mt-1">Lease, resale and pre-leased opportunities may still be available.</p><a className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+prj.officialName+' in '+prj.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}
+                </div>
               );
             })}
           </div>
