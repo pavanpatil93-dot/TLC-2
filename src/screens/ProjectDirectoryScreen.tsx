@@ -196,7 +196,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     if (!canEdit || !officialName.trim() || !locality.trim() || !constructionStatus || saving) return;
     const session=getSessionGeneration();
     const fields={officialName,developerName,locality,reraNumber,constructionStatus,areaRange,priceRange,expectedPossession,configurationsSummary,...projectSpecs};
-    const changes=editing?Object.fromEntries(Object.entries(fields).filter(([k,v])=>v!==editing[k as keyof typeof fields])):fields;
+    const changes=editing?Object.fromEntries(Object.entries(fields).filter(([k,v])=>v.trim()!==String(editing[k as keyof typeof fields]??'').trim())):fields;
     if(editing&&!Object.keys(changes).length){closeEditor();return;}
     setSaving(true);setSaveError('');
     try {
