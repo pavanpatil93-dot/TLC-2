@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/screens/DashboardScreen.tsx'
+      - 'src/components/AppShell.tsx'
       - 'tests/mobile-homepage-browser.test.py'
       - '.github/workflows/mobile-homepage-acceptance.yml'
 permissions:
