@@ -1,4 +1,4 @@
-import { apiRequest } from '../lib/apiClient';
+import { apiRequest, getSessionGeneration } from '../lib/apiClient';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import React, { useMemo, useState } from 'react';
 import {
@@ -79,14 +79,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 
   // Add project form state
   const [officialName, setOfficialName] = useState('');
-  const [developerName, setDeveloperName] = useState('Panchshil Realty');
+  const [developerName, setDeveloperName] = useState('');
   const [division, setDivision] = useState<'Commercial' | 'Residential'>('Commercial');
-  const [locality, setLocality] = useState('Kharadi');
+  const [locality, setLocality] = useState('');
   const [reraNumber, setReraNumber] = useState('');
   const [constructionStatus, setConstructionStatus] =
-    useState<DirectoryProject['constructionStatus']>('Ready to Move');
-  const [areaRange, setAreaRange] = useState('500 - 5,000 sq.ft carpet');
-  const [priceRange, setPriceRange] = useState('Price on Request');
+    useState<DirectoryProject['constructionStatus'] | ''>('');
+  const [areaRange, setAreaRange] = useState('');
+  const [priceRange, setPriceRange] = useState('');
 
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,6 +160,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     };
   };
 
+  const [expectedPossession,setExpectedPossession]=useState('');
+  const [configurationsSummary,setConfigurationsSummary]=useState('');
   const openEditor = (project: DirectoryProject) => {
     setEditing(project);
     setOfficialName(project.officialName);
@@ -169,71 +171,40 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     setConstructionStatus(project.constructionStatus);
     setAreaRange(project.areaRange);
     setPriceRange(project.priceRange);
+    setExpectedPossession(project.expectedPossession || '');setConfigurationsSummary(project.configurationsSummary || '');
     setSaveError('');
     setAddOpen(true);
   };
 
   const closeEditor = () => {
-    if (saving) return;
     setEditing(null);
     setAddOpen(false);
     setOfficialName('');
-    setDeveloperName('Panchshil Realty');
-    setLocality('Kharadi');
+    setDeveloperName('');
+    setLocality('');
     setReraNumber('');
-    setConstructionStatus('Ready to Move');
-    setAreaRange('500 - 5,000 sq.ft carpet');
-    setPriceRange('Price on Request');
+    setConstructionStatus('');
+    setAreaRange('');
+    setPriceRange('');setExpectedPossession('');setConfigurationsSummary('');
     setSaveError('');
   };
 
   const handleAddProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!officialName.trim() || saving) return;
-    if (editing) {
-      if (!canEdit) return;
-      const fields = { officialName, developerName, locality, reraNumber, constructionStatus, areaRange, priceRange };
-      const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) =>
-        value !== editing[key as keyof typeof fields]));
-      if (!Object.keys(changes).length) { closeEditor(); return; }
-      setSaving(true);
-      setSaveError('');
-      try {
-        const result = await apiRequest<{ project: DirectoryProject }>(
-          '/api/admin/projects/' + encodeURIComponent(editing.id),
-          { method: 'PATCH', body: JSON.stringify(changes) }
-        );
-        const project = result.data?.project;
-        if (!result.ok || project?.id !== editing.id) {
-          setSaveError(result.message || 'Project could not be saved. Try again.');
-          return;
-        }
-        upsertProject(project);
-        closeEditor();
-      } finally { setSaving(false); }
-      return;
-    }
-    upsertProject({
-      id: `TLC-PRJ-${Date.now().toString().slice(-4)}`,
-      officialName: officialName.trim(),
-      developerId: 'DEV-CUSTOM',
-      developerName: developerName.trim(),
-      division,
-      category: division,
-      subcategory: division === 'Commercial' ? 'Commercial Towers' : 'Apartments',
-      zone: 'Pune',
-      locality: locality.trim(),
-      reraNumber: reraNumber.trim() || 'Verification Pending',
-      verificationStatus: 'Needs Review',
-      constructionStatus,
-      expectedPossession: constructionStatus,
-      areaRange: areaRange.trim(),
-      priceRange: priceRange.trim(),
-      configurationsSummary: division === 'Commercial' ? 'Office & Retail' : '2, 3 BHK Residences',
-    });
-    setOfficialName('');
-    setReraNumber('');
-    setAddOpen(false);
+    if (!canEdit || !officialName.trim() || !locality.trim() || !constructionStatus || saving) return;
+    const session=getSessionGeneration();
+    const fields={officialName,developerName,locality,reraNumber,constructionStatus,areaRange,priceRange,expectedPossession,configurationsSummary};
+    const changes=editing?Object.fromEntries(Object.entries(fields).filter(([k,v])=>v!==editing[k as keyof typeof fields])):fields;
+    if(editing&&!Object.keys(changes).length){closeEditor();return;}
+    setSaving(true);setSaveError('');
+    try {
+      const result=await apiRequest<{project:DirectoryProject}>(editing?'/api/admin/projects/'+encodeURIComponent(editing.id):'/api/admin/projects',{method:editing?'PATCH':'POST',body:JSON.stringify(changes)});
+      if(session!==getSessionGeneration())return;
+      const project=result.data?.project;
+      if(!result.ok||!project?.id||(editing?project.id!==editing.id:!project.id.startsWith('TLC-PRJ-DRAFT-'))){setSaveError(result.message||'Save not confirmed. Your entries are preserved.');return;}
+      upsertProject(project);closeEditor();
+    }catch{if(session===getSessionGeneration())setSaveError('Save not confirmed. Check the connection and search before retrying.');}
+    finally{setSaving(false);}
   };
 
   return (
@@ -465,14 +436,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       {/* Add Project Modal */}
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
-          <div className="fixed inset-0 bg-black/45" onClick={closeEditor} />
+          <div className="fixed inset-0 bg-black/45" onClick={()=>{if(!saving)closeEditor();}} />
           <form
             onSubmit={handleAddProject}
             className="relative z-10 max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <h3 className="text-base font-bold">{editing ? 'Edit project' : 'Add Directory Project'}</h3>
-              <button type="button" onClick={closeEditor}>
+              <button type="button" onClick={()=>{if(!saving)closeEditor();}}>
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -512,7 +483,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 <label className="block font-medium mb-1">Locality</label>
                 <input
                   type="text"
-                  value={locality}
+                  required value={locality}
                   onChange={(e) => setLocality(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                 />
@@ -532,12 +503,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               <div>
                 <label className="block font-medium mb-1">Construction Status</label>
                 <select
-                  value={constructionStatus}
+                  required value={constructionStatus}
                   onChange={(e) =>
                     setConstructionStatus(e.target.value as DirectoryProject['constructionStatus'])
                   }
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                 >
+                  <option value="" disabled>Select confirmed status</option>
                   <option value="Ready to Move">Ready to Move</option>
                   <option value="Completed">Completed</option>
                   <option value="Under Construction">Under Construction</option>
@@ -563,11 +535,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
               />
             </div>
+            <label className="block font-medium">Expected possession<input className="mt-1 w-full min-h-11 rounded-lg border px-3 text-base bg-transparent" value={expectedPossession} onChange={e=>setExpectedPossession(e.target.value)}/></label>
+            <label className="block font-medium">Configurations / specifications<textarea className="mt-1 w-full min-h-20 rounded-lg border p-3 text-base bg-transparent" value={configurationsSummary} onChange={e=>setConfigurationsSummary(e.target.value)}/></label>
+            {!editing && <p className="text-xs text-slate-600">New projects are saved privately for review. They are not published automatically.</p>}
             {saveError && <p role="alert" className="text-red-600">{saveError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={closeEditor}
+                onClick={()=>{if(!saving)closeEditor();}}
                 className="px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D]"
               >
                 Cancel
@@ -577,7 +552,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 disabled={saving}
                 className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
               >
-                {saving ? 'Saving…' : 'Save Project'}
+                {saving ? 'Saving…' : editing?'Save Project':'Save private draft'}
               </button>
             </div>
           </form>

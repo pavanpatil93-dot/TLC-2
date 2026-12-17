@@ -1,6 +1,7 @@
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
+import { parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
@@ -1364,12 +1365,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // TLC Master Sheet without mandatory project verification (individual
   // property verification & confidential data protections remain enforced).
   // =========================================================================
+  app.post('/api/admin/projects', requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'), async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const draft=parseProjectDraft(req.body);
+      if(!draft){res.status(400).json({ok:false,message:'Enter project name, locality and confirmed construction status.'});return;}
+      if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicates.'});return;}
+      const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+      if(projectDraftDuplicate(draft,[...live.projects,...stored])||!await db.createProjectDraft(draft)){res.status(409).json({ok:false,message:'Matching project exists. Search the directory and edit it instead.'});return;}
+      res.status(201).json({ok:true,project:draft});
+    }catch(err){handleRouteError(res,err);}
+  });
   app.patch('/api/admin/projects/:id', requirePermission(
     p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ), async (req, res) => {
     try {
       const fields = ['officialName', 'developerName', 'locality', 'reraNumber',
-        'constructionStatus', 'areaRange', 'priceRange'] as const;
+        'constructionStatus', 'areaRange', 'priceRange', 'expectedPossession', 'configurationsSummary'] as const;
       const changes: Partial<DirectoryProject> = {};
       const body = req.body ?? {};
       for (const field of fields) {
@@ -1829,7 +1841,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const edited = await db.applyProjectEdits(projects).catch(() => projects);
       const original = findProjectBySlugOrId(projects, idOrSlug);
       const project = original ? edited.find(item => item.id === original.id) : findProjectBySlugOrId(edited, idOrSlug);
-      if (!project || project.division !== 'Commercial') {
+      if (!project || project.division !== 'Commercial' || isPrivateProjectDraft(project)) {
         res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
       }

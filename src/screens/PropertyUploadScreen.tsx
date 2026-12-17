@@ -87,7 +87,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     centralMediaLibrary,
     upsertProperty,
     bulkUpsertProperties,
-    upsertProject,
     reviewPropertySubmission,
     activeAccount,
     editingUploadProperty,
@@ -411,9 +410,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     return projects
       .filter(
         (pr) =>
-          pr.officialName.toLowerCase().includes(q) ||
+          pr.division==='Commercial' && !pr.id.startsWith('TLC-PRJ-DRAFT-') && (pr.officialName.toLowerCase().includes(q) ||
           pr.locality.toLowerCase().includes(q) ||
-          pr.developerName.toLowerCase().includes(q)
+          pr.developerName.toLowerCase().includes(q))
       )
       .slice(0, 6);
   }, [projects, projectSearch]);
@@ -632,32 +631,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   };
 
   const handleCreateInlineProject = () => {
-    if (!projectName.trim()) {
-      notify('Enter a project or building name first.', 'warning');
-      return;
-    }
-    const newId = `PRJ-${Date.now().toString().slice(-5)}`;
-    upsertProject({
-      id: newId,
-      officialName: projectName.trim(),
-      developerId: `DEV-${Date.now().toString().slice(-4)}`,
-      developerName: developerName.trim() || 'Independent Developer',
-      division: meta.portfolio,
-      category: propertyType,
-      subcategory: tab,
-      zone: 'Pune',
-      locality: location,
-      reraNumber: newProjRera.trim() || 'Pending RERA',
-      verificationStatus: 'Needs Review',
-      constructionStatus: tab === InventoryTab.UNDER_CONSTRUCTION ? 'Under Construction' : 'Completed',
-      expectedPossession: possession || 'Immediate',
-      areaRange: carpetArea ? `${carpetArea} sq.ft.` : 'Custom',
-      priceRange: amountNum ? formatIndianCurrency(amountNum, isRental) : 'On Request',
-      configurationsSummary: `${propertyType} · ${location}`,
-    });
-    setSelectedProjectId(newId);
+    notify('Enter the building name without a directory ID. TLC can register the project separately from Add Project in the project directory.','info');
     setShowNewProject(false);
-    setNewProjRera('');
   };
 
   // Reusable approved Project & Tower photographs for the currently selected project
@@ -1225,7 +1200,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       onClick={handleCreateInlineProject}
                       className="px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
                     >
-                      Save &amp; Link Project
+                      Continue without directory link
                     </button>
                   </div>
                 )}
