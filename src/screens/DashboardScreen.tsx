@@ -703,23 +703,19 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
           <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Explore offices, shops, showrooms and pre-leased investments across Pune.</p>
         </div>
-        <a href="https://wa.me/919766880099?text=Hi%20TLC%2C%20I%20need%20help%20finding%20a%20commercial%20property%20in%20Pune."
-          target="_blank" rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#166534] text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC] text-xs font-semibold">
-          <WhatsAppIcon className="w-4 h-4" /> Send requirement
-        </a>
+
       </header>
       {/* Public commercial discovery: no internal status controls */}
-      <section aria-label="Property search and filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-3 shadow-sm">
+      <section aria-label="Property search and filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-4 space-y-2 shadow-sm">
         <form onSubmit={e => { e.preventDefault(); focusResults(); }} className="flex gap-2 items-center rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-1.5">
           <Search className="ml-2 w-5 h-5 text-[#E96932] shrink-0"/>
-          <input type="search" aria-label="Search commercial properties" placeholder="Search project, building or location" value={quickSearch} onChange={e => setQuickSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent px-1 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"/>
+          <input type="search" aria-label="Search commercial properties" placeholder="Search project or location" value={quickSearch} onChange={e => setQuickSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent px-1 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"/>
           <button type="submit" className="min-h-11 rounded-lg bg-[#E96932] text-[#121619] px-3 sm:px-5 font-semibold text-sm">Search</button>
         </form>
         <div className="grid gap-2.5 lg:grid-cols-[1.2fr_1fr] lg:items-end">
           <div>
             <h2 className="text-sm font-semibold mb-2">Property type</h2>
-            <div className="grid grid-cols-2 min-[400px]:grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-4 gap-1">
               {([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon}) => (
                 <button key={label} type="button" aria-pressed={typeFilter === label} onClick={() => setTypeFilter(label)} className={`min-h-11 flex flex-col sm:flex-row items-center justify-center gap-1 rounded-lg border px-1 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#E96932] ${typeFilter === label ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]' : 'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`}>
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true"/><span className="break-words">{label}</span>
@@ -738,7 +734,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
         <div className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2 flex flex-wrap items-center gap-1.5">
           <span className="flex items-center gap-1.5 text-xs font-semibold"><MapPin className="w-4 h-4"/>Top locations</span>
-          <div className="order-3 lg:order-none flex w-full lg:w-auto lg:flex-1 min-w-0 overflow-x-auto gap-1.5 pb-1">
+          <div className="order-3 lg:order-none flex w-full lg:w-auto lg:flex-1 min-w-0 overflow-x-auto gap-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {['All',...PRIORITY_LOCATIONS].map(loc => <button key={loc} type="button" aria-pressed={selectedLocation===loc} className={chipClass(selectedLocation===loc)+' shrink-0'} onClick={() => setSelectedLocation(loc)}>{loc==='All'?'All Pune':loc}</button>)}
           </div>
           <button type="button" aria-expanded={moreFilters} aria-controls="home-advanced-filters" className={chipClass(moreFilters)+' ml-auto lg:ml-0 inline-flex items-center gap-1.5'} onClick={()=>setMoreFilters(v=>!v)}><SlidersHorizontal className="w-4 h-4"/>More filters{advancedCount > 0 ? ` (${advancedCount})` : ''}</button>
@@ -746,7 +742,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
         <div role="group" aria-label="Furnishing" className="flex flex-wrap items-center gap-2 border-t border-[#ECE9E3] pt-3 dark:border-[#2F373D]">
         <h2 className="text-sm font-semibold">Furnishing</h2>
-        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-1">
+        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {(['All', ...Object.values(FurnishingType)] as const).map(option => (
             <button key={option} type="button" aria-pressed={furnishingFilter === option}
               className={chipClass(furnishingFilter === option) + ' shrink-0 min-h-11'}
@@ -770,6 +766,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           {([['Search', quickSearch.trim(), () => setQuickSearch('')], ['Type', typeFilter !== 'All' ? typeFilter : '', () => setTypeFilter('All')], ['Transaction', txFilter !== 'All' ? txFilter : '', () => { setTxFilter('All'); setMaxBudget(null); setSortBy('Newest'); }], ['Location', selectedLocation !== 'All' ? selectedLocation : '', () => setSelectedLocation('All')], ['Fit-out', furnishingFilter !== 'All' ? furnishingFilter : '', () => setFurnishingFilter('All')], ['Budget', maxBudget != null ? 'Up to ₹' + formatNumber(maxBudget) : '', () => setMaxBudget(null)], ['Area', areaRangeKey !== '-' ? AREA_PRESETS.find(ap => `${ap.min??''}-${ap.max??''}` === areaRangeKey)?.label || areaRangeKey : '', () => setAreaRangeKey('-')]] as [string, string, () => void][]).filter(([,value])=>Boolean(value)).map(([label,value,clear])=><button key={label} type="button" onClick={clear} aria-label={'Remove '+label+' filter: '+value} className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-lg border border-[#E6E3DD] dark:border-[#343D44] px-2 text-left text-[#525A5F] dark:text-[#B4BDC2] focus-visible:outline-2 focus-visible:outline-[#E96932]"><span className="truncate">{value}</span><span aria-hidden="true" className="shrink-0">×</span></button>)}
         </div>}
       </section>
+        <a href="https://wa.me/919766880099?text=Hi%20TLC%2C%20I%20need%20help%20finding%20a%20commercial%20property%20in%20Pune."
+          target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#166534] text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC] text-xs font-semibold">
+          <WhatsAppIcon className="w-4 h-4" /> Send requirement
+        </a>
       {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory could not refresh. Displayed listings may be out of date.</span><button type="button" className="min-h-11 rounded-lg border border-current px-3 font-semibold" onClick={() => void retryInventory()} disabled={refreshingInventory}>{refreshingInventory ? 'Refreshing…' : 'Retry'}</button></div>}
       {giaProject && hasGiaInventory && !inventoryLoadError && !hasActiveFilters && (
         <button type="button" onClick={() => openProjectPage(giaProject)}
