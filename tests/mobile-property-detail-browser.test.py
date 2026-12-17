@@ -57,7 +57,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('heading', name='Verified Specifications & Commercial Terms')).to_be_visible()
         page.get_by_role('button', name='Share on WhatsApp', exact=True).first.click()
         expect(page.get_by_role('heading', name='Executive WhatsApp Share')).to_be_visible()
-        expect(page.get_by_role('button', name='Send via WhatsApp')).to_be_visible()
+        expect(page.get_by_role('link', name='Send via WhatsApp')).to_be_visible()
         page.get_by_role('button', name='Close share dialog').click()
         action = page.get_by_role('link', name='WhatsApp enquiry', exact=True)
         expect(action).to_have_attribute('href', __import__('re').compile(r'^https://wa\.me/919766880099\?text='))
