@@ -1391,9 +1391,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const body=req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           Object.keys(body).some(k=>!['action','reason'].includes(k)) ||
-          !['submit','withdraw'].includes(body.action) || typeof body.reason !== 'string' ||
+          !['submit','withdraw','reopen'].includes(body.action) || typeof body.reason !== 'string' ||
           !body.reason.trim() || body.reason.length>500) {
-        res.status(400).json({ok:false,message:'Only review submission and withdrawal are currently enabled.'}); return;
+        res.status(400).json({ok:false,message:'Only review submission, withdrawal and reopening are currently enabled.'}); return;
       }
       if (!id.startsWith('TLC-PRJ-DRAFT-') || !db.transitionProjectDraft) {
         res.status(404).json({ok:false,message:'Draft workflow unavailable.'}); return;
