@@ -3,6 +3,7 @@ import { Building2, Edit3, Plus, Search, Share2 } from 'lucide-react';
 import {
   ArchiveStatus,
   AvailabilityStatus,
+  FurnishingType,
   PropertyItem,
   VerificationStatus,
   UserRole,
@@ -33,6 +34,36 @@ function promotionReady(item: PropertyItem): boolean {
     primaryAmountForProperty(item) > 0 && Boolean(item.builtUpAreaSqFt && item.builtUpAreaSqFt > 0);
 }
 
+type EditPatch = Partial<Pick<PropertyItem,'priceOrRent'|'carpetAreaSqFt'|'builtUpAreaSqFt'|'furnishing'|'bathrooms'|'ceilingHeightFt'|'powerLoadKw'>>;
+function ReviewedListingEdit({item,submit}:{item:PropertyItem;submit:(id:string,patch:EditPatch)=>Promise<boolean>}){
+  const [expanded,setExpanded]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [draft,setDraft]=useState<Record<string,string>>({});
+  const fields=[['priceOrRent',isRentalTab(item.tab)?'New monthly rent (₹)':'New asking sale price (₹)'],['carpetAreaSqFt','New carpet area (sq.ft)'],['builtUpAreaSqFt','New built-up area (sq.ft)'],['bathrooms','Washrooms'],['ceilingHeightFt','Ceiling height (ft)'],['powerLoadKw','Power load (kW)']] as const;
+  const save=async(e:React.FormEvent)=>{
+    e.preventDefault();if(busy)return;setError('');
+    const patch:EditPatch={};
+    for(const [key,label] of fields){
+      const raw=draft[key]?.trim();if(!raw)continue;
+      const n=Number(raw);
+      if(!Number.isFinite(n)||n<0||(['priceOrRent','carpetAreaSqFt','builtUpAreaSqFt'].includes(key)&&n<=0)|| (key==='bathrooms'&&!Number.isInteger(n))){setError('Enter a valid '+label.toLowerCase()+'.');return;}
+      if(n!==item[key]) Object.assign(patch,{[key]:n});
+    }
+    if(draft.furnishing&&draft.furnishing!==item.furnishing)patch.furnishing=draft.furnishing as FurnishingType;
+    if(!Object.keys(patch).length){setError('Enter at least one changed value.');return;}
+    setBusy(true);try{if(await submit(item.id,patch)){setExpanded(false);setDraft({});}else setError('Changes were not confirmed. Refresh your listing before retrying.');}catch{setError('Changes were not confirmed. Refresh before retrying.');}finally{setBusy(false);}
+  };
+  return <div className="w-full">
+    <button type="button" aria-expanded={expanded} onClick={()=>{setExpanded(v=>!v);setError('');}} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Edit price &amp; specifications</button>
+    {expanded&&<form onSubmit={save} className="mt-2 grid gap-2 rounded-lg border p-3 text-xs sm:grid-cols-2">
+      <p className="sm:col-span-2">Enter only the values you want to change. Updated listings return to TLC verification before going live. Existing photos and confidential details are not overwritten.</p>
+      {fields.map(([key,label])=><label key={key} className="space-y-1">{label}<input type="number" min="0" step={key==='bathrooms'?'1':'any'} value={draft[key]??''} placeholder={item[key]==null?'Not recorded':String(item[key])} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2 text-base"/></label>)}
+      <label className="space-y-1">New furnishing<select value={draft.furnishing??''} onChange={e=>setDraft(d=>({...d,furnishing:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2"><option value="">Keep current</option>{Object.values(FurnishingType).map(v=><option key={v}>{v}</option>)}</select></label>
+      {error&&<p role="alert" className="sm:col-span-2 text-[#B84514]">{error}</p>}
+      <button disabled={busy} className="min-h-11 rounded-lg bg-[#E96932] px-3 font-semibold disabled:opacity-50" type="submit">{busy?'Submitting…':'Submit changes for review'}</button>
+    </form>}
+  </div>
+}
+
 export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
   onOpenProperty,
   onShareProperties,
@@ -42,6 +73,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
     ownListingSummaries = [],
     ownListingSummaryStatus = 'loading',
     refreshOwnListingSummaries,
+    submitOwnListingEdit,
     properties,
     enquiries,
     setRoute,
@@ -59,7 +91,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
 
   const accountListings = useMemo(() => {
     const active = properties.filter((p) => p.archiveStatus === ArchiveStatus.ACTIVE);
-    return roleCategory === 'admin' ? active : roleCategory === 'owner' ? ownListingSummaries.filter(p=>p.submittedById===activeAccount.id && p.portfolio==='Commercial') : getListingsForAccount(active, activeAccount.id, activeAccount.name);
+    return roleCategory === 'admin' ? active : getListingsForAccount(ownListingSummaries, activeAccount.id, activeAccount.name);
   }, [properties, roleCategory, activeAccount.id, activeAccount.name, ownListingSummaries]);
   const developerProjects = useMemo(() => {
     if (!isDeveloper) return [];
@@ -123,7 +155,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
             {isDeveloper ? 'Developer Project Workspace' : 'My Property Listings'}
           </h2>
           <p className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            {roleCategory==='owner' ? 'Manage availability and track publication for your submitted properties.' : 'Manage pricing, availability, photos, and verification status for your submitted units'}
+            {roleCategory!=='admin' ? 'Manage availability and track publication for your submitted properties.' : 'Manage pricing, availability, photos, and verification status for your submitted units'}
           </p>
         </div>
 
@@ -140,11 +172,11 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
       {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory refresh failed. Displayed listings may be out of date.</span><button type="button" onClick={() => void refreshLiveWorkspace()} className="min-h-11 rounded-lg border border-current px-3 font-semibold">Retry refresh</button></div>}
       {isDeveloper && <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Commercial project performance</h3><p className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">Account-linked commercial inventory and enquiries currently loaded. No estimated leads, revenue, or completed site visits.</p></div><button type="button" onClick={() => setRoute('enquiries')} className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold">Open enquiry workspace</button></div>
-        {inventoryLoadError ? <p role="status" className="text-xs text-[#B84514] dark:text-[#F48A5D]">Project figures withheld while inventory refresh is unavailable.</p> : developerProjects.length === 0 ? <p className="text-sm">No commercial listings explicitly linked to this developer account.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{developerProjects.map(project => <article key={project.key} className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2"><div><h4 className="font-semibold text-sm">{project.name}</h4><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{project.location || 'Location not recorded'}</p></div><div className="grid grid-cols-2 gap-2 text-xs">{[['Linked listings', project.listings], ['Promotion checks passed', project.ready], ['Recorded enquiries', project.enquiries], ['Site visit requests', project.visitRequests], ['Scheduled status', project.scheduled], ['Broker-attributed enquiries', project.attributed]].map(([label, value]) => <div key={label} className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] p-2"><p>{label}</p><p className="font-semibold text-base tabular-nums">{value}</p></div>)}</div><button type="button" aria-pressed={projectFilter === project.key} onClick={() => { setProjectFilter(project.key); setStatusFilter('All'); setQuery(''); }} className="min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold">View linked listings</button></article>)}</div>}
+        {ownListingSummaryStatus!=='ready' || inventoryLoadError ? <p role="status" className="text-xs text-[#B84514] dark:text-[#F48A5D]">Project figures withheld while inventory refresh is unavailable.</p> : developerProjects.length === 0 ? <p className="text-sm">No commercial listings explicitly linked to this developer account.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{developerProjects.map(project => <article key={project.key} className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2"><div><h4 className="font-semibold text-sm">{project.name}</h4><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{project.location || 'Location not recorded'}</p></div><div className="grid grid-cols-2 gap-2 text-xs">{[['Linked listings', project.listings], ['Promotion checks passed', project.ready], ['Recorded enquiries', project.enquiries], ['Site visit requests', project.visitRequests], ['Scheduled status', project.scheduled], ['Broker-attributed enquiries', project.attributed]].map(([label, value]) => <div key={label} className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] p-2"><p>{label}</p><p className="font-semibold text-base tabular-nums">{value}</p></div>)}</div><button type="button" aria-pressed={projectFilter === project.key} onClick={() => { setProjectFilter(project.key); setStatusFilter('All'); setQuery(''); }} className="min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold">View linked listings</button></article>)}</div>}
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Promotion checks use recorded approval, verification, availability, price and built-up area; not a guarantee of publication or ranking. Paid promotion and lead billing are not enabled by this workspace. Project-only enquiries without an account-linked property are not attributed here.</p>
       </section>}
-      {roleCategory==='owner' && ownListingSummaryStatus!=='ready' && <div role="status" className="rounded-lg border p-3 text-xs">{ownListingSummaryStatus==='loading'?'Loading your account listings…':'Unable to load your account listings.'}<button type="button" onClick={()=>void refreshOwnListingSummaries?.()} className="min-h-11 px-3 font-semibold text-[#B84514]">Retry</button></div>}
-      {roleCategory==='owner' && <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">For pricing, unit details or photo corrections, contact TLC for a reviewed edit. Availability updates do not approve a listing.</p>}
+      {roleCategory!=='admin' && ownListingSummaryStatus!=='ready' && <div role="status" className="rounded-lg border p-3 text-xs">{ownListingSummaryStatus==='loading'?'Loading your account listings…':'Unable to load your account listings.'}<button type="button" onClick={()=>void refreshOwnListingSummaries?.()} className="min-h-11 px-3 font-semibold text-[#B84514]">Retry</button></div>}
+      {roleCategory!=='admin' && <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit changed pricing and specifications for TLC review. For unit details or photo corrections, use Request edit. Availability updates do not approve a listing.</p>}
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34]">
@@ -190,7 +222,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
             <Building2 className="w-6 h-6 text-[#737C82] mx-auto" />
             <div className="space-y-1">
               <p className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                {(inventoryLoadError || (roleCategory==='owner' && ownListingSummaryStatus!=='ready')) && accountListings.length === 0 ? 'Listings temporarily unavailable' : accountListings.length > 0 ? 'No matching listings' : 'No listings posted under this account yet'}
+                {(inventoryLoadError || (roleCategory!=='admin' && ownListingSummaryStatus!=='ready')) && accountListings.length === 0 ? 'Listings temporarily unavailable' : accountListings.length > 0 ? 'No matching listings' : 'No listings posted under this account yet'}
               </p>
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
                 {inventoryLoadError && accountListings.length === 0 ? 'Retry the inventory refresh above.' : accountListings.length > 0 ? 'Try another project, location or verification filter.' : 'Post a property with carpet area, asking price, and interior photos to start receiving enquiries.'}
@@ -242,6 +274,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                       >
                         {item.verificationStatus}
                       </span>
+                      {roleCategory!=='admin' && <span> · {ownListingSummaries.find(p=>p.id===item.id)?.isLive===true?'Live':ownListingSummaries.find(p=>p.id===item.id)?.isLive===false?'Not live':'Publication unconfirmed'}</span>}
                       {isDeveloper && <span> · {item.approvalStatus || 'Approval not recorded'} · {promotionReady(item) ? 'Promotion checks passed' : 'Review publication requirements'}</span>}
                     </div>
                   </button>
@@ -267,7 +300,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                       <option value={AvailabilityStatus.SOLD}>Sold</option>
                     </select>
 
-                    {roleCategory!=='owner' ? <button
+                    {roleCategory==='admin' ? <button
                       type="button"
                       onClick={() => startUploadProperty(item)}
                       className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
@@ -276,7 +309,8 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                       <span>Edit &amp; Photos</span>
                     </button> : <a href={'https://wa.me/919766880099?text='+encodeURIComponent('Hi TLC, please help me review changes for listing '+item.propertyCode)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Request edit</a>}
 
-                    {(roleCategory === 'broker' || roleCategory === 'admin') && (
+                    {roleCategory!=='admin' && submitOwnListingEdit && <ReviewedListingEdit key={activeAccount.id+':'+item.id} item={item} submit={submitOwnListingEdit}/>}
+                    {(roleCategory === 'admin' || (roleCategory === 'broker' && ownListingSummaries.some(p=>p.id===item.id && p.isLive===true))) && (
                       <button
                         type="button"
                         onClick={() => onShareProperties([item])}

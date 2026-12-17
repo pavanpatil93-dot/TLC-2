@@ -27,6 +27,8 @@ with sync_playwright() as p:
         principal = {'id':'fixture-broker','email':'broker@example.invalid','name':'Synthetic Broker','phone':'9999999999','role':'Broker','status':'Active','division':'Commercial','authProvider':'email','tokenVerified':True}
         lead = {'id':'fixture-consented-lead','kind':'Property Enquiry','projectName':'Synthetic routed lead','location':'Kharadi','requesterId':'','requesterName':'Fixture Client','requesterRole':'Registered Client','message':'','status':'New','createdAt':'2026-12-17','updatedAt':'2026-12-17'}
         req = {'id':'fixture-requirement','requirementCode':'REQ-FIXTURE','postedByAccountId':principal['id'],'segment':'Commercial','status':'Active','title':'Office requirement'}
+        own = dict(inventory['items'][0],id='fixture-broker-listing',propertyCode='BROKER-FIXTURE',projectName='Synthetic broker listing',submittedById=principal['id'],isLive=False,approvalStatus='Pending Review',verificationStatus='Pending')
+        foreign = dict(own,id='foreign-listing',propertyCode='FOREIGN-FIXTURE',projectName='Foreign listing',submittedById='other-account',ownerName=principal['name'])
         def intercept(route):
 
             path = route.request.url.split('?')[0]
@@ -37,7 +39,9 @@ with sync_playwright() as p:
                     route.fulfill(json={'ok':True,'items':[lead]})
                 elif path.endswith('/api/broker-requirements'):
                     route.fulfill(json={'ok':True,'items':[req]})
-                elif path.endswith(('/api/properties/reverification','/api/brokers','/api/reverification-requests','/api/properties/mine')):
+                elif path.endswith('/api/properties/mine'):
+                    route.fulfill(json={'ok':True,'items':[own,foreign]})
+                elif path.endswith(('/api/properties/reverification','/api/brokers','/api/reverification-requests')):
                     route.fulfill(json={'ok':True,'items':[]})
                 elif path.endswith('/api/referrals/my-token'):
                     route.fulfill(json={'ok':True})
@@ -64,11 +68,19 @@ with sync_playwright() as p:
         page.get_by_role('button', name='Open menu', exact=True).click()
         page.get_by_role('dialog', name='Navigation menu').get_by_role('button', name='Broker Dashboard', exact=True).click()
         expect(page.get_by_role('heading', name='Welcome, Synthetic Broker')).to_be_visible()
+        expect(page.get_by_role('button', name='My Posted Listings 1')).to_be_visible()
         expect(page.get_by_role('button', name='My Active Requirements 1')).to_be_visible()
         expect(page.get_by_role('button', name='Active Enquiries 1')).to_be_visible()
         expect(page.get_by_text('Synthetic routed lead', exact=True)).to_be_visible()
         expect(page.get_by_text('Received lead', exact=False)).to_be_visible()
         expect(page.get_by_role('button', name='Post Property', exact=True)).to_be_visible()
+        page.get_by_role('button', name='My listings', exact=True).click()
+        expect(page.get_by_text('Synthetic broker listing',exact=True)).to_be_visible()
+        expect(page.get_by_text('Foreign listing',exact=True)).to_have_count(0)
+        expect(page.get_by_role('link',name='Request edit')).to_be_visible()
+        expect(page.get_by_role('button',name='Share',exact=True)).to_have_count(0)
+        page.get_by_role('button',name='Open menu',exact=True).click()
+        page.get_by_role('dialog',name='Navigation menu').get_by_role('button',name='Broker Dashboard',exact=True).click()
         page.get_by_role('button', name='Lead management', exact=True).click()
         expect(page.get_by_text('Synthetic routed lead', exact=True)).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Broker workspace overflow'

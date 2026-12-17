@@ -44,6 +44,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
     activeAccount,
     isStaffSession,
     properties,
+    ownListingSummaries = [],
     enquiries,
     addEnquiry,
     updateEnquiryStatus,
@@ -94,11 +95,11 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
   const ownerListingIds = useMemo(() => {
     if (roleCategory !== 'owner') return new Set<string>();
     return new Set(
-      getListingsForAccount(activeProperties, activeAccount.id, activeAccount.name).map(
+      getListingsForAccount(ownListingSummaries, activeAccount.id, activeAccount.name).map(
         (p) => p.id
       )
     );
-  }, [activeProperties, activeAccount.id, activeAccount.name, roleCategory]);
+  }, [ownListingSummaries, activeAccount.id, activeAccount.name, roleCategory]);
 
   const accountEnquiries = useMemo(() => {
     return roleCategory === 'admin' || roleCategory === 'broker'

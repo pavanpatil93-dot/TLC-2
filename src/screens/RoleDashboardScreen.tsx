@@ -59,16 +59,10 @@ interface RoleDashboardScreenProps {
 export function getListingsForAccount(
   properties: PropertyItem[],
   accountId: string,
-  accountName: string
+  _accountName: string
 ): PropertyItem[] {
-  const lowerName = accountName.trim().toLowerCase();
-  return properties.filter((p) => {
-    if (p.submittedById && p.submittedById === accountId) return true;
-    if (lowerName && p.ownerName?.toLowerCase().includes(lowerName)) return true;
-    if (lowerName && p.brokerName?.toLowerCase().includes(lowerName)) return true;
-    if (lowerName && p.source?.toLowerCase().includes(lowerName)) return true;
-    return false;
-  });
+  // A name or contact label is not ownership evidence.
+  return properties.filter(p=>p.submittedById === accountId && p.portfolio === 'Commercial');
 }
 
 export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
@@ -210,8 +204,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   );
 
   const myListings = useMemo(
-    () => getListingsForAccount(activeInventory, activeAccount.id, activeAccount.name),
-    [activeInventory, activeAccount.id, activeAccount.name]
+    () => getListingsForAccount(ownListingSummaries, activeAccount.id, activeAccount.name),
+    [ownListingSummaries, activeAccount.id, activeAccount.name]
   );
 
   const myListingIds = useMemo(() => new Set(myListings.map((p) => p.id)), [myListings]);
@@ -464,7 +458,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   if (roleCategory === 'broker') {
     const ownRequirements = brokerRequirements.filter(r => r.postedByAccountId === activeAccount.id && r.segment !== 'Residential' && r.status === 'Active');
     const activeEnquiries = roleEnquiries.filter(e => e.status !== 'Closed');
-    const ownListings = activeInventory.filter(p => p.portfolio === 'Commercial' && p.submittedById === activeAccount.id);
+    const ownListings = myListings;
     return (
       <div className="space-y-3 sm:space-y-6">
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
@@ -499,6 +493,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </div>
 
         <div aria-label="Broker quick actions" className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{label:"Explore inventory",route:"explore",Icon:Compass},{label:"Client requirements",route:"tlc-connect",Icon:Users},{label:"My listings",route:"my-listings",Icon:Building2},{label:"Lead management",route:"enquiries",Icon:MessageSquare}].map(({label,route,Icon})=><button key={label} type="button" onClick={()=>setRoute(route as Parameters<typeof setRoute>[0])} className="flex min-h-12 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold"><Icon className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</div>
+        {ownListingSummaryStatus==='error' && <div role="status" className="rounded-lg border p-3 text-xs">Your posted listings could not be loaded.<button type="button" onClick={()=>void refreshOwnListingSummaries?.()} className="ml-2 min-h-11 px-2 font-semibold text-[#B84514]">Retry</button></div>}
         {/* 4-column KPI strip */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
           {[
@@ -508,7 +503,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               value: reverificationRequiredList.length,
               action: () => setRoute('reverification'),
             },
-            { label: 'My Loaded Listings', value: ownListings.length, action: () => setRoute('my-listings') },
+            { label: 'My Posted Listings', value: ownListingSummaryStatus === 'ready' ? ownListings.length : '—', action: () => setRoute('my-listings') },
             { label: 'My Active Requirements', value: ownRequirements.length, action: () => setRoute('tlc-connect') },
             { label: 'Active Enquiries', value: activeEnquiries.length, action: () => setRoute('enquiries') },
           ].map((stat) => (

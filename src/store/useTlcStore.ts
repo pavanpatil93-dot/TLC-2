@@ -311,6 +311,7 @@ interface TlcContextValue {
   ownListingSummaries?: Array<PropertyItem & {isLive:boolean|null}>;
   ownListingSummaryStatus?: 'loading'|'ready'|'error';
   refreshOwnListingSummaries?: () => Promise<void>;
+  submitOwnListingEdit?: (id:string, patch:Partial<Pick<PropertyItem,'priceOrRent'|'carpetAreaSqFt'|'builtUpAreaSqFt'|'furnishing'|'bathrooms'|'ceilingHeightFt'|'powerLoadKw'>>) => Promise<boolean>;
   centralMediaLibrary: PropertyMediaItem[];
   upsertCentralMedia: (item: PropertyMediaItem) => Promise<boolean>;
   deleteCentralMedia: (mediaId: string) => Promise<void>;
@@ -1069,6 +1070,27 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshOwnListingSummaries = async () => {
     if (!enquiryCurrent()) return;
     await loadOwnListingSummaries(activeAccount.id,activeAccount.role,activeAccount.status);
+  };
+
+  // A redacted account summary must never be resubmitted as an entire listing.
+  // Send only explicit changed fields; server ownership, validation and review remain authoritative.
+  const submitOwnListingEdit: NonNullable<TlcContextValue['submitOwnListingEdit']> = async (id, patch) => {
+    if (!isAuthenticated || !enquiryCurrent() || ownListingData?.accountId!==activeAccount.id ||
+        ownListingData.status!=='ready' || !ownListingData.items.some(p=>p.id===id&&p.submittedById===activeAccount.id)) return false;
+    const allowed = new Set(['priceOrRent','carpetAreaSqFt','builtUpAreaSqFt','furnishing','bathrooms','ceilingHeightFt','powerLoadKw']);
+    if (!Object.keys(patch).length || Object.keys(patch).some(key=>!allowed.has(key))) return false;
+    const result = await tlcApi.updateProperty(id,patch,false);
+    if (!enquiryCurrent()) return false;
+    if (!result.ok || result.data?.item?.id!==id || result.data.item.approvalStatus!=='Pending Review' ||
+        result.data.item.verificationStatus!==VerificationStatus.PENDING) {
+      notify(result.message || 'Edit was not confirmed. Refresh and check your listing before retrying.','warning');
+      return false;
+    }
+    // Remove the now-pending row from cached public discovery immediately.
+    setState(s=>({...s,properties:s.properties.filter(p=>p.id!==id)}));
+    notify('Changes submitted for TLC review.','success');
+    await Promise.all([refreshOwnListingSummaries(),refreshLiveWorkspace()]);
+    return true;
   };
 
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
@@ -2960,6 +2982,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ownListingSummaries: ownListingData?.accountId===activeAccount.id && isAuthenticated ? ownListingData.items : [],
         ownListingSummaryStatus: ownListingData?.accountId===activeAccount.id ? ownListingData.status : 'loading',
         refreshOwnListingSummaries,
+        submitOwnListingEdit,
         centralMediaLibrary: state.centralMediaLibrary,
         upsertCentralMedia,
         deleteCentralMedia,
