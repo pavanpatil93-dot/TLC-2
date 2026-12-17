@@ -7,6 +7,7 @@ import {
   ShoppingBag,
   LayoutGrid,
   List,
+  Bookmark,
   Pencil,
   RotateCcw,
   Search,
@@ -831,7 +832,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 </button>
                 <div className="break-words">
                   <span className="block font-semibold">{showOwner && p.ownerName ? p.ownerName : 'Owner details protected'}</span>
-                  {p.propertyType} {p.builtUpAreaSqFt ? ' · ' + formatNumber(p.builtUpAreaSqFt) + ' sq.ft BUA' : ''}
+                  <span className="block">{p.propertyType} · {p.furnishing || '—'}</span>
+                  {p.carpetAreaSqFt > 0 ? formatNumber(p.carpetAreaSqFt) + ' sq.ft carpet' : '—'}{p.builtUpAreaSqFt ? ' · ' + formatNumber(p.builtUpAreaSqFt) + ' sq.ft BUA' : ''}
                 </div>
                 <div>
                   <span className="block font-semibold">{amount > 0 ? formatIndianCurrency(amount, isRentalTab(p.tab)) : 'Price on Request'}</span>
@@ -844,6 +846,10 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                   <span className="block">{p.approvalStatus} · {p.availabilityStatus}</span>
                 </div>
                 <div className="flex flex-wrap justify-end gap-1">
+                  <button type="button" aria-label={'Shortlist ' + p.propertyCode} aria-pressed={shortlistIds.includes(p.id)}
+                    onClick={() => toggleShortlist(p.id)} className="grid h-11 w-11 place-items-center rounded-lg border">
+                    <Bookmark className="h-4 w-4" fill={shortlistIds.includes(p.id) ? 'currentColor' : 'none'} />
+                  </button>
                   <button type="button" aria-label={'Edit ' + p.propertyCode} title="Edit listing" onClick={() => startUploadProperty(p)} className="grid h-11 w-11 place-items-center rounded-lg border">
                     <Pencil className="h-4 w-4" />
                   </button>
