@@ -919,43 +919,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Have a commercial property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit your office, shop or showroom for TLC review.</p><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#E96932] px-4 text-sm font-semibold text-[#121619]"><Upload className="w-4 h-4"/>Post property</button></div>
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Looking for a commercial space?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Tell TLC your preferred location, area and budget.</p><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#166534] px-4 text-sm font-semibold text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC]"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a></div>
       </section>
-      {/* Compact Footer Strip */}
-      <footer className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
-            The Leasing Company (theleasingcompany.in)
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>Pune Commercial Marketplace</span>
+      <footer className="rounded-2xl bg-[#202629] text-[#F5F5F2] overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 p-5 sm:p-8">
+          <div className="col-span-2 lg:col-span-1 space-y-3">
+            <h2 className="text-xl font-bold tracking-tight">The Leasing Company<span className="text-[#F48A5D]">.</span></h2>
+            <p className="text-sm text-[#C8CFD3] leading-relaxed">Pune's commercial property marketplace. Discover offices, shops and showrooms for lease and sale.</p>
+            <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#166534] px-3 text-sm font-semibold text-white"><WhatsAppIcon className="w-4 h-4"/> +91 9766880099</a>
+          </div>
+          <div className="space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Discover</h3>
+            <button type="button" onClick={() => setRoute('projects')} className="block min-h-11 text-left text-sm hover:underline">Commercial projects</button>
+            <button type="button" onClick={() => startUploadProperty(null)} className="block min-h-11 text-left text-sm hover:underline">List property free</button>
+            <a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">Send requirement</a>
+          </div>
+          <div className="space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Pune locations</h3>
+            {visibleMarkets.slice(0,6).map(({location}) => <button key={location} type="button" onClick={() => selectMarket(location)} className="block min-h-11 text-left text-sm hover:underline">{location}</button>)}
+          </div>
+          <div className="col-span-2 lg:col-span-1 space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Connect with TLC</h3>
+            <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">WhatsApp enquiries</a>
+            <button type="button" onClick={() => openAuthModal('team')} className="block min-h-11 text-left text-sm hover:underline">Team Portal</button>
+          </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <a
-            href="https://wa.me/919766880099"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 font-semibold text-[#15803D] dark:text-[#4ADE80] hover:underline"
-          >
-            <WhatsAppIcon className="w-3.5 h-3.5" />
-            <span>+91 9766880099</span>
-          </a>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={() => setRoute('projects')}
-            className="font-medium hover:text-[#202629] dark:hover:text-[#F5F5F2]"
-          >
-            Projects ({projectStats.total || projects.length})
-          </button>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={() => openAuthModal('team')}
-            className="font-medium hover:text-[#202629] dark:hover:text-[#F5F5F2]"
-          >
-            Team Portal
-          </button>
-        </div>
+        <div className="border-t border-white/15 px-5 py-4 text-xs text-[#C8CFD3] flex flex-wrap justify-between gap-2"><span>© {new Date().getFullYear()} The Leasing Company</span><span>theleasingcompany.in · Pune, India</span></div>
       </footer>
     </div>
   );
