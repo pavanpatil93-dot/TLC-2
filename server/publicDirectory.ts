@@ -12,7 +12,7 @@ export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
     'id','officialName','alternateName','developerId','developerName','division','category',
     'subcategory','zone','locality','sublocality','reraNumber','verificationStatus',
     'constructionStatus','expectedPossession','totalFloors','totalUnits','areaRange',
-    'priceRange','configurationsSummary','officialUrl',
+    'priceRange','configurationsSummary','officialUrl','developerStockStatus',
   ]));
 }
 
