@@ -1001,6 +1001,21 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async saveProjectEdit(project, changes) {
+      // Draft specifications live in the same row as publication state, so a
+      // concurrent review cannot approve a stale overlay. Existing sheet edits
+      // retain their original overlay mechanism.
+      if (project.id.startsWith('TLC-PRJ-DRAFT-')) {
+        const rows = await safeQuery<{payload: DirectoryProject}>(
+          `UPDATE tlc_projects SET payload = payload || $2::jsonb ||
+             jsonb_build_object('publicationState','Draft',
+               'publicationHistory', COALESCE(payload->'publicationHistory','[]'::jsonb)),
+             updated_at=NOW()
+           WHERE id=$1 AND payload->>'division'='Commercial'
+             AND COALESCE(payload->>'publicationState','Draft')='Draft'
+           RETURNING payload`, [project.id, JSON.stringify(changes)]);
+        if (!rows.length) throw new Error('Only private drafts in Draft state can be edited.');
+        return rows[0].payload;
+      }
       const rows = await safeQuery<{changes: Partial<DirectoryProject>}>(
         `INSERT INTO tlc_metrics.project_edits AS existing (project_id, source_name, source_locality, changes)
          VALUES ($1, $2, $3, $4::jsonb)
