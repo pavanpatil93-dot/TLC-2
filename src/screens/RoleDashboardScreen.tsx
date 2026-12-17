@@ -74,6 +74,9 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 }) => {
   const {
     activeAccount,
+    ownListingSummaries = [],
+    ownListingSummaryStatus = 'loading',
+    refreshOwnListingSummaries,
     properties,
     projects,
     projectStats,
@@ -618,27 +621,30 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   // OWNER / DEVELOPER DASHBOARD
   if (roleCategory === 'owner') {
-    const liveCount = myListings.filter(
-      (p) => p.verificationStatus === VerificationStatus.VERIFIED
-    ).length;
-    const pendingCount = myListings.length - liveCount;
+    const ownerListings = ownListingSummaries.filter(p=>p.submittedById===activeAccount.id && p.portfolio==='Commercial');
+    const liveCount = ownerListings.filter(p=>p.isLive===true).length;
+    const pendingCount = ownerListings.filter(p=>p.approvalStatus==='Pending Review' || p.verificationStatus===VerificationStatus.PENDING).length;
+    const visits = roleEnquiries.filter(e=>e.kind==='Site Visit').length;
+    const figuresReady = ownListingSummaryStatus==='ready';
+    const liveKnown = figuresReady && ownerListings.every(p=>p.isLive!==null);
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
+      <div className="space-y-3 sm:space-y-6">
+        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
           <div>
             <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
               Owner Workspace · {activeAccount.company || activeAccount.role}
             </div>
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-              {activeAccount.name}
+              Welcome, {activeAccount.name}
             </h2>
+            <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">Post your commercial properties, update availability and follow the enquiries on your listings. TLC reviews submissions before publication.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setRoute('my-listings')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <Building2 className="w-3.5 h-3.5 text-[#E96932]" />
               <span>Manage Listings</span>
@@ -646,7 +652,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <button
               type="button"
               onClick={() => startUploadProperty(null)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Post Property</span>
@@ -654,19 +660,22 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           </div>
         </div>
 
-        {/* 4-column KPI strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {ownListingSummaryStatus!=="ready" && <div role="status" className="rounded-lg border p-3 text-xs">{ownListingSummaryStatus==="loading"?"Loading your account listings…":"Your account listings could not be loaded."}<button type="button" onClick={()=>void refreshOwnListingSummaries?.()} className="ml-2 min-h-11 px-2 font-semibold text-[#B84514]">Retry</button></div>}
+        <h3 className="text-sm font-semibold">Property performance</h3>
+        {/* Recorded activity, not estimated reach or conversions. */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
           {[
-            { label: 'My Posted Listings', value: myListings.length, action: () => setRoute('my-listings') },
-            { label: 'Verified & Live', value: liveCount, action: () => setRoute('my-listings') },
-            { label: 'Pending Review', value: pendingCount, action: () => setRoute('my-listings') },
+            { label: 'My Posted Listings', value: figuresReady ? ownerListings.length : '—', action: () => setRoute('my-listings') },
+            { label: 'Verified & Live', value: liveKnown ? liveCount : '—', action: () => setRoute('my-listings') },
+            { label: 'Pending Review', value: figuresReady ? pendingCount : '—', action: () => setRoute('my-listings') },
             { label: 'Enquiries Received', value: roleEnquiries.length, action: () => setRoute('enquiries') },
+            { label: 'Site Visit Requests', value: visits, action: () => setRoute('enquiries') },
           ].map((stat) => (
             <button
               key={stat.label}
               type="button"
               onClick={stat.action}
-              className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 hover:border-[#E96932]/50 transition-colors"
+              className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 hover:border-[#E96932]/50 transition-colors"
             >
               <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">{stat.label}</div>
               <div className="mt-1.5 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
@@ -676,14 +685,14 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-5">
           {/* Owner Listings */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
                 <h3 className="text-sm font-semibold">My Property Listings</h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  Update availability, pricing, and property photos
+                  Track publication and update availability
                 </p>
               </div>
               <button
@@ -696,15 +705,15 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
             </div>
 
-            {myListings.length === 0 ? (
+            {ownerListings.length === 0 ? (
               <div className="p-6 text-center space-y-2.5">
                 <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">
-                  You have not posted any properties yet.
+                  {figuresReady ? "You have no active listings linked to this account." : "Your listings are not loaded yet."}
                 </p>
                 <button
                   type="button"
                   onClick={() => startUploadProperty(null)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Post Your First Property</span>
@@ -712,10 +721,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                {myListings.slice(0, 5).map((item) => (
+                {ownerListings.slice(0, 5).map((item) => (
                   <div
                     key={item.id}
-                    className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                    className="px-3 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-2"
                   >
                     <button
                       type="button"
@@ -727,18 +736,19 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                       </div>
                       <div className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8] truncate">
                         {item.location} · {formatNumber(item.carpetAreaSqFt)} sq.ft · {formatPrice(item)} ·{' '}
-                        {item.verificationStatus}
+                        {item.verificationStatus} · {item.isLive===true?"Live":item.isLive===null?"Publication unconfirmed":"Not live"}
                       </div>
                     </button>
                     <div className="flex items-center gap-2 shrink-0">
                       <select
-                        aria-label={`Availability for ${item.projectName}`}
+                        aria-label={`Availability for ${item.propertyCode}`}
                         value={item.availabilityStatus}
                         onChange={(e) =>
                           updatePropertyAvailability(item.id, e.target.value as AvailabilityStatus)
                         }
-                        className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-xs"
+                        className="min-h-11 max-w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
                       >
+                        {![AvailabilityStatus.AVAILABLE,AvailabilityStatus.ON_HOLD,AvailabilityStatus.LEASED,AvailabilityStatus.SOLD].includes(item.availabilityStatus) && <option value={item.availabilityStatus} disabled>{item.availabilityStatus}</option>}
                         <option value={AvailabilityStatus.AVAILABLE}>Available</option>
                         <option value={AvailabilityStatus.ON_HOLD}>On Hold</option>
                         <option value={AvailabilityStatus.LEASED}>Leased</option>
@@ -746,11 +756,11 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                       </select>
                       <button
                         type="button"
-                        onClick={() => startUploadProperty(item)}
+                        onClick={() => setRoute("my-listings")}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
-                        <span>Edit</span>
+                        <span>Manage</span>
                       </button>
                     </div>
                   </div>
@@ -761,7 +771,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
           {/* Enquiries Received */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]">
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
               <div>
                 <h3 className="text-sm font-semibold">Enquiries Received</h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -780,12 +790,12 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
             {roleEnquiries.length === 0 ? (
               <div className="p-6 text-center text-sm text-[#646D72] dark:text-[#9AA3A8]">
-                No enquiries received yet. Verified listings with photos receive priority visibility.
+                No recorded enquiries received yet.
               </div>
             ) : (
               <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
                 {roleEnquiries.slice(0, 5).map((enq) => (
-                  <div key={enq.id} className="px-5 py-3.5 space-y-1">
+                  <div key={enq.id} className="px-3 py-3 sm:px-5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
                         {enq.projectName}
