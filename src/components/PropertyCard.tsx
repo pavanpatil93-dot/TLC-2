@@ -108,9 +108,9 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
 
   return (
     <article className={`group flex min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm ${compact ? "focus-within:border-[#E96932]" : ""}`}>
-      <div className={isStaff ? '' : compact ? 'min-[400px]:max-md:grid min-[400px]:max-md:grid-cols-[40%_minmax(0,1fr)] min-[400px]:max-md:items-start' : 'max-md:grid max-md:grid-cols-[38%_minmax(0,1fr)] max-md:items-start'}>
+      <div className={isStaff ? '' : compact ? 'flex flex-col' : 'flex flex-col'}>
         {/* Cover photograph: compact side-by-side mobile discovery */}
-        <div className={`relative w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? (resolvedMedia.gallery.length ? "h-32" : "h-20") : compact ? "h-36 md:h-auto md:aspect-[16/9] min-[400px]:max-md:h-44 min-[400px]:max-md:rounded-lg min-[400px]:max-md:border-0 min-[400px]:max-md:mt-2 min-[400px]:max-md:ml-2 min-[400px]:max-md:w-[calc(100%-8px)]" : "aspect-[16/10] max-md:aspect-[4/3] max-md:rounded-xl max-md:border-0 max-md:mt-2 max-md:ml-2 max-md:w-[calc(100%-8px)]"}`}>
+        <div className={`relative w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? (resolvedMedia.gallery.length ? "h-32" : "h-20") : compact ? "aspect-[16/9]" : "aspect-[16/9]"}`}>
           <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={openListing}/>
           <CardPhotos property={property} />
 
@@ -183,7 +183,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               <h3 className={`font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words min-w-0 ${compact ? "text-sm md:text-base leading-snug" : "text-[16px]"}`}>
                 {property.projectName || property.propertyType}
               </h3>
-              <span className={`font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] ${compact ? "block text-lg leading-snug [overflow-wrap:anywhere]" : "text-[16px] min-w-0 max-w-full [overflow-wrap:anywhere]"}`}>
+              <span className={`font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] ${compact ? "block text-xl leading-snug [overflow-wrap:anywhere]" : "text-[16px] min-w-0 max-w-full [overflow-wrap:anywhere]"}`}>
                 {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
               </span>
             </div>

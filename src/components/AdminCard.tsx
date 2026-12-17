@@ -214,7 +214,7 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
           </>}
         </div>
       )) : <p className="text-slate-600">No linked contact · edit property to add one</p>}
-      <div role="group" aria-label="Property actions" className="flex items-center gap-1">
+      <div role="group" aria-label="Property actions" className="flex flex-wrap items-center gap-1">
         <button type="button" className={iconAction} title="Mark verified" aria-label="Mark verified"
           disabled={busy}
           onClick={() => {
@@ -265,7 +265,7 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
           <h2 className="mb-4 text-lg font-bold">
             {p.projectName} · {p.propertyCode}
           </h2>
-          <fieldset disabled={busy} className="grid grid-cols-2 gap-3">
+          <fieldset disabled={busy} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {Object.entries(values).map(([key, v], i) => (
               <label key={key}>
                 {labels[i]}

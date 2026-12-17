@@ -486,7 +486,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">{isLease ? 'Monthly asking rent' : 'Asking sale price'}</div>
-                  <div className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">{askingAmount > 0 ? formatIndianCurrency(askingAmount, isLease) : 'Price on Request'}</div>
+                  <div className="mt-1 text-3xl sm:text-4xl font-bold tracking-tight font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">{askingAmount > 0 ? formatIndianCurrency(askingAmount, isLease) : 'Price on Request'}</div>
                 </div>
                 {builtUpRate != null && Number.isFinite(builtUpRate) && builtUpRate > 0 && <div className="text-xs font-semibold text-[#525A5F] dark:text-[#B4BDC2]">{formatRateValue(builtUpRate)}/sq.ft{isLease ? '/month' : ''} <span className="block font-normal">Built-up basis</span></div>}
               </div>
