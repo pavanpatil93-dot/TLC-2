@@ -7,6 +7,8 @@ import {
   Compass,
   Eye,
   LayoutDashboard,
+  Home,
+  UserRound,
   Handshake,
   ListChecks,
   Lock,
@@ -453,9 +455,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       id, label, icon, onClick: () => id === 'explore' && publicNavigation ? openPublicInventory() : handleNav(id),
       active: route === id || (id === 'explore' && route === 'property-detail') || (id === 'projects' && route === 'project-detail'),
     });
-    const home = item('dashboard', 'Home', LayoutDashboard);
+    const home = item('dashboard', 'Home', Home);
     const explore = item('explore', 'Explore', Compass);
-    const account: MobileNavSlot = { id: 'auth', label: 'Account', icon: Menu, onClick: () => setMobileOpen(true), active: mobileOpen };
+    const account: MobileNavSlot = { id: 'auth', label: 'Account', icon: UserRound, onClick: () => setMobileOpen(true), active: mobileOpen };
     const enquiries = item('enquiries', 'Enquiries', MessageSquare);
     let slots: MobileNavSlot[];
     switch (effectiveRole) {
@@ -669,7 +671,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         {/* Top Bar Contract: 3 clean zones */}
         <header className={`sticky top-0 z-30 h-14 flex items-center justify-between bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-b border-[#E6E3DD] dark:border-[#272E34] no-print ${publicNavigation ? "gap-2 px-2.5 sm:px-5 lg:px-8" : "gap-2 px-3 sm:gap-6 sm:px-6"}`}>
           {/* Zone 1: Context Breadcrumb */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -687,7 +689,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               aria-label="The Leasing Company"
               className={`${publicNavigation ? "" : "lg:hidden"} shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]`}
             >
-              <TlcLogo className={publicNavigation ? "w-20 min-[400px]:w-24 sm:w-32 lg:w-36" : "w-24 sm:w-28"} />
+              <TlcLogo className={publicNavigation ? "w-[76px] min-[360px]:w-24 sm:w-32 lg:w-36" : "w-[76px] min-[360px]:w-24 sm:w-28"} />
             </button>
             {!publicNavigation && <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="hidden sm:inline text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">
@@ -726,7 +728,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           </nav>
 
           {/* Zone 3: Role / Auth + Theme + 1 Primary Action */}
-          <div className={`flex items-center shrink-0 ${publicNavigation ? "gap-1 sm:gap-2" : "gap-2"}`}>
+          <div className={`flex items-center shrink-0 ${publicNavigation ? "gap-1 sm:gap-2" : "gap-1 sm:gap-2"}`}>
             {isStaffSession ? (
               <button
                 type="button"
@@ -779,16 +781,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <button
               type="button"
               onClick={handlePrimaryAction}
+              aria-label={primaryActionLabel}
               className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-11 ${publicNavigation ? "px-2 sm:px-3.5" : "px-3.5 py-2"}`}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{primaryActionLabel}</span>
+              <span className="hidden min-[360px]:inline">{primaryActionLabel}</span><span className="min-[360px]:hidden">{publicNavigation ? "List Free" : primaryActionLabel}</span>
             </button>
           </div>
         </header>
 
         {/* Main Viewport */}
-        <main ref={mainRef} tabIndex={-1} className="flex-1 min-w-0 p-3 sm:p-5 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 max-w-[1560px] w-full mx-auto">
+        <main ref={mainRef} tabIndex={-1} className="flex-1 min-w-0 p-3 sm:p-5 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 max-w-[1560px] w-full mx-auto">
           <OfflineNotice />
           {children}
         </main>
@@ -797,7 +800,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       {/* Role-Based Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] pb-[env(safe-area-inset-bottom,0px)] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid no-print"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[calc(4rem+env(safe-area-inset-bottom,0px))] pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur border-t border-[#E6E3DD] dark:border-[#272E34] grid no-print"
         style={{ gridTemplateColumns: `repeat(${mobileSlots.length}, minmax(0, 1fr))` }}
       >
         {mobileSlots.map((slot) => {
@@ -811,13 +814,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               aria-expanded={slot.id === "auth" && slot.label === "Account" ? mobileOpen : undefined}
               aria-haspopup={slot.id === "auth" && slot.label === "Account" ? "dialog" : undefined}
               aria-controls={slot.id === "auth" && slot.label === "Account" && mobileOpen ? drawerId : undefined}
-              className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
+              className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 text-[11px] leading-tight font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${
                 slot.active
-                  ? 'text-[#E96932] font-semibold'
+                  ? 'text-[#B84514] dark:text-[#F48A5D] font-semibold'
                   : 'text-[#646D72] dark:text-[#9AA3A8]'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <span aria-hidden="true" className={`grid h-7 w-12 place-items-center rounded-full ${slot.active ? "bg-[#FFF1EB] dark:bg-[#35251E]" : ""}`}><Icon className="w-5 h-5" /></span>
               <span className="max-w-full truncate px-0.5">{slot.label}</span>
             </button>
           );
@@ -826,7 +829,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
       {/* Non-blocking Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 max-w-sm no-print" role="status" aria-live="polite">
+        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 max-w-sm no-print" role="status" aria-live="polite">
           {toasts.map((t) => (
             <div
               key={t.id}
