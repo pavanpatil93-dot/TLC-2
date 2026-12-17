@@ -231,7 +231,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
               <p className="mt-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Cover is served by the public preview endpoint. WhatsApp may cache an earlier preview.</p>
             </div>
           </div>
-        )
+        )}
 
         <div>
           <label className="block text-xs font-medium mb-1">
