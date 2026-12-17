@@ -1408,6 +1408,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const projects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
       const project = projects.find(item => item.id === id && item.division === 'Commercial');
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
+      // Draft identity is derived from name and locality. Keep those immutable until a
+      // transactional identity migration and duplicate check are available.
+      if (isPrivateProjectDraft(project) && ((changes.officialName !== undefined && changes.officialName !== project.officialName) || (changes.locality !== undefined && changes.locality !== project.locality))) {
+        res.status(409).json({ok:false,message:'Draft name and locality cannot be changed in this editor.'}); return;
+      }
       const saved = await db.saveProjectEdit(project, changes);
       res.json({ ok: true, project: { ...project, ...saved } });
     } catch (err) { handleRouteError(res, err); }
