@@ -1,13 +1,23 @@
 """Disposable Chromium + real TLC API + PostgreSQL upload acceptance."""
 import os
+import struct
+import zlib
 import subprocess
 import time
 import unittest
 import urllib.request
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 PNG = bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082')
 BASE = 'http://127.0.0.1:4179'
+
+def colored_png(rgb):
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+    raw = (b'\x00' + bytes(rgb) * 4) * 4
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 4, 4, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
 
 class UploadAcceptance(unittest.TestCase):
     @classmethod
@@ -45,6 +55,39 @@ class UploadAcceptance(unittest.TestCase):
         page.goto(BASE+'/fixture')
         page.get_by_role('heading',name='Property Upload & Media Studio').wait_for()
         return browser,page
+
+    def test_mobile_multi_photo_category_cover_and_owner_review_gate(self):
+        browser, page = self.open_browser()
+        try:
+            page.set_viewport_size({'width': 390, 'height': 844})
+            page.get_by_role('button', name='Lease', exact=True).click()
+            page.get_by_role('button', name='Office', exact=True).click()
+            page.get_by_label('Pune locality').fill('Kharadi')
+            page.get_by_label('Search or enter project name').fill('DEV03 Mobile Photo Fixture')
+            page.get_by_label('Rent escalation terms').fill('5% annually')
+            page.get_by_label('Washrooms', exact=True).fill('2')
+            page.get_by_label('Ceiling height (ft)').fill('10')
+            page.get_by_label('Power load (kW)').fill('15')
+            upload = page.get_by_label('Choose multiple property photos')
+            expect(upload).to_have_attribute('multiple', '')
+            upload.set_input_files([
+                {'name': 'first.png', 'mimeType': 'image/png', 'buffer': colored_png((220, 30, 30))},
+                {'name': 'second.png', 'mimeType': 'image/png', 'buffer': colored_png((30, 30, 220))}
+            ])
+            gallery = page.get_by_role('group', name='Staged property photos')
+            expect(gallery.get_by_role('heading', name='2 photos · Choose your cover')).to_be_visible(timeout=15000)
+            expect(gallery.get_by_text('SELECTED COVER', exact=True)).to_have_count(1)
+            gallery.locator('details').nth(1).locator('summary').click()
+            gallery.locator('details').nth(1).get_by_role('button', name='Cabin', exact=True).click()
+            gallery.get_by_role('button', name='Make photo 2 the cover').click()
+            expect(gallery.locator('img').first).to_have_attribute('alt', 'DEV03 Mobile Photo Fixture Cabin')
+            expect(gallery.get_by_text('SELECTED COVER', exact=True)).to_have_count(1)
+            expect(gallery.get_by_text('Pending Review', exact=True)).to_have_count(2)
+            expect(page.get_by_role('button', name='Approve & Publish Verified Live')).to_have_count(0)
+            expect(page.get_by_role('button', name='Submit for review', exact=True)).to_be_visible()
+            self.assertEqual(page.errors_seen, [])
+        finally:
+            browser.close()
 
     def test_photo_failure_retry_save_and_browser_restart_recovery(self):
         browser,page=self.open_browser()

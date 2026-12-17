@@ -50,7 +50,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           type="button"
           onClick={onOpenFullPage}
           aria-label={`View ${project.officialName} project details`}
-          className="relative block aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          className="relative block aspect-video sm:aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
         >
           {coverPhoto && !imgFailed ? (
             <>
@@ -95,7 +95,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           </button>}
         </div>
         {/* Body */}
-        <div className="p-3 sm:p-4 space-y-2.5">
+        <div className="p-3 sm:p-4 space-y-2 sm:space-y-2.5">
           {/* Unboxed Metadata Line */}
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
             <div className="flex items-center gap-1.5 min-w-0 truncate">
@@ -121,7 +121,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             onClick={onOpenFullPage}
             className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
           >
-            <h3 className="text-[16px] font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words">
+            <h3 className="text-lg sm:text-[16px] font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words">
               {project.officialName}
             </h3>
             <p className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8] break-words">
@@ -133,7 +133,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-1.5 text-xs">
             <div className="flex justify-between gap-2">
               <span className="text-[#646D72] dark:text-[#9AA3A8]">{stats.totalUnits > 0 ? 'Linked carpet range' : 'Project area range'}</span>
-              <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] text-right truncate">
+              <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] text-right break-words min-w-0">
                 {stats.totalUnits > 0 ? stats.carpetRangeText : project.areaRange || 'On Request'}
               </span>
             </div>
@@ -141,7 +141,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             {stats.leaseCarpetRateRangeText && (
               <div className="flex justify-between gap-2">
                 <span className="text-[#646D72] dark:text-[#9AA3A8]">Lease Rate (Built-up)</span>
-                <span className="font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80] text-right truncate">
+                <span className="font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80] text-right break-words min-w-0">
                   {stats.leaseCarpetRateRangeText}
                 </span>
               </div>
@@ -150,7 +150,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             {stats.salePriceRangeText && (
               <div className="flex justify-between gap-2">
                 <span className="text-[#646D72] dark:text-[#9AA3A8]">Asking Sale Range</span>
-                <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] text-right truncate">
+                <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] text-right break-words min-w-0">
                   {stats.salePriceRangeText}
                 </span>
               </div>
@@ -167,7 +167,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       </div>
 
       {/* Footer Action Bar */}
-      <div className="px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-mono-num font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
           {stats.totalUnits > 0 ? `${stats.totalUnits} linked unit${stats.totalUnits === 1 ? '' : 's'} (${stats.leaseCount} lease · ${stats.saleCount} sale)` : 'No linked listings'}
         </span>

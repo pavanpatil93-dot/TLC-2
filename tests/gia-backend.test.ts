@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findProjectBySlugOrId, buildOgMetadataForRoutePath, resolveBinaryCoverImage } from '../server/og.js';
+import { findProjectBySlugOrId, buildOgMetadataForRoutePath, resolveBinaryCoverImage, injectOgMetaIntoHtml } from '../server/og.js';
 import { isVerifiedPublicAvailable, projectPublicProperty } from '../server/projections.js';
 import { AvailabilityStatus, VerificationStatus, ArchiveStatus } from '../src/types/tlc.js';
 import type { DirectoryProject, PropertyItem } from '../src/types/tlc.js';
@@ -103,7 +103,7 @@ async function withReleaseApi(check:(base:string, audit:string[], leads:string[]
   let signedOut=false;
   const session={ok:true,statusCode:200,data:{accessToken:'client',refreshToken:'fixture-refresh',principal:active(UserRole.CLIENT)}};
   const held={...gia,id:'held',propertyCode:'HOLD'};
-  const rows=[gia,held,{...gia,id:'pending',propertyCode:'PENDING',verificationStatus:VerificationStatus.PENDING}];
+  const rows=[{...gia,submittedById:'fixture-user'},{...held,submittedById:'fixture-user'},{...gia,id:'pending',propertyCode:'PENDING',submittedById:'other-account',verificationStatus:VerificationStatus.PENDING}];
   const deps={
     config:{isProduction:false,resolvedAllowedOrigins:[]},
     authService:{
@@ -190,3 +190,41 @@ test('conflicting canonical project id cannot supply the sharing cover',async()=
   const repo={...db,listCentralMedia:async()=>[{scope:'PROJECT',projectId:'other',projectName:project.officialName,approvedForPublic:true,approvalStatus:'Approved',url:'data:image/png;base64,YQ=='}]} as unknown as typeof db;
   assert.equal((await resolveBinaryCoverImage('project',project.id,repo,sheet)).isBrandFallback,true);
 });
+
+test('route preview replaces multiline shell metadata and never claims unmeasured cover dimensions',()=>{
+  const input=`<html><head><title>Generic</title><meta
+    name="description" content="Generic description"><meta property="og:title" content="Generic"><meta
+    property="og:description" content="Generic"><meta property="og:image" content="/generic.png"><meta property="og:image:width" content="1200"><link rel="canonical" href="https://example.invalid/"></head></html>`;
+  const route={title:'GIA & TLC',description:'Verified project',imageUrl:'https://www.theleasingcompany.in/api/og/image/project/prj-cp-0197',canonicalUrl:'https://www.theleasingcompany.in/projects/prj-cp-0197',type:'website' as const};
+  const result=injectOgMetaIntoHtml(input,route);
+  for(const property of ['og:title','og:description','og:image','og:url']) assert.equal(result.split('property="'+property+'"').length,2);
+  assert.equal(result.split('rel="canonical"').length,2);
+  assert.match(result,/GIA &amp; TLC/);
+  assert.doesNotMatch(result,/Generic|example\.invalid|og:image:width|og:image:height/);
+  assert.match(injectOgMetaIntoHtml(input,{...route,noIndex:true}),/name="robots" content="noindex"/);
+});
+test('property alias shares canonical cover endpoint, not internal database identifier',async()=>{
+  const repo={...db,getPropertyByIdOrCode:async()=>listing};
+  const meta=await buildOgMetadataForRoutePath('/properties/fixture',req,config,repo,sheet);
+  assert.equal(meta?.canonicalUrl,'https://www.theleasingcompany.in/properties/cp-fixture');
+  assert.equal(meta?.imageUrl,'https://www.theleasingcompany.in/api/og/image/property/cp-fixture');
+  assert.doesNotMatch(JSON.stringify(meta),/PRIVATE_/);
+});
+
+test('private own listing summaries require an active submitter and exact account ownership',()=>withReleaseApi(async base=>{
+  for(const token of ['', 'client','readonly','suspended','admin','super']){
+    const response=await fetch(base+'/properties/mine',{headers:token?{Authorization:'Bearer '+token}:{}});
+    assert.equal(response.status,token?403:401,token);
+  }
+  for(const token of ['owner','broker','developer']){
+    const response=await fetch(base+'/properties/mine',{headers:{Authorization:'Bearer '+token}});
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('cache-control')||'',/no-store/);
+    const body=await response.json();
+    assert.deepEqual(body.items.map((p:any)=>p.id).sort(),['fixture','held']);
+    assert.equal(body.items.find((p:any)=>p.id==='fixture').isLive,true);
+    assert.equal(body.items.find((p:any)=>p.id==='held').isLive,false);
+    assert.ok(body.items.every((p:any)=>p.submittedById==='fixture-user'));
+    assert.doesNotMatch(JSON.stringify(body),/PRIVATE_|other-account/);
+  }
+}));

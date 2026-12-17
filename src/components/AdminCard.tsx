@@ -29,11 +29,11 @@ const field =
 const action =
   'flex items-center justify-center gap-1 rounded-lg border border-slate-300 p-2 font-semibold disabled:opacity-50';
 const iconAction =
-  'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 hover:bg-slate-200 focus-visible:ring-2 focus-visible:ring-orange-500 disabled:opacity-50';
+  'inline-flex size-11 sm:size-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 hover:bg-slate-200 focus-visible:ring-2 focus-visible:ring-orange-500 disabled:opacity-50';
 
 export function AdminCard({ property: p }: { property: PropertyItem }) {
   const { ref, visible } = useVisible<HTMLDivElement>();
-  const { refreshLiveWorkspace, notify, activeAccount } = useTlcStore();
+  const { refreshLiveWorkspace, notify, activeAccount, canRevealPhones } = useTlcStore();
   const [vault, setVault] = useState<ConfidentialVaultPayload>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -200,6 +200,7 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
           <div className="min-w-0 flex-1">
             <span className="block text-[10px] text-slate-600 dark:text-slate-300">{contact.role}</span>
             <strong className="block break-words">{contact.name || 'Name not confirmed'}</strong>
+            {canRevealPhones && contact.phone && <span className="block font-mono-num text-slate-700 dark:text-slate-200">+{contact.phone}</span>}
             {!contact.phone && <span className="block text-slate-600 dark:text-slate-300">Mobile not available</span>}
           </div>
           {contact.phone && <>
@@ -250,7 +251,7 @@ export function AdminCard({ property: p }: { property: PropertyItem }) {
         }}
         onClose={() => dialog.current?.querySelector('form')?.reset()}
         aria-label="Edit property"
-        className="m-auto max-h-[90dvh] w-[94vw] max-w-lg overflow-y-auto rounded-2xl bg-white p-5 text-slate-800 backdrop:bg-black/60"
+        className="m-auto max-h-[90dvh] w-[94vw] max-w-lg overflow-y-auto rounded-2xl bg-white p-3 sm:p-5 text-slate-800 backdrop:bg-black/60"
       >
         <form
           onSubmit={submit}

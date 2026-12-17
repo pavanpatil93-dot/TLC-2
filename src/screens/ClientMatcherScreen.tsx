@@ -12,6 +12,8 @@ import {
   parseClientRequirementText,
 } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
+import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
+import { uniqueShortlistInventory } from '../utils/publicShortlist';
 
 interface ClientMatcherScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -29,7 +31,8 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
   onOpenProperty,
   onShareProperties,
 }) => {
-  const { properties, shortlistIds, toggleShortlist } = useTlcStore();
+  const { properties, shortlistIds, toggleShortlist, isStaffSession, portalView, inventoryLoadError } = useTlcStore();
+  const eligibleInventory = useMemo(()=>isStaffSession && portalView==='admin' ? properties : uniqueShortlistInventory(properties).filter(isPublicDiscoveryRow),[properties,isStaffSession,portalView]);
 
   const [requirementText, setRequirementText] = useState('');
   const [tolerance, setTolerance] = useState(20);
@@ -43,8 +46,8 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
   );
 
   const matches = useMemo(
-    () => hasRequirement ? matchPropertiesForRequirement(properties, parsed, tolerance, includeNearby) : [],
-    [properties, parsed, tolerance, includeNearby, hasRequirement]
+    () => hasRequirement && !inventoryLoadError ? matchPropertiesForRequirement(eligibleInventory, parsed, tolerance, includeNearby) : [],
+    [eligibleInventory, parsed, tolerance, includeNearby, hasRequirement, inventoryLoadError]
   );
 
   const displayedMatches = useMemo(() => {
@@ -60,7 +63,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Requirement Composer */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-4">
+      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3 sm:space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold flex items-center gap-2">
@@ -68,7 +71,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
               <span>Requirement Matcher</span>
             </h2>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
-              Paste a client brief or enter location, carpet area, budget and transaction. Review the ranked results before sharing.
+              Enter your location, carpet area, budget and transaction. Matching runs in this browser; do not include private contact details. Review the suggested properties before sharing.
             </p>
           </div>
           {displayedMatches.length > 0 && (
@@ -93,7 +96,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
           value={requirementText}
           onChange={(e) => setRequirementText(e.target.value)}
           placeholder="e.g. Furnished office for rent, 1500 sq ft carpet in Kharadi under ₹2 Lac/mo"
-          className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] p-3 text-sm focus:outline-2 focus:outline-[#E96932]"
+          className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] p-3 text-base sm:text-sm focus:outline-2 focus:outline-[#E96932]"
         />
 
         <div className="space-y-3 text-xs">
@@ -142,6 +145,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
           </div>
         </div>
 
+        {inventoryLoadError && <p role="alert" className="text-xs text-[#B84514] dark:text-[#F48A5D]">Live inventory cannot be confirmed. Matching is temporarily unavailable.</p>}
         {/* Parsed Interpretation Strip */}
         {hasRequirement && <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center gap-3 text-xs text-[#525A5F] dark:text-[#A5AEB4]">
           <span>

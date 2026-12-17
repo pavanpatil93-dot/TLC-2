@@ -158,41 +158,31 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
   const safeImg = escapeHtmlAttr(meta.imageUrl);
   const safeUrl = escapeHtmlAttr(meta.canonicalUrl);
 
+  // Replace existing route metadata, including multiline tags, without duplicate
+  // canonical or Open Graph values inherited from the generic application shell.
   let out = html
-    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
-    .replace(
-      /<meta\s+name="description"[^>]*>/i,
-      `<meta name="description" content="${safeDesc}" />`
-    )
-    .replace(
-      /<meta\s+property="og:title"[^>]*>/i,
-      `<meta property="og:title" content="${safeTitle}" />`
-    )
-    .replace(
-      /<meta\s+property="og:description"[^>]*>/i,
-      `<meta property="og:description" content="${safeDesc}" />`
-    )
-    .replace(/<meta\s+property="og:image"[^>]*>/i, '')
-    .replace(/<meta\s+property="og:url"[^>]*>/i, '')
-    .replace(/<meta\s+property="og:type"[^>]*>/i, '')
-    .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, '');
+    .replace(/<title>[\s\S]*?<\/title>/gi, '')
+    .replace(/<meta\s+[^>]*(?:name=["'](?:description|twitter:[^"']+|robots)["']|property=["']og:[^"']+["'])[^>]*>/gi, '')
+    .replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>/gi, '');
 
   const extraTags = [
     meta.noIndex ? '<meta name="robots" content="noindex" />' : '',
+    `<title>${safeTitle}</title>`,
+    `<meta name="description" content="${safeDesc}" />`,
+    `<meta property="og:title" content="${safeTitle}" />`,
+    `<meta property="og:description" content="${safeDesc}" />`,
     `<link rel="canonical" href="${safeUrl}" />`,
     `<meta property="og:type" content="${meta.type}" />`,
     `<meta property="og:site_name" content="The Leasing Company (TLC)" />`,
     `<meta property="og:url" content="${safeUrl}" />`,
     `<meta property="og:image" content="${safeImg}" />`,
-    `<meta property="og:image:width" content="1200" />`,
-    `<meta property="og:image:height" content="630" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${safeTitle}" />`,
     `<meta name="twitter:description" content="${safeDesc}" />`,
     `<meta name="twitter:image" content="${safeImg}" />`,
   ].join('\n    ');
 
-  return out.replace('</head>', `    ${extraTags}\n  </head>`);
+  return out.replace(/<\/head>/i, () => `    ${extraTags}\n  </head>`);
 }
 
 export function decodeDataImageUrl(dataUrl: string): { buffer: Buffer; contentType: string } | null {
@@ -356,7 +346,7 @@ export async function buildOgMetadataForRoutePath(
         return {
           title,
           description: desc,
-          imageUrl,
+          imageUrl: origin + "/api/og/image/property/" + encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase()),
           canonicalUrl: origin + "/properties/" + encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase()),
           type: 'website',
         };
