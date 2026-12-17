@@ -679,6 +679,7 @@ export interface BrokerRequirement {
 
 export type AppRoute =
   | 'role-dashboard'
+  | 'shorts'
   | 'dashboard'
   | 'explore'
   | 'property-detail'
