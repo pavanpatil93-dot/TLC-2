@@ -796,6 +796,28 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  // Private account-owned inventory summary. Never merge these rows into public discovery.
+  app.get('/api/properties/mine', requirePermission(
+    p => p.tokenVerified === true && p.status === 'Active' &&
+      [UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER].includes(p.role)
+  ), async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      const allRows = await db.listProperties();
+      const rows = allRows.filter(p => p.portfolio === 'Commercial' &&
+        p.archiveStatus === ArchiveStatus.ACTIVE && p.submittedById === principal.id);
+      // Read-only account summary: retain ownership identifier, not the confidential vault.
+      // Public eligibility is independently checked against the authorized Master Sheet.
+      const codes = await confirmation().catch(() => null);
+      const publicIds = new Set(codes ? uniqueInventoryIdentities(allRows).filter(p =>
+        codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
+      const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
+        isLive: codes === null ? null : publicIds.has(p.id)}));
+      res.json({ok:true,items});
+    } catch (err) { handleRouteError(res, err); }
+  });
+
   // Tier 2: Reverification Required Inventory (Registered Brokers & Admins Only)
   app.get(
     '/api/properties/reverification',
