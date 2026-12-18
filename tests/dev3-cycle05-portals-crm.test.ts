@@ -18,6 +18,8 @@ test('verified commercial inventory matching filters out residential or unapprov
     clientType: 'Corporate',
     transaction: 'Lease',
     propertyType: 'Office Space',
+    location: 'Baner',
+    requirementSummary: 'Office Space in Baner',
     preferredLocations: ['Baner'],
     budgetMin: 100000,
     budgetMax: 300000,
