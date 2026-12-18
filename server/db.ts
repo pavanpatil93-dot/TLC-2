@@ -148,6 +148,7 @@ export interface TlcDataRepository {
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
   createProjectDraft(project: DirectoryProject): Promise<boolean>;
+  transitionProjectDraft?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
   applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
   saveProjectEdit(project: DirectoryProject, changes: Partial<DirectoryProject>): Promise<Partial<DirectoryProject>>;
 
@@ -1021,6 +1022,21 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async saveProjectEdit(project, changes) {
+      // Draft specifications live in the same row as publication state, so a
+      // concurrent review cannot approve a stale overlay. Existing sheet edits
+      // retain their original overlay mechanism.
+      if (project.id.startsWith('TLC-PRJ-DRAFT-')) {
+        const rows = await safeQuery<{payload: DirectoryProject}>(
+          `UPDATE tlc_projects SET payload = payload || $2::jsonb ||
+             jsonb_build_object('publicationState','Draft',
+               'publicationHistory', COALESCE(payload->'publicationHistory','[]'::jsonb)),
+             updated_at=NOW()
+           WHERE id=$1 AND payload->>'division'='Commercial'
+             AND COALESCE(payload->>'publicationState','Draft')='Draft'
+           RETURNING payload`, [project.id, JSON.stringify(changes)]);
+        if (!rows.length) throw new Error('Only private drafts in Draft state can be edited.');
+        return rows[0].payload;
+      }
       const rows = await safeQuery<{changes: Partial<DirectoryProject>}>(
         `INSERT INTO tlc_metrics.project_edits AS existing (project_id, source_name, source_locality, changes)
          VALUES ($1, $2, $3, $4::jsonb)
@@ -1040,6 +1056,21 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `SELECT payload FROM tlc_projects ORDER BY official_name ASC`
       );
       return rows.map((r) => r.payload);
+    },
+
+    // Atomic state and audit append for private draft records. Publication remains
+    // disabled at public routes until the full authorization integration is mounted.
+    async transitionProjectDraft(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean> {
+      if (!id.startsWith('TLC-PRJ-DRAFT-') || event.from !== expected) return false;
+      const rows = await safeQuery<{id:string}>(
+        `UPDATE tlc_projects SET payload = jsonb_set(
+          jsonb_set(payload, '{publicationState}', to_jsonb($3::text)),
+          '{publicationHistory}', COALESCE(payload->'publicationHistory', '[]'::jsonb) || jsonb_build_array($4::jsonb)),
+          updated_at = NOW()
+          WHERE id = $1 AND payload->>'division' = 'Commercial'
+          AND COALESCE(payload->>'publicationState', 'Draft') = $2
+          RETURNING id`, [id, expected, event.to, JSON.stringify(event)]);
+      return rows.length === 1;
     },
 
     async createProjectDraft(project) {

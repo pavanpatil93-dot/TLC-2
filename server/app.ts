@@ -1,3 +1,4 @@
+import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
@@ -1379,6 +1380,36 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.status(201).json({ok:true,project:draft});
     }catch(err){handleRouteError(res,err);}
   });
+  // Review and withdrawal are safe to mount while evidence and public route
+  // integration are incomplete. Approval and publication deliberately fail closed.
+  app.post('/api/admin/projects/:id/publication', requirePermission(
+    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+  ), async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const id=String(req.params.id);
+      const body=req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(k=>!['action','reason'].includes(k)) ||
+          !['submit','withdraw','reopen'].includes(body.action) || typeof body.reason !== 'string' ||
+          !body.reason.trim() || body.reason.length>500) {
+        res.status(400).json({ok:false,message:'Only review submission, withdrawal and reopening are currently enabled.'}); return;
+      }
+      if (!id.startsWith('TLC-PRJ-DRAFT-') || !db.transitionProjectDraft) {
+        res.status(404).json({ok:false,message:'Draft workflow unavailable.'}); return;
+      }
+      const project=(await db.listProjects()).find(p=>p.id===id && p.division==='Commercial');
+      if (!project) {res.status(404).json({ok:false,message:'Draft not found.'});return;}
+      const state=(project as DirectoryProject & {publicationState?: import('./projectPublication.js').ProjectPublicationState}).publicationState ?? 'Draft';
+      const event=projectPublicationTransition({state,action:body.action,actorId:req.principal!.id,
+        role:'SUPER_ADMIN',active:true,commercial:true,duplicate:false,evidenceConfirmed:false,
+        reason:body.reason,at:new Date().toISOString()});
+      if (!event || !await db.transitionProjectDraft(id,state,event)) {
+        res.status(409).json({ok:false,message:'Invalid or conflicting draft transition.'});return;
+      }
+      res.json({ok:true,state:event.to});
+    } catch(err){handleRouteError(res,err);}
+  });
   app.patch('/api/admin/projects/:id', requirePermission(
     p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ), async (req, res) => {
@@ -1386,12 +1417,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const fields = ['officialName', 'developerName', 'locality', 'reraNumber',
         'constructionStatus', 'areaRange', 'priceRange', 'expectedPossession', 'configurationsSummary','floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails','waterStpDetails','liftDetails','hvacDetails','developerStockStatus'] as const;
       const changes: Partial<DirectoryProject> = {};
-      const body = req.body ?? {};
+      res.set('Cache-Control','private, no-store');
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some(field => !(fields as readonly string[]).includes(field))) {
+        res.status(400).json({ok:false,message:'Invalid project edit fields.'}); return;
+      }
       for (const field of fields) {
         if (!Object.hasOwn(body, field)) continue;
         const value = body[field];
         if (typeof value !== 'string' || value.trim().length > 240 ||
-          (['officialName', 'developerName', 'locality'].includes(field) && !value.trim()) ||
+          (['officialName', 'locality'].includes(field) && !value.trim()) ||
           (field === 'developerStockStatus' && !['','Unknown','Available','Sold Out'].includes(value)) ||
           (field === 'constructionStatus' && !['Ready to Move', 'Completed', 'Under Construction', 'New Launch'].includes(value))) {
           res.status(400).json({ ok: false, message: 'Check the project details and try again.' });
@@ -1404,6 +1439,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const projects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
       const project = projects.find(item => item.id === id && item.division === 'Commercial');
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
+      // Draft identity is derived from name and locality. Keep those immutable until a
+      // transactional identity migration and duplicate check are available.
+      if (isPrivateProjectDraft(project) && ((changes.officialName !== undefined && changes.officialName !== project.officialName) || (changes.locality !== undefined && changes.locality !== project.locality))) {
+        res.status(409).json({ok:false,message:'Draft name and locality cannot be changed in this editor.'}); return;
+      }
       const saved = await db.saveProjectEdit(project, changes);
       res.json({ ok: true, project: { ...project, ...saved } });
     } catch (err) { handleRouteError(res, err); }
