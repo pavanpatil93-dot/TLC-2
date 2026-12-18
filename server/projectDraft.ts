@@ -1,6 +1,21 @@
 import type {DirectoryProject} from '../src/types/tlc.js';
 import {createHash} from 'node:crypto';
-export const isPrivateProjectDraft=(p:Pick<DirectoryProject,'id'>)=>p.id.startsWith('TLC-PRJ-DRAFT-');
+type ReviewRecord = Pick<DirectoryProject,'id'> & Partial<DirectoryProject> & {
+ publicationState?:string; publicationHistory?:import('./projectPublication.js').PublicationEvent[];
+};
+export function validSource(value:unknown){
+ if(typeof value!=='string'||!/^https:\/\/[^\s]+$/i.test(value))return false;
+ try{const url=new URL(value);return url.hostname.includes('.')&&!url.username&&!url.password&&!url.search&&!url.hash;}catch{return false;}
+}
+export function approvedRecord(p:ReviewRecord,published=false){
+ const h=p.publicationHistory;
+ if(!Array.isArray(h)||!p.developerName?.trim()||p.division!=='Commercial')return false;
+ const approval=h[h.length-(published?2:1)],release=h[h.length-1];
+ return p.publicationState===(published?'Published':'Approved') &&
+   approval?.from==='Under Review'&&approval.to==='Approved'&&!!approval.actorId&&validSource(approval.reason)&&
+   (!published||(release?.from==='Approved'&&release.to==='Published'&&!!release.actorId));
+}
+export const isPrivateProjectDraft=(p:ReviewRecord)=>p.id.startsWith('TLC-PRJ-DRAFT-')&&!approvedRecord(p,true);
 const key=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 export function parseProjectDraft(raw:unknown):DirectoryProject|null{
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
