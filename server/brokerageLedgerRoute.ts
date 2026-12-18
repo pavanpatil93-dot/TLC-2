@@ -33,7 +33,7 @@ const ALLOWED_ROLES = new Set<UserRole>([
   UserRole.ADMIN,
   UserRole.COMMERCIAL_MANAGER,
   UserRole.RESIDENTIAL_MANAGER,
-  UserRole.SALES_EXEC,
+  UserRole.SALES_EXECUTIVE,
 ]);
 
 export function canManageBrokerageLedger(principal: BrokerageLedgerPrincipal | null | undefined): boolean {
@@ -194,7 +194,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
-    const deal = await deps.store.getDeal(req.params.dealId);
+    const deal = await deps.store.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
       return;
@@ -228,7 +228,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
-    const deal = await deps.store.getDeal(req.params.dealId);
+    const deal = await deps.store.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
       return;
@@ -274,7 +274,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
-    const deal = await deps.store.getDeal(req.params.dealId);
+    const deal = await deps.store.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
       return;
@@ -301,7 +301,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
 
   router.get('/deals/:dealId/audit', async (req: Request, res: Response) => {
     if (!requireLedgerAccess(req, res)) return;
-    const deal = await deps.store.getDeal(req.params.dealId);
+    const deal = await deps.store.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
       return;
