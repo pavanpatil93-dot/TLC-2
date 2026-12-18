@@ -72,6 +72,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const statusOptions = Array.from(new Set(projects.filter(p => p.division === 'Commercial').map(p => p.constructionStatus).filter(Boolean))).sort();
   const [visibleCount, setVisibleCount] = useState(48);
   const [selectedProject, setSelectedProject] = useState<DirectoryProject | null>(null);
+  const [assetsId,setAssetsId]=useState('');
   const reviewState = (project: DirectoryProject) => (project as DirectoryProject & {publicationState?:string}).publicationState ?? 'Draft';
   const [editing, setEditing] = useState<DirectoryProject | null>(null);
   const lockIdentity = editing?.id.startsWith('TLC-PRJ-DRAFT-') ?? false;
@@ -373,6 +374,10 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                       : undefined
                   }
                 />
+                {canEdit && <section className="rounded-lg border">
+                  <button type="button" className="min-h-11 w-full px-3 text-left text-sm font-semibold" aria-expanded={assetsId===prj.id} onClick={()=>setAssetsId(assetsId===prj.id?'':prj.id)}>{assetsId===prj.id?'Close':'Manage'} photos &amp; specifications</button>
+                  {assetsId===prj.id&&<ProjectAssets key={prj.id} project={prj} published={!prj.id.startsWith('TLC-PRJ-DRAFT-')||reviewState(prj)==='Published'}/>}
+                </section>}
                 {canEdit && prj.id.startsWith('TLC-PRJ-DRAFT-') && <div className="rounded-lg border p-3 text-sm">
                   <p className="font-semibold">{reviewState(prj)==='Published'?'Public project':'Private project'} · {(prj as DirectoryProject & {publicationState?:string}).publicationState||'Draft'}</p>
                   <button type="button" className="min-h-11 underline" disabled={reviewBusy} onClick={()=>{setReviewId(prj.id);setReviewReason('');setReviewError('');}}>Manage review</button>
@@ -610,3 +615,72 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     </div>
   );
 };
+
+const photoKinds = ['Building Elevation','Common Entrance','Entrance Lobby','Lifts','Common Amenities','Parking'] as const;
+function ProjectAssets({project, published}:{project:DirectoryProject;published:boolean}) {
+  const {centralMediaLibrary,upsertCentralMedia,approveOrRejectMedia,setProjectCoverMedia,isAuthenticated}=useTlcStore();
+  const [kind,setKind]=useState<typeof photoKinds[number]>(photoKinds[0]);
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState('');
+  const photos=centralMediaLibrary.filter(m=>m.projectId===project.id && m.scope==='PROJECT' && !m.propertyId && !m.propertyCode);
+  const known=projectSpecificationFields.filter(([k])=>String(project[k]??'').trim());
+  const upload=async(files:File[])=>{
+    if(!isAuthenticated||busy||!files.length)return;
+    if(files.length>10){setNotice('Choose up to 10 photos at a time.');return;}
+    const session=getSessionGeneration();
+    const seen=new Set(centralMediaLibrary.map(m=>m.url));
+    setBusy(true);
+    let saved=0,duplicates=0;
+    const failed:string[]=[];
+    try{
+      for(const file of files){
+        if(getSessionGeneration()!==session)return;
+        setNotice('Processing '+file.name);
+        try{
+          if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12*1024*1024)throw Error();
+          const bitmap=await createImageBitmap(file);
+          const canvas=document.createElement('canvas');
+          try{
+            const ratio=Math.min(1,1440/Math.max(bitmap.width,bitmap.height));
+            canvas.width=Math.max(1,Math.round(bitmap.width*ratio));
+            canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+            const ctx=canvas.getContext('2d');if(!ctx)throw Error();
+            ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+          }finally{bitmap.close();}
+          const url=canvas.toDataURL('image/jpeg',0.8);
+          if(!url.startsWith('data:image/jpeg;'))throw Error();
+          if(seen.has(url)){duplicates++;continue;}
+          if(getSessionGeneration()!==session)return;
+          const ok=await upsertCentralMedia({id:'cm-'+crypto.randomUUID(),url,scope:'PROJECT',category:kind,
+            projectId:project.id,projectName:project.officialName,approvedForPublic:false,approvalStatus:'Pending Review',
+            watermarked:false,addedAt:new Date().toISOString()});
+          if(!ok)throw Error();
+          saved++;seen.add(url);
+        }catch{failed.push(file.name);}
+      }
+      setNotice(saved+' pending review · '+duplicates+' duplicates skipped'+(failed.length?' · Retry failed files: '+failed.join(', '):''));
+    }finally{setBusy(false);}
+  };
+  if(!isAuthenticated)return null;
+  return <div className="space-y-3 p-3 text-sm">
+    <h4 className="font-semibold">Building specifications · {known.length}/{projectSpecificationFields.length}</h4>
+    <dl>{projectSpecificationFields.map(([k,label])=><div className="border-b py-2" key={k}><dt className="font-medium">{label}</dt><dd className="break-words">{project[k]||'Missing'}</dd></div>)}</dl>
+    <h4 className="font-semibold">Project photos · {photos.length}</h4>
+    <div className="flex flex-wrap gap-2">{photoKinds.map(k=><button key={k} type="button" disabled={busy} aria-pressed={kind===k} className={'min-h-11 rounded border px-2 '+(kind===k?'bg-[#B84514] text-white':'')} onClick={()=>setKind(k)}>{k}</button>)}</div>
+    <label className="block">Add up to 10 authorised project photos (JPEG, PNG or WebP, 12 MB each)
+      <input className="block min-h-11 w-full py-2" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{const files=Array.from(e.currentTarget.files??[]);e.currentTarget.value='';void upload(files);}}/>
+    </label>
+    <p role="status" className="break-words">{notice}</p>
+    {!published&&<p>Photos stay private until the project is published and photos are approved.</p>}
+    {photos.map(m=><div key={m.id} className="space-y-1 rounded border p-2">
+      <img loading="lazy" className="h-40 w-full object-contain" src={m.url} alt={project.officialName+' '+m.category}/>
+      <p>{m.category} · {m.approvalStatus||'Pending Review'} {m.isProjectCover?'· Cover':''}</p>
+      {published && <div className="flex flex-wrap gap-2">
+        {m.approvalStatus==='Approved'&&m.approvedForPublic ? !m.isProjectCover&&<button type="button" className="min-h-11 underline" onClick={()=>void setProjectCoverMedia(m.id,project.id)}>Set as cover</button> :
+        <button type="button" className="min-h-11 underline" onClick={()=>{if(window.confirm('Approve this photo for public use at '+project.officialName+'?'))void approveOrRejectMedia(m.id,'Approved');}}>Approve photo</button>}
+        {m.approvalStatus!=='Rejected'&&<button type="button" className="min-h-11 underline" onClick={()=>{if(window.confirm('Reject this photo and remove it from public view?'))void approveOrRejectMedia(m.id,'Rejected');}}>Reject</button>}
+      </div>}
+    </div>)}
+  </div>;
+}
