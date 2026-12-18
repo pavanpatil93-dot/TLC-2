@@ -24,7 +24,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { getPrimaryRoleCategory } from '../utils/permissions';
 import { getListingsForAccount } from './RoleDashboardScreen';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
-import { EnquiryFollowUpPanel } from '../components/EnquiryFollowUpPanel';
+import { EnquiryFollowUpPanel, canAccessEnquiryFollowUps } from '../components/EnquiryFollowUpPanel';
 
 interface RoleEnquiriesScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
@@ -487,7 +487,11 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       </span>
                     )}
                   </div>
-                  <EnquiryFollowUpPanel enquiryId={enq.id} enabled={isStaffSession} />
+                  <EnquiryFollowUpPanel
+                    enquiryId={enq.id}
+                    enabled={canAccessEnquiryFollowUps(activeAccount.role, isStaffSession)}
+                    accountKey={`${activeAccount.id}:${activeAccount.role}`}
+                  />
                 </div>
               );
             })}
