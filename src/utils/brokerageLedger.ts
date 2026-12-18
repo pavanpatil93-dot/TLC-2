@@ -29,7 +29,7 @@ export function validateBrokerageReceipt(
   if (!Number.isFinite(receipt.amount) || receipt.amount <= 0 || paise(receipt.amount) <= 0)
     return { ok: false, error: 'Enter a valid amount above zero.' };
   const date = receipt.receivedAt;
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)
     return { ok: false, error: 'Enter a valid receipt date.' };
   if (!receipt.reference.trim()) return { ok: false, error: 'A payment reference is required.' };
   if ((deal.payments ?? []).some((p) => p.reference.trim().toLowerCase() === receipt.reference.trim().toLowerCase()))
