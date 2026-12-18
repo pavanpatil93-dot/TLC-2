@@ -91,9 +91,12 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [areaRange, setAreaRange] = useState('');
   const [priceRange, setPriceRange] = useState('');
 
+  const [queue, setQueue] = useState('All projects');
+  const queueActive = canEdit && queue !== 'All projects';
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
     return projects.filter((prj) => {
+      if (queueActive && (prj.division !== 'Commercial' || !prj.id.startsWith('TLC-PRJ-DRAFT-') || reviewState(prj) !== queue)) return false;
       if (!isStaff && prj.division !== 'Commercial') return false;
       if (divisionFilter !== 'All' && prj.division !== divisionFilter) return false;
       if (statusFilter && prj.constructionStatus !== statusFilter) return false;
@@ -103,7 +106,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       }
       return true;
     });
-  }, [projects, divisionFilter, search, statusFilter, isStaff]);
+  }, [projects, divisionFilter, search, statusFilter, isStaff, queueActive, queue]);
 
   const visibleProjects = useMemo(
     () => filteredProjects.slice(0, visibleCount),
@@ -286,6 +289,15 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           )}
         </div>
 
+        {canEdit && <div role="group" aria-label="Project review queue" className="flex flex-wrap gap-2">
+          {['All projects','Draft','Under Review','Withdrawn'].map(label => (
+            <button key={label} type="button" aria-pressed={queue===label}
+              onClick={()=>{setQueue(label); setVisibleCount(48);}}
+              className={'min-h-11 rounded-lg border px-3 text-sm font-semibold '+(queue===label?'bg-[#B84514] text-white':'border-slate-300')}>
+              {label}
+            </button>
+          ))}
+        </div>}
         <div className="flex items-center gap-2">
           <div className="relative flex-1 sm:w-64">
             <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -326,14 +338,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             </fieldset>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span role="status" aria-live="polite" className="font-medium">{filteredProjects.length} matching projects</span>
-              {(search || statusFilter) && <button type="button" className="min-h-11 px-3 font-semibold text-[#B84514] dark:text-[#F48A5D]" onClick={() => { setSearch(''); setStatusFilter(''); setVisibleCount(48); }}>Clear filters</button>}
+              {(search || statusFilter || queueActive) && <button type="button" className="min-h-11 px-3 font-semibold text-[#B84514] dark:text-[#F48A5D]" onClick={() => { setQueue('All projects'); setSearch(''); setStatusFilter(''); setVisibleCount(48); }}>Clear filters</button>}
             </div>
           </div>
           {filteredProjects.length === 0 && (
             <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 text-center">
               <h3 className="text-base font-semibold">{projects.length === 0 ? 'Project directory unavailable' : 'No matching projects'}</h3>
               <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">{projects.length === 0 ? 'Project records are not currently loaded. Please try again later.' : 'Try a different project name, locality or construction status.'}</p>
-              {(search || statusFilter) && <button type="button" onClick={() => { setSearch(''); setStatusFilter(''); setVisibleCount(48); }} className="mt-3 min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-sm font-semibold">Reset search</button>}
+              {(search || statusFilter || queueActive) && <button type="button" onClick={() => { setQueue('All projects'); setSearch(''); setStatusFilter(''); setVisibleCount(48); }} className="mt-3 min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-sm font-semibold">Reset search</button>}
             </div>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
