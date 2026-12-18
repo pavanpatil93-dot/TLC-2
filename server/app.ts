@@ -1,5 +1,6 @@
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
+import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
 import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
@@ -3544,6 +3545,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
       res.status(503).json({ok:false,code:'INVENTORY_SYNC_WRITE_DISABLED',message:'Inventory synchronization writes are disabled pending transactional reconciliation approval. Use the dry-run preview for review.'});
     }
+  );
+
+  app.use(
+    '/api/crm/site-visits',
+    createSiteVisitsRouter({
+      store: createInMemorySiteVisitStore(),
+      getPrincipal: (req) =>
+        req.principal
+          ? {
+              userId: req.principal.id,
+              role: req.principal.role,
+              status: req.principal.status,
+              tokenVerified: req.principal.tokenVerified,
+            }
+          : null,
+    }),
   );
 
   const crmPgPool = (deps as { pgPool?: import('pg').Pool }).pgPool;
