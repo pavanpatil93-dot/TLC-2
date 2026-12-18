@@ -331,13 +331,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     [browsableProps, shortlistIds]
   );
 
-  const giaProject = projects.find(project => project.id === 'prj-cp-0197' && project.division === 'Commercial');
-  const hasGiaInventory = giaProject && browsableProps.some(property =>
-    property.availabilityStatus === AvailabilityStatus.AVAILABLE &&
-    property.verificationStatus === VerificationStatus.VERIFIED &&
-    property.projectName?.trim().toLowerCase() === giaProject.officialName.trim().toLowerCase()
-  );
-
   const featuredProjects = useMemo(() => {
     const commercialProjects = projects.filter(p => p.division === 'Commercial' && p.verificationStatus === 'Developer Verified');
     const counts = new Map<string, number>();
@@ -878,18 +871,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="min-w-0"><h2 className="text-sm font-bold">Need help finding or listing a property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Send your current search criteria to TLC or submit a listing for review.</p></div>
         <div className="flex flex-wrap items-center gap-2"><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>List Property Free</button></div>
       </section>
-      {giaProject && hasGiaInventory && !inventoryLoadError && !hasActiveFilters && (
-        <button type="button" onClick={() => openProjectPage(giaProject)}
-          className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#182c32] px-4 py-4 text-left text-white hover:bg-[#213b43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] sm:px-6">
-          <span>
-            <span className="block text-xs font-semibold tracking-wide text-[#ffb48c]">TLC Leasing Mandate · Kharadi</span>
-            <span className="mt-1 block text-lg font-bold sm:text-xl">{giaProject.officialName}</span>
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold sm:text-sm">
-            View units <ArrowRight aria-hidden="true" className="h-4 w-4" />
-          </span>
-        </button>
-      )}
       <section aria-label="Commercial projects" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">
           <div><h2 className="text-lg sm:text-xl font-bold">Commercial projects in Pune</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Developer-verified projects with available published units.</p></div>
