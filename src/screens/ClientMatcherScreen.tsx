@@ -12,8 +12,7 @@ import {
   parseClientRequirementText,
 } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
-import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
-import { uniqueShortlistInventory } from '../utils/publicShortlist';
+import { advisorEligibleInventory, hasAdvisorCriteria } from '../utils/advisorInventory';
 
 interface ClientMatcherScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -32,7 +31,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
   onShareProperties,
 }) => {
   const { properties, shortlistIds, toggleShortlist, isStaffSession, portalView, inventoryLoadError } = useTlcStore();
-  const eligibleInventory = useMemo(()=>isStaffSession && portalView==='admin' ? properties : uniqueShortlistInventory(properties).filter(isPublicDiscoveryRow),[properties,isStaffSession,portalView]);
+  const eligibleInventory = useMemo(()=>advisorEligibleInventory(properties, isStaffSession && portalView==='admin'),[properties,isStaffSession,portalView]);
 
   const [requirementText, setRequirementText] = useState('');
   const [tolerance, setTolerance] = useState(20);
@@ -46,7 +45,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
   );
 
   const matches = useMemo(
-    () => hasRequirement && !inventoryLoadError ? matchPropertiesForRequirement(eligibleInventory, parsed, tolerance, includeNearby) : [],
+    () => hasRequirement && hasAdvisorCriteria(parsed) && !inventoryLoadError ? matchPropertiesForRequirement(eligibleInventory, parsed, tolerance, includeNearby) : [],
     [eligibleInventory, parsed, tolerance, includeNearby, hasRequirement, inventoryLoadError]
   );
 
@@ -63,8 +62,8 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
     if (!hasRequirement) return [];
     const prompts: string[] = [];
     if (parsed.locations.length === 0) prompts.push('Which Pune micro-market (e.g. Kharadi, Baner, Viman Nagar)?');
-    if (!parsed.transaction) prompts.push('Are you looking to Lease, Buy, or Pre-Leased Investment?');
-    if (!parsed.targetAreaSqFt) prompts.push('What approximate carpet or built-up area (sq.ft) do you need?');
+    if (parsed.transaction === 'Any') prompts.push('Are you looking to lease or buy?');
+    if (!parsed.targetAreaSqFt) prompts.push('What approximate carpet area (sq.ft) do you need?');
     if (!parsed.targetBudget) prompts.push('What is your monthly rent or purchase budget?');
     return prompts;
   }, [hasRequirement, parsed]);
