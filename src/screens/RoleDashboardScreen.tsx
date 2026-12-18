@@ -1963,9 +1963,9 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
             </div>
           </div>
-          {directoryProjects.length > 0 && (
+          {projects.length > 0 && (
             <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
-              {directoryProjects.slice(0, 4).map((proj) => (
+              {projects.slice(0, 4).map((proj) => (
                 <div key={proj.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
                   <div>
                     <span className="font-semibold text-[#202629]">{proj.officialName}</span>
