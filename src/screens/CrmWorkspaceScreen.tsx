@@ -16,6 +16,8 @@ import {
 } from '../utils/calculations';
 import { matchPropertiesForLead } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
+import { tlcApi } from '../lib/apiClient';
+import { buildWhatsAppUrl, formatShortlistForWhatsApp } from '../utils/whatsapp';
 
 interface CrmWorkspaceScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -395,16 +397,68 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                   <span>Auto-Matched Inventory ({matchedForSelected.length})</span>
                 </h3>
                 {matchedForSelected.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onShareProperties(matchedForSelected.slice(0, 3).map((m) => m.property))
-                    }
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Share top {Math.min(3, matchedForSelected.length)}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const top = matchedForSelected.slice(0, 3).map((m) => m.property);
+                        const msg = formatShortlistForWhatsApp(top);
+                        const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
+                        window.open(url, '_blank', 'noopener,noreferrer');
+                        addLeadActivity(selectedLead.id, {
+                          type: 'WhatsApp',
+                          summary: `Share Initiated: ${top.length} matched commercial properties (${top.map((p) => p.propertyCode).join(', ')})`,
+                          actor: currentEmployee?.name || 'TLC Staff',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#E8622A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>WhatsApp Shortlist ({Math.min(3, matchedForSelected.length)})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const todayIst = new Date().toISOString().slice(0, 10);
+                        let visitNote = '';
+                        try {
+                          const res = await tlcApi.createSiteVisit({
+                            leadId: selectedLead.id,
+                            clientName: selectedLead.name,
+                            assignedTo: currentEmployee?.name || 'TLC Staff',
+                            propertyOrProject: matchedForSelected[0]?.property.projectName || selectedLead.location || 'Commercial Site',
+                            visitDateIst: todayIst,
+                            visitTimeIst: '11:00 AM IST',
+                            meetingLocation: selectedLead.location || 'Site Reception',
+                            contactPerson: selectedLead.name,
+                            instructions: 'Scheduled from CRM Workspace',
+                          });
+                          if (!res.ok) visitNote = ` (Pending sync: ${res.message || 'server error'})`;
+                        } catch {
+                          visitNote = ' (Pending sync: offline)';
+                        }
+                        addLeadActivity(selectedLead.id, {
+                          type: 'Site Visit',
+                          summary: `Site Visit Scheduled for ${selectedLead.name} (${selectedLead.location})${visitNote}`,
+                          actor: currentEmployee?.name || 'TLC Staff',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] px-2.5 py-1.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-[#E8622A]" />
+                      <span>Schedule Site Visit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onShareProperties(matchedForSelected.slice(0, 3).map((m) => m.property))
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share Modal</span>
+                    </button>
+                  </div>
                 )}
               </div>
 

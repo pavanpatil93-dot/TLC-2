@@ -99,6 +99,7 @@ export interface TlcDataRepository {
   recordTraffic(values:(string|number)[]):Promise<void>;
   trafficReport(days:number):Promise<unknown>;
   isConfigured(): boolean;
+  getRawPool?(): Pool | null;
   ping(): Promise<{
     ok: boolean;
     latencyMs?: number;
@@ -358,6 +359,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     trafficReport: days => trafficReport(requirePool(),days),
     isConfigured() {
       return Boolean(pool);
+    },
+    getRawPool() {
+      return pool;
     },
 
     async ping() {

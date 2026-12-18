@@ -64,22 +64,26 @@ export const DealPipelineScreen: React.FC = () => {
         receivedAt: receiptDate,
         reference: receiptReference.trim(),
       });
-      if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+      if (!res.ok || !res.data?.deal) {
+        setReceiptError(res.message || 'Failed to save receipt on server.');
+        return;
+      }
+      upsertDeal(res.data.deal);
     } catch {
-      upsertDeal({ ...receiptDeal, payments: [...(receiptDeal.payments ?? []), { id: `PAY-${crypto.randomUUID()}`, amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference.trim(), recordedBy: currentEmployee.name }], updatedAt: new Date().toISOString().slice(0, 10) });
+      setReceiptError('Network error: receipt was not saved.');
+      return;
     }
     setReceiptDealId(null);
     setReceiptError(''); setReceiptAmount(''); setReceiptReference(''); setReceiptDate('');
   };
 
-  const handleCreateDeal = (e: React.FormEvent) => {
+  const handleCreateDeal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() || !projectName.trim()) return;
     const val = Number(dealValue);
     const brok = Number(brokerageAmount);
     if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok < 0 || !closeDate) return;
-    upsertDeal({
-      id: `DEAL-${Date.now().toString().slice(-4)}`,
+    const payload = {
       clientName: clientName.trim(),
       propertyCode: propertyCode.trim().toUpperCase() || 'TLC-NEW',
       projectName: projectName.trim(),
@@ -88,13 +92,21 @@ export const DealPipelineScreen: React.FC = () => {
       dealValue: val,
       brokerageAmount: brok,
       gstIncluded: applyGst,
-      stage: 'LOI / Token',
+      stage: 'LOI / Token' as CrmDealStage,
       expectedCloseDate: closeDate,
       ownerName: 'Owner Desk',
       assignedTo: currentEmployee.name,
       notes: 'Created from Deal Pipeline board.',
-      updatedAt: new Date().toISOString().slice(0, 10),
-    });
+    };
+    try {
+      const res = await tlcApi.createCrmDeal(payload);
+      if (!res.ok || !res.data?.deal) {
+        return;
+      }
+      upsertDeal(res.data.deal);
+    } catch {
+      return;
+    }
     setClientName('');
     setPropertyCode('');
     setProjectName('');
@@ -188,7 +200,15 @@ export const DealPipelineScreen: React.FC = () => {
                     <button type="button" onClick={() => { setReceiptDealId(d.id); setReceiptError(''); }} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold">Record brokerage receipt</button>
                     <select
                       value={d.stage}
-                      onChange={(e) => updateDealStage(d.id, e.target.value as CrmDealStage)}
+                      onChange={async (e) => {
+                        const nextStage = e.target.value as CrmDealStage;
+                        try {
+                          const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
+                          if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+                        } catch {
+                          // Do not optimistically mutate stage on network failure
+                        }
+                      }}
                       aria-label={`Change stage for ${d.clientName}`}
                       className="w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
                     >
