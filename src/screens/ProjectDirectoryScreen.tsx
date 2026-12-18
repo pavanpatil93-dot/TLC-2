@@ -32,6 +32,7 @@ import { ProjectCard, ProjectMarketTelemetry } from '../components/ProjectCard';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { ProjectQuickViewModal } from '../components/ProjectQuickViewModal';
 import { SuperAdminPocDirectory } from '../components/SuperAdminPocDirectory';
+import { SuperAdminProjectCleanup } from '../components/SuperAdminProjectCleanup';
 
 interface ProjectDirectoryScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -653,6 +654,16 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           </form>
         </div>
       )}
+      <SuperAdminProjectCleanup
+        enabled={isStaffSession && activeAccount.role === UserRole.SUPER_ADMIN}
+        projects={projects}
+        properties={properties}
+        onOpenProject={(prj) => openProjectPage(prj)}
+        onUpdateProjectState={(prj, nextState) => {
+          upsertProject({ ...prj, publicationState: nextState } as DirectoryProject);
+        }}
+      />
+
       {canEdit && <SuperAdminPocDirectory
         key={JSON.stringify([activeAccount.id, getSessionGeneration()])}
         enabled
