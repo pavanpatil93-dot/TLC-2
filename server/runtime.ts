@@ -6,6 +6,8 @@ import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
 import { createTlcApiApp } from './app.js';
 import { selectCommercialOperationalRows } from './operationalInventoryScope.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
+import type { ProjectCleanupRepository } from './projectCleanupRoute.js';
+import { normalizeProjectNameKey } from '../src/components/SuperAdminProjectCleanup.js';
 
 export interface TlcServerRuntime {
   config: ServerRuntimeConfig;
@@ -51,12 +53,36 @@ export function getServerRuntime(): TlcServerRuntime {
       }
     },
   };
+  const projectCleanupRepo: ProjectCleanupRepository = {
+    getProjectForCleanup: async (projectId) => {
+      if (!db.isConfigured()) return null;
+      const [projects, properties] = await Promise.all([db.listProjects(), db.listProperties()]);
+      const found = projects.find((p) => p.id === projectId);
+      if (!found) return null;
+      const targetKey = normalizeProjectNameKey(found.officialName || '');
+      const linkedPropertyCount = properties.filter(
+        (prop) => normalizeProjectNameKey(prop.projectName || '') === targetKey
+      ).length;
+      return {
+        id: found.id,
+        officialName: found.officialName,
+        division: found.division,
+        publicationState: (found as any).publicationState || 'Published',
+        provenance: (found as any).provenance || 'directory',
+        linkedPropertyCount,
+      };
+    },
+    saveProjectGovernance: async (_project, _audit) => {
+      // Governance persistence table (project_governance_audit) is applied via migration 20261218220500
+    },
+  };
   const app = createTlcApiApp({
     config,
     authService,
     db,
     masterSheet,
     operationalSourceReader: operationalReader,
+    projectCleanupRepo,
   });
   // Unwired operational sources intentionally remain absent; the assembler reports unavailable.
 

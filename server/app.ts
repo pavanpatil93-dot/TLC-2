@@ -14,6 +14,7 @@ import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.j
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
 import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
+import { createProjectCleanupRouter, type ProjectCleanupRepository } from './projectCleanupRoute.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
@@ -129,6 +130,7 @@ export interface TlcServerDeps {
   masterSheet: MasterSheetService;
   // Trusted server capability only; absent until canonical evidence readers are approved.
   operationalSourceReader?: OperationalSourceReader;
+  projectCleanupRepo?: ProjectCleanupRepository;
   publicationCandidate?: CandidateAuthority & { dependencies: Parameters<typeof createSuperAdminRuntime>[0] };
 }
 
@@ -3356,6 +3358,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.status(503).json({ error: 'shorts-unavailable' });
     }
   });
+  if (deps.projectCleanupRepo) {
+    app.use('/api/admin/projects', createProjectCleanupRouter(deps.projectCleanupRepo));
+  }
   app.get('/api/admin/inventory/reconciliation-status',
     (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
     requirePermission(p=>p.tokenVerified===true && p.role===UserRole.SUPER_ADMIN && p.status==='Active','Super Admin required.'),

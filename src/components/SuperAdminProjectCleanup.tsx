@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Archive, CheckCircle2, GitMerge, RotateCcw, ShieldCheck } from 'lucide-react';
+import { apiRequest } from '../lib/apiClient';
 import { DirectoryProject, PropertyItem } from '../types/tlc';
 import { ResponsiveDataList } from './ResponsiveDataList';
 
@@ -31,6 +32,33 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [archiveReason, setArchiveReason] = useState('No linked inventory & unverified provenance');
   const [showArchivePreview, setShowArchivePreview] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [govError, setGovError] = useState<string | null>(null);
+
+  const runGovernanceAction = async (
+    project: DirectoryProject,
+    action: 'archive' | 'restore' | 'verify' | 'publish',
+    reason?: string
+  ) => {
+    setBusyId(project.id);
+    setGovError(null);
+    try {
+      const res = await apiRequest<{ project?: any }>(`/api/admin/projects/${encodeURIComponent(project.id)}/governance`, {
+        method: 'POST',
+        body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
+      });
+      if (res.ok) {
+        const nextState = action === 'archive' ? 'Archived' : 'Published';
+        onUpdateProjectState?.(project, nextState, reason);
+      } else {
+        setGovError(`Governance ${action} rejected for ${project.officialName}.`);
+      }
+    } catch {
+      setGovError(`Network error running ${action} for ${project.officialName}.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const linkedCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -93,7 +121,7 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
             Super Admin Project Cleanup &amp; Governance
           </h3>
         </div>
-        {selectedList.length > 0 && onUpdateProjectState && (
+        {selectedList.length > 0 && (
           <button
             type="button"
             onClick={() => setShowArchivePreview((v) => !v)}
@@ -105,11 +133,6 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
         )}
       </div>
 
-      {!onUpdateProjectState && (
-        <div role="status" className="text-xs rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[#92400E] dark:bg-[#2D2412] dark:text-[#FCD34D]">
-          Governance queues are read-only until audited bulk transitions are available. Use the existing project editor and private draft review workflow for approved updates.
-        </div>
-      )}
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Project cleanup queues">
         {(
           [
@@ -140,7 +163,13 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
         ))}
       </div>
 
-      {showArchivePreview && selectedList.length > 0 && onUpdateProjectState && (
+      {govError && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]">
+          {govError}
+        </div>
+      )}
+
+      {showArchivePreview && selectedList.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] p-3 space-y-2 text-xs text-[#92400E] dark:text-[#FCD34D]">
           <div className="flex items-center gap-1.5 font-semibold">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -161,8 +190,8 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
               type="button"
               onClick={() => {
                 selectedList.forEach((p) => {
-                  if (getLinkedCount(p) === 0 && onUpdateProjectState) {
-                    onUpdateProjectState(p, 'Archived', archiveReason);
+                  if (getLinkedCount(p) === 0) {
+                    void runGovernanceAction(p, 'archive', archiveReason);
                   }
                 });
                 setSelectedIds({});
@@ -212,20 +241,22 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
                 >
                   Open
                 </button>
-                {activeTab === 'archived' && onUpdateProjectState && (
+                {activeTab === 'archived' && (
                   <button
                     type="button"
-                    onClick={() => onUpdateProjectState(p, 'Published')}
-                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[11px] font-semibold text-white"
+                    disabled={busyId === p.id}
+                    onClick={() => void runGovernanceAction(p, 'restore')}
+                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[11px] font-semibold text-white disabled:opacity-50"
                   >
                     <RotateCcw className="w-3 h-3" /> Restore
                   </button>
                 )}
-                {activeTab === 'pending' && onUpdateProjectState && (
+                {activeTab === 'pending' && (
                   <button
                     type="button"
-                    onClick={() => onUpdateProjectState(p, 'Published')}
-                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619]"
+                    disabled={busyId === p.id}
+                    onClick={() => void runGovernanceAction(p, 'publish')}
+                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619] disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3 h-3" /> Verify &amp; Publish
                   </button>
@@ -283,20 +314,22 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
             align: 'right',
             render: (p) => (
               <div className="inline-flex items-center gap-1.5">
-                {activeTab === 'archived' && onUpdateProjectState && (
+                {activeTab === 'archived' && (
                   <button
                     type="button"
-                    onClick={() => onUpdateProjectState(p, 'Published')}
-                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[11px] font-semibold text-white"
+                    disabled={busyId === p.id}
+                    onClick={() => void runGovernanceAction(p, 'restore')}
+                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#16A34A] px-2.5 text-[11px] font-semibold text-white disabled:opacity-50"
                   >
                     <RotateCcw className="w-3 h-3" /> Restore
                   </button>
                 )}
-                {activeTab === 'pending' && onUpdateProjectState && (
+                {activeTab === 'pending' && (
                   <button
                     type="button"
-                    onClick={() => onUpdateProjectState(p, 'Published')}
-                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619]"
+                    disabled={busyId === p.id}
+                    onClick={() => void runGovernanceAction(p, 'publish')}
+                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619] disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3 h-3" /> Verify &amp; Publish
                   </button>
