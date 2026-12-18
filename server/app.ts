@@ -1,3 +1,4 @@
+import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { projectPublicationTransition } from './projectPublication.js';
@@ -2736,10 +2737,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 7. OWNERSHIP-SCOPED ENQUIRIES
   // =========================================================================
-  const stripEnquiryInternal = (e: PropertyEnquiry): PropertyEnquiry => {
-    const { leadDelivery, retryFingerprint, ...safe } = e;
-    return safe;
-  };
+  async function currentEnquiryProject(id: string) {
+    try {
+      if (!masterSheet.isConfigured() || !masterSheet.isAuthorizedSheet()) throw Error();
+      const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+      if (!live.projects.some(p=>p.division==='Commercial')) throw Error();
+      const sources=[...live.projects,...stored.filter(p=>!p.id.startsWith('prj-'))];
+      return resolveEnquiryProject(sources,await db.applyProjectEdits(sources),id);
+    } catch {
+      throw new DatabaseUnavailableError('Project enquiry directory temporarily unavailable.','PROJECT_ENQUIRY_DIRECTORY_UNAVAILABLE');
+    }
+  }
   async function currentEnquiryPartner(listing: PropertyItem | null) {
     const profile = listing?.submittedById && (listing.submittedByRole === UserRole.BROKER || listing.submittedByRole === UserRole.DEVELOPER)
       ? await db.getUserProfileById(listing.submittedById) : null;
@@ -2816,9 +2824,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         return;
       }
       const resolvedProject = !resolvedProperty && body.projectId?.trim()
-        ? findProjectBySlugOrId(await db.listProjects(), body.projectId.trim())
+        ? await currentEnquiryProject(body.projectId.trim())
         : null;
-      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial' || resolvedProject.verificationStatus === 'Needs Review')) {
+      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
@@ -2893,7 +2901,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Enquiry unavailable.' });
           return;
         }
-        res.json({ ok: true, enquiry: projected });
+        res.json({ ok: true, enquiry: stripEnquiryInternal(projected) });
       } catch (err) {
         if (err instanceof InvalidEnquiryStatusError) {
           res.status(400).json({ok:false,code:err.code,message:err.message});
@@ -2979,9 +2987,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       let resolvedProject: DirectoryProject | null = null;
       if (!resolvedProperty && body.projectId?.trim()) {
-        const projects = await db.listProjects().catch(() => []);
-        resolvedProject = findProjectBySlugOrId(projects, body.projectId.trim());
-        if (!resolvedProject || resolvedProject.division !== 'Commercial' || resolvedProject.verificationStatus === 'Needs Review') {
+        resolvedProject = await currentEnquiryProject(body.projectId.trim());
+        if (!resolvedProject || resolvedProject.division !== 'Commercial') {
           res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
           return;
         }
@@ -3095,11 +3102,30 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  for (const method of ['get','post'] as const) {
+    app[method]('/api/admin/enquiries/:id/follow-ups',
+      (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
+      requirePermission(canManageFollowUps,'Active TLC admin access required.'),async(req,res)=>{
+        const id=String(req.params.id||'').trim();
+        const input=method==='post'?parseFollowUp(req.body):undefined;
+        if(!id||id.length>128||input===null){res.status(400).json({ok:false,code:'INVALID_FOLLOW_UP'});return;}
+        try{
+          if(!db.enquiryFollowUps) throw Error();
+          const items=await db.enquiryFollowUps(id,req.principal!,input);
+          if(!items){res.status(404).json({ok:false,code:'ENQUIRY_UNAVAILABLE'});return;}
+          res.json({ok:true,items});
+        }catch(err){
+          if(err instanceof FollowUpConflict){res.status(409).json({ok:false,code:'FOLLOW_UP_CONFLICT_OR_LIMIT'});return;}
+          res.status(503).json({ok:false,code:'FOLLOW_UP_UNAVAILABLE'});
+        }
+      });
+  }
+
   // Admin-Only Visit & Deal Coordination Helper (Manual wa.me links, strictly audited & never public)
   app.get(
     '/api/admin/enquiries/:id/coordination',
     requirePermission(
-      (p) => isStaffRole(p.role),
+      (p) => p.tokenVerified === true && canViewConfidentialVault(p.role,p.status),
       'Enquiry & site-visit coordination details are restricted to authorized TLC staff.'
     ),
     async (req, res) => {
@@ -3309,6 +3335,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 9. AUTHORIZED GOOGLE MASTER SHEET SYNC (ADMIN ONLY, SERVER-SIDE ONLY)
   // =========================================================================
+  app.get('/api/admin/inventory/reconciliation-status',
+    (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
+    requirePermission(p=>p.tokenVerified===true && p.role===UserRole.SUPER_ADMIN && p.status==='Active','Super Admin required.'),
+    async(_req,res)=>{
+      try{
+        if(!db.isConfigured()||!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()) throw Error();
+        const [rows,codes]=await Promise.all([db.listProperties(),confirmation()]);
+        res.json({ok:true,...reconciliationStatus(rows,codes),checkedAt:new Date().toISOString()});
+      }catch{res.status(503).json({ok:false,code:'INVENTORY_RECONCILIATION_UNAVAILABLE'});}
+    });
   // Admin-only Dry-Run Preview (ZERO writes to database or Master Sheet)
   app.post(
     '/api/admin/sync/master-sheet/dry-run',
@@ -3337,9 +3373,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        const [existingProperties, existingBrokers] = db.isConfigured()
-          ? await Promise.all([db.listProperties(), db.listBrokerProfiles()])
-          : [[], []];
+        if (!db.isConfigured()) {
+          res.status(503).json({ok:false,code:'DATABASE_NOT_CONFIGURED'});return;
+        }
+        const [existingProperties, existingBrokers] = await Promise.all([db.listProperties(), db.listBrokerProfiles()]);
         const preview = await masterSheet.previewInventorySync(existingProperties, existingBrokers);
 
         await db.recordAuditLog({
