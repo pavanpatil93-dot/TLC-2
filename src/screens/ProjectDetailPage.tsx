@@ -460,6 +460,12 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
 
         {/* Sticky Right Enquiry & Site-Visit Column */}
         <div id="tlc-project-enquiry" className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
+          {String(project.constructionStatus) === 'Sold Out' && (
+            <div className="rounded-xl border border-[#E96932]/40 bg-[#FFF1EB] dark:bg-[#2B201B] p-3 text-xs text-[#9A3412] dark:text-[#FDBA74]">
+              <div className="font-semibold">Sold Out by Developer</div>
+              <p className="mt-0.5 text-[11px]">Enquire with TLC for verified resale and leasing opportunities in this building.</p>
+            </div>
+          )}
           <StickyEnquiryBookingRail
             mode="project"
             project={project}
