@@ -1453,62 +1453,105 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               All Master Sheet inventory records meet minimum field completeness requirements.
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8] border-b border-[#ECE9E3] dark:border-[#252C32]">
-                  <tr>
-                    <th className="py-2 px-3 font-semibold">Code &amp; Source</th>
-                    <th className="py-2 px-3 font-semibold">Sheet Tab / Row</th>
-                    <th className="py-2 px-3 font-semibold">Project &amp; Location</th>
-                    <th className="py-2 px-3 font-semibold">Missing Parameters</th>
-                    <th className="py-2 px-3 font-semibold text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                  {incompleteInventory.map((rec) => (
-                    <tr key={rec.tempId} className="hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]">
-                      <td className="py-2.5 px-3">
-                        <div className="font-mono-num font-semibold">{rec.propertyCode}</div>
-                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.tab}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div>{rec.sheetTitle}</div>
-                        <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                          {rec.sourceRef}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium">{rec.projectName || '— Missing Project —'}</div>
-                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                          {rec.location || '— Missing Location —'}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-[#B91C1C] dark:text-[#FCA5A5] font-medium">
-                        {rec.missingFields.join(', ')}
-                      </td>
-                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openIncompleteEditor(rec)}
-                            className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
-                          >
-                            Complete
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void dismissIncompleteProperty(rec.tempId)}
-                            className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
-                          >
-                            Dismiss
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ResponsiveDataList
+              items={incompleteInventory}
+              keyExtractor={(rec) => rec.tempId}
+              renderMobileCard={(rec) => (
+                <div className="rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                      {rec.propertyCode}
+                    </span>
+                    <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.tab}</span>
+                  </div>
+                  <div>
+                    <div className="font-medium">{rec.projectName || '— Missing Project —'}</div>
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      {rec.location || '— Missing Location —'} · {rec.sheetTitle} ({rec.sourceRef})
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-[#B91C1C] dark:text-[#FCA5A5] font-medium">
+                    Missing: {rec.missingFields.join(', ')}
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openIncompleteEditor(rec)}
+                      className="flex-1 min-h-11 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                    >
+                      Complete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void dismissIncompleteProperty(rec.tempId)}
+                      className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+              columns={[
+                {
+                  key: 'code',
+                  header: 'Code & Source',
+                  render: (rec) => (
+                    <>
+                      <div className="font-mono-num font-semibold">{rec.propertyCode}</div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.tab}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'sheet',
+                  header: 'Sheet Tab / Row',
+                  render: (rec) => (
+                    <>
+                      <div>{rec.sheetTitle}</div>
+                      <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">{rec.sourceRef}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'project',
+                  header: 'Project & Location',
+                  render: (rec) => (
+                    <>
+                      <div className="font-medium">{rec.projectName || '— Missing Project —'}</div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.location || '— Missing Location —'}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'missing',
+                  header: 'Missing Parameters',
+                  render: (rec) => <span className="text-[#B91C1C] dark:text-[#FCA5A5] font-medium">{rec.missingFields.join(', ')}</span>,
+                },
+                {
+                  key: 'action',
+                  header: 'Action',
+                  align: 'right',
+                  render: (rec) => (
+                    <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openIncompleteEditor(rec)}
+                        className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                      >
+                        Complete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void dismissIncompleteProperty(rec.tempId)}
+                        className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  ),
+                },
+              ]}
+            />
           )}
         </section>
       )}
