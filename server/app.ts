@@ -3,7 +3,7 @@ import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
-import { parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
+import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
@@ -1380,8 +1380,6 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.status(201).json({ok:true,project:draft});
     }catch(err){handleRouteError(res,err);}
   });
-  // Review and withdrawal are safe to mount while evidence and public route
-  // integration are incomplete. Approval and publication deliberately fail closed.
   app.post('/api/admin/projects/:id/publication', requirePermission(
     p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ), async (req,res) => {
@@ -1391,9 +1389,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const body=req.body;
       if (!body || typeof body !== 'object' || Array.isArray(body) ||
           Object.keys(body).some(k=>!['action','reason'].includes(k)) ||
-          !['submit','withdraw','reopen'].includes(body.action) || typeof body.reason !== 'string' ||
+          !['submit','withdraw','reopen','approve','publish'].includes(body.action) || typeof body.reason !== 'string' ||
           !body.reason.trim() || body.reason.length>500) {
-        res.status(400).json({ok:false,message:'Only review submission, withdrawal and reopening are currently enabled.'}); return;
+        res.status(400).json({ok:false,message:'Choose a valid review action and provide a reason or source.'}); return;
       }
       if (!id.startsWith('TLC-PRJ-DRAFT-') || !db.transitionProjectDraft) {
         res.status(404).json({ok:false,message:'Draft workflow unavailable.'}); return;
@@ -1401,8 +1399,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const project=(await db.listProjects()).find(p=>p.id===id && p.division==='Commercial');
       if (!project) {res.status(404).json({ok:false,message:'Draft not found.'});return;}
       const state=(project as DirectoryProject & {publicationState?: import('./projectPublication.js').ProjectPublicationState}).publicationState ?? 'Draft';
+      const releasing=body.action==='approve'||body.action==='publish';
+      if(releasing){
+        if(!project.developerName?.trim() || (body.action==='approve' ? !validSource(body.reason.trim()) : !approvedRecord(project))){
+          res.status(400).json({ok:false,message:'A developer name and recorded verification source are required. Use a direct HTTPS source without query parameters.'});return;
+        }
+        if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){
+          res.status(503).json({ok:false,message:'Cannot verify project duplicates.'});return;
+        }
+        const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(true),db.listProjects()]);
+        if(!live.projects.length){res.status(503).json({ok:false,message:'Directory unavailable.'});return;}
+        const others=await db.applyProjectEdits([...live.projects,...stored.filter(p=>p.id!==id)]);
+        if(projectDraftDuplicate(project,others)){
+          res.status(409).json({ok:false,message:'Matching project name and locality or registration already exists.'});return;
+        }
+      }
       const event=projectPublicationTransition({state,action:body.action,actorId:req.principal!.id,
-        role:'SUPER_ADMIN',active:true,commercial:true,duplicate:false,evidenceConfirmed:false,
+        role:'SUPER_ADMIN',active:true,commercial:true,duplicate:false,evidenceConfirmed:releasing,
         reason:body.reason,at:new Date().toISOString()});
       if (!event || !await db.transitionProjectDraft(id,state,event)) {
         res.status(409).json({ok:false,message:'Invalid or conflicting draft transition.'});return;
@@ -1441,7 +1454,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
       // Draft identity is derived from name and locality. Keep those immutable until a
       // transactional identity migration and duplicate check are available.
-      if (isPrivateProjectDraft(project) && ((changes.officialName !== undefined && changes.officialName !== project.officialName) || (changes.locality !== undefined && changes.locality !== project.locality))) {
+      if (project.id.startsWith('TLC-PRJ-DRAFT-') && ((changes.officialName !== undefined && changes.officialName !== project.officialName) || (changes.locality !== undefined && changes.locality !== project.locality))) {
         res.status(409).json({ok:false,message:'Draft name and locality cannot be changed in this editor.'}); return;
       }
       const saved = await db.saveProjectEdit(project, changes);
