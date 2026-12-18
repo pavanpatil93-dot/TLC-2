@@ -1,0 +1,181 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import http from 'node:http';
+import { UserRole } from '../src/types/tlc.js';
+import {
+  createBrokerageLedgerRouter,
+  createInMemoryBrokerageLedgerStore,
+  type BrokerageLedgerPrincipal,
+  type PersistentDealRecord,
+} from '../server/brokerageLedgerRoute.js';
+
+function startTestServer(principal: BrokerageLedgerPrincipal | null, initialDeals: PersistentDealRecord[] = []) {
+  const app = express();
+  app.use(express.json());
+  const store = createInMemoryBrokerageLedgerStore(initialDeals);
+  app.use('/api/crm', createBrokerageLedgerRouter({ store, getPrincipal: () => principal }));
+  const server = http.createServer(app);
+  return new Promise<{ url: string; close: () => Promise<void> }>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address() as { port: number };
+      resolve({
+        url: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise<void>((res) => server.close(() => res())),
+      });
+    });
+  });
+}
+
+test('unauthenticated and non-staff roles are denied access to brokerage ledger', async () => {
+  const anon = await startTestServer(null);
+  try {
+    const res = await fetch(`${anon.url}/api/crm/deals`);
+    assert.equal(res.status, 401);
+  } finally {
+    await anon.close();
+  }
+
+  for (const role of [UserRole.GUEST, UserRole.CLIENT, UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER]) {
+    const srv = await startTestServer({ userId: 'u1', role, status: 'Active', tokenVerified: true });
+    try {
+      const res = await fetch(`${srv.url}/api/crm/deals`);
+      assert.equal(res.status, 403, `Expected 403 for role ${role}`);
+    } finally {
+      await srv.close();
+    }
+  }
+});
+
+test('lead-to-deal conversion preserves associations and rejects fabricated amounts', async () => {
+  const srv = await startTestServer({
+    userId: 'admin_1',
+    role: UserRole.ADMIN,
+    status: 'Active',
+    tokenVerified: true,
+  });
+
+  try {
+    const badRes = await fetch(`${srv.url}/api/crm/deals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        leadId: 'lead_1',
+        clientName: 'Acme Corp',
+        propertyCode: 'TLC-101',
+        projectName: 'Panchshil Business Park',
+        transaction: 'Lease',
+        dealValue: 0,
+        brokerageAmount: 100000,
+        expectedCloseDate: '2026-12-30',
+      }),
+    });
+    assert.equal(badRes.status, 400);
+
+    const okRes = await fetch(`${srv.url}/api/crm/deals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        leadId: 'lead_1',
+        clientId: 'client_1',
+        propertyId: 'prop_1',
+        brokerId: 'broker_1',
+        clientName: 'Acme Corp',
+        propertyCode: 'TLC-101',
+        projectName: 'Panchshil Business Park',
+        location: 'Viman Nagar',
+        transaction: 'Lease',
+        dealValue: 250000,
+        brokerageAmount: 250000,
+        gstIncluded: false,
+        expectedCloseDate: '2026-12-30',
+      }),
+    });
+    assert.equal(okRes.status, 201);
+    const body = (await okRes.json()) as { deal: PersistentDealRecord };
+    assert.equal(body.deal.leadId, 'lead_1');
+    assert.equal(body.deal.clientId, 'client_1');
+    assert.equal(body.deal.propertyId, 'prop_1');
+    assert.equal(body.deal.brokerId, 'broker_1');
+    assert.equal(body.deal.auditHistory.length, 1);
+    assert.equal(body.deal.auditHistory[0].action, 'deal.created');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('partial receipts, GST, duplicate reference prevention, and audit history work end-to-end', async () => {
+  const srv = await startTestServer({
+    userId: 'comm_mgr_1',
+    role: UserRole.COMMERCIAL_MANAGER,
+    status: 'Active',
+    tokenVerified: true,
+  });
+
+  try {
+    const createRes = await fetch(`${srv.url}/api/crm/deals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        leadId: 'lead_2',
+        clientName: 'Zenith Tech',
+        propertyCode: 'TLC-202',
+        projectName: 'EON IT Park',
+        location: 'Kharadi',
+        transaction: 'Lease',
+        dealValue: 100000,
+        brokerageAmount: 100000,
+        gstIncluded: true,
+        expectedCloseDate: '2026-12-31',
+      }),
+    });
+    const { deal } = (await createRes.json()) as { deal: PersistentDealRecord };
+
+    // Stage update does not fabricate receipts
+    const stageRes = await fetch(`${srv.url}/api/crm/deals/${deal.id}/stage`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ stage: 'Commission Collected' }),
+    });
+    assert.equal(stageRes.status, 200);
+
+    // Record partial receipt (50,000 against 118,000 incl. 18% GST)
+    const rcpt1 = await fetch(`${srv.url}/api/crm/deals/${deal.id}/receipts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 50000, receivedAt: '2026-12-18', reference: 'UTR-001' }),
+    });
+    assert.equal(rcpt1.status, 201);
+    const rcpt1Body = (await rcpt1.json()) as { summary: { totalDue: number; received: number; outstanding: number } };
+    assert.equal(rcpt1Body.summary.totalDue, 118000);
+    assert.equal(rcpt1Body.summary.received, 50000);
+    assert.equal(rcpt1Body.summary.outstanding, 68000);
+
+    // Duplicate reference rejected (case-insensitive)
+    const dupRes = await fetch(`${srv.url}/api/crm/deals/${deal.id}/receipts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 10000, receivedAt: '2026-12-18', reference: 'utr-001' }),
+    });
+    assert.equal(dupRes.status, 400);
+
+    // Overpayment rejected
+    const overRes = await fetch(`${srv.url}/api/crm/deals/${deal.id}/receipts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 70000, receivedAt: '2026-12-18', reference: 'UTR-002' }),
+    });
+    assert.equal(overRes.status, 400);
+
+    // Audit history has 3 entries: created, stage_updated, receipt.recorded
+    const auditRes = await fetch(`${srv.url}/api/crm/deals/${deal.id}/audit`);
+    assert.equal(auditRes.status, 200);
+    const auditBody = (await auditRes.json()) as { auditHistory: Array<{ action: string }> };
+    assert.deepEqual(
+      auditBody.auditHistory.map((a) => a.action),
+      ['deal.created', 'deal.stage_updated', 'receipt.recorded'],
+    );
+  } finally {
+    await srv.close();
+  }
+});

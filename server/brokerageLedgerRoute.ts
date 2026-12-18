@@ -1,0 +1,313 @@
+import { Router, type Request, type Response } from 'express';
+import crypto from 'node:crypto';
+import { UserRole } from '../src/types/tlc.js';
+import type { CrmBrokeragePayment, CrmDealItem, CrmDealStage } from '../src/types/tlc.js';
+import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../src/utils/brokerageLedger.js';
+
+export interface BrokerageAuditEntry {
+  id: string;
+  dealId: string;
+  action: 'deal.created' | 'deal.stage_updated' | 'receipt.recorded' | 'deal.reconciled';
+  actorId: string;
+  actorRole: string;
+  timestamp: string;
+  details: Record<string, unknown>;
+}
+
+export interface PersistentDealRecord extends CrmDealItem {
+  brokerId?: string;
+  clientId?: string;
+  brokerageSide?: 'Owner' | 'Client' | 'Split';
+  auditHistory: BrokerageAuditEntry[];
+}
+
+export interface BrokerageLedgerPrincipal {
+  userId?: string;
+  role: UserRole;
+  status?: string;
+  tokenVerified?: boolean;
+}
+
+const ALLOWED_ROLES = new Set<UserRole>([
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.COMMERCIAL_MANAGER,
+  UserRole.RESIDENTIAL_MANAGER,
+  UserRole.SALES_EXEC,
+]);
+
+export function canManageBrokerageLedger(principal: BrokerageLedgerPrincipal | null | undefined): boolean {
+  if (!principal || principal.tokenVerified === false) return false;
+  if (principal.status && principal.status !== 'Active') return false;
+  return ALLOWED_ROLES.has(principal.role);
+}
+
+const VALID_DEAL_STAGES = new Set<string>([
+  'LOI / Token',
+  'Draft Agreement',
+  'Registration',
+  'Brokerage Billed',
+  'Commission Collected',
+  'Site Visit',
+  'Offer',
+  'Negotiation',
+  'Token',
+  'LOI',
+  'MOU',
+  'Agreement',
+  'Closed Won',
+  'Closed Lost',
+]);
+
+export interface BrokerageLedgerStore {
+  listDeals(): Promise<PersistentDealRecord[]>;
+  getDeal(id: string): Promise<PersistentDealRecord | null>;
+  saveDeal(deal: PersistentDealRecord): Promise<PersistentDealRecord>;
+}
+
+export function createInMemoryBrokerageLedgerStore(initial: PersistentDealRecord[] = []): BrokerageLedgerStore {
+  const map = new Map<string, PersistentDealRecord>();
+  for (const d of initial) map.set(d.id, structuredClone(d));
+  return {
+    async listDeals() {
+      return Array.from(map.values()).map((d) => structuredClone(d));
+    },
+    async getDeal(id: string) {
+      const found = map.get(id);
+      return found ? structuredClone(found) : null;
+    },
+    async saveDeal(deal: PersistentDealRecord) {
+      const copy = structuredClone(deal);
+      map.set(copy.id, copy);
+      return structuredClone(copy);
+    },
+  };
+}
+
+export interface CreateBrokerageLedgerRouterDeps {
+  store: BrokerageLedgerStore;
+  getPrincipal: (req: Request) => BrokerageLedgerPrincipal | null;
+}
+
+export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDeps): Router {
+  const router = Router();
+
+  const requireLedgerAccess = (req: Request, res: Response): BrokerageLedgerPrincipal | null => {
+    const principal = deps.getPrincipal(req);
+    if (!principal) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return null;
+    }
+    if (!canManageBrokerageLedger(principal)) {
+      res.status(403).json({ error: 'Insufficient permissions for brokerage ledger.' });
+      return null;
+    }
+    return principal;
+  };
+
+  router.get('/deals', async (req: Request, res: Response) => {
+    if (!requireLedgerAccess(req, res)) return;
+    const deals = await deps.store.listDeals();
+    const summary = summarizeBrokerageLedger(deals);
+    res.json({ deals, summary });
+  });
+
+  router.post('/deals', async (req: Request, res: Response) => {
+    const principal = requireLedgerAccess(req, res);
+    if (!principal) return;
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const clientName = typeof body.clientName === 'string' ? body.clientName.trim() : '';
+    const propertyCode = typeof body.propertyCode === 'string' ? body.propertyCode.trim() : '';
+    const projectName = typeof body.projectName === 'string' ? body.projectName.trim() : '';
+    const location = typeof body.location === 'string' ? body.location.trim() : '';
+    const transaction = body.transaction === 'Lease' || body.transaction === 'Sale' ? body.transaction : null;
+    const dealValue = typeof body.dealValue === 'number' ? body.dealValue : Number(body.dealValue);
+    const brokerageAmount = typeof body.brokerageAmount === 'number' ? body.brokerageAmount : Number(body.brokerageAmount);
+    const expectedCloseDate = typeof body.expectedCloseDate === 'string' ? body.expectedCloseDate.trim() : '';
+
+    if (!clientName || !propertyCode || !projectName || !transaction) {
+      res.status(400).json({ error: 'clientName, propertyCode, projectName, and transaction (Lease|Sale) are required.' });
+      return;
+    }
+    if (!Number.isFinite(dealValue) || dealValue <= 0) {
+      res.status(400).json({ error: 'Explicit positive dealValue is required. Never fabricate transaction amounts.' });
+      return;
+    }
+    if (!Number.isFinite(brokerageAmount) || brokerageAmount <= 0) {
+      res.status(400).json({ error: 'Explicit positive brokerageAmount is required. Never fabricate brokerage.' });
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(expectedCloseDate)) {
+      res.status(400).json({ error: 'Explicit expectedCloseDate (YYYY-MM-DD) is required.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const id = `deal_${crypto.randomUUID()}`;
+    const stageRaw = typeof body.stage === 'string' ? body.stage : 'LOI / Token';
+    const stage = (VALID_DEAL_STAGES.has(stageRaw) ? stageRaw : 'LOI / Token') as CrmDealStage;
+
+    const deal: PersistentDealRecord = {
+      id,
+      leadId: typeof body.leadId === 'string' ? body.leadId.trim() || undefined : undefined,
+      clientId: typeof body.clientId === 'string' ? body.clientId.trim() || undefined : undefined,
+      propertyId: typeof body.propertyId === 'string' ? body.propertyId.trim() || undefined : undefined,
+      brokerId: typeof body.brokerId === 'string' ? body.brokerId.trim() || undefined : undefined,
+      clientName,
+      propertyCode,
+      projectName,
+      location,
+      transaction,
+      dealValue,
+      brokerageAmount,
+      gstIncluded: Boolean(body.gstIncluded),
+      brokerageSide:
+        body.brokerageSide === 'Owner' || body.brokerageSide === 'Client' || body.brokerageSide === 'Split'
+          ? body.brokerageSide
+          : 'Owner',
+      payments: [],
+      stage,
+      expectedCloseDate,
+      ownerName: typeof body.ownerName === 'string' ? body.ownerName.trim() : '',
+      assignedTo: typeof body.assignedTo === 'string' ? body.assignedTo.trim() : (principal.userId ?? 'TLC'),
+      notes: typeof body.notes === 'string' ? body.notes.trim() : '',
+      updatedAt: now,
+      auditHistory: [
+        {
+          id: `audit_${crypto.randomUUID()}`,
+          dealId: id,
+          action: 'deal.created',
+          actorId: principal.userId ?? 'unknown',
+          actorRole: principal.role,
+          timestamp: now,
+          details: { leadId: body.leadId ?? null, propertyId: body.propertyId ?? null, dealValue, brokerageAmount },
+        },
+      ],
+    };
+
+    const saved = await deps.store.saveDeal(deal);
+    res.status(201).json({ deal: saved });
+  });
+
+  router.patch('/deals/:dealId/stage', async (req: Request, res: Response) => {
+    const principal = requireLedgerAccess(req, res);
+    if (!principal) return;
+
+    const deal = await deps.store.getDeal(req.params.dealId);
+    if (!deal) {
+      res.status(404).json({ error: 'Deal not found.' });
+      return;
+    }
+
+    const stage = typeof req.body?.stage === 'string' ? req.body.stage.trim() : '';
+    if (!VALID_DEAL_STAGES.has(stage)) {
+      res.status(400).json({ error: 'Invalid deal stage.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const previousStage = deal.stage;
+    deal.stage = stage as CrmDealStage;
+    deal.updatedAt = now;
+    deal.auditHistory.push({
+      id: `audit_${crypto.randomUUID()}`,
+      dealId: deal.id,
+      action: 'deal.stage_updated',
+      actorId: principal.userId ?? 'unknown',
+      actorRole: principal.role,
+      timestamp: now,
+      details: { previousStage, nextStage: stage },
+    });
+
+    const saved = await deps.store.saveDeal(deal);
+    res.json({ deal: saved });
+  });
+
+  router.post('/deals/:dealId/receipts', async (req: Request, res: Response) => {
+    const principal = requireLedgerAccess(req, res);
+    if (!principal) return;
+
+    const deal = await deps.store.getDeal(req.params.dealId);
+    if (!deal) {
+      res.status(404).json({ error: 'Deal not found.' });
+      return;
+    }
+
+    const amount = typeof req.body?.amount === 'number' ? req.body.amount : Number(req.body?.amount);
+    const receivedAt = typeof req.body?.receivedAt === 'string' ? req.body.receivedAt.trim() : '';
+    const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
+
+    const validation = validateBrokerageReceipt(deal, { amount, receivedAt, reference });
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const payment: CrmBrokeragePayment = {
+      id: `rcpt_${crypto.randomUUID()}`,
+      receivedAt,
+      amount,
+      reference,
+      recordedBy: principal.userId ?? principal.role,
+    };
+
+    deal.payments = [...(deal.payments ?? []), payment];
+    deal.updatedAt = now;
+    deal.auditHistory.push({
+      id: `audit_${crypto.randomUUID()}`,
+      dealId: deal.id,
+      action: 'receipt.recorded',
+      actorId: principal.userId ?? 'unknown',
+      actorRole: principal.role,
+      timestamp: now,
+      details: { paymentId: payment.id, amount, receivedAt, reference },
+    });
+
+    const saved = await deps.store.saveDeal(deal);
+    const summary = summarizeBrokerageLedger([saved]);
+    res.status(201).json({ deal: saved, payment, summary });
+  });
+
+  router.post('/deals/:dealId/reconcile', async (req: Request, res: Response) => {
+    const principal = requireLedgerAccess(req, res);
+    if (!principal) return;
+
+    const deal = await deps.store.getDeal(req.params.dealId);
+    if (!deal) {
+      res.status(404).json({ error: 'Deal not found.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (!Array.isArray(deal.payments)) {
+      deal.payments = [];
+    }
+    deal.updatedAt = now;
+    deal.auditHistory.push({
+      id: `audit_${crypto.randomUUID()}`,
+      dealId: deal.id,
+      action: 'deal.reconciled',
+      actorId: principal.userId ?? 'unknown',
+      actorRole: principal.role,
+      timestamp: now,
+      details: { note: typeof req.body?.note === 'string' ? req.body.note.trim() : 'Reconciled without assumed receipts' },
+    });
+
+    const saved = await deps.store.saveDeal(deal);
+    res.json({ deal: saved, summary: summarizeBrokerageLedger([saved]) });
+  });
+
+  router.get('/deals/:dealId/audit', async (req: Request, res: Response) => {
+    if (!requireLedgerAccess(req, res)) return;
+    const deal = await deps.store.getDeal(req.params.dealId);
+    if (!deal) {
+      res.status(404).json({ error: 'Deal not found.' });
+      return;
+    }
+    res.json({ dealId: deal.id, auditHistory: deal.auditHistory });
+  });
+
+  return router;
+}
