@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { canAccessRoute } from '../src/utils/permissions.ts';
 import { createShortsFeedController } from '../src/features/shorts/shortsFeedController.mjs';
 import { buildPublicGeography } from '../src/utils/publicGeography.ts';
+import { matchesPublicSearch } from '../src/utils/publicPropertySearch.ts';
 
 test('DEV2 public routes are accessible to Guest while internal CRM/upload remain restricted', () => {
   const publicRoutes = ['dashboard', 'explore', 'projects', 'flex', 'shorts', 'services', 'saved'] as const;
@@ -28,4 +29,13 @@ test('GeographicDiscovery buildPublicGeography returns empty summary safely when
   assert.deepEqual(summary.groups, []);
   assert.deepEqual(summary.markets, []);
   assert.equal(summary.recordedCount, 0);
+});
+
+test('DEV2 public search supports curated locality aliases without matching unrelated markets', () => {
+  assert.equal(matchesPublicSearch('KP office', ['Koregaon Park','Office']), true);
+  assert.equal(matchesPublicSearch('BKC', ['Bandra Kurla Complex']), true);
+  assert.equal(matchesPublicSearch('Hinjawadi', ['Hinjewadi']), true);
+  assert.equal(matchesPublicSearch('KP-123', ['KP-123']), true);
+  assert.equal(matchesPublicSearch('KP office', ['Kharadi','Office']), false);
+  assert.equal(matchesPublicSearch('KP warehouse', ['Koregaon Park','Office']), false);
 });
