@@ -12,7 +12,6 @@ import {
   isRentalTab,
   maskPhoneNumber,
   parseCurrencyInput,
-  primaryAmountForProperty,
 } from '../utils/calculations';
 import { matchPropertiesForLead } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
@@ -55,7 +54,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
     upsertLead,
     updateLeadStage,
     addLeadActivity,
-    upsertDeal,
+    deals,
+    notify,
     currentEmployee,
     canRevealPhones,
     setRoute,
@@ -160,33 +160,17 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   };
 
   const handlePushToPipeline = (lead: CrmLead) => {
-    const matchedProp = matchedForSelected[0]?.property;
-    const dealValue =
-      (matchedProp ? primaryAmountForProperty(matchedProp) : lead.budgetNumeric) || 100_000;
-    const isLease = lead.transaction === 'Lease';
-    const brokerage = isLease ? dealValue : dealValue * 0.02;
-
-    upsertDeal({
-      id: `DEAL-${Date.now().toString().slice(-4)}`,
-      leadId: lead.id,
-      clientName: lead.name,
-      propertyId: matchedProp?.id,
-      propertyCode: matchedProp?.propertyCode || 'TBD',
-      projectName: matchedProp?.projectName || `${lead.location} Mandate`,
-      location: matchedProp?.location || lead.location,
-      transaction: isLease ? 'Lease' : 'Sale',
-      dealValue,
-      brokerageAmount: Math.round(brokerage),
-      gstIncluded: true,
-      stage: 'LOI / Token',
-      expectedCloseDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
-      ownerName: matchedProp?.ownerName || 'Owner TBD',
-      assignedTo: lead.assignedTo || currentEmployee.name,
-      notes: `Promoted from CRM lead ${lead.id}: ${lead.requirement}`,
-      updatedAt: new Date().toISOString().slice(0, 10),
-    });
+    // A lead is a requirement, not a signed deal. Never synthesize agreed prices,
+    // tax settings, or brokerage fees from asking prices or client budgets.
+    const related = deals.find((deal) => deal.leadId === lead.id);
+    if (related) {
+      setSelectedLeadId(null);
+      setRoute('pipeline');
+      return;
+    }
     setSelectedLeadId(null);
     setRoute('pipeline');
+    notify('Create the deal with confirmed commercial terms and agreed brokerage.', 'info');
   };
 
   return (
@@ -357,7 +341,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                   onClick={() => handlePushToPipeline(selectedLead)}
                   className="px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
                 >
-                  Promote to Deal Pipeline
+                  Open Deal Pipeline
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">

@@ -335,6 +335,14 @@ export type CrmDealStage =
   | 'Brokerage Billed'
   | 'Commission Collected';
 
+export interface CrmBrokeragePayment {
+  id: string;
+  receivedAt: string; // ISO calendar date, based on recorded receipt
+  amount: number; // INR, inclusive of applicable recorded tax when applicable
+  reference: string;
+  recordedBy: string;
+}
+
 export interface CrmDealItem {
   id: string;
   leadId?: string;
@@ -347,6 +355,8 @@ export interface CrmDealItem {
   dealValue: number; // monthly rent or outright sale price
   brokerageAmount: number;
   gstIncluded: boolean;
+  /** Reconciled receipts only: stage changes never imply money received. */
+  payments?: CrmBrokeragePayment[];
   stage: CrmDealStage;
   expectedCloseDate: string;
   ownerName: string;
