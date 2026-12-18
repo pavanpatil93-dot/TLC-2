@@ -16,6 +16,7 @@ import {
 } from '../utils/calculations';
 import { matchPropertiesForLead } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
+import { tlcApi } from '../lib/apiClient';
 import { buildWhatsAppUrl, formatShortlistForWhatsApp } from '../utils/whatsapp';
 
 interface CrmWorkspaceScreenProps {
@@ -417,7 +418,23 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
+                        const todayIst = new Date().toISOString().slice(0, 10);
+                        try {
+                          await tlcApi.createSiteVisit({
+                            leadId: selectedLead.id,
+                            clientName: selectedLead.name,
+                            assignedTo: currentEmployee?.name || 'TLC Staff',
+                            propertyOrProject: matchedForSelected[0]?.property.projectName || selectedLead.location || 'Commercial Site',
+                            visitDateIst: todayIst,
+                            visitTimeIst: '11:00 AM IST',
+                            meetingLocation: selectedLead.location || 'Site Reception',
+                            contactPerson: selectedLead.name,
+                            instructions: 'Scheduled from CRM Workspace',
+                          });
+                        } catch {
+                          // Continue logging local CRM activity if offline
+                        }
                         addLeadActivity(selectedLead.id, {
                           type: 'Site Visit',
                           summary: `Site Visit Scheduled for ${selectedLead.name} (${selectedLead.location})`,
