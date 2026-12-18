@@ -6,6 +6,7 @@ import {
   formatIndianCurrencyFull,
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
+import { CommercialCalculatorsPanel } from '../components/CommercialCalculatorsPanel';
 
 export const BrokerageCalculatorScreen: React.FC = () => {
   const { notify } = useTlcStore();
@@ -304,6 +305,9 @@ export const BrokerageCalculatorScreen: React.FC = () => {
           </div>
         )}
       </section>
+      <div className="lg:col-span-2">
+        <CommercialCalculatorsPanel />
+      </div>
     </div>
   );
 };
