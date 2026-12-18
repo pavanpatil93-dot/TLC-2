@@ -112,6 +112,7 @@ export interface TlcDataRepository {
   ): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
   listProperties(): Promise<PropertyItem[]>;
+  findPublicPropertyCandidates?(key: string): Promise<PropertyItem[]>;
   searchPrivatePropertyIds(query: string): Promise<string[]>;
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
   upsertProperty(item: PropertyItem): Promise<PropertyItem>;
@@ -669,6 +670,26 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `SELECT payload FROM tlc_properties ORDER BY updated_at DESC`
       );
       return rows.map((r) => r.payload);
+    },
+
+    async findPublicPropertyCandidates(key: string): Promise<PropertyItem[]> {
+      // Include every row sharing a candidate's canonical code or exact ID,
+      // even if it is not eligible for publication, to preserve ambiguity checks.
+      const rows = await safeQuery<{payload: PropertyItem}>(
+        `WITH candidates AS (
+          SELECT payload FROM tlc_properties
+          WHERE lower(payload->>'id')=$1 OR lower(btrim(payload->>'propertyCode'))=$1
+        )
+        SELECT p.payload FROM tlc_properties p WHERE EXISTS (
+          SELECT 1 FROM tlc_properties unusual WHERE
+            (unusual.payload->>'id') COLLATE "C" ~ '[^ -~]' OR
+            (unusual.payload->>'propertyCode') COLLATE "C" ~ '[^ -~]'
+        ) OR EXISTS (
+          SELECT 1 FROM candidates c WHERE
+          btrim(p.payload->>'id')=btrim(c.payload->>'id') OR
+          upper(btrim(p.payload->>'propertyCode'))=upper(btrim(c.payload->>'propertyCode'))
+        )`, [key]);
+      return rows.map(r=>r.payload);
     },
 
     async getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null> {
