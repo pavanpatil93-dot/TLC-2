@@ -2677,18 +2677,22 @@ function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;
   const [input,setInput]=useState('');
   const [toggled,setToggled]=useState<string[]>([]);
   const [result,setResult]=useState('');
+  const [expanded,setExpanded]=useState(false);
+  const [documentSource,setDocumentSource]=useState(false);
   const found=useMemo(()=>({...extractUnitSpecs(input),...extractOfferTerms(input)}),[input]);
   const display=(key:string,value:string)=>['rent','sale','currentRent'].includes(key)?'₹'+Number(value).toLocaleString('en-IN'):value;
   const matches=fields.filter(f=>f.visible&&found[f.key]);
-  const selected=matches.filter(f=>!f.value.trim()&&(f.financial?toggled.includes(f.key):!toggled.includes(f.key)));
-  const clear=()=>{setInput('');setToggled([]);setResult('');};
-  return <details className="rounded-xl border p-3 space-y-2" onToggle={e=>{if(!e.currentTarget.open)clear();}}>
-    <summary className="cursor-pointer py-2 text-sm font-semibold">Fill specifications and pricing from text</summary>
+  const selected=matches.filter(f=>!f.value.trim()&&((documentSource||f.financial)?toggled.includes(f.key):!toggled.includes(f.key)));
+  const clear=()=>{setDocumentSource(false);setInput('');setToggled([]);setResult('');};
+  return <details className="rounded-xl border p-3 space-y-2" onToggle={e=>{setExpanded(e.currentTarget.open);if(!e.currentTarget.open)clear();}}>
+    <summary className="cursor-pointer py-2 text-sm font-semibold">Fill from text, PDF or image</summary>
     <p>Paste one unit at a time in English, Hindi or Marathi. Use one detail per line and include units. Text stays on this device.</p>
+    {expanded&&!input&&<DocumentReader busy={busy} onRead={text=>{setDocumentSource(true);setInput(text);setToggled([]);setResult('');}}/>}
+    {documentSource&&<p role="status">Check the extracted text and tick each field you want to use. Clear text to read another page.</p>}
     <textarea aria-label="Unit specifications" rows={4} maxLength={6000} disabled={busy} value={input}
       autoComplete="off" spellCheck={false} placeholder={'Carpet: 850 sq ft\nBuilt-up: 1,200 sq ft\nRent: ₹50,000/month\nSale price: ₹85 lakh\nCurrent rent: ₹35,000'}
       className="w-full rounded-lg border bg-transparent p-3 text-base"
-      onChange={e=>{setInput(e.currentTarget.value);setToggled([]);setResult('');}}/>
+      onChange={e=>{if(!e.currentTarget.value)setDocumentSource(false);setInput(e.currentTarget.value);setToggled([]);setResult('');}}/>
     {input.trim()&&<p>Review each suggestion. Existing values stay unchanged. Tick each financial figure to use it. Use total prices only. For pre-leased units, label tenant income “Current rent”. Price visibility stays unchanged.</p>}
     {matches.map(f=><label key={f.key} className="flex min-h-11 items-center gap-2 border-b text-sm">
       <input type="checkbox" disabled={busy||!!f.value.trim()} checked={selected.includes(f)}
@@ -2703,4 +2707,49 @@ function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;
     </div>
     <p role="status">{result}</p>
   </details>;
+}
+
+function DocumentReader({busy,onRead}:{busy:boolean;onRead:(text:string)=>void}){
+  const [file,setFile]=useState<File|null>(null);
+  const [page,setPage]=useState('1');
+  const [language,setLanguage]=useState('eng');
+  const [message,setMessage]=useState('');
+  const [running,setRunning]=useState(false);
+  const current=useRef<AbortController|null>(null);
+  useEffect(()=>()=>{current.current?.abort();},[]);
+  const read=async()=>{
+    if(!file||running||busy)return;
+    const controller=new AbortController();
+    current.current=controller;
+    const {signal}=controller;
+    const timer=setTimeout(()=>{controller.abort();setRunning(false);setMessage('Reading timed out. Try a cropped image or paste the text.');},90000);
+    signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
+    setRunning(true);setMessage('Opening file…');
+    try{
+      const {readListingPage}=await import('../utils/readListingPage');
+      const result=await readListingPage(file,Number(page),language,s=>{if(!signal.aborted)setMessage(s);},signal);
+      if(signal.aborted)return;
+      if(!result.text||result.text.length>6000){
+        setMessage(result.text?'Too much text for one unit. Crop the page or paste a shorter section.':'No text found. Try a clearer image.');return;
+      }
+      onRead(result.text);
+      setMessage((result.ocr?'Image text':'PDF text')+' · Page '+page+' of '+result.pages+'. Check all figures against the original.');
+    }catch(err){
+      if(!signal.aborted)setMessage(err instanceof Error&&/^(Choose a |Use a file|Use PDF)/.test(err.message)?err.message:'Could not read this file. Try an unlocked PDF, a clear screenshot or paste text.');
+    }finally{clearTimeout(timer);if(!signal.aborted)setRunning(false);}
+  };
+  return <div className="space-y-2 rounded-lg border p-3">
+    <p className="font-semibold">Read one page or screenshot · up to 12 MB</p>
+    <input aria-label="Listing document" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy||running}
+      className="block min-h-11 w-full" onChange={e=>{setFile(e.currentTarget.files?.[0]||null);setMessage('');setPage('1');}}/>
+    {file&&<fieldset disabled={busy||running} className="space-y-2">
+      {(/\.pdf$/i.test(file.name)||file.type==='application/pdf')&&<label className="block">PDF page <input type="number" min="1" className="w-20 rounded border bg-transparent p-2 text-base" value={page} onChange={e=>setPage(e.target.value)}/></label>}
+      <label className="block">Image language <select className="min-h-11 rounded border bg-transparent px-2" value={language} onChange={e=>setLanguage(e.target.value)}>
+        <option value="eng">English</option><option value="hin">Hindi + English</option><option value="mar">Marathi + English</option>
+      </select></label>
+      <button type="button" className="min-h-11 rounded-lg border px-3 font-semibold" onClick={()=>void read()}>Read into review</button>
+    </fieldset>}
+    {running&&<button type="button" className="min-h-11 underline" onClick={()=>{current.current?.abort();setRunning(false);setMessage('Cancelled');}}>Cancel reading</button>}
+    <p role="status">{message}</p>
+  </div>;
 }
