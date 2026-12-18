@@ -1,5 +1,6 @@
 import { VisitorAnalytics } from '../components/VisitorAnalytics';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
+import { SuperAdminReconciliationCard } from '../components/SuperAdminReconciliationCard';
 import { OperationalDashboard } from '../components/OperationalDashboard';
 import { operationalSessionProvider } from '../lib/apiClient';
 import React, { useMemo, useState } from 'react';
@@ -1232,6 +1233,12 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           </div>
         )}
       </section>
+
+      {/* Read-Only Inventory Reconciliation Status (Super Admin Only) */}
+      <SuperAdminReconciliationCard
+        enabled={activeAccount.role === UserRole.SUPER_ADMIN}
+        accountKey={`${activeAccount.id}:${activeAccount.role}`}
+      />
 
       {/* Source-Missing Properties Admin Review (Absent from Latest Master Sheet) */}
       {canApprove && (

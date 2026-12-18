@@ -31,6 +31,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard, ProjectMarketTelemetry } from '../components/ProjectCard';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { ProjectQuickViewModal } from '../components/ProjectQuickViewModal';
+import { SuperAdminPocDirectory } from '../components/SuperAdminPocDirectory';
 
 interface ProjectDirectoryScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -516,7 +517,12 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             className="relative z-10 max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-6 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
-              <h3 className="text-base font-bold">{editing ? 'Edit project' : 'Add Directory Project'}</h3>
+              <div>
+                <h3 className="text-base font-bold">{editing ? 'Edit project' : 'Add Directory Project'}</h3>
+                <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                  Completeness: {Math.round((([name, developerName, locality, status, reraNumber, areaRange, priceRange, expectedPossession, configurationsSummary].filter((v) => Boolean(String(v || '').trim())).length + (Object.values(projectSpecs).some((v) => Boolean(String(v || '').trim())) ? 1 : 0)) / 10) * 100)}%
+                </p>
+              </div>
               <button type="button" onClick={()=>{if(!saving)closeEditor();}}>
                 <X className="w-4 h-4" />
               </button>
@@ -647,6 +653,15 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           </form>
         </div>
       )}
+      {canEdit && <SuperAdminPocDirectory
+        key={JSON.stringify([activeAccount.id, getSessionGeneration()])}
+        enabled
+        accountKey={`${activeAccount.id}:${activeAccount.role}`}
+        onOpenProjectById={(projectId) => {
+          const found = projects.find((p) => p.id === projectId);
+          if (found) openProjectPage(found);
+        }}
+      />}
     </div>
   );
 };
