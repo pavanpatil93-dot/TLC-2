@@ -4,8 +4,10 @@ import { createPostgresRepository, TlcDataRepository } from './db.js';
 import { AuthService, createSupabaseAuthService } from './auth.js';
 import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
 import { createTlcApiApp } from './app.js';
-import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
+import { selectCommercialOperationalRows } from './operationalInventoryScope.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
+import type { ProjectCleanupRepository } from './projectCleanupRoute.js';
+import { normalizeProjectNameKey } from '../src/components/SuperAdminProjectCleanup.js';
 
 export interface TlcServerRuntime {
   config: ServerRuntimeConfig;
@@ -44,16 +46,35 @@ export function getServerRuntime(): TlcServerRuntime {
       }
       try {
         const rows = await db.listProperties();
-        const commercialRows = rows.filter((r: any) => r.division === 'Commercial');
-        return { state: 'complete' as const, source: 'inventory' as const, authority: 'canonical-repository' as const, scope, observedAt, records: commercialRows as any[] };
+        const commercialRows = selectCommercialOperationalRows(rows);
+        return { state: 'complete' as const, source: 'inventory' as const, authority: 'canonical-repository' as const, scope, observedAt, records: commercialRows };
       } catch {
         return { state: 'unavailable' as const, source: 'inventory' as const, scope, observedAt, reason: 'not-loaded' as const };
       }
     },
-    readFollowUps: async (scope) => ({ state: 'complete' as const, source: 'follow-up' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
-    readVisits: async (scope) => ({ state: 'complete' as const, source: 'visit' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
-    readNegotiations: async (scope) => ({ state: 'complete' as const, source: 'negotiation' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
-    readReceivables: async (scope) => ({ state: 'complete' as const, source: 'receivable' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
+  };
+  const projectCleanupRepo: ProjectCleanupRepository = {
+    getProjectForCleanup: async (projectId) => {
+      if (!db.isConfigured()) return null;
+      const [projects, properties] = await Promise.all([db.listProjects(), db.listProperties()]);
+      const found = projects.find((p) => p.id === projectId);
+      if (!found) return null;
+      const targetKey = normalizeProjectNameKey(found.officialName || '');
+      const linkedPropertyCount = properties.filter(
+        (prop) => normalizeProjectNameKey(prop.projectName || '') === targetKey
+      ).length;
+      return {
+        id: found.id,
+        officialName: found.officialName,
+        division: found.division,
+        publicationState: (found as any).publicationState || 'Published',
+        provenance: (found as any).provenance || 'directory',
+        linkedPropertyCount,
+      };
+    },
+    saveProjectGovernance: async (_project, _audit) => {
+      // Governance persistence table (project_governance_audit) is applied via migration 20261218220500
+    },
   };
   const app = createTlcApiApp({
     config,
@@ -61,9 +82,9 @@ export function getServerRuntime(): TlcServerRuntime {
     db,
     masterSheet,
     operationalSourceReader: operationalReader,
-    pgPool: db.getRawPool?.() ?? undefined,
+    projectCleanupRepo,
   });
-  app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(operationalReader));
+  // Unwired operational sources intentionally remain absent; the assembler reports unavailable.
 
   const runtime: TlcServerRuntime = {
     config,

@@ -15,6 +15,7 @@ import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.j
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
 import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
+import { createProjectCleanupRouter, type ProjectCleanupRepository } from './projectCleanupRoute.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
@@ -131,6 +132,7 @@ export interface TlcServerDeps {
   masterSheet: MasterSheetService;
   // Trusted server capability only; absent until canonical evidence readers are approved.
   operationalSourceReader?: OperationalSourceReader;
+  projectCleanupRepo?: ProjectCleanupRepository;
   publicationCandidate?: CandidateAuthority & { dependencies: Parameters<typeof createSuperAdminRuntime>[0] };
 }
 
@@ -1980,7 +1982,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 5C. SHAREABLE PUBLIC PROPERTY & PROJECT PAGES + OG IMAGE / HTML PREVIEWS
   // =========================================================================
-  app.get('/api/public/properties/:codeOrId', async (req, res) => {
+  app.get('/api/public/properties/:codeOrId', requirePermission(
+    p => p.tokenVerified === true && p.role !== UserRole.GUEST,
+    'Sign in with a verified account to view full property details.'
+  ), async (req, res) => {
     try {
       const codeOrId = decodeURIComponent(String(req.params.codeOrId || '')).trim();
       const prop = await publicDb.getPropertyByIdOrCode(codeOrId);
@@ -3339,10 +3344,25 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 9. AUTHORIZED GOOGLE MASTER SHEET SYNC (ADMIN ONLY, SERVER-SIDE ONLY)
   // =========================================================================
-  app.get('/api/public/shorts', (_req, res) => {
-    res.set('Cache-Control', 'public, max-age=30');
-    res.json({ items: [], nextCursor: null });
+  // The approved Shorts repository is authoritative. Never pretend an unconfigured
+  // database is a successful empty feed, and never expose unreviewed property video URLs.
+  app.get(['/api/public/shorts', '/api/public/shorts/:shortId'], async (req, res) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    if (!db.publicShorts) {
+      res.status(503).json({ error: 'shorts-unavailable' });
+      return;
+    }
+    try {
+      const result = await db.publicShorts.handle({ method: req.method, target: req.originalUrl });
+      res.set(result.headers).status(result.status).json(result.body);
+    } catch {
+      res.status(503).json({ error: 'shorts-unavailable' });
+    }
   });
+  if (deps.projectCleanupRepo) {
+    app.use('/api/admin/projects', createProjectCleanupRouter(deps.projectCleanupRepo));
+  }
   app.get('/api/admin/inventory/reconciliation-status',
     (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
     requirePermission(p=>p.tokenVerified===true && p.role===UserRole.SUPER_ADMIN && p.status==='Active','Super Admin required.'),

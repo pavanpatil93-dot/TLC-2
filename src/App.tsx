@@ -48,7 +48,17 @@ export const TlcWorkspaceRouter: React.FC = () => {
   } | null>(null);
 
   const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
-  const {isStaffSession, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, toggleShortlist}=useTlcStore();
+  const {isStaffSession, isAuthenticated, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, toggleShortlist, setRoute}=useTlcStore();
+  const canViewPropertyDetails = isAuthenticated && activeAccount.status !== 'Suspended';
+
+  const openDetailDrawer = (p: PropertyItem) => {
+    if (!canViewPropertyDetails) {
+      setDetailPropertyId(null);
+      openPropertyPage(p);
+      return;
+    }
+    setDetailPropertyId(p.id);
+  };
   useTraffic(detailProperty ? "property-detail" : ["dashboard","explore","projects","project-detail","compare","saved"].includes(route) ? route : "", isStaffSession,detailProperty?.id,selectedProjectSlug||"");
 
   const openShareProperties = (list: PropertyItem[]) => {
@@ -78,14 +88,14 @@ export const TlcWorkspaceRouter: React.FC = () => {
       case 'role-dashboard':
         return (
           <RoleDashboardScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
       case 'dashboard':
         return (
           <DashboardScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
@@ -93,45 +103,55 @@ export const TlcWorkspaceRouter: React.FC = () => {
         return (
           <ExploreScreen
             key={JSON.stringify([activeAccount.id, activeAccount.role, portalView])}
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
       case 'reverification':
         return (
           <ReverificationRequiredScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
           />
         );
       case 'upload':
-        return <PropertyUploadScreen key={JSON.stringify([activeAccount.id, activeAccount.role, portalView])} onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
+        return <PropertyUploadScreen key={JSON.stringify([activeAccount.id, activeAccount.role, portalView])} onOpenProperty={openDetailDrawer} />;
       case 'my-listings':
         return (
           <MyListingsScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
       case 'tlc-connect':
         return (
           <TlcConnectScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
       case 'enquiries':
-        return <RoleEnquiriesScreen onOpenProperty={(p) => setDetailPropertyId(p.id)} />;
+        return <RoleEnquiriesScreen onOpenProperty={openDetailDrawer} />;
       case 'projects':
         return (
           <ProjectDirectoryScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProject={openShareProjectModal}
           />
         );
       case 'property-detail':
+        if (!canViewPropertyDetails) {
+          return (
+            <section aria-labelledby="tlc-property-login-title" className="max-w-lg mx-auto my-12 px-6 py-8 rounded-xl border border-[#E6E3DD] bg-white dark:bg-[#171C20] dark:border-[#272E34] space-y-4 text-center">
+              <h1 id="tlc-property-login-title" className="text-2xl font-bold">Sign in to view property details</h1>
+              <p className="text-sm text-[#646D72] dark:text-[#9AA3A8]">Access verified specifications, photographs and commercial terms with your TLC account.</p>
+              <button type="button" className="min-h-11 w-full rounded-lg bg-[#E96932] text-[#121619] font-semibold" onClick={() => openAuthModal('signin')}>Sign in to view details</button>
+              <button type="button" className="min-h-11 text-sm font-semibold underline" onClick={() => setRoute('explore')}>Back to commercial inventory</button>
+            </section>
+          );
+        }
         return (
           <PropertyDetailPage
-            key={`${selectedPropertySlug || ''}:${isStaffSession && portalView === 'admin'}`}
+            key={JSON.stringify([selectedPropertySlug || '', activeAccount.id, activeAccount.role, isStaffSession && portalView === 'admin'])}
             onShareWhatsApp={(p) => openShareProperties([p])}
             onEditProperty={openEditModal}
           />
@@ -141,7 +161,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
           <ProjectDetailPage
             key={`${selectedProjectSlug || ''}:${isStaffSession && portalView === 'admin'}`}
             onShareProject={openShareProjectModal}
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
           />
         );
       case 'calls':
@@ -149,7 +169,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
       case 'crm':
         return (
           <CrmWorkspaceScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
@@ -159,7 +179,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
         if(!(isStaffSession && portalView==='admin'))return <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/>;
         return (
           <ClientMatcherScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
@@ -172,14 +192,14 @@ export const TlcWorkspaceRouter: React.FC = () => {
       case 'compare':
         return (
           <CompareScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
       case 'saved':
         return (
           <SavedScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
@@ -196,7 +216,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
       default:
         return (
           <DashboardScreen
-            onOpenProperty={(p) => setDetailPropertyId(p.id)}
+            onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
@@ -208,7 +228,8 @@ export const TlcWorkspaceRouter: React.FC = () => {
       {renderScreen()}
 
       <PropertyDetailDrawer
-        property={detailProperty}
+        key={activeAccount.id}
+        property={canViewPropertyDetails ? detailProperty : null}
         areaBasis={filter.areaBasis}
         onClose={() => setDetailPropertyId(null)}
         onEdit={openEditModal}
