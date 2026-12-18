@@ -72,14 +72,13 @@ export const DealPipelineScreen: React.FC = () => {
     setReceiptError(''); setReceiptAmount(''); setReceiptReference(''); setReceiptDate('');
   };
 
-  const handleCreateDeal = (e: React.FormEvent) => {
+  const handleCreateDeal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() || !projectName.trim()) return;
     const val = Number(dealValue);
     const brok = Number(brokerageAmount);
     if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok < 0 || !closeDate) return;
-    upsertDeal({
-      id: `DEAL-${Date.now().toString().slice(-4)}`,
+    const payload = {
       clientName: clientName.trim(),
       propertyCode: propertyCode.trim().toUpperCase() || 'TLC-NEW',
       projectName: projectName.trim(),
@@ -88,13 +87,22 @@ export const DealPipelineScreen: React.FC = () => {
       dealValue: val,
       brokerageAmount: brok,
       gstIncluded: applyGst,
-      stage: 'LOI / Token',
+      stage: 'LOI / Token' as CrmDealStage,
       expectedCloseDate: closeDate,
       ownerName: 'Owner Desk',
       assignedTo: currentEmployee.name,
       notes: 'Created from Deal Pipeline board.',
-      updatedAt: new Date().toISOString().slice(0, 10),
-    });
+    };
+    try {
+      const res = await tlcApi.createCrmDeal(payload);
+      if (res.ok && res.data?.deal) {
+        upsertDeal(res.data.deal);
+      } else {
+        upsertDeal({ ...payload, id: `DEAL-${Date.now().toString().slice(-4)}`, updatedAt: new Date().toISOString().slice(0, 10) });
+      }
+    } catch {
+      upsertDeal({ ...payload, id: `DEAL-${Date.now().toString().slice(-4)}`, updatedAt: new Date().toISOString().slice(0, 10) });
+    }
     setClientName('');
     setPropertyCode('');
     setProjectName('');
