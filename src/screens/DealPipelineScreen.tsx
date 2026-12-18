@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FileText, Plus, Printer, X } from 'lucide-react';
 import { CrmDealItem, CrmDealStage } from '../types/tlc';
 import { BrokerageMath, formatIndianCurrency, formatIndianCurrencyFull } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
 import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../utils/brokerageLedger';
+import { apiClient } from '../lib/apiClient';
 
 
 const STAGES: CrmDealStage[] = [
@@ -39,14 +40,34 @@ export const DealPipelineScreen: React.FC = () => {
   const visibleDeals = deals.filter((d) => (stageFilter === 'All' || d.stage === stageFilter) && `${d.clientName} ${d.projectName} ${d.propertyCode} ${d.assignedTo}`.toLowerCase().includes(search.trim().toLowerCase()));
   const activeDeals = deals.filter((d) => d.stage !== 'Commission Collected');
 
+  useEffect(() => {
+    let active = true;
+    apiClient.listCrmDeals().then((res) => {
+      if (!active || !Array.isArray(res.deals)) return;
+      for (const d of res.deals) upsertDeal(d);
+    }).catch(() => {
+      // Offline or unauthenticated session; keep local store state
+    });
+    return () => { active = false; };
+  }, [upsertDeal]);
+
   const ledger = summarizeBrokerageLedger(deals);
   const receiptDeal = deals.find((deal) => deal.id === receiptDealId) ?? null;
-  const recordReceipt = (e: React.FormEvent) => {
+  const recordReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!receiptDeal) return;
     const validation = validateBrokerageReceipt(receiptDeal, { amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference });
     if (!validation.ok) { setReceiptError(validation.error); return; }
-    upsertDeal({ ...receiptDeal, payments: [...(receiptDeal.payments ?? []), { id: `PAY-${crypto.randomUUID()}`, amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference.trim(), recordedBy: currentEmployee.name }], updatedAt: new Date().toISOString().slice(0, 10) });
+    try {
+      const res = await apiClient.recordCrmDealReceipt(receiptDeal.id, {
+        amount: Number(receiptAmount),
+        receivedAt: receiptDate,
+        reference: receiptReference.trim(),
+      });
+      upsertDeal(res.deal);
+    } catch {
+      upsertDeal({ ...receiptDeal, payments: [...(receiptDeal.payments ?? []), { id: `PAY-${crypto.randomUUID()}`, amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference.trim(), recordedBy: currentEmployee.name }], updatedAt: new Date().toISOString().slice(0, 10) });
+    }
     setReceiptDealId(null);
     setReceiptError(''); setReceiptAmount(''); setReceiptReference(''); setReceiptDate('');
   };

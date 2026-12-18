@@ -37,7 +37,7 @@ test('verified commercial inventory matching filters out residential or unapprov
     {
       id: 'p_ok',
       propertyCode: 'TLC-501',
-      tab: 'Lease',
+      tab: 'Rent',
       category: 'Commercial',
       propertyType: 'Office Space',
       projectName: 'Baner Biz Park',
@@ -46,6 +46,7 @@ test('verified commercial inventory matching filters out residential or unapprov
       builtUpAreaSqFt: 2500,
       rentPerMonth: 200000,
       status: 'Available',
+      availability: 'Available',
       approvalStatus: 'Approved',
       isVerified: true,
     } as PropertyItem,
@@ -66,7 +67,7 @@ test('verified commercial inventory matching filters out residential or unapprov
     } as PropertyItem,
   ];
 
-  const matches = matchPropertiesForLead(lead, inventory);
+  const matches = matchPropertiesForLead(inventory, lead);
   assert.ok(matches.some((m) => m.property.id === 'p_ok'));
   assert.ok(!matches.some((m) => m.property.id === 'p_unapproved'));
 });
