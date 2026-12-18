@@ -1,4 +1,4 @@
-import { extractUnitSpecs } from '../utils/extractUnitSpecs';
+import { extractOfferTerms, extractUnitSpecs } from '../utils/extractUnitSpecs';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../utils/operationalSpecificationFields';
 import { getSessionGeneration, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -1284,9 +1284,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </div>
 
               {!isResi && (editingId || (picked && kindPicked)) && <SpecReview
-                key={JSON.stringify([activeAccount.id,getSessionGeneration(),editingId,propertyCode,tab,propertyType,selectedProjectId,unitNumber])}
+                key={JSON.stringify([activeAccount.id,getSessionGeneration(),editingId,propertyCode,tab,propertyType,selectedProjectId,unitNumber,priceMode])}
                 busy={saving||mediaUploading||loadingEdit}
                 fields={[
+                  {key:'rent',label:'Monthly rent',value:amountStr,apply:setAmountStr,visible:isRental,financial:true},
+                  {key:'sale',label:'Asking price',value:amountStr,apply:setAmountStr,visible:!isRental,financial:true},
+                  {key:'currentRent',label:'Current monthly rent',value:preLeasedRent,apply:setPreLeasedRent,visible:tab===InventoryTab.PRE_LEASED,financial:true},
+                  {key:'depositMonths',label:'Security deposit',value:depositText,apply:setDepositText,visible:isRental,financial:true},
                   {key:'carpet',label:'Carpet · sq ft',value:carpetArea,apply:setCarpetArea,visible:true},
                   {key:'built',label:'Built-up · sq ft',value:builtUpArea,apply:setBuiltUpArea,visible:true},
                   {key:'saleable',label:'Saleable · sq ft',value:saleableArea,apply:setSaleableArea,visible:true},
@@ -2667,26 +2671,27 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   );
 };
 
-function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;visible:boolean;apply:(v:string)=>void}[];busy:boolean}){
+function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;visible:boolean;financial?:boolean;apply:(v:string)=>void}[];busy:boolean}){
   const [input,setInput]=useState('');
-  const [skip,setSkip]=useState<string[]>([]);
+  const [toggled,setToggled]=useState<string[]>([]);
   const [result,setResult]=useState('');
-  const found=useMemo(()=>extractUnitSpecs(input),[input]);
+  const found=useMemo(()=>({...extractUnitSpecs(input),...extractOfferTerms(input)}),[input]);
+  const display=(key:string,value:string)=>['rent','sale','currentRent'].includes(key)?'₹'+Number(value).toLocaleString('en-IN'):value;
   const matches=fields.filter(f=>f.visible&&found[f.key]);
-  const selected=matches.filter(f=>!f.value.trim()&&!skip.includes(f.key));
-  const clear=()=>{setInput('');setSkip([]);setResult('');};
+  const selected=matches.filter(f=>!f.value.trim()&&(f.financial?toggled.includes(f.key):!toggled.includes(f.key)));
+  const clear=()=>{setInput('');setToggled([]);setResult('');};
   return <details className="rounded-xl border p-3 space-y-2" onToggle={e=>{if(!e.currentTarget.open)clear();}}>
-    <summary className="cursor-pointer py-2 text-sm font-semibold">Fill specifications from text</summary>
+    <summary className="cursor-pointer py-2 text-sm font-semibold">Fill specifications and pricing from text</summary>
     <p>Paste one unit at a time in English, Hindi or Marathi. Use one detail per line and include units. Text stays on this device.</p>
     <textarea aria-label="Unit specifications" rows={4} maxLength={6000} disabled={busy} value={input}
-      autoComplete="off" spellCheck={false} placeholder={'Carpet: 850 sq ft\nBuilt-up: 1,200 sq ft\n20 workstations\nLock-in: 12 months'}
+      autoComplete="off" spellCheck={false} placeholder={'Carpet: 850 sq ft\nBuilt-up: 1,200 sq ft\nRent: ₹50,000/month\nSale price: ₹85 lakh\nCurrent rent: ₹35,000'}
       className="w-full rounded-lg border bg-transparent p-3 text-base"
-      onChange={e=>{setInput(e.currentTarget.value);setSkip([]);setResult('');}}/>
-    {input.trim()&&<p>Review each suggestion. Existing values stay unchanged. Enter prices, contacts and missing details manually.</p>}
+      onChange={e=>{setInput(e.currentTarget.value);setToggled([]);setResult('');}}/>
+    {input.trim()&&<p>Review each suggestion. Existing values stay unchanged. Tick each financial figure to use it. Use total prices only. For pre-leased units, label tenant income “Current rent”. Price visibility stays unchanged.</p>}
     {matches.map(f=><label key={f.key} className="flex min-h-11 items-center gap-2 border-b text-sm">
       <input type="checkbox" disabled={busy||!!f.value.trim()} checked={selected.includes(f)}
-        onChange={()=>setSkip(old=>old.includes(f.key)?old.filter(k=>k!==f.key):[...old,f.key])}/>
-      {f.label} · {found[f.key]} {f.value.trim()&&<span>Keeping {f.value}</span>}
+        onChange={()=>setToggled(old=>old.includes(f.key)?old.filter(k=>k!==f.key):[...old,f.key])}/>
+      {f.label} · {display(f.key,found[f.key])} {f.value.trim()&&<span>Keeping {display(f.key,f.value)}</span>}
     </label>)}
     {input.trim()&&!matches.length&&<p>No matching details. Check units, conflicting values and property type.</p>}
     <div className="flex flex-wrap gap-2">
