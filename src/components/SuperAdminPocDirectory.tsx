@@ -32,11 +32,13 @@ export const SuperAdminPocDirectory: React.FC<SuperAdminPocDirectoryProps> = ({
 }) => {
   const [items, setItems] = useState<PocDirectoryItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const limit = 50;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filterText, setFilterText] = useState('');
 
-  const loadDirectory = async () => {
+  const loadDirectory = async (nextOffset = offset) => {
     if (!enabled) return;
     setLoading(true);
     setError(null);
@@ -44,10 +46,11 @@ export const SuperAdminPocDirectory: React.FC<SuperAdminPocDirectoryProps> = ({
       const res = await apiRequest<{
         items: PocDirectoryItem[];
         total: number;
-      }>('/api/admin/project-contacts?offset=0&limit=50');
+      }>(`/api/admin/project-contacts?offset=${nextOffset}&limit=${limit}`);
       if (res.ok && Array.isArray(res.data?.items)) {
         setItems(res.data.items);
         setTotal(res.data.total || res.data.items.length);
+        setOffset(nextOffset);
       } else {
         setItems([]);
         setError('Unable to load centralized POC directory.');
@@ -63,10 +66,11 @@ export const SuperAdminPocDirectory: React.FC<SuperAdminPocDirectoryProps> = ({
   useEffect(() => {
     setItems([]);
     setTotal(0);
+    setOffset(0);
     setFilterText('');
     setError(null);
     if (enabled) {
-      void loadDirectory();
+      void loadDirectory(0);
     }
   }, [enabled, accountKey]);
 
@@ -188,6 +192,32 @@ export const SuperAdminPocDirectory: React.FC<SuperAdminPocDirectoryProps> = ({
           },
         ]}
       />
+
+      {total > limit && (
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs">
+          <span className="text-[#646D72] dark:text-[#9AA3A8]">
+            Showing {offset + 1}–{Math.min(offset + items.length, total)} of {total}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={loading || offset === 0}
+              onClick={() => void loadDirectory(Math.max(0, offset - limit))}
+              className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={loading || offset + limit >= total}
+              onClick={() => void loadDirectory(offset + limit)}
+              className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
