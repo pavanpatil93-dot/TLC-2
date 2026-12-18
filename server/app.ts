@@ -1,5 +1,6 @@
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
+import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { projectPublicationTransition } from './projectPublication.js';
@@ -3540,21 +3541,48 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
-  app.use(
-    '/api/crm',
-    createBrokerageLedgerRouter({
-      store: createInMemoryBrokerageLedgerStore(),
-      getPrincipal: (req) =>
-        req.principal
-          ? {
-              userId: req.principal.id,
-              role: req.principal.role,
-              status: req.principal.status,
-              tokenVerified: req.principal.tokenVerified,
-            }
-          : null,
-    }),
-  );
+  const crmPgPool = (deps as { pgPool?: import('pg').Pool }).pgPool;
+  if (crmPgPool) {
+    app.use(
+      '/api/crm',
+      createBrokerageLedgerRouter({
+        store: createPostgresBrokerageLedgerStore(crmPgPool),
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else if (process.env.NODE_ENV === 'production') {
+    app.use('/api/crm', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'LEDGER_DB_REQUIRED',
+        message: 'Persistent PostgreSQL brokerage ledger store is required in production.',
+      });
+    });
+  } else {
+    app.use(
+      '/api/crm',
+      createBrokerageLedgerRouter({
+        store: createInMemoryBrokerageLedgerStore(),
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  }
 
   // Explicit JSON 404 for unknown /api/* paths so API requests never fall through to static HTML
   app.use('/api', (_req, res) => {
