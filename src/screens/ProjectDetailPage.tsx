@@ -469,7 +469,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             mapsUrl={mapsUrl}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Visit timing and property availability are subject to confirmation.</p>
+          <p className="px-2 pb-16 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Visit timing and property availability are subject to confirmation.</p>
         </div>
       </div>
     </div>

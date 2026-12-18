@@ -634,7 +634,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             mapsLabel={mapsLabel}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
+          <p className="px-2 pb-16 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
         </div>
       </div>
       {!isStaff && similarProperties.length > 0 && (

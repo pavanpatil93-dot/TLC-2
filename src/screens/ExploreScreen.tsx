@@ -339,6 +339,41 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               {CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0 whitespace-nowrap'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}
             </div>
           </div>
+          {(txMode !== 'All' || publicType !== 'All' || filter.locations.length > 0 || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || Boolean(filter.search?.trim())) && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2" aria-label="Active filters">
+              <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Active:</span>
+              {txMode !== 'All' && (
+                <button type="button" onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {txMode} <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {publicType !== 'All' && (
+                <button type="button" onClick={() => { setPublicType('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {publicType} <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {filter.locations.map((loc) => (
+                <button key={loc} type="button" onClick={() => toggleLocation(loc)} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {loc} <span aria-hidden="true">×</span>
+                </button>
+              ))}
+              {filter.maxBudget !== null && (
+                <button type="button" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  Budget cap <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {(filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
+                <button type="button" onClick={() => setFilter(f => ({ ...f, minAreaSqFt: null, maxAreaSqFt: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  Area filter <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {Boolean(filter.search?.trim()) && (
+                <button type="button" onClick={() => setFilter(f => ({ ...f, search: '' }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  "{filter.search.trim()}" <span aria-hidden="true">×</span>
+                </button>
+              )}
+            </div>
+          )}
           {filtersExpanded && <div id="explore-advanced-filters" className="space-y-3 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3">
             <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div></div>
             <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{txMode==='All'&&filter.tab==='All'?<p className="text-xs">Choose Lease, Sale or Pre-Leased first.</p>:<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={filter.maxBudget===bp.value} className={chip(filter.maxBudget===bp.value)} onClick={()=>setFilter(f=>({...f,minBudget:null,maxBudget:bp.value}))}>{bp.label}</button>)}</div>}</div>
