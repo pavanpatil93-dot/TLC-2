@@ -21,7 +21,7 @@ export function extractUnitSpecs(text:string):Record<string,string>{
   for(const part of text.replace(/[०-९]/g,d=>String(d.charCodeAt(0)-2406)).split(/[\n;|•]+|,(?!\d{3}(?:\D|$))/u)){
     const line=part.trim().replace(/\s+/g,' ');
     const m=/^([^\d]*?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?([^\d]*)$/u.exec(line);
-    if(!m||line.length>150))continue;
+    if(!m||/^[^\d]*[-–—]\s*\d/.test(line)||line.length>150)continue;
     const before=m[1].trim().replace(/[:=]$/,'').trim();
     const after=m[4].trim();
     const number=Number(m[2].replace(/,/g,'')+'.'+(m[3]||'0'));
