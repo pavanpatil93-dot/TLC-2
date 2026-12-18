@@ -406,8 +406,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                         window.open(url, '_blank', 'noopener,noreferrer');
                         addLeadActivity(selectedLead.id, {
                           type: 'WhatsApp',
-                          summary: `Shared ${top.length} matched commercial properties via WhatsApp (${top.map((p) => p.propertyCode).join(', ')})`,
-                          actor: 'TLC CRM',
+                          summary: `Share Initiated: ${top.length} matched commercial properties (${top.map((p) => p.propertyCode).join(', ')})`,
+                          actor: currentEmployee?.name || 'TLC Staff',
                         });
                       }}
                       className="inline-flex items-center gap-1 rounded-lg bg-[#E8622A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#D45520]"

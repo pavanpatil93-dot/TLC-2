@@ -1963,6 +1963,30 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
             </div>
           </div>
+          {directoryProjects.length > 0 && (
+            <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
+              {directoryProjects.slice(0, 4).map((proj) => (
+                <div key={proj.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                  <div>
+                    <span className="font-semibold text-[#202629]">{proj.officialName}</span>
+                    <span className="text-[#646D72]"> · {proj.locality}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${proj.developerStockStatus === 'Sold Out' ? 'bg-[#FFF1EB] text-[#B84514]' : 'bg-[#F0FDF4] text-[#15803D]'}`}>
+                      {proj.developerStockStatus === 'Sold Out' ? 'Sold Out · TLC Routing' : proj.developerStockStatus || 'Active'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRoute('projects')}
+                      className="font-semibold text-[#B84514] hover:underline"
+                    >
+                      Manage →
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
