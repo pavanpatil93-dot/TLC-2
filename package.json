@@ -9,23 +9,30 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
-    "build": "npm run test:auth && npm run test:projects && tsc --noEmit && vite build",
+    "build": "npm run test:auth && npm run test:projects && npm run test:ai && tsc --noEmit && vite build",
     "test:auth": "tsx --test tests/auth-session.test.ts",
     "lint": "tsc --noEmit",
     "preview": "NODE_ENV=production tsx server.ts",
-    "test:projects": "tsx --test tests/project-directory.test.ts"
+    "test:projects": "tsx --test tests/project-directory.test.ts",
+    "test:ai": "node --import tsx --test tests/ai-intelligence.test.ts tests/ai-safe-text-intake.test.ts tests/project-range-display.test.ts"
   },
   "dependencies": {
+    "@google/genai": "2.32.0",
     "@supabase/supabase-js": "^2.120.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/hin": "1.0.0",
+    "@tesseract.js-data/mar": "1.0.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/pg": "^8.23.1",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "lucide-react": "^0.468.0",
+    "pdfjs-dist": "4.10.38",
     "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "tesseract.js": "6.0.1",
     "tsx": "^4.23.15"
   },
   "devDependencies": {

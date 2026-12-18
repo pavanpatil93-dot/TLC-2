@@ -56,8 +56,8 @@ function ReviewedListingEdit({item,submit}:{item:PropertyItem;submit:(id:string,
     <button type="button" aria-expanded={expanded} onClick={()=>{setExpanded(v=>!v);setError('');}} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Edit price &amp; specifications</button>
     {expanded&&<form onSubmit={save} className="mt-2 grid gap-2 rounded-lg border p-3 text-xs sm:grid-cols-2">
       <p className="sm:col-span-2">Enter only the values you want to change. Updated listings return to TLC verification before going live. Existing photos and confidential details are not overwritten.</p>
-      {fields.map(([key,label])=><label key={key} className="space-y-1">{label}<input type="number" min="0" step={key==='bathrooms'?'1':'any'} value={draft[key]??''} placeholder={item[key]==null?'Not recorded':String(item[key])} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2 text-base"/></label>)}
-      <label className="space-y-1">New furnishing<select value={draft.furnishing??''} onChange={e=>setDraft(d=>({...d,furnishing:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2"><option value="">Keep current</option>{Object.values(FurnishingType).map(v=><option key={v}>{v}</option>)}</select></label>
+      {fields.map(([key,label])=><label key={key} className="space-y-1">{label}<input type="number" min="0" step={key==='bathrooms'?'1':'any'} value={draft[key]??''} placeholder={item[key]==null?'Not recorded':String(item[key])} onChange={e=>{const value=e.currentTarget.value;setDraft(d=>({...d,[key]:value}));}} className="block w-full min-h-11 rounded-lg border bg-transparent px-2 text-base"/></label>)}
+      <label className="space-y-1">New furnishing<select value={draft.furnishing??''} onChange={e=>{const furnishing=e.currentTarget.value;setDraft(d=>({...d,furnishing}));}} className="block w-full min-h-11 rounded-lg border bg-transparent px-2"><option value="">Keep current</option>{Object.values(FurnishingType).map(v=><option key={v}>{v}</option>)}</select></label>
       {error&&<p role="alert" className="sm:col-span-2 text-[#B84514]">{error}</p>}
       <button disabled={busy} className="min-h-11 rounded-lg bg-[#E96932] px-3 font-semibold disabled:opacity-50" type="submit">{busy?'Submitting…':'Submit changes for review'}</button>
     </form>}
@@ -85,7 +85,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
 
   const roleCategory = getPrimaryRoleCategory(activeAccount.role);
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Verified' | 'Pending'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Verified' | 'Pending' | 'Drafts' | 'Returned'>('All');
   const [projectFilter, setProjectFilter] = useState<string>('All');
   const isDeveloper = activeAccount.role === UserRole.DEVELOPER;
 
@@ -121,10 +121,12 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
     return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name) || a.location.localeCompare(b.location));
   }, [isDeveloper, activeAccount.id, accountListings, enquiries]);
   const verifiedCount = accountListings.filter(p => p.verificationStatus === VerificationStatus.VERIFIED).length;
-  const counts = { All: accountListings.length, Verified: verifiedCount, Pending: accountListings.length - verifiedCount };
+  const counts = { Drafts:accountListings.filter(p=>p.approvalStatus==='Draft').length, Returned:accountListings.filter(p=>p.approvalStatus==='Returned for Correction').length, All: accountListings.length, Verified: verifiedCount, Pending: accountListings.length - verifiedCount };
   const availabilityOptions = [AvailabilityStatus.AVAILABLE, AvailabilityStatus.ON_HOLD, AvailabilityStatus.UNDER_NEGOTIATION, AvailabilityStatus.LEASED, AvailabilityStatus.SOLD];
   const myListings = useMemo(() => {
     return accountListings.filter((p) => {
+      if(statusFilter==='Drafts'&&p.approvalStatus!=='Draft')return false;
+      if(statusFilter==='Returned'&&p.approvalStatus!=='Returned for Correction')return false;
       if (isDeveloper && projectFilter !== 'All' && (p.submittedById !== activeAccount.id || projectKey(p) !== projectFilter)) return false;
       if (
         statusFilter === 'Verified' &&
@@ -180,7 +182,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34]">
-          {(['All', 'Verified', 'Pending'] as const).map((tab) => (
+          {(['All', 'Verified', 'Pending', 'Drafts', 'Returned'] as const).map((tab) => (
             <button
               key={tab}
               type="button"

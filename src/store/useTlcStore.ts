@@ -533,7 +533,7 @@ interface TlcContextValue {
   clearShortlist: () => void;
   toggleFavorite: (id: string) => void;
   upsertProperty: (item: PropertyItem, editing?: boolean) => Promise<PropertyItem | null>;
-  bulkUpsertProperties: (items: PropertyItem[]) => Promise<{ results: { code: string; status: 'saved' | 'skipped' | 'failed'; message: string }[] }>;
+  bulkUpsertProperties: (items: PropertyItem[], control?:{signal:AbortSignal;progress:(processed:number)=>void}) => Promise<{ results: { code: string; status: 'saved' | 'skipped' | 'failed'; message: string }[] }>;
   verifyProperty: (id: string) => Promise<{ ok: boolean; missing: string[] }>;
   reviewPropertySubmission: (
     id: string,
@@ -2013,15 +2013,18 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const bulkImportLock = React.useRef(false);
-  const bulkUpsertProperties: TlcContextValue['bulkUpsertProperties'] = async (items) => {
+  const bulkUpsertProperties: TlcContextValue['bulkUpsertProperties'] = async (items,control) => {
     const results: { code: string; status: 'saved' | 'skipped' | 'failed'; message: string }[] = [];
     if (!isAuthenticated || bulkImportLock.current) {
       return { results: items.map(item => ({ code: item.propertyCode, status: 'failed' as const, message: 'Sign in or wait for the active import.' })) };
     }
+    const session=getSessionGeneration();
     bulkImportLock.current = true;
     const pool = [...state.properties];
     try {
       for (const item of items) {
+        if(session!==getSessionGeneration()||control?.signal.aborted)break;
+        control?.progress(results.length);
         const code = item.propertyCode;
         if (item.portfolio !== 'Commercial') { results.push({ code, status: 'skipped', message: 'Commercial inventory only.' }); continue; }
         const check = deduplicateIncomingProperties([item], pool);
@@ -2032,19 +2035,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const candidate: PropertyItem = { ...item, approvalStatus: 'Pending Review', verificationStatus: VerificationStatus.PENDING, lastVerifiedDate: '', verifiedBy: '' };
         try {
           const res = await tlcApi.createProperty(candidate, false);
+          if(session!==getSessionGeneration())break;
           const saved = res.data?.item;
           if (!res.ok || !saved || saved.verificationStatus !== VerificationStatus.PENDING || saved.approvalStatus === 'Approved') {
             results.push({ code, status: 'failed', message: res.message || 'Server did not confirm pending-review storage. Check inventory before retry.' });
             continue;
           }
           pool.push(saved);
-          setState(s => ({ ...s, properties: [saved, ...s.properties.filter(p => p.id !== saved.id)] }));
+          setState(s => session===getSessionGeneration()?({ ...s, properties: [saved, ...s.properties.filter(p => p.id !== saved.id)] }):s);
           results.push({ code, status: 'saved', message: 'Saved on server for verification.' });
         } catch {
           results.push({ code, status: 'failed', message: 'Server request failed. Check inventory before retry.' });
         }
       }
-      void refreshAdminSummary();
+      if(session===getSessionGeneration()){
+        control?.progress(results.length);
+        if(results.some(r=>r.status==='saved'))void refreshAdminSummary();
+      }
       return { results };
     } finally {
       bulkImportLock.current = false;
