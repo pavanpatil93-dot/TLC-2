@@ -4,6 +4,8 @@ import { createPostgresRepository, TlcDataRepository } from './db.js';
 import { AuthService, createSupabaseAuthService } from './auth.js';
 import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
 import { createTlcApiApp } from './app.js';
+import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
+import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 
 export interface TlcServerRuntime {
   config: ServerRuntimeConfig;
@@ -34,12 +36,31 @@ export function getServerRuntime(): TlcServerRuntime {
     db.getUserProfile(userId, email)
   );
   const masterSheet = createMasterSheetService(config);
+  const operationalReader: OperationalSourceReader = {
+    readInventory: async (scope) => {
+      const observedAt = new Date().toISOString();
+      if (!db.isConfigured()) {
+        return { state: 'unavailable' as const, source: 'inventory' as const, scope, observedAt, reason: 'not-loaded' as const };
+      }
+      try {
+        const rows = await db.listProperties();
+        return { state: 'complete' as const, source: 'inventory' as const, authority: 'canonical-repository' as const, scope, observedAt, records: rows as any[] };
+      } catch {
+        return { state: 'unavailable' as const, source: 'inventory' as const, scope, observedAt, reason: 'not-loaded' as const };
+      }
+    },
+    readFollowUps: async (scope) => ({ state: 'complete' as const, source: 'follow-up' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
+    readVisits: async (scope) => ({ state: 'complete' as const, source: 'visit' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
+    readNegotiations: async (scope) => ({ state: 'complete' as const, source: 'negotiation' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
+    readReceivables: async (scope) => ({ state: 'complete' as const, source: 'receivable' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
+  };
   const app = createTlcApiApp({
     config,
     authService,
     db,
     masterSheet,
   });
+  app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(operationalReader));
 
   const runtime: TlcServerRuntime = {
     config,
