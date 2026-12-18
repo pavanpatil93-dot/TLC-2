@@ -1930,6 +1930,109 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         </section>
       </div>
 
+      {activeAccount.role === UserRole.DEVELOPER && (
+        <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#202629]">Developer Portal — My Projects & Enquiries</h2>
+              <p className="text-xs text-[#646D72]">
+                Manage verified commercial projects, multiple POCs, sourcing managers, and TLC-routed enquiries. Sold-out project leasing/resale enquiries route to TLC.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('projects')}
+                className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+              >
+                My Projects
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('enquiries')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+              >
+                Project Enquiries ({enquiries.length})
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeAccount.role === UserRole.OWNER && (
+        <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#202629]">Owner Portal — My Properties & Availability</h2>
+              <p className="text-xs text-[#646D72]">
+                Post commercial properties free, manage availability & approval status, track enquiries, and share on WhatsApp. Enquiries are managed centrally by TLC.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('upload')}
+                className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+              >
+                List Property Free
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('my-listings')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+              >
+                My Properties ({myProperties.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('enquiries')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+              >
+                My Enquiries ({enquiries.length})
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeAccount.role === UserRole.BROKER && (
+        <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#202629]">
+                Broker Network — {activeAccount.status === 'Active' ? 'Verified Direct Publication' : 'Pending Admin Approval'}
+              </h2>
+              <p className="text-xs text-[#646D72]">
+                Manage commercial inventory, client requirements, verified property matching, and WhatsApp sharing.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('upload')}
+                className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+              >
+                List Property Free
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('my-listings')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+              >
+                My Inventory ({myProperties.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('enquiries')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+              >
+                My Enquiries ({enquiries.length})
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
       <OperationalDashboard sessionProvider={operationalSessionProvider} />
       {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics enquiryChannels={{
         total: enquiries.length,
