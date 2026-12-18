@@ -31,6 +31,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard, ProjectMarketTelemetry } from '../components/ProjectCard';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { ProjectQuickViewModal } from '../components/ProjectQuickViewModal';
+import { SuperAdminPocDirectory } from '../components/SuperAdminPocDirectory';
 
 interface ProjectDirectoryScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -652,6 +653,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           </form>
         </div>
       )}
+      <SuperAdminPocDirectory
+        enabled={isStaffSession && activeAccount.role === UserRole.SUPER_ADMIN}
+        accountKey={`${activeAccount.id}:${activeAccount.role}`}
+        onOpenProjectById={(projectId) => {
+          const found = projects.find((p) => p.id === projectId);
+          if (found) openProjectPage(found);
+        }}
+      />
     </div>
   );
 };
