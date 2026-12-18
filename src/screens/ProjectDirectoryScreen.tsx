@@ -382,6 +382,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                       : undefined
                   }
                 />
+                {(canEdit || (activeAccount.role===UserRole.DEVELOPER && activeAccount.status==='Active' && prj.developerStockStatus!=='Sold Out')) &&
+                  <SourcingAccess key={JSON.stringify([prj.id,activeAccount.id,getSessionGeneration(),prj.developerStockStatus])} project={prj} admin={canEdit}/>}
                 {canEdit && <PrivateContacts key={JSON.stringify([prj.id,getSessionGeneration()])} project={prj}/>}
                 {canEdit && <section className="rounded-lg border">
                   <button type="button" className="min-h-11 w-full px-3 text-left text-sm font-semibold" aria-expanded={assetsId===prj.id} onClick={()=>setAssetsId(assetsId===prj.id?'':prj.id)}>{assetsId===prj.id?'Close':'Manage'} photos &amp; specifications</button>
@@ -768,4 +770,63 @@ function PrivateContacts({project}:{project:DirectoryProject}){
     </>}
     <p role="status">{busy?'Please wait…':message}</p>
   </section>;
+}
+
+type SourcingRow={account_id:string;account_email:string;affiliation:string;state:string;proposal:string;revision:number};
+function SourcingAccess({project,admin}:{project:DirectoryProject;admin:boolean}){
+  const [rows,setRows]=useState<SourcingRow[]|null>(null);
+  const [note,setNote]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const call=async(action:string,row?:SourcingRow)=>{
+    if(busy)return;
+    if(action==='approve'&&!window.confirm('Have you verified '+row?.account_email+' represents '+project.officialName+'? Approval permits proposed updates only.'))return;
+    if(['decline','revoke','review'].includes(action)&&!window.confirm(action==='review'?'Clear this proposal after review? Public project details remain unchanged.':'Confirm '+action+' for '+row?.account_email+'?'))return;
+    const session=getSessionGeneration();
+    const request=(body:object)=>apiRequest<{rows:SourcingRow[]}>('/api/projects/'+encodeURIComponent(project.id)+'/sourcing',{method:'POST',body:JSON.stringify(body)});
+    setBusy(true);setError('');
+    try{
+      if(action!=='list'){
+        const result=await request({action,accountId:admin?row?.account_id:undefined,revision:row?.revision,note:admin?'':note});
+        if(session!==getSessionGeneration())return;
+        if(!result.ok){setError(result.message||'Could not confirm this change. Reload before retrying.');return;}
+        setNote('');setRows(null);
+      }
+      const result=await request({action:'list'});
+      if(session!==getSessionGeneration())return;
+      if(result.ok&&Array.isArray(result.data?.rows))setRows(result.data.rows);
+      else setError(result.message||'Cannot load requests. Please retry.');
+    }finally{setBusy(false);}
+  };
+  const mine=rows?.[0];
+  return <fieldset disabled={busy} className="rounded-lg border p-3 text-sm space-y-2 break-words">
+    <button type="button" className="min-h-11 text-left font-semibold" aria-expanded={rows!==null} onClick={()=>{if(rows){setRows(null);setError('');}else void call('list');}}>
+      {rows?'Close · ':''}{admin?'Sourcing manager requests':'Sourcing manager access'}
+    </button>
+    {rows&&<>
+      <p>Updates go to TLC for review. They never publish automatically.</p>
+      {admin&&!rows.length&&<p>No requests for this project.</p>}
+      {rows.map(r=><div key={r.account_id} className="border-t py-2 space-y-2">
+        <strong>{r.state}</strong>
+        <p>{r.account_email}</p><p>{r.affiliation}</p>
+        {r.proposal&&<p className="whitespace-pre-wrap rounded border p-2">Submitted for review · {r.proposal}</p>}
+        {admin&&<div className="flex flex-wrap gap-2">
+          {r.state==='Pending'&&<>
+            {project.developerStockStatus!=='Sold Out'&&<button className="min-h-11 rounded border px-2" type="button" onClick={()=>void call('approve',r)}>Approve after verification</button>}
+            <button className="min-h-11 underline" type="button" onClick={()=>void call('decline',r)}>Decline</button>
+          </>}
+          {r.state==='Approved'&&<button type="button" className="min-h-11 underline" onClick={()=>void call('revoke',r)}>Revoke access</button>}
+          {r.proposal&&<button type="button" className="min-h-11 rounded border px-2" onClick={()=>void call('review',r)}>Mark reviewed and clear</button>}
+        </div>}
+      </div>)}
+      {!admin&&(!mine||(mine.state==='Approved'&&!mine.proposal))&&<>
+        <label className="block">{mine?'Describe the project update and its source':'Your name, developer company and role'}
+          <textarea className="mt-1 w-full rounded border bg-transparent p-2" maxLength={1000} value={note} onChange={e=>setNote(e.currentTarget.value)}/>
+        </label>
+        <button type="button" className="min-h-11 rounded bg-[#B84514] px-3 text-white" disabled={!note.trim()} onClick={()=>void call(mine?'submit':'apply',mine)}>{mine?'Submit update for review':'Request access'}</button>
+      </>}
+      <button type="button" className="min-h-11 px-2 underline" onClick={()=>void call('list')}>Reload requests</button>
+    </>}
+    <p role="status">{busy?'Please wait…':error}</p>
+  </fieldset>;
 }
