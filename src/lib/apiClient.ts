@@ -1113,4 +1113,32 @@ export const tlcApi = {
       body: JSON.stringify({ note }),
     });
   },
+
+  async listSiteVisits() {
+    return apiRequest<{ visits: Array<Record<string, unknown>> }>('/api/crm/site-visits');
+  },
+
+  async createSiteVisit(payload: {
+    leadId?: string;
+    clientName: string;
+    assignedTo?: string;
+    propertyOrProject: string;
+    visitDateIst: string;
+    visitTimeIst: string;
+    meetingLocation: string;
+    contactPerson: string;
+    instructions?: string;
+  }) {
+    return apiRequest<{ visit: Record<string, unknown> }>('/api/crm/site-visits', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateSiteVisit(id: string, patch: { status?: string; visitDateIst?: string; visitTimeIst?: string; meetingLocation?: string; instructions?: string }) {
+    return apiRequest<{ visit: Record<string, unknown> }>(`/api/crm/site-visits/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
 };

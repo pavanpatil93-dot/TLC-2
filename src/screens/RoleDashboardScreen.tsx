@@ -1964,7 +1964,10 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </div>
           </div>
           {(() => {
-            const devProjects = projects.filter((proj) => (proj as { submittedById?: string }).submittedById === activeAccount.id);
+            const devProjects = projects.filter((proj) => {
+              const p = proj as { submittedById?: string; authorizedAccountIds?: string[] };
+              return p.submittedById === activeAccount.id || (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(activeAccount.id));
+            });
             return devProjects.length > 0 ? (
               <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
                 {devProjects.slice(0, 4).map((proj) => (
