@@ -1,4 +1,5 @@
 import { VisitorAnalytics } from '../components/VisitorAnalytics';
+import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { OperationalDashboard } from '../components/OperationalDashboard';
 import { operationalSessionProvider } from '../lib/apiClient';
 import React, { useMemo, useState } from 'react';
@@ -1196,44 +1197,37 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </div>
 
             {dryRunPreview.tabBreakdown.length > 0 && (
-              <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
-                <table className="w-full text-left border-collapse text-[11px]">
-                  <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8]">
-                    <tr>
-                      <th className="py-2 px-3 font-semibold">Sheet Tab</th>
-                      <th className="py-2 px-2 font-semibold">Portfolio</th>
-                      <th className="py-2 px-2 font-semibold text-right">Rows</th>
-                      <th className="py-2 px-2 font-semibold text-right">Eligible</th>
-                      <th className="py-2 px-2 font-semibold text-right">Verified</th>
-                      <th className="py-2 px-2 font-semibold text-right">Reverify</th>
-                      <th className="py-2 px-2 font-semibold text-right">Dup</th>
-                      <th className="py-2 px-2 font-semibold text-right">Incomp.</th>
-                      <th className="py-2 px-3 font-semibold text-right">Closed</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] font-mono-num">
-                    {dryRunPreview.tabBreakdown.map((t) => (
-                      <tr key={t.sheetTitle}>
-                        <td className="py-2 px-3 font-sans font-medium">{t.sheetTitle}</td>
-                        <td className="py-2 px-2 font-sans">{t.portfolio}</td>
-                        <td className="py-2 px-2 text-right">{t.totalRows}</td>
-                        <td className="py-2 px-2 text-right font-semibold">{t.eligible}</td>
-                        <td className="py-2 px-2 text-right text-[#15803D] dark:text-[#4ADE80]">
-                          {t.verified}
-                        </td>
-                        <td className="py-2 px-2 text-right text-[#B45309] dark:text-[#FBBF24]">
-                          {t.unverified}
-                        </td>
-                        <td className="py-2 px-2 text-right">{t.duplicate}</td>
-                        <td className="py-2 px-2 text-right text-[#DC2626] dark:text-[#F87171]">
-                          {t.incomplete}
-                        </td>
-                        <td className="py-2 px-3 text-right">{t.closed}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ResponsiveDataList
+                items={dryRunPreview.tabBreakdown}
+                keyExtractor={(t) => t.sheetTitle}
+                renderMobileCard={(t) => (
+                  <div className="rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{t.sheetTitle}</span>
+                      <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{t.portfolio}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#ECE9E3] dark:border-[#252C32] font-mono-num text-[11px]">
+                      <div>Rows: <span className="font-semibold">{t.totalRows}</span></div>
+                      <div>Eligible: <span className="font-semibold">{t.eligible}</span></div>
+                      <div className="text-[#15803D] dark:text-[#4ADE80]">Verified: {t.verified}</div>
+                      <div className="text-[#B45309] dark:text-[#FBBF24]">Reverify: {t.unverified}</div>
+                      <div>Dup: {t.duplicate}</div>
+                      <div className="text-[#DC2626] dark:text-[#F87171]">Incomp: {t.incomplete}</div>
+                    </div>
+                  </div>
+                )}
+                columns={[
+                  { key: 'sheetTitle', header: 'Sheet Tab', render: (t) => <span className="font-medium">{t.sheetTitle}</span> },
+                  { key: 'portfolio', header: 'Portfolio', render: (t) => <span>{t.portfolio}</span> },
+                  { key: 'totalRows', header: 'Rows', align: 'right', render: (t) => <span className="font-mono-num">{t.totalRows}</span> },
+                  { key: 'eligible', header: 'Eligible', align: 'right', render: (t) => <span className="font-mono-num font-semibold">{t.eligible}</span> },
+                  { key: 'verified', header: 'Verified', align: 'right', render: (t) => <span className="font-mono-num text-[#15803D] dark:text-[#4ADE80]">{t.verified}</span> },
+                  { key: 'unverified', header: 'Reverify', align: 'right', render: (t) => <span className="font-mono-num text-[#B45309] dark:text-[#FBBF24]">{t.unverified}</span> },
+                  { key: 'duplicate', header: 'Dup', align: 'right', render: (t) => <span className="font-mono-num">{t.duplicate}</span> },
+                  { key: 'incomplete', header: 'Incomp.', align: 'right', render: (t) => <span className="font-mono-num text-[#DC2626] dark:text-[#F87171]">{t.incomplete}</span> },
+                  { key: 'closed', header: 'Closed', align: 'right', render: (t) => <span className="font-mono-num">{t.closed}</span> },
+                ]}
+              />
             )}
           </div>
         )}
