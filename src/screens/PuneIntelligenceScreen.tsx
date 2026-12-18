@@ -10,6 +10,8 @@ import {
   resolveStandardTransactionType,
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
+import { TlcMarketingGeneratorPanel } from '../components/TlcMarketingGeneratorPanel';
+import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import {
   summarizeCategoryBenchmarks,
   summarizeLocalityBenchmarks,
@@ -32,7 +34,8 @@ function eligibleInventory(property: PropertyItem): boolean {
     property.verificationStatus === VerificationStatus.VERIFIED &&
     property.availabilityStatus === AvailabilityStatus.AVAILABLE &&
     property.archiveStatus === ArchiveStatus.ACTIVE &&
-    !property.sourceMissingFromMasterSheet;
+    !property.sourceMissingFromMasterSheet &&
+    (property.priceMode === 'public' || property.priceMode === undefined);
 }
 
 function askingRate(property: PropertyItem): number | null {
@@ -72,7 +75,7 @@ function summarizeMarkets(properties: PropertyItem[], transaction: MarketTransac
 }
 
 export const PuneIntelligenceScreen: React.FC = () => {
-  const { properties, metroStations, inventoryLoadError } = useTlcStore();
+  const { properties, metroStations, inventoryLoadError, isStaffSession, portalView } = useTlcStore();
 
   const [tab, setTab] = useState<'markets' | 'metro' | 'roi'>('markets');
   const [marketSearch, setMarketSearch] = useState('');
@@ -95,10 +98,11 @@ export const PuneIntelligenceScreen: React.FC = () => {
   const year7Rent = calculateEscalatedRent(rentNum, escNum, 2);
 
   const roiReady = [purchasePrice, monthlyRent, monthlyMaint, escalationPct].every((value) => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0) && priceNum > 0 && rentNum > 0;
-  const markets = useMemo(() => summarizeMarkets(properties, transaction), [properties, transaction]);
+  const evidenceInventory = useMemo(() => inventoryLoadError ? [] : uniqueShortlistInventory(properties).filter(eligibleInventory), [properties, inventoryLoadError]);
+  const markets = useMemo(() => summarizeMarkets(evidenceInventory, transaction), [evidenceInventory, transaction]);
   const visibleMarkets = inventoryLoadError ? [] : markets.filter((m) => m.name.toLowerCase().includes(marketSearch.trim().toLowerCase()));
   const total = visibleMarkets.reduce((sum, market) => sum + market.count, 0);
-  const priceLabel = (rates: number[]) => { const value = median(rates); return value === null ? 'Not enough data' : '₹' + value.toLocaleString('en-IN', { maximumFractionDigits: 2 }); };
+  const priceLabel = (rates: number[]) => { const value = rates.length >= 3 ? median(rates) : null; return value === null ? 'Not enough data' : '₹' + value.toLocaleString('en-IN', { maximumFractionDigits: 2 }); };
 
   return (
     <div className="space-y-4">
@@ -175,8 +179,8 @@ export const PuneIntelligenceScreen: React.FC = () => {
                 ]).filter((row) => row.count > 0).map((row) => (
                   <div key={row.label} className="pt-2 border-t border-[#F0EDE7] dark:border-[#232A30]">
                     <div className="flex flex-wrap justify-between gap-1 text-[#646D72] dark:text-[#9AA3A8]"><span>{row.label} · {row.count} listings</span><span>{row.rates.length}/{row.count} priced with built-up area</span></div>
-                    <div className="mt-1 font-semibold text-sm font-mono-num">{priceLabel(row.rates)}{row.rates.length > 0 ? row.unit : ''}</div>
-                    <p className="mt-1 text-[#646D72] dark:text-[#9AA3A8]">{row.rates.length === 1 ? 'Single listing; not a benchmark' : row.rates.length > 1 ? 'Median asking rate · built-up basis' : 'No valid rate observations'}</p>
+                    <div className="mt-1 font-semibold text-sm font-mono-num">{priceLabel(row.rates)}{row.rates.length >= 3 ? row.unit : ''}</div>
+                    <p className="mt-1 text-[#646D72] dark:text-[#9AA3A8]">{row.rates.length >= 3 ? 'Median asking rate · built-up basis' : 'Insufficient observations for a benchmark'}</p>
                   </div>
                 ))}
               </article>
@@ -314,14 +318,14 @@ export const PuneIntelligenceScreen: React.FC = () => {
         </div>
       )}
 
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4">
+      {!inventoryLoadError && <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#F0EDE7] dark:border-[#232A30]">
           <div>
             <h3 className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
-              Verified Asking-Price Benchmarks & Supply-Demand
+              Verified Asking-Price Benchmarks & Supply
             </h3>
             <p className="text-xs text-[#646D72]">
-              Based on verified commercial asking inventory only (not completed transaction prices). Samples &lt; 3 and confidential/conflicting records are suppressed.
+              Based on verified commercial asking inventory only (not completed transaction prices). Samples &lt; 3 and confidential/conflicting records are suppressed. CRM demand is not connected; no demand estimate is shown.
             </p>
           </div>
         </div>
@@ -329,7 +333,7 @@ export const PuneIntelligenceScreen: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
             <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Building-Wise Benchmarks</div>
-            {summarizeVerifiedAskingMarkets(properties).slice(0, 5).map((row) => (
+            {summarizeVerifiedAskingMarkets(evidenceInventory).slice(0, 5).map((row) => (
               <div key={`${row.location}-${row.projectName}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] last:border-0">
                 <span className="truncate">{row.projectName} ({row.location})</span>
                 <span className="font-mono-num font-medium shrink-0">
@@ -343,7 +347,7 @@ export const PuneIntelligenceScreen: React.FC = () => {
 
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
             <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Category-Wise Benchmarks</div>
-            {summarizeCategoryBenchmarks(properties).slice(0, 5).map((row) => (
+            {summarizeCategoryBenchmarks(evidenceInventory).slice(0, 5).map((row) => (
               <div key={`${row.category}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] last:border-0">
                 <span className="truncate">{row.category} · {row.transaction}</span>
                 <span className="font-mono-num font-medium shrink-0">
@@ -356,18 +360,19 @@ export const PuneIntelligenceScreen: React.FC = () => {
           </div>
 
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
-            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Locality & Supply-Demand</div>
-            {summarizeSupplyDemand(properties, []).slice(0, 5).map((row) => (
+            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Locality Supply</div>
+            {summarizeSupplyDemand(evidenceInventory, []).slice(0, 5).map((row) => (
               <div key={`${row.location}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] last:border-0">
                 <span className="truncate">{row.location} · {row.transaction}</span>
                 <span className="font-mono-num font-medium shrink-0">
-                  {row.verifiedSupplyCount} supply / {row.activeDemandCount} demand
+                  {row.verifiedSupplyCount} supply · demand unavailable
                 </span>
               </div>
             ))}
           </div>
         </div>
-      </section>
+      </section>}
+      {isStaffSession && portalView === 'admin' && <TlcMarketingGeneratorPanel />}
     </div>
   );
 };
