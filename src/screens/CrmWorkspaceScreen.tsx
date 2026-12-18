@@ -420,8 +420,9 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                       type="button"
                       onClick={async () => {
                         const todayIst = new Date().toISOString().slice(0, 10);
+                        let visitNote = '';
                         try {
-                          await tlcApi.createSiteVisit({
+                          const res = await tlcApi.createSiteVisit({
                             leadId: selectedLead.id,
                             clientName: selectedLead.name,
                             assignedTo: currentEmployee?.name || 'TLC Staff',
@@ -432,12 +433,13 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                             contactPerson: selectedLead.name,
                             instructions: 'Scheduled from CRM Workspace',
                           });
+                          if (!res.ok) visitNote = ` (Pending sync: ${res.message || 'server error'})`;
                         } catch {
-                          // Continue logging local CRM activity if offline
+                          visitNote = ' (Pending sync: offline)';
                         }
                         addLeadActivity(selectedLead.id, {
                           type: 'Site Visit',
-                          summary: `Site Visit Scheduled for ${selectedLead.name} (${selectedLead.location})`,
+                          summary: `Site Visit Scheduled for ${selectedLead.name} (${selectedLead.location})${visitNote}`,
                           actor: currentEmployee?.name || 'TLC Staff',
                         });
                       }}
