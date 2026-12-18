@@ -116,7 +116,7 @@ class UploadAcceptance(unittest.TestCase):
         try:
             page.get_by_role('button',name='Review & Photo Audit',exact=False).click()
             page.get_by_text('DEV03 Disposable Building',exact=True).wait_for()
-            page.get_by_role('button',name='Edit / Add Photos',exact=True).click()
+            page.get_by_role('button',name='Resume draft',exact=True).click()
             self.assertEqual(page.get_by_label('Search or enter project name').input_value(),'DEV03 Disposable Building')
             self.assertEqual(page.get_by_text('Monthly Rent (INR) *',exact=True).locator('..').locator('input').input_value(),'40000')
             page.locator('img[alt="DEV03 Disposable Building Actual Office Interiors"]').wait_for()
