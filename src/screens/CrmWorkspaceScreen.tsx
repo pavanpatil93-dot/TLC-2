@@ -417,6 +417,20 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        addLeadActivity(selectedLead.id, {
+                          type: 'Site Visit',
+                          summary: `Site Visit Scheduled for ${selectedLead.name} (${selectedLead.location})`,
+                          actor: currentEmployee?.name || 'TLC Staff',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] px-2.5 py-1.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-[#E8622A]" />
+                      <span>Schedule Site Visit</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() =>
                         onShareProperties(matchedForSelected.slice(0, 3).map((m) => m.property))
                       }
