@@ -1,3 +1,4 @@
+import { eligibleForIntake, listingCopy, matchPlace, type ListingProject } from '../utils/listingMatch';
 import { extractOfferTerms, extractUnitSpecs } from '../utils/extractUnitSpecs';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../utils/operationalSpecificationFields';
 import { getSessionGeneration, tlcApi } from '../lib/apiClient';
@@ -1288,6 +1289,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               {!isResi && (editingId || (picked && kindPicked)) && <SpecReview
                 key={JSON.stringify([activeAccount.id,getSessionGeneration(),editingId,propertyCode,tab,propertyType,selectedProjectId,unitNumber,priceMode])}
                 busy={saving||mediaUploading||loadingEdit}
+                projects={projects} location={location}
+                allowPlace={!selectedProjectId&&!projectName.trim()&&!developerName.trim()&&!mediaItems.length}
+                applyPlace={(id,area)=>{if(id)handlePickProject(id);setLocation(area);setLocalSearch(false);}}
                 fields={[
                   {key:'rent',label:'Monthly rent',value:amountStr,apply:setAmountStr,visible:isRental,financial:true},
                   {key:'sale',label:'Asking price',value:amountStr,apply:setAmountStr,visible:!isRental,financial:true},
@@ -2129,6 +2133,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           {/* Right Column: Live Calculations, Quality Gate & Submission Controls */}
           <div className="space-y-4">
             <div className="xl:sticky xl:top-20 space-y-3 sm:space-y-4">
+              {!isResi&&(editingId||(picked&&kindPicked))&&
+                (CANONICAL_PUNE_LOCATIONS as readonly string[]).includes(location)&&carpetNum>0&&
+                <ListingText key={JSON.stringify([activeAccount.id,getSessionGeneration(),propertyCode,editingId])}
+                  generated={listingCopy(propertyType,transaction,location,
+                    projects.find(p=>p.id===selectedProjectId&&eligibleForIntake(p)&&p.locality===location&&p.officialName===projectName)?.officialName||'',
+                    carpetNum,buaNum||0)}/>}
               {/* Auto Calculations Summary */}
               <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
                 <h3 className="text-sm font-bold">Auto-Calculated Metrics</h3>
@@ -2673,7 +2683,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   );
 };
 
-function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;visible:boolean;financial?:boolean;apply:(v:string)=>void}[];busy:boolean}){
+function SpecReview({fields,busy,projects,location,allowPlace,applyPlace}:{
+  projects:readonly ListingProject[];location:string;allowPlace:boolean;applyPlace:(id:string,area:string)=>void;
+  fields:{key:string;label:string;value:string;visible:boolean;financial?:boolean;apply:(v:string)=>void}[];busy:boolean}){
   const [input,setInput]=useState('');
   const [toggled,setToggled]=useState<string[]>([]);
   const [result,setResult]=useState('');
@@ -2681,6 +2693,10 @@ function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;
   const [documentSource,setDocumentSource]=useState(false);
   const found=useMemo(()=>({...extractUnitSpecs(input),...extractOfferTerms(input)}),[input]);
   const display=(key:string,value:string)=>['rent','sale','currentRent'].includes(key)?'₹'+Number(value).toLocaleString('en-IN'):value;
+  const place=useMemo(()=>allowPlace?matchPlace(input,projects,CANONICAL_PUNE_LOCATIONS,location):null,
+    [input,projects,location,allowPlace]);
+  const placeKey=place?JSON.stringify([place.project?.id,place.project?.officialName,place.location]):'';
+  const usePlace=!!place&&toggled.includes(placeKey);
   const matches=fields.filter(f=>f.visible&&found[f.key]);
   const selected=matches.filter(f=>!f.value.trim()&&((documentSource||f.financial)?toggled.includes(f.key):!toggled.includes(f.key)));
   const clear=()=>{setDocumentSource(false);setInput('');setToggled([]);setResult('');};
@@ -2690,19 +2706,24 @@ function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;
     {expanded&&!input&&<DocumentReader busy={busy} onRead={text=>{setDocumentSource(true);setInput(text);setToggled([]);setResult('');}}/>}
     {documentSource&&<p role="status">Check the extracted text and tick each field you want to use. Clear text to read another page.</p>}
     <textarea aria-label="Unit specifications" rows={4} maxLength={6000} disabled={busy} value={input}
-      autoComplete="off" spellCheck={false} placeholder={'Carpet: 850 sq ft\nBuilt-up: 1,200 sq ft\nRent: ₹50,000/month\nSale price: ₹85 lakh\nCurrent rent: ₹35,000'}
+      autoComplete="off" spellCheck={false} placeholder={'Gera Imperium Alpha, Kharadi\nCarpet: 850 sq ft\nBuilt-up: 1,200 sq ft\nRent: ₹50,000/month\nSale price: ₹85 lakh\nCurrent rent: ₹35,000'}
       className="w-full rounded-lg border bg-transparent p-3 text-base"
       onChange={e=>{if(!e.currentTarget.value)setDocumentSource(false);setInput(e.currentTarget.value);setToggled([]);setResult('');}}/>
     {input.trim()&&<p>Review each suggestion. Existing values stay unchanged. Tick each financial figure to use it. Use total prices only. For pre-leased units, label tenant income “Current rent”. Price visibility stays unchanged.</p>}
+    {place&&<label className="flex min-h-11 items-center gap-2 border-b text-sm">
+      <input type="checkbox" disabled={busy} checked={usePlace}
+        onChange={()=>setToggled(old=>old.includes(placeKey)?old.filter(k=>k!==placeKey):[...old,placeKey])}/>
+      {place.project?'Link '+place.project.officialName+' · ':'Set location · '}{place.location}
+    </label>}
     {matches.map(f=><label key={f.key} className="flex min-h-11 items-center gap-2 border-b text-sm">
       <input type="checkbox" disabled={busy||!!f.value.trim()} checked={selected.includes(f)}
         onChange={()=>setToggled(old=>old.includes(f.key)?old.filter(k=>k!==f.key):[...old,f.key])}/>
       {f.label} · {display(f.key,found[f.key])} {f.value.trim()&&<span>Keeping {display(f.key,f.value)}</span>}
     </label>)}
-    {input.trim()&&!matches.length&&<p>No matching details. Check units, conflicting values and property type.</p>}
+    {input.trim()&&!place&&!matches.length&&<p>No matching details. Check units, conflicting values and property type.</p>}
     <div className="flex flex-wrap gap-2">
-      <button type="button" disabled={busy||!selected.length} className="min-h-11 rounded-lg bg-[#B84514] px-3 text-white disabled:opacity-50"
-        onClick={()=>{selected.forEach(f=>f.apply(found[f.key]));clear();setResult('Filled '+selected.length+' fields. Review the form before saving.');}}>Fill selected ({selected.length})</button>
+      <button type="button" disabled={busy||(!selected.length&&!usePlace)} className="min-h-11 rounded-lg bg-[#B84514] px-3 text-white disabled:opacity-50"
+        onClick={()=>{selected.forEach(f=>f.apply(found[f.key]));if(place&&usePlace)applyPlace(place.project?.id||'',place.location);clear();setResult('Review the updated form before saving.');}}>Fill selected ({selected.length+Number(usePlace)})</button>
       <button type="button" className="min-h-11 px-3 underline" onClick={clear}>Clear text</button>
     </div>
     <p role="status">{result}</p>
@@ -2752,4 +2773,25 @@ function DocumentReader({busy,onRead}:{busy:boolean;onRead:(text:string)=>void})
     {running&&<button type="button" className="min-h-11 underline" onClick={()=>{current.current?.abort();setRunning(false);setMessage('Cancelled');}}>Cancel reading</button>}
     <p role="status">{message}</p>
   </div>;
+}
+
+function ListingText({generated}:{generated:string}){
+  const [edit,setEdit]=useState<{base:string;text:string}|null>(null);
+  const [message,setMessage]=useState('');
+  const value=edit?.text??generated;
+  const stale=!!edit&&edit.base!==generated;
+  if(!generated)return null;
+  return <details className="rounded-xl border p-4 text-sm space-y-2">
+    <summary className="cursor-pointer min-h-11 font-semibold">Listing description · edit and copy</summary>
+    <p>For copying only. Edits stay here until you leave the form. Check details before sharing.</p>
+    {stale&&<p role="alert">Listing details changed. Regenerate before copying.</p>}
+    <textarea aria-label="Listing description" className="w-full rounded-lg border bg-transparent p-3 text-base" rows={6}
+      value={value} onChange={e=>{setEdit({base:edit?.base??generated,text:e.currentTarget.value});setMessage('');}}/>
+    <div className="flex flex-wrap gap-3">
+      <button type="button" className="min-h-11 rounded-lg bg-[#B84514] px-3 text-white disabled:opacity-50" disabled={!value.trim()||stale}
+        onClick={async()=>{try{await navigator.clipboard.writeText(value);setMessage('Copied.');}catch{setMessage('Select the text above and copy it manually.');}}}>Copy description</button>
+      <button type="button" className="min-h-11 underline" onClick={()=>{if(!edit||window.confirm('Replace your edits with the current listing details?')){setEdit(null);setMessage('');}}}>Regenerate</button>
+    </div>
+    <p role="status">{message}</p>
+  </details>;
 }
