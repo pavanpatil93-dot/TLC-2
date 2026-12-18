@@ -645,20 +645,26 @@ function ProjectAssets({project, published}:{project:DirectoryProject;published:
   const [notice,setNotice]=useState('');
   const photos=centralMediaLibrary.filter(m=>m.projectId===project.id && m.scope==='PROJECT' && !m.propertyId && !m.propertyCode);
   const known=projectSpecificationFields.filter(([k])=>String(project[k]??'').trim());
-  const upload=async(files:File[])=>{
+  type PhotoJob={file:File;id:string};
+  const [retry,setRetry]=useState<{session:number;category:typeof kind;jobs:PhotoJob[]}|null>(null);
+  const upload=async(jobs:PhotoJob[],category:typeof kind)=>{
+    const files=jobs.map(job=>job.file);
     if(!isAuthenticated||busy||!files.length)return;
     if(files.length>10){setNotice('Choose up to 10 photos at a time.');return;}
     const session=getSessionGeneration();
     const seen=new Set(centralMediaLibrary.map(m=>m.url));
     setBusy(true);
+    setRetry(null);
     let saved=0,duplicates=0;
-    const failed:string[]=[];
+    const failed:PhotoJob[]=[];
+    const invalid:string[]=[];
     try{
-      for(const file of files){
+      for(const job of jobs){
+        const {file,id}=job;
         if(getSessionGeneration()!==session)return;
-        setNotice('Processing '+file.name);
+        setNotice('Processing '+(saved+duplicates+failed.length+invalid.length+1)+' of '+jobs.length+' · '+file.name);
         try{
-          if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>12*1024*1024)throw Error();
+          if(!['image/jpeg','image/png','image/webp'].includes(file.type)||!file.size||file.size>12*1024*1024){invalid.push(file.name);continue;}
           const bitmap=await createImageBitmap(file);
           const canvas=document.createElement('canvas');
           try{
@@ -673,14 +679,16 @@ function ProjectAssets({project, published}:{project:DirectoryProject;published:
           if(!url.startsWith('data:image/jpeg;'))throw Error();
           if(seen.has(url)){duplicates++;continue;}
           if(getSessionGeneration()!==session)return;
-          const ok=await upsertCentralMedia({id:'cm-'+crypto.randomUUID(),url,scope:'PROJECT',category:kind,
+          const ok=await upsertCentralMedia({id,url,scope:'PROJECT',category,
             projectId:project.id,projectName:project.officialName,approvedForPublic:false,approvalStatus:'Pending Review',
             watermarked:false,addedAt:new Date().toISOString()});
           if(!ok)throw Error();
           saved++;seen.add(url);
-        }catch{failed.push(file.name);}
+        }catch{failed.push(job);}
       }
-      setNotice(saved+' pending review · '+duplicates+' duplicates skipped'+(failed.length?' · Retry failed files: '+failed.join(', '):''));
+      if(getSessionGeneration()!==session)return;
+      if(failed.length)setRetry({session,category,jobs:failed});
+      setNotice(saved+' pending review · '+duplicates+' duplicates skipped'+(failed.length?' · Retry failed files: '+failed.map(j=>j.file.name).join(', '):'')+(invalid.length?' · Check format or size: '+invalid.join(', '):''));
     }finally{setBusy(false);}
   };
   if(!isAuthenticated)return null;
@@ -690,9 +698,13 @@ function ProjectAssets({project, published}:{project:DirectoryProject;published:
     <h4 className="font-semibold">Project photos · {photos.length}</h4>
     <div className="flex flex-wrap gap-2">{photoKinds.map(k=><button key={k} type="button" disabled={busy} aria-pressed={kind===k} className={'min-h-11 rounded border px-2 '+(kind===k?'bg-[#B84514] text-white':'')} onClick={()=>setKind(k)}>{k}</button>)}</div>
     <label className="block">Add up to 10 authorised project photos (JPEG, PNG or WebP, 12 MB each)
-      <input className="block min-h-11 w-full py-2" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{const files=Array.from(e.currentTarget.files??[]);e.currentTarget.value='';void upload(files);}}/>
+      <input className="block min-h-11 w-full py-2" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{const files=Array.from(e.currentTarget.files??[]);e.currentTarget.value='';void upload(files.map(file=>({file,id:'cm-'+crypto.randomUUID()})),kind);}}/>
     </label>
     <p role="status" className="break-words">{notice}</p>
+    {retry&&retry.session===getSessionGeneration()&&!busy&&<div>
+      <button type="button" className="min-h-11 rounded border px-3 font-semibold" onClick={()=>{if(retry.session===getSessionGeneration())void upload(retry.jobs,retry.category);}}>Retry {retry.jobs.length} failed · {retry.category}</button>
+      <button type="button" className="min-h-11 px-3 underline" onClick={()=>{setRetry(null);setNotice('');}}>Dismiss</button>
+    </div>}
     {!published&&<p>Photos stay private until the project is published and photos are approved.</p>}
     {photos.map(m=><div key={m.id} className="space-y-1 rounded border p-2">
       <img loading="lazy" className="h-40 w-full object-contain" src={m.url} alt={project.officialName+' '+m.category}/>

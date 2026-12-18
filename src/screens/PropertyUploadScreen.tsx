@@ -321,7 +321,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         }))
       );
     } else {
-      setMediaItems([]);
+      setMediaItems([]);setRetryPhotos([]);batchVersion.current++;
     }
   };
 
@@ -392,7 +392,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setVideoUrl('');
     setBrochureName('');
     setRemarks('');
-    setMediaItems([]);
+    setMediaItems([]);setRetryPhotos([]);batchVersion.current++;
   };
 
   const isRental = isRentalTab(tab);
@@ -685,10 +685,24 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     });
   };
 
+  const [retryPhotos,setRetryPhotos]=useState<File[]>([]);
+  const batchContext=JSON.stringify([getSessionGeneration(),activeAccount.id,editingId,propertyCode,selectedProjectId,projectName,towerName,defaultMediaScope,defaultMediaCategory,watermarkEnabled]);
+  const batchVersion=useRef(0);
+  useEffect(()=>{
+    setRetryPhotos([]);
+    setPhotoBatchProgress(null);
+    return ()=>{batchVersion.current++;};
+  },[batchContext]);
+
   const handleProcessPhotoFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0 || mediaUploading || photoBatchLock.current) return;
     if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
+    const version=batchVersion.current;
+    const sessionAtStart=getSessionGeneration();
+    const currentBatch=()=>version===batchVersion.current && sessionAtStart===getSessionGeneration();
+    const failures:File[]=[];
+    setRetryPhotos([]);
     photoBatchLock.current = true;
     setMediaUploading(true);
     setMediaUploadError(null);
@@ -702,7 +716,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
     for (const file of arr) {
       try {
+        if(!currentBatch())break;
         const compressed = await compressImageFileToDataUrl(file, 1280, 0.78);
+        if(!currentBatch())break;
         const dupByChecksum = [...mediaItems, ...added, ...centralMediaLibrary].some((m) => (Boolean(m.checksum) && m.checksum === compressed.checksum) || m.url === compressed.url);
         if (dupByChecksum) {
           skipped += 1;
@@ -746,16 +762,24 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           addedAt: today,
         });
       } catch (err) {
+        if(!currentBatch())break;
+        failures.push(file);
         failed += 1;
         const msg = err instanceof Error ? err.message : `Could not process ${file.name}`;
         setMediaUploadError(msg);
         notify(msg, 'warning');
       } finally {
         processed += 1;
-        setPhotoBatchProgress({ processed, total: arr.length, staged: added.length, skipped, failed });
+        if(currentBatch())setPhotoBatchProgress({ processed, total: arr.length, staged: added.length, skipped, failed });
       }
     }
 
+    if(!currentBatch()){
+      photoBatchLock.current=false;
+      setMediaUploading(false);
+      return;
+    }
+    setRetryPhotos(failures);
     if (added.length > 0) {
       setMediaItems((prev) => [...prev, ...added]);
       notify(
@@ -1798,6 +1822,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
               </div>
 
+              {!!retryPhotos.length && !mediaUploading && <div className="space-y-2 break-words">
+                <p>Could not process {retryPhotos.map(f=>f.name).join(', ')}</p>
+                <button type="button" className="min-h-11 rounded-lg border px-3 font-semibold" onClick={()=>void handleProcessPhotoFiles(retryPhotos)}>Retry failed photos ({retryPhotos.length})</button>
+                <button type="button" className="min-h-11 px-3 underline" onClick={()=>setRetryPhotos([])}>Dismiss</button>
+              </div>}
               {photoBatchProgress && <div role="status" className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2"><progress className="w-full" value={photoBatchProgress.processed} max={photoBatchProgress.total} /><p>{photoBatchProgress.processed}/{photoBatchProgress.total} processed · {photoBatchProgress.staged} staged · {photoBatchProgress.skipped} skipped · {photoBatchProgress.failed} failed</p></div>}
               {/* Photo Gallery Grid (Drag-and-Drop Reordering + Cover Selection + Caption Editing) */}
               {mediaItems.length > 0 && (
