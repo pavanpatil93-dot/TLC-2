@@ -107,7 +107,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       : '—';
 
   return (
-    <article className={`group flex h-full min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm ${compact ? "focus-within:border-[#E96932]" : ""}`}>
+    <article data-card-kind="property" className={`group flex h-full min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm ${compact ? "focus-within:border-[#E96932]" : ""}`}>
       <div className={isStaff ? '' : compact ? 'flex flex-col' : 'flex flex-col'}>
         {/* Cover photograph: compact side-by-side mobile discovery */}
         <div className={`relative w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? (resolvedMedia.gallery.length ? "h-32" : "h-20") : compact ? "aspect-[16/9]" : "aspect-[16/9]"}`}>
@@ -251,7 +251,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       </div>
 
       {/* Footer Action Bar */}
-      <div className={`px-3 sm:px-4 py-2 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] grid gap-1.5`}>
+      <div data-card-footer="true" className={`px-3 sm:px-4 py-2 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] grid gap-1.5`}>
         <span className={`text-[11px] font-medium text-[#525A5F] dark:text-[#A5AEB4] ${compact ? "flex items-center gap-1.5" : "truncate"}`}>
           {compact && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current"/>}{property.availabilityStatus}
         </span>

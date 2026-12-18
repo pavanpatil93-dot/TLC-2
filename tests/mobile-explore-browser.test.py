@@ -45,6 +45,28 @@ with sync_playwright() as p:
         filters = page.get_by_role('region', name='Commercial property filters')
         expect(filters.get_by_role('heading', name='Explore properties')).to_be_visible(timeout=20000)
         expect(page.get_by_role('status').filter(has_text='properties').first).to_contain_text(str(len(inventory['items'])), timeout=20000)
+        # Verify equal row heights and bottom-aligned actions at a desktop breakpoint.
+        original_viewport = page.viewport_size
+        page.set_viewport_size({'width':1440,'height':1000})
+        cards = page.locator('[data-card-kind="property"]')
+        expect(cards.nth(1)).to_be_visible(timeout=20000)
+        page.wait_for_function("""() => {
+            const cards = [...document.querySelectorAll('[data-card-kind="property"]')];
+            return cards.length >= 2 && Math.abs(cards[0].getBoundingClientRect().top - cards[1].getBoundingClientRect().top) < 2;
+        }""")
+        geometry = cards.evaluate_all("""cards => {
+            const firstTop = cards[0].getBoundingClientRect().top;
+            return cards.filter(card => Math.abs(card.getBoundingClientRect().top-firstTop)<2).map(card => ({
+                bottom:card.getBoundingClientRect().bottom,
+                actionBottom:card.querySelector('[data-card-footer]').getBoundingClientRect().bottom
+            }));
+        }""")
+        assert len(geometry)>=2, 'Expected at least two desktop cards in a row'
+        assert max(g['bottom'] for g in geometry)-min(g['bottom'] for g in geometry)<=2, 'Card bottom alignment'
+        assert max(g['actionBottom'] for g in geometry)-min(g['actionBottom'] for g in geometry)<=2, 'Card action alignment'
+        page.set_viewport_size(original_viewport)
+        expect(cards.first).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Mobile card overflow'
         office = filters.get_by_role('button', name='Office', exact=True)
         office.click()
         expect(office).to_have_attribute('aria-pressed','true')

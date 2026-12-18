@@ -44,7 +44,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   useEffect(() => setImgFailed(false), [coverPhoto?.url]);
 
   return (
-    <article className="group flex h-full min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
+    <article data-card-kind="project" className="group flex h-full min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
       <div>
         <div className="relative">
         {/* Full-bleed 16:9 Project Cover */}
@@ -123,6 +123,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             </p>
           </button>
 
+          {project.developerStockStatus === 'Sold Out' && <div className="rounded-md border p-2 text-xs"><strong>Developer stock sold out</strong><p>Lease, resale and pre-leased opportunities may still be available.</p><a className="inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+project.officialName+' in '+project.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}
           {/* Hairline Telemetry Rows */}
           <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-1.5 text-xs">
             <div className="flex justify-between gap-2">
@@ -161,7 +162,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       </div>
 
       {/* Footer Action Bar */}
-      <div className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-col gap-2 text-xs">
+      <div data-card-footer="true" className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-col gap-2 text-xs">
         <span className="font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
           {stats.totalUnits > 0 ? `${stats.totalUnits} linked unit${stats.totalUnits === 1 ? '' : 's'} (${stats.leaseCount} lease · ${stats.saleCount} sale)` : 'No linked listings'}
         </span>
