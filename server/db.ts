@@ -1225,8 +1225,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       const normName = (projectName || '').trim().toLowerCase();
       for (const m of all) {
         const sameProject =
-          (projectId && m.projectId === projectId) ||
-          (normName && (m.projectName || '').trim().toLowerCase() === normName);
+          projectId
+            ? m.projectId === projectId
+            : !m.projectId && normName && (m.projectName || '').trim().toLowerCase() === normName;
         if (!sameProject) continue;
         const shouldBeCover = m.id === mediaId;
         if (Boolean(m.isProjectCover) !== shouldBeCover) {
