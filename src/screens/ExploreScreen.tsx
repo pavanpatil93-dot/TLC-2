@@ -339,7 +339,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               {CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0 whitespace-nowrap'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}
             </div>
           </div>
-          {(txMode !== 'All' || publicType !== 'All' || filter.locations.length > 0 || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || Boolean(filter.search?.trim())) && (
+          {(txMode !== 'All' || publicType !== 'All' || filter.locations.length > 0 || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || Boolean(filter.searchText?.trim())) && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2" aria-label="Active filters">
               <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Active:</span>
               {txMode !== 'All' && (
@@ -367,9 +367,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                   Area filter <span aria-hidden="true">×</span>
                 </button>
               )}
-              {Boolean(filter.search?.trim()) && (
-                <button type="button" onClick={() => setFilter(f => ({ ...f, search: '' }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
-                  "{filter.search.trim()}" <span aria-hidden="true">×</span>
+              {Boolean(filter.searchText?.trim()) && (
+                <button type="button" onClick={() => setFilter(f => ({ ...f, searchText: '' }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  "{filter.searchText.trim()}" <span aria-hidden="true">×</span>
                 </button>
               )}
             </div>
