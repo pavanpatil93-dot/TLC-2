@@ -13,7 +13,7 @@
     "test:auth": "tsx --test tests/auth-session.test.ts",
     "lint": "tsc --noEmit",
     "preview": "NODE_ENV=production tsx server.ts",
-    "test:projects": "tsx --test tests/project-directory.test.ts",
+    "test:projects": "node --import tsx --test tests/project-directory.test.ts tests/project-draft.test.ts tests/project-contact-directory.test.ts",
     "test:ai": "node --import tsx --test tests/ai-intelligence.test.ts tests/ai-safe-text-intake.test.ts tests/project-range-display.test.ts"
   },
   "dependencies": {

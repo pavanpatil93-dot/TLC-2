@@ -1,3 +1,4 @@
+import type { ProjectContactRow } from './projectContactDirectory.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { sameEnquiryReplay, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { isStaffRole, resolveAuthoritativeRole, type AuthenticatedPrincipal } from './roles.js';
@@ -148,6 +149,7 @@ export interface TlcDataRepository {
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
   sourcing?(project:DirectoryProject,actor:string,email:string,target:string|null,action:string,revision:number,note:string):Promise<{account_id:string;state:string}[]>;
+  listPrivateProjectContactRows?(projectIds:readonly string[]):Promise<ProjectContactRow[]>;
   privateContacts?(project: DirectoryProject, change?: {revision:number;contacts:unknown[];actor:string}): Promise<{revision:number;contacts:unknown[]}|null>;
   createProjectDraft(project: DirectoryProject): Promise<boolean>;
   transitionProjectDraft?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
@@ -1034,6 +1036,13 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
               (state='Approved' AND $6='submit' AND proposal='' AND account_id=$8 AND account_email=$9) OR
               ($6='review' AND proposal<>''))
          RETURNING account_id,state`,[...key,target,revision,action,note,actor,email]);
+    },
+
+    async listPrivateProjectContactRows(projectIds) {
+      if (!projectIds.length) return [];
+      return safeQuery<ProjectContactRow>(
+        'SELECT project_id,source_name,source_locality,contacts,revision FROM tlc_metrics.project_contacts WHERE project_id=ANY($1::text[]) ORDER BY project_id',
+        [[...projectIds]]);
     },
 
     async privateContacts(project, change) {
