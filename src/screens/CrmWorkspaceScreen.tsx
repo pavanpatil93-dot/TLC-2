@@ -16,6 +16,7 @@ import {
 } from '../utils/calculations';
 import { matchPropertiesForLead } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
+import { buildWhatsAppUrl, formatShortlistForWhatsApp } from '../utils/whatsapp';
 
 interface CrmWorkspaceScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -395,16 +396,36 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                   <span>Auto-Matched Inventory ({matchedForSelected.length})</span>
                 </h3>
                 {matchedForSelected.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onShareProperties(matchedForSelected.slice(0, 3).map((m) => m.property))
-                    }
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Share top {Math.min(3, matchedForSelected.length)}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const top = matchedForSelected.slice(0, 3).map((m) => m.property);
+                        const msg = formatShortlistForWhatsApp(top);
+                        const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
+                        window.open(url, '_blank', 'noopener,noreferrer');
+                        addLeadActivity(selectedLead.id, {
+                          type: 'WhatsApp',
+                          summary: `Share Initiated: ${top.length} matched commercial properties (${top.map((p) => p.propertyCode).join(', ')})`,
+                          actor: currentEmployee?.name || 'TLC Staff',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#E8622A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>WhatsApp Shortlist ({Math.min(3, matchedForSelected.length)})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onShareProperties(matchedForSelected.slice(0, 3).map((m) => m.property))
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share Modal</span>
+                    </button>
+                  </div>
                 )}
               </div>
 

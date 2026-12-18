@@ -302,17 +302,21 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                       <option value={AvailabilityStatus.SOLD}>Sold</option>
                     </select>
 
-                    {roleCategory==='admin' ? <button
-                      type="button"
-                      onClick={() => startUploadProperty(item)}
-                      className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Edit &amp; Photos</span>
-                    </button> : <a href={'https://wa.me/919766880099?text='+encodeURIComponent('Hi TLC, please help me review changes for listing '+item.propertyCode)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Request edit</a>}
+                    {(roleCategory === 'admin' || item.submittedById === activeAccount.id) && (
+                      <button
+                        type="button"
+                        onClick={() => startUploadProperty(item)}
+                        className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[#E8622A]" />
+                        <span>{roleCategory === 'admin' ? 'Edit & Photos' : 'Edit Property'}</span>
+                      </button>
+                    )}
 
                     {roleCategory!=='admin' && submitOwnListingEdit && <ReviewedListingEdit key={activeAccount.id+':'+item.id} item={item} submit={submitOwnListingEdit}/>}
-                    {(roleCategory === 'admin' || (roleCategory === 'broker' && ownListingSummaries.some(p=>p.id===item.id && p.isLive===true))) && (
+                    {(roleCategory === 'admin' ||
+                      (roleCategory === 'broker' && ownListingSummaries.some(p => p.id === item.id && p.isLive === true)) ||
+                      (roleCategory === 'owner' && item.submittedById === activeAccount.id && item.approvalStatus === 'Approved')) && (
                       <button
                         type="button"
                         onClick={() => onShareProperties([item])}

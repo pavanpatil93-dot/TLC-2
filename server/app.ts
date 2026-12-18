@@ -123,6 +123,7 @@ function commercialFormPrice(input: Partial<PropertyItem>, existing?: PropertyIt
 }
 
 export interface TlcServerDeps {
+  pgPool?: import('pg').Pool;
   config: ServerRuntimeConfig;
   authService: AuthService;
   db: TlcDataRepository;

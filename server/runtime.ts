@@ -61,6 +61,7 @@ export function getServerRuntime(): TlcServerRuntime {
     db,
     masterSheet,
     operationalSourceReader: operationalReader,
+    pgPool: db.getRawPool?.() ?? undefined,
   });
   app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(operationalReader));
 
