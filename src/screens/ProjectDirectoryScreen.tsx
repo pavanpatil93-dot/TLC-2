@@ -382,6 +382,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                       : undefined
                   }
                 />
+                {canEdit && <PrivateContacts key={JSON.stringify([prj.id,getSessionGeneration()])} project={prj}/>}
                 {canEdit && <section className="rounded-lg border">
                   <button type="button" className="min-h-11 w-full px-3 text-left text-sm font-semibold" aria-expanded={assetsId===prj.id} onClick={()=>setAssetsId(assetsId===prj.id?'':prj.id)}>{assetsId===prj.id?'Close':'Manage'} photos &amp; specifications</button>
                   {assetsId===prj.id&&<ProjectAssets key={prj.id} project={prj} published={!prj.id.startsWith('TLC-PRJ-DRAFT-')||reviewState(prj)==='Published'}/>}
@@ -394,7 +395,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                     {reviewState(prj)==='Under Review' && <button type="button" className="min-h-11 rounded border px-3" disabled={reviewBusy||!reviewReason.trim().startsWith('https://')} onClick={()=>void changeReview(prj,'approve')}>I verified the source · Approve</button>}
                     {reviewState(prj)==='Approved' && <button type="button" className="min-h-11 rounded bg-[#B84514] px-3 text-white" disabled={reviewBusy||!reviewReason.trim()} onClick={()=>{if(window.confirm('Publish '+prj.officialName+' in the public directory?')) void changeReview(prj,'publish');}}>Publish project</button>}
                     <button type="button" disabled={reviewBusy||!reviewReason.trim()||!['Under Review','Approved','Published'].includes(reviewState(prj))} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'withdraw')}>Withdraw</button><button type="button" disabled={reviewBusy||!reviewReason.trim()||(prj as DirectoryProject & {publicationState?:string}).publicationState!=='Withdrawn'} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'reopen')}>Reopen for editing</button></div>
-                  {reviewError && <p role="alert">{reviewError}</p>}<p className="text-xs">Approval and public publication are not enabled.</p></div>}
+                  {reviewError && <p role="alert">{reviewError}</p>}<p className="text-xs">Approval and publication are separate steps. Only publish after checking the official source.</p></div>}
                 </div>}
                 {prj.developerStockStatus === 'Sold Out' && <div className="rounded-lg border p-3 text-sm"><p className="font-semibold">Developer stock sold out</p><p className="mt-1">Lease, resale and pre-leased opportunities may still be available.</p><a className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+prj.officialName+' in '+prj.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}
                 </div>
@@ -716,4 +717,55 @@ function ProjectAssets({project, published}:{project:DirectoryProject;published:
       </div>}
     </div>)}
   </div>;
+}
+
+type ContactRow={name:string;phone:string;role:string};
+function PrivateContacts({project}:{project:DirectoryProject}){
+  const [rows,setRows]=useState<ContactRow[]>([]);
+  const [revision,setRevision]=useState<number|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const sold=project.developerStockStatus==='Sold Out';
+  const request=async(save:boolean)=>{
+    if(busy)return;
+    const session=getSessionGeneration();
+    setBusy(true);setMessage('');
+    try{
+      const result=await apiRequest<{contacts:ContactRow[];revision:number}>(
+        '/api/admin/projects/'+encodeURIComponent(project.id)+'/contacts',
+        save?{method:'POST',body:JSON.stringify({revision,contacts:rows})}:{cache:'no-store'});
+      if(session!==getSessionGeneration())return;
+      if(!result.ok||!Array.isArray(result.data?.contacts)||!Number.isInteger(result.data.revision)){
+        setMessage(result.message||'Contacts unavailable. Reload before retrying.');return;
+      }
+      setRows(result.data.contacts);setRevision(result.data.revision);
+      setMessage(save?'Contacts saved.':'');
+    }finally{setBusy(false);}
+  };
+  const update=(index:number,patch:Partial<ContactRow>)=>{
+    setRows(old=>old.map((row,i)=>i===index?{...row,...patch}:row));setMessage('Unsaved changes');
+  };
+  return <section className="rounded-lg border p-3 text-sm space-y-2">
+    {revision===null?<button type="button" disabled={busy} className="min-h-11 font-semibold" onClick={()=>void request(false)}>Manage private contacts</button>:<>
+      <h4 className="font-semibold">Private contacts · {rows.length}</h4>
+      <p>Super Admin only. Contacts receive no account permissions.</p>
+      {sold&&<p>Sold out · TLC handles enquiries. Previous sourcing contacts are inactive.</p>}
+      <fieldset disabled={busy} className="space-y-3">
+        {rows.map((row,i)=><div key={i} className="grid gap-2 border-t pt-2">
+          <input aria-label="Contact name" placeholder="Full name" maxLength={100} className="min-h-11 w-full rounded border bg-transparent px-2" value={row.name} onChange={e=>update(i,{name:e.currentTarget.value})}/>
+          <input aria-label="Mobile number" placeholder="Indian mobile number" type="tel" maxLength={22} className="min-h-11 w-full rounded border bg-transparent px-2" value={row.phone} onChange={e=>update(i,{phone:e.currentTarget.value})}/>
+          <select aria-label="Contact role" className="min-h-11 w-full rounded border bg-transparent" value={row.role} onChange={e=>update(i,{role:e.currentTarget.value})}>
+            {['Sales','Leasing','Sourcing manager','Other'].map(role=><option key={role} disabled={sold&&role==='Sourcing manager'}>{role}</option>)}
+          </select>
+          <button type="button" className="min-h-11 text-left underline" onClick={()=>{setRows(rows.filter((_,j)=>i!==j));setMessage('Unsaved changes');}}>Remove contact</button>
+        </div>)}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={rows.length>=20} className="min-h-11 rounded border px-3" onClick={()=>{setRows([...rows,{name:'',phone:'',role:'Sales'}]);setMessage('Unsaved changes');}}>Add contact</button>
+          <button type="button" className="min-h-11 rounded bg-[#B84514] px-3 text-white" onClick={()=>void request(true)}>Save contacts</button>
+          <button type="button" className="min-h-11 underline" onClick={()=>{if(window.confirm('Close and discard unsaved changes?')){setRevision(null);setRows([]);setMessage('');}}}>Close</button>
+        </div>
+      </fieldset>
+    </>}
+    <p role="status">{busy?'Please wait…':message}</p>
+  </section>;
 }

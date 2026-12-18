@@ -1369,6 +1369,49 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // TLC Master Sheet without mandatory project verification (individual
   // property verification & confidential data protections remain enforced).
   // =========================================================================
+  for (const method of ['get','post'] as const) {
+    app[method]('/api/admin/projects/:id/contacts', requirePermission(
+      p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    ), async (req,res) => {
+      res.set('Cache-Control','private, no-store');
+      try {
+        const id=String(req.params.id);
+        if (!db.privateContacts) {res.status(503).json({ok:false});return;}
+        const sheet=id.startsWith('prj-');
+        if(sheet && (!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
+          res.status(503).json({ok:false});return;
+        }
+        const list=sheet?(await masterSheet.fetchActiveProjects(false)).projects:await db.listProjects();
+        const source=list.find(p=>p.id===id && p.division==='Commercial');
+        if(!source){res.status(404).json({ok:false});return;}
+        let change;
+        if(method==='post'){
+          const body=req.body;
+          const seen=new Set<string>();
+          const contacts:{name:string;phone:string;role:string}[]=[];
+          const invalid=()=>{res.status(400).json({ok:false,message:'Use a name, role and unique 10-digit Indian mobile number for each contact.'});};
+          if(!Number.isSafeInteger(body?.revision)||body.revision<0||!Array.isArray(body.contacts)||body.contacts.length>20){invalid();return;}
+          for(const item of body.contacts){
+            const name=typeof item?.name==='string'?item.name.trim():'';
+            const phone=typeof item?.phone==='string'?item.phone.replace(/[\s()-]/g,'').replace(/^(?:\+91|91|0)(?=[6-9]\d{9}$)/,''):'';
+            if(!name||name.length>100||!/^[6-9]\d{9}$/.test(phone)||seen.has(phone)||
+              !['Sales','Sourcing manager','Leasing','Other'].includes(item.role)){invalid();return;}
+            seen.add(phone);
+            contacts.push({name,phone,role:item.role});
+          }
+          const [effective]=await db.applyProjectEdits([source]);
+          if(effective?.developerStockStatus==='Sold Out' && contacts.some(c=>c.role==='Sourcing manager')){
+            res.status(409).json({ok:false,message:'Sold-out projects use TLC. Remove the sourcing manager before saving.'});return;
+          }
+          change={revision:body.revision,contacts,actor:req.principal!.id};
+        }
+        const result=await db.privateContacts(source,change);
+        if(!result){res.status(409).json({ok:false,message:'Project or contacts changed. Reload before editing.'});return;}
+        res.json({ok:true,...result});
+      }catch{res.status(503).json({ok:false,message:'Private contacts unavailable. Reload before retrying.'});}
+    });
+  }
+
   app.post('/api/admin/projects', requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'), async (req,res) => {
     res.set('Cache-Control','private, no-store');
     try {
