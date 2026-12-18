@@ -21,7 +21,7 @@ test('commercial calculators work from inputs and distinguish refundable deposit
   assert.equal(builtUpPsf(100000, 0).valid, false);
   assert.deepEqual(annualGrossRentalYield(100000, 20000000), { valid: true, value: 6 });
   assert.equal(annualNetRentalYield(100000, 20000000, 5000, 0, 1).value, 5.2);
-  assert.equal(escalatedMonthlyRent(100000, 10, 2).value, 121000.00000000001);
+  assert.ok(Math.abs((escalatedMonthlyRent(100000, 10, 2).value ?? 0) - 121000) < 0.001);
   assert.equal(brokerageAmount(100000, 2).value, 2000);
   assert.deepEqual(occupancyCost({
     monthlyRentInr: 100000, monthlyMaintenanceInr: 5000, monthlyParkingInr: 0,
