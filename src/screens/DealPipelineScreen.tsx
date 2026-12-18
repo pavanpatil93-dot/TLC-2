@@ -4,7 +4,7 @@ import { CrmDealItem, CrmDealStage } from '../types/tlc';
 import { BrokerageMath, formatIndianCurrency, formatIndianCurrencyFull } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
 import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../utils/brokerageLedger';
-import { apiClient } from '../lib/apiClient';
+import { tlcApi } from '../lib/apiClient';
 
 
 const STAGES: CrmDealStage[] = [
@@ -42,9 +42,9 @@ export const DealPipelineScreen: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    apiClient.listCrmDeals().then((res) => {
-      if (!active || !Array.isArray(res.deals)) return;
-      for (const d of res.deals) upsertDeal(d);
+    tlcApi.listCrmDeals().then((res) => {
+      if (!active || !res.ok || !Array.isArray(res.data?.deals)) return;
+      for (const d of res.data.deals) upsertDeal(d);
     }).catch(() => {
       // Offline or unauthenticated session; keep local store state
     });
@@ -59,12 +59,12 @@ export const DealPipelineScreen: React.FC = () => {
     const validation = validateBrokerageReceipt(receiptDeal, { amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference });
     if (!validation.ok) { setReceiptError(validation.error); return; }
     try {
-      const res = await apiClient.recordCrmDealReceipt(receiptDeal.id, {
+      const res = await tlcApi.recordCrmDealReceipt(receiptDeal.id, {
         amount: Number(receiptAmount),
         receivedAt: receiptDate,
         reference: receiptReference.trim(),
       });
-      upsertDeal(res.deal);
+      if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
     } catch {
       upsertDeal({ ...receiptDeal, payments: [...(receiptDeal.payments ?? []), { id: `PAY-${crypto.randomUUID()}`, amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference.trim(), recordedBy: currentEmployee.name }], updatedAt: new Date().toISOString().slice(0, 10) });
     }
