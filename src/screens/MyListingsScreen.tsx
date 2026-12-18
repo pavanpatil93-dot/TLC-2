@@ -314,7 +314,9 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                     )}
 
                     {roleCategory!=='admin' && submitOwnListingEdit && <ReviewedListingEdit key={activeAccount.id+':'+item.id} item={item} submit={submitOwnListingEdit}/>}
-                    {(roleCategory === 'admin' || (roleCategory === 'broker' && ownListingSummaries.some(p=>p.id===item.id && p.isLive===true))) && (
+                    {(roleCategory === 'admin' ||
+                      (roleCategory === 'broker' && ownListingSummaries.some(p => p.id === item.id && p.isLive === true)) ||
+                      (roleCategory === 'owner' && item.submittedById === activeAccount.id && item.approvalStatus === 'Approved')) && (
                       <button
                         type="button"
                         onClick={() => onShareProperties([item])}

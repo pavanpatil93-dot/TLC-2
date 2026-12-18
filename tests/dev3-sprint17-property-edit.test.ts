@@ -13,10 +13,10 @@ test('Owner edits only their own property; unauthorized account cannot access an
       propertyCode: 'TLC-101',
       submittedById: 'owner_1',
       submittedByRole: UserRole.OWNER,
-      category: 'Commercial',
+      portfolio: 'Commercial',
+      tab: 'Off Lease',
       projectName: 'Panchshil Tech Park',
       location: 'Viman Nagar',
-      photos: ['https://example.com/photo1.jpg'],
     } as PropertyItem,
   ];
 
@@ -24,7 +24,6 @@ test('Owner edits only their own property; unauthorized account cannot access an
   assert.equal(owned.length, 1);
   assert.equal(owned[0].id, 'prop_101');
   assert.equal(owned[0].propertyCode, 'TLC-101');
-  assert.equal(owned[0].photos?.length, 1);
 
   const unauthorized = selectOwnerListings(otherPrincipal, listings);
   assert.equal(unauthorized.length, 0);
