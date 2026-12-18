@@ -42,7 +42,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   useEffect(() => setImgFailed(false), [coverPhoto?.url]);
 
   return (
-    <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
+    <article className="group flex h-full flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
       <div>
         <div className="relative">
         {/* Full-bleed 16:10 Project Cover */}
@@ -50,7 +50,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           type="button"
           onClick={onOpenFullPage}
           aria-label={`View ${project.officialName} project details`}
-          className="relative block aspect-video sm:aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          className="relative block aspect-[16/9] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
         >
           {coverPhoto && !imgFailed ? (
             <>
