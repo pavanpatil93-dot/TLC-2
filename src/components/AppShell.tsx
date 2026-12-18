@@ -481,7 +481,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       case 'admin': slots = [home, item('explore', 'Inventory', Compass), enquiries,
         ...(canApprovePublish(activeAccount.role) ? [item('reverification', 'Review', ShieldCheck)] : []),
         item('role-dashboard', 'Dashboard', LayoutDashboard)]; break;
-      default: slots = [home, explore, item('flex', 'Flex', Building2), item('shorts', 'Reels', Compass), item('saved', 'Saved', Bookmark)];
+      default: slots = [home, explore, item('projects', 'Projects', Building2), item('saved', 'Saved', Bookmark), account];
     }
     return slots.filter(slot => slot.id === 'auth' || canAccessRoute(activeAccount.role, slot.id));
   })();
