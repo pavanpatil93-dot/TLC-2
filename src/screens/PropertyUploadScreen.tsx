@@ -1,3 +1,4 @@
+import { extractUnitSpecs } from '../utils/extractUnitSpecs';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../utils/operationalSpecificationFields';
 import { getSessionGeneration, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -1282,6 +1283,22 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <h3 className="text-sm font-bold">2. Area, Pricing &amp; Category Specifications</h3>
               </div>
 
+              {!isResi && (editingId || (picked && kindPicked)) && <SpecReview
+                key={JSON.stringify([activeAccount.id,getSessionGeneration(),editingId,propertyCode,tab,propertyType,selectedProjectId,unitNumber])}
+                busy={saving||mediaUploading||loadingEdit}
+                fields={[
+                  {key:'carpet',label:'Carpet · sq ft',value:carpetArea,apply:setCarpetArea,visible:true},
+                  {key:'built',label:'Built-up · sq ft',value:builtUpArea,apply:setBuiltUpArea,visible:true},
+                  {key:'saleable',label:'Saleable · sq ft',value:saleableArea,apply:setSaleableArea,visible:true},
+                  {key:'washrooms',label:'Washrooms',value:bathrooms,apply:setBathrooms,visible:true},
+                  {key:'power',label:'Power · kW',value:powerLoadKw,apply:setPowerLoadKw,visible:!isShop},
+                  {key:'height',label:'Ceiling · ft',value:ceilingHeightFt,apply:setCeilingHeightFt,visible:!isShop},
+                  {key:'seats',label:'Workstations',value:workstations,apply:setWorkstations,visible:!isShop && furnishing!==FurnishingType.BARE_SHELL},
+                  {key:'cabins',label:'Cabins',value:cabins,apply:setCabins,visible:!isShop && furnishing!==FurnishingType.BARE_SHELL},
+                  {key:'tenure',label:'Tenure · months',value:leaseTenureMonths,apply:setLeaseTenureMonths,visible:isRental},
+                  {key:'lock',label:'Lock-in · months',value:lockInMonths,apply:setLockInMonths,visible:isRental},
+                  {key:'free',label:'Rent-free · days',value:rentFreeDays,apply:setRentFreeDays,visible:isRental},
+                ]}/>}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-medium mb-1">Carpet Area (Sq.Ft) *</label>
@@ -2649,3 +2666,34 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     </div>
   );
 };
+
+function SpecReview({fields,busy}:{fields:{key:string;label:string;value:string;visible:boolean;apply:(v:string)=>void}[];busy:boolean}){
+  const [input,setInput]=useState('');
+  const [skip,setSkip]=useState<string[]>([]);
+  const [result,setResult]=useState('');
+  const found=useMemo(()=>extractUnitSpecs(input),[input]);
+  const matches=fields.filter(f=>f.visible&&found[f.key]);
+  const selected=matches.filter(f=>!f.value.trim()&&!skip.includes(f.key));
+  const clear=()=>{setInput('');setSkip([]);setResult('');};
+  return <details className="rounded-xl border p-3 space-y-2" onToggle={e=>{if(!e.currentTarget.open)clear();}}>
+    <summary className="cursor-pointer py-2 text-sm font-semibold">Fill specifications from text</summary>
+    <p>Paste one unit at a time in English, Hindi or Marathi. Use one detail per line and include units. Text stays on this device.</p>
+    <textarea aria-label="Unit specifications" rows={4} maxLength={6000} disabled={busy} value={input}
+      autoComplete="off" spellCheck={false} placeholder={'Carpet: 850 sq ft\nBuilt-up: 1,200 sq ft\n20 workstations\nLock-in: 12 months'}
+      className="w-full rounded-lg border bg-transparent p-3 text-base"
+      onChange={e=>{setInput(e.currentTarget.value);setSkip([]);setResult('');}}/>
+    {input.trim()&&<p>Review each suggestion. Existing values stay unchanged. Enter prices, contacts and missing details manually.</p>}
+    {matches.map(f=><label key={f.key} className="flex min-h-11 items-center gap-2 border-b text-sm">
+      <input type="checkbox" disabled={busy||!!f.value.trim()} checked={selected.includes(f)}
+        onChange={()=>setSkip(old=>old.includes(f.key)?old.filter(k=>k!==f.key):[...old,f.key])}/>
+      {f.label} · {found[f.key]} {f.value.trim()&&<span>Keeping {f.value}</span>}
+    </label>)}
+    {input.trim()&&!matches.length&&<p>No matching details. Check units, conflicting values and property type.</p>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" disabled={busy||!selected.length} className="min-h-11 rounded-lg bg-[#B84514] px-3 text-white disabled:opacity-50"
+        onClick={()=>{selected.forEach(f=>f.apply(found[f.key]));clear();setResult('Filled '+selected.length+' fields. Review the form before saving.');}}>Fill selected ({selected.length})</button>
+      <button type="button" className="min-h-11 px-3 underline" onClick={clear}>Clear text</button>
+    </div>
+    <p role="status">{result}</p>
+  </details>;
+}
