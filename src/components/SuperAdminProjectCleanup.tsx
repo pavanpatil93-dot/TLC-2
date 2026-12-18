@@ -124,11 +124,12 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
         {selectedList.length > 0 && (
           <button
             type="button"
-            onClick={() => setShowArchivePreview((v) => !v)}
-            className="min-h-11 inline-flex items-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 text-xs font-semibold text-[#121619]"
+            disabled
+            title="Governance persistence pending migration"
+            className="min-h-11 inline-flex items-center gap-1.5 rounded-lg bg-[#E96932]/50 px-3 text-xs font-semibold text-[#121619] cursor-not-allowed"
           >
             <Archive className="w-3.5 h-3.5" />
-            Archive Preview ({selectedList.length})
+            Archive Preview ({selectedList.length}) — Pending DB Migration
           </button>
         )}
       </div>

@@ -73,7 +73,7 @@ export function getServerRuntime(): TlcServerRuntime {
       };
     },
     saveProjectGovernance: async (_project, _audit) => {
-      // Governance persistence table (project_governance_audit) is applied via migration 20261218220500
+      throw new Error('Project governance persistence is not yet enabled on this runtime.');
     },
   };
   const app = createTlcApiApp({
