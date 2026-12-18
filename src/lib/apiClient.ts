@@ -552,9 +552,31 @@ export const tlcApi = {
   },
 
   async getPublicProperties() {
-    return apiRequest<{ ok: boolean; items: PropertyItem[]; count: number }>(
-      '/api/properties/public'
-    );
+    type Inventory = { ok: boolean; items: PropertyItem[]; count: number };
+    const generation = getSessionGeneration();
+    const read = async (): Promise<ApiResponse<Inventory>> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 18000);
+      try {
+        const result = await apiRequest<Inventory>('/api/properties/public', {
+          signal: controller.signal, cache: 'no-store',
+        });
+        if (result.ok && !Array.isArray(result.data?.items)) {
+          return { ok: false, status: result.status, code: 'INVALID_INVENTORY_RESPONSE' };
+        }
+        return result;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const first = await read();
+    if (first.ok || generation !== getSessionGeneration() ||
+        !(first.code === 'NETWORK_ERROR' || [408, 502, 503, 504].includes(first.status))) return first;
+    await new Promise(resolve => setTimeout(resolve, 700 + Math.random() * 500));
+    if (generation !== getSessionGeneration()) {
+      return { ok: false, status: 0, code: 'AUTH_TRANSITION' } as ApiResponse<Inventory>;
+    }
+    return read();
   },
 
   async getMyPropertySummaries() {

@@ -498,6 +498,7 @@ interface TlcContextValue {
   closeAuthModal: () => void;
   passwordRecoverySession: PasswordRecoverySession | null;
   clearPasswordRecoverySession: () => void;
+  inventoryLoading?: boolean;
   inventoryLoadError: string | null;
   signInWithEmail: (
     email: string,
@@ -600,6 +601,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('signin');
   const [passwordRecoverySession, setPasswordRecoverySession] =
     useState<PasswordRecoverySession | null>(null);
+  const [inventoryLoading,setInventoryLoading] = useState(true);
+  const workspaceRequest = useRef(0);
   const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
   const [editingUploadProperty, setEditingUploadProperty] = useState<PropertyItem | null>(null);
   const [projectStats, setProjectStats] = useState<ProjectDirectoryStats>({
@@ -1136,6 +1139,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Discard private workspace responses from an account that has since changed.
     if (sessionGeneration !== getSessionGeneration()) return;
 
+    setInventoryLoading(false);
     if (pubRes.ok) {
       setInventoryLoadError(null);
     } else {
@@ -1212,33 +1216,30 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshLiveWorkspace = async (forceRefreshProjects = false) => {
     const sessionGeneration = getSessionGeneration();
-    const [pubRes, projRes] = await Promise.all([
-      tlcApi.getPublicProperties(),
-      tlcApi.getProjects(forceRefreshProjects),
-    ]);
-    if (sessionGeneration !== getSessionGeneration()) return;
-    if (pubRes.ok) {
+    const request = ++workspaceRequest.current;
+    const current = () => request === workspaceRequest.current && sessionGeneration === getSessionGeneration();
+    const inventory = tlcApi.getPublicProperties().then(pubRes => {
+      if (!current()) return;
+      setInventoryLoading(false);
+      if (!pubRes.ok || !Array.isArray(pubRes.data?.items)) {
+        setInventoryLoadError(pubRes.message || 'Unable to confirm available inventory.');
+        return;
+      }
+      const properties = pubRes.data.items;
       setInventoryLoadError(null);
-    } else {
-      setInventoryLoadError(
-        pubRes.message ||
-          'Unable to load live verified inventory from the TLC2-Staging database right now.'
-      );
-    }
-    if (projRes.ok) {
+      setState(s => current() ? {...s, properties} : s);
+    });
+    const directory = tlcApi.getProjects(forceRefreshProjects).then(projRes => {
+      if (!current() || !projRes.ok) return;
       applyProjectsResponse(projRes.data);
-    }
-    setState((s) => ({
-      ...s,
-      properties:
-        pubRes.ok && Array.isArray(pubRes.data?.items) ? pubRes.data.items : s.properties,
-      projects:
-        projRes.ok && Array.isArray(projRes.data?.projects) ? projRes.data.projects : s.projects,
-      centralMediaLibrary:
-        projRes.ok && Array.isArray(projRes.data?.centralMediaLibrary)
-          ? projRes.data.centralMediaLibrary
-          : s.centralMediaLibrary,
-    }));
+      setState(s => current() ? {
+        ...s,
+        projects: Array.isArray(projRes.data?.projects) ? projRes.data.projects : s.projects,
+        centralMediaLibrary: Array.isArray(projRes.data?.centralMediaLibrary)
+          ? projRes.data.centralMediaLibrary : s.centralMediaLibrary,
+      } : s);
+    });
+    await Promise.all([inventory, directory]);
   };
 
   const applyAuthenticatedPrincipal = async (principal: ServerPrincipal, preservePublicRoute = false) => {
@@ -3053,6 +3054,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closeAuthModal,
         passwordRecoverySession,
         clearPasswordRecoverySession,
+        inventoryLoading,
         inventoryLoadError,
         signInWithEmail,
         sendMobileOtp,

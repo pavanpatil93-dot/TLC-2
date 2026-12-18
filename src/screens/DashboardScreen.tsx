@@ -108,6 +108,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     openAuthModal,
     openProjectPage,
     startUploadProperty,
+    inventoryLoading,
     inventoryLoadError,
     refreshLiveWorkspace,
   } = useTlcStore();
@@ -700,7 +701,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 return <button key={value} type="button" disabled={count===0} aria-label={value} aria-pressed={typeFilter===value} onClick={()=>selectType(value)} className={chipClass(typeFilter===value)+' min-w-0 !px-1 flex flex-col items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[#E96932]'}><Icon className="w-4 h-4" aria-hidden="true"/><span className="text-[11px] sm:text-xs">{value}</span><span className="text-[10px] font-normal tabular-nums">{count} available</span></button>
               })}
             </div>
-            {!typeFilter&&<p className="mt-1.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">{cascadeRows.length?'Select a property type to see available transactions.':'Available inventory could not be confirmed.'}</p>}
+            {!typeFilter&&<p className="mt-1.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">{inventoryLoading?'Checking available listings…':cascadeRows.length?'Select a property type to see available transactions.':inventoryLoadError?'Available inventory could not be confirmed.':'No listings available.'}</p>}
           </div>
           {typeFilter!==null&&<div role="group" aria-label="Step 2: Transaction type" className="border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2.5">
             <h2 className="text-xs sm:text-sm font-semibold mb-1.5">2. Transaction type</h2>
@@ -735,13 +736,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="min-w-0">
           <h2 className="text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">{hasActiveFilters ? 'Matching commercial properties' : 'Featured commercial properties'}</h2>
           <div className="flex flex-wrap items-center gap-2 text-[#646D72] dark:text-[#9AA3A8]">
-          <span role="status" aria-live="polite">
+          {inventoryLoading ? <span role="status">Loading verified listings…</span> : <span role="status" aria-live="polite">
             Showing{' '}
             <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">
               {Math.min(visibleCount, homeFilteredProperties.length)}
             </strong>{' '}
             of {homeFilteredProperties.length} matching properties{searchPending ? ' · Updating search…' : ''}
-          </span>
+          </span>}
           {compareIds.length > 0 && (
             <>
               <span aria-hidden="true">·</span>
@@ -789,7 +790,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       </div>
 
       {/* High-Density Property Cards Grid (1 col mobile, 2 col tablet, 3 col laptop, 4 col wide desktop) */}
-      {homeFilteredProperties.length === 0 ? (
+      {inventoryLoading ? (
+        <div aria-hidden="true" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[1,2,3].map(i=><div key={i} className="h-48 rounded-xl bg-slate-100 motion-safe:animate-pulse dark:bg-slate-800" />)}
+        </div>
+      ) : homeFilteredProperties.length === 0 ? (
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-10 text-center space-y-2.5">
           <div className="text-sm font-semibold">{inventoryLoadError ? 'Inventory temporarily unavailable' : 'No properties match your current filters'}</div>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
