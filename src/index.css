@@ -35,11 +35,11 @@
 
 /* Shared keyboard and reduced-motion defaults; keep existing component styling. */
 :root {
-  --tlc-focus-ring: #1d4ed8;
+  --tlc-focus-ring: #E96932;
 }
 
 .dark {
-  --tlc-focus-ring: #93c5fd;
+  --tlc-focus-ring: #F48A5D;
 }
 
 /* Unlayered intentionally: utility-level outline resets must not hide keyboard focus. */

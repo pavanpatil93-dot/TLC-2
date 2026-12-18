@@ -1,3 +1,4 @@
+import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
@@ -259,6 +260,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  const safeTextIntake = createSafeTextIntake();
+  const pilotPermission = requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active');
+  app.get('/api/ai/text-intake/status', pilotPermission, safeTextIntake.status);
+  app.post('/api/ai/text-intake', pilotPermission, safeTextIntake.handle);
+
   if (deps.publicationCandidate) {
     if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
       throw new Error('Publication candidate requires isolated non-production configuration');
@@ -3467,3 +3473,4 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   return app;
 }
+

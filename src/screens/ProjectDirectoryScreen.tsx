@@ -1,3 +1,4 @@
+import { positiveRange } from '../utils/projectRangeDisplay';
 import { projectSpecificationFields, developerStockStates } from '../utils/operationalSpecificationFields';
 import { apiRequest, getSessionGeneration } from '../lib/apiClient';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
@@ -28,6 +29,7 @@ import {
 } from '../utils/projectMedia';
 import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard, ProjectMarketTelemetry } from '../components/ProjectCard';
+import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { ProjectQuickViewModal } from '../components/ProjectQuickViewModal';
 
 interface ProjectDirectoryScreenProps {
@@ -73,6 +75,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [visibleCount, setVisibleCount] = useState(48);
   const [selectedProject, setSelectedProject] = useState<DirectoryProject | null>(null);
   const [assetsId,setAssetsId]=useState('');
+  const [manageId,setManageId]=useState('');
   const reviewState = (project: DirectoryProject) => (project as DirectoryProject & {publicationState?:string}).publicationState ?? 'Draft';
   const [editing, setEditing] = useState<DirectoryProject | null>(null);
   const lockIdentity = editing?.id.startsWith('TLC-PRJ-DRAFT-') ?? false;
@@ -148,22 +151,10 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       leaseCount: leaseUnits.length,
       saleCount: saleUnits.length,
       verifiedCount: units.filter((u) => u.verificationStatus === VerificationStatus.VERIFIED).length,
-      carpetRangeText:
-        carpets.length > 0
-          ? `${formatNumber(Math.min(...carpets))} – ${formatNumber(Math.max(...carpets))} sq.ft. Carpet`
-          : 'No active unit areas recorded',
-      leaseRentRangeText:
-        leaseRents.length > 0
-          ? `${formatIndianCurrency(Math.min(...leaseRents), true)} – ${formatIndianCurrency(Math.max(...leaseRents), true)}`
-          : null,
-      leaseCarpetRateRangeText:
-        leaseRatesBuiltUp.length > 0
-          ? `₹${Math.round(Math.min(...leaseRatesBuiltUp)).toLocaleString('en-IN')} – ₹${Math.round(Math.max(...leaseRatesBuiltUp)).toLocaleString('en-IN')}/sq.ft. (Built-up)`
-          : null,
-      salePriceRangeText:
-        salePrices.length > 0
-          ? `${formatIndianCurrency(Math.min(...salePrices), false)} – ${formatIndianCurrency(Math.max(...salePrices), false)}`
-          : null,
+      carpetRangeText: positiveRange(carpets,formatNumber) ? positiveRange(carpets,formatNumber)+' sq.ft. Carpet' : 'Area on Request',
+      leaseRentRangeText: positiveRange(leaseRents,n=>formatIndianCurrency(n,true)),
+      leaseCarpetRateRangeText: leaseRatesBuiltUp.length ? positiveRange(leaseRatesBuiltUp,n=>'₹'+Math.round(n).toLocaleString('en-IN'))+'/sq.ft. (Built-up)' : null,
+      salePriceRangeText: positiveRange(salePrices,n=>formatIndianCurrency(n,false)),
     };
   };
 
@@ -357,32 +348,23 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               {(search || statusFilter || queueActive) && <button type="button" onClick={() => { setQueue('All projects'); setSearch(''); setStatusFilter(''); setVisibleCount(48); }} className="mt-3 min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-sm font-semibold">Reset search</button>}
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
-            {visibleProjects.map((prj) => {
-              const linked = linkedUnitsForProject(prj);
-              const media = resolveProjectPageMedia(prj, centralMediaLibrary, isStaff);
-              const stats = computeActualProjectMarketStats(linked);
-              const towerCount = Object.keys(media.towerGalleries).length;
-
-              return (
-                <div key={prj.id} className="flex min-w-0 flex-col gap-2">
-                <ProjectCard
-                  key={prj.id}
-                  project={prj}
-                  coverPhoto={media.coverPhoto}
-                  commonPhotoCount={media.projectGallery.length}
-                  towerCount={towerCount}
-                  stats={stats}
-                  onEdit={canEdit && (!prj.id.startsWith('TLC-PRJ-DRAFT-') || reviewState(prj)==='Draft') ? () => openEditor(prj) : undefined}
-                  onQuickView={() => setSelectedProject(prj)}
-                  onOpenFullPage={() => openProjectPage(prj)}
-                  onShareWhatsApp={
-                    onShareProject
-                      ? () => onShareProject(prj, stats.verifiedCount)
-                      : undefined
-                  }
-                />
-                {(canEdit || (activeAccount.role===UserRole.DEVELOPER && activeAccount.status==='Active' && prj.developerStockStatus!=='Sold Out')) &&
+          {canEdit ? <>
+            <ResponsiveDataList items={visibleProjects} keyExtractor={prj=>prj.id}
+              columns={[
+                {key:'project',header:'Project',render:prj=><div><strong className="break-words">{prj.officialName}</strong><div className="text-xs opacity-70">{prj.developerName}</div></div>},
+                {key:'locality',header:'Locality',render:prj=>prj.locality},
+                {key:'status',header:'Status',render:prj=><div>{prj.constructionStatus || 'Not provided'}<div className="text-xs opacity-70">{prj.developerStockStatus || ''}</div></div>},
+                {key:'actions',header:'Actions',render:prj=><button type="button" aria-label={`Manage ${prj.officialName}`} aria-expanded={manageId===prj.id} className="min-h-11 rounded-lg border px-3 font-semibold" onClick={()=>{setManageId(prj.id);setAssetsId('');setReviewId('');requestAnimationFrame(()=>document.getElementById('project-management-panel')?.scrollIntoView({block:'start'}));}}>Manage</button>},
+              ]}
+              renderMobileCard={prj=><div className="rounded-lg border p-3 space-y-2"><strong>{prj.officialName}</strong><p className="text-xs">{prj.developerName} · {prj.locality} · {prj.constructionStatus}</p><button type="button" aria-label={`Manage ${prj.officialName}`} aria-expanded={manageId===prj.id} className="min-h-11 rounded-lg border px-3 font-semibold" onClick={()=>{setManageId(prj.id);setAssetsId('');setReviewId('');requestAnimationFrame(()=>document.getElementById('project-management-panel')?.scrollIntoView({block:'start'}));}}>Manage project</button></div>}/>
+            {projects.filter(prj=>prj.id===manageId).map(prj=><section key={prj.id} id="project-management-panel" className="scroll-mt-24 rounded-xl border p-3 sm:p-5 space-y-3" aria-label={'Manage '+prj.officialName}>
+              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-lg font-bold">{prj.officialName}</h3><button type="button" className="min-h-11 rounded-lg border px-3" onClick={()=>{setManageId('');setAssetsId('');setReviewId('');}}>Close management</button></div>
+              <div className="flex flex-wrap gap-2">
+                {(!prj.id.startsWith('TLC-PRJ-DRAFT-') || reviewState(prj)==='Draft') && <button type="button" onClick={()=>openEditor(prj)} className="min-h-11 rounded-lg bg-[#E96932] px-3 font-semibold text-[#121619]">Edit project</button>}
+                <button type="button" className="min-h-11 rounded-lg border px-3" onClick={()=>setSelectedProject(prj)}>Quick View</button>
+                <button type="button" className="min-h-11 rounded-lg border px-3" onClick={()=>openProjectPage(prj)}>View project</button>
+              </div>
+                {canEdit &&
                   <SourcingAccess key={JSON.stringify([prj.id,activeAccount.id,getSessionGeneration(),prj.developerStockStatus])} project={prj} admin={canEdit}/>}
                 {canEdit && <PrivateContacts key={JSON.stringify([prj.id,getSessionGeneration()])} project={prj}/>}
                 {canEdit && <section className="rounded-lg border">
@@ -400,10 +382,39 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   {reviewError && <p role="alert">{reviewError}</p>}<p className="text-xs">Approval and publication are separate steps. Only publish after checking the official source.</p></div>}
                 </div>}
                 {prj.developerStockStatus === 'Sold Out' && <div className="rounded-lg border p-3 text-sm"><p className="font-semibold">Developer stock sold out</p><p className="mt-1">Lease, resale and pre-leased opportunities may still be available.</p><a className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+prj.officialName+' in '+prj.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}
+            </section>)}
+          </> : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+            {visibleProjects.map((prj) => {
+              const linked = linkedUnitsForProject(prj);
+              const media = resolveProjectPageMedia(prj, centralMediaLibrary, isStaff);
+              const stats = computeActualProjectMarketStats(linked);
+              const towerCount = Object.keys(media.towerGalleries).length;
+
+              return (
+                <div key={prj.id} className="flex min-w-0 flex-col gap-2">
+                <ProjectCard
+                  key={prj.id}
+                  project={prj}
+                  coverPhoto={media.coverPhoto}
+                  commonPhotoCount={media.projectGallery.length}
+                  towerCount={towerCount}
+                  stats={stats}
+                  onQuickView={() => setSelectedProject(prj)}
+                  onOpenFullPage={() => openProjectPage(prj)}
+                  onShareWhatsApp={
+                    onShareProject
+                      ? () => onShareProject(prj, stats.verifiedCount)
+                      : undefined
+                  }
+                />
+                {activeAccount.role===UserRole.DEVELOPER && activeAccount.status==='Active' && prj.developerStockStatus!=='Sold Out' &&
+                  <SourcingAccess key={JSON.stringify([prj.id,activeAccount.id,getSessionGeneration(),prj.developerStockStatus])} project={prj} admin={false}/>}
                 </div>
               );
             })}
           </div>
+          )}
           {filteredProjects.length > visibleProjects.length && (
             <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
               <span>

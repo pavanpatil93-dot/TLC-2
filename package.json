@@ -9,13 +9,15 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
-    "build": "npm run test:auth && npm run test:projects && tsc --noEmit && vite build",
+    "build": "npm run test:auth && npm run test:projects && npm run test:ai && tsc --noEmit && vite build",
     "test:auth": "tsx --test tests/auth-session.test.ts",
     "lint": "tsc --noEmit",
     "preview": "NODE_ENV=production tsx server.ts",
-    "test:projects": "tsx --test tests/project-directory.test.ts"
+    "test:projects": "tsx --test tests/project-directory.test.ts",
+    "test:ai": "node --import tsx --test tests/ai-intelligence.test.ts tests/ai-safe-text-intake.test.ts tests/project-range-display.test.ts"
   },
   "dependencies": {
+    "@google/genai": "2.32.0",
     "@supabase/supabase-js": "^2.120.0",
     "@tesseract.js-data/eng": "1.0.0",
     "@tesseract.js-data/hin": "1.0.0",

@@ -1,8 +1,10 @@
+import { projectAreaDisplay } from '../utils/projectRangeDisplay';
 import { CardPhotos } from './CardPhotos';
 import React, { useEffect, useState } from 'react';
 import { Building2, MapPin, Pencil } from 'lucide-react';
 import { DirectoryProject, PropertyMediaItem } from '../types/tlc';
 import { WhatsAppIcon } from './WhatsAppIcon';
+import { BrandedMediaPlaceholder } from './BrandedMediaPlaceholder';
 
 export interface ProjectMarketTelemetry {
   totalUnits: number;
@@ -42,15 +44,15 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   useEffect(() => setImgFailed(false), [coverPhoto?.url]);
 
   return (
-    <article className="group flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
+    <article data-card-kind="project" className="group flex h-full min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm">
       <div>
         <div className="relative">
-        {/* Full-bleed 16:10 Project Cover */}
+        {/* Full-bleed 16:9 Project Cover */}
         <button
           type="button"
           onClick={onOpenFullPage}
           aria-label={`View ${project.officialName} project details`}
-          className="relative block aspect-video sm:aspect-[16/10] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          className="relative block aspect-[16/9] w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
         >
           {coverPhoto && !imgFailed ? (
             <>
@@ -75,15 +77,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               </span>
             </>
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center px-4 text-center bg-gradient-to-br from-[#F4F2EE] to-[#EAE6DF] dark:from-[#161B20] dark:to-[#111518] text-[#737C82] dark:text-[#8E989E]">
-              <Building2 className="w-6 h-6 mb-1.5 opacity-60 text-[#E96932]" />
-              <span className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                {imgFailed ? 'Project photo unavailable' : 'No approved project photo'}
-              </span>
-              <span className="text-[11px] mt-0.5 opacity-85 truncate max-w-full">
-                {project.locality} · {project.developerName}
-              </span>
-            </div>
+            <BrandedMediaPlaceholder label="Project photos coming soon" />
           )}
         </button>
 
@@ -129,19 +123,20 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             </p>
           </button>
 
+          {project.developerStockStatus === 'Sold Out' && <div className="rounded-md border p-2 text-xs"><strong>Developer stock sold out</strong><p>Lease, resale and pre-leased opportunities may still be available.</p><a className="inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+project.officialName+' in '+project.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}
           {/* Hairline Telemetry Rows */}
           <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-1.5 text-xs">
             <div className="flex justify-between gap-2">
               <span className="text-[#646D72] dark:text-[#9AA3A8]">{stats.totalUnits > 0 ? 'Linked carpet range' : 'Project area range'}</span>
-              <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] text-right break-words min-w-0">
-                {stats.totalUnits > 0 ? stats.carpetRangeText : project.areaRange || 'On Request'}
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] text-right break-words min-w-0">
+                {stats.totalUnits > 0 ? stats.carpetRangeText : projectAreaDisplay(project.areaRange)}
               </span>
             </div>
 
             {stats.leaseCarpetRateRangeText && (
               <div className="flex justify-between gap-2">
                 <span className="text-[#646D72] dark:text-[#9AA3A8]">Lease Rate (Built-up)</span>
-                <span className="font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80] text-right break-words min-w-0">
+                <span className="font-semibold text-[#15803D] dark:text-[#4ADE80] text-right break-words min-w-0">
                   {stats.leaseCarpetRateRangeText}
                 </span>
               </div>
@@ -150,7 +145,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             {stats.salePriceRangeText && (
               <div className="flex justify-between gap-2">
                 <span className="text-[#646D72] dark:text-[#9AA3A8]">Asking Sale Range</span>
-                <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2] text-right break-words min-w-0">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] text-right break-words min-w-0">
                   {stats.salePriceRangeText}
                 </span>
               </div>
@@ -158,7 +153,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
 
             <div className="flex justify-between gap-2">
               <span className="text-[#646D72] dark:text-[#9AA3A8]">MahaRERA</span>
-              <span className="font-mono-num text-[#444D52] dark:text-[#B4BDC2] truncate">
+              <span className="text-[#444D52] dark:text-[#B4BDC2] truncate">
                 {project.reraNumber || 'Not provided'}
               </span>
             </div>
@@ -167,12 +162,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       </div>
 
       {/* Footer Action Bar */}
-      <div className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-mono-num font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
+      <div data-card-footer="true" className="px-3 sm:px-4 py-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] flex flex-col gap-2 text-xs">
+        <span className="font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
           {stats.totalUnits > 0 ? `${stats.totalUnits} linked unit${stats.totalUnits === 1 ? '' : 's'} (${stats.leaseCount} lease · ${stats.saleCount} sale)` : 'No linked listings'}
         </span>
 
-        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+        <div className="flex items-stretch gap-1.5 w-full">
           {onShareWhatsApp && (
             <button
               type="button"
@@ -187,14 +182,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           <button
             type="button"
             onClick={onQuickView}
-            className="min-h-11 px-3 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] transition-colors"
+            className="min-h-11 px-2 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] transition-colors"
           >
             Quick View
           </button>
           <button
             type="button"
             onClick={onOpenFullPage}
-            className="flex-1 sm:flex-none min-h-11 px-3 rounded-md bg-[#202629] hover:bg-[#333B40] dark:bg-[#F5F5F2] dark:hover:bg-[#E2E0DC] text-[11px] font-semibold text-white dark:text-[#121619] transition-colors"
+            className="flex-1 min-w-0 min-h-11 px-2 rounded-md bg-[#E96932] hover:bg-[#D95C25] text-[11px] font-semibold text-[#121619] transition-colors"
           >
             View Project
           </button>

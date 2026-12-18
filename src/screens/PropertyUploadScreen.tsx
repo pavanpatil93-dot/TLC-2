@@ -1,7 +1,7 @@
 import { eligibleForIntake, listingCopy, matchPlace, type ListingProject } from '../utils/listingMatch';
 import { extractOfferTerms, extractUnitSpecs } from '../utils/extractUnitSpecs';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../utils/operationalSpecificationFields';
-import { getSessionGeneration, tlcApi } from '../lib/apiClient';
+import { apiRequest, getSessionGeneration, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -211,6 +211,20 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [csvSample, setCsvSample] = useState(false);
   const [csvResults, setCsvResults] = useState<{code: string; status: 'saved' | 'skipped' | 'failed'; message: string}[]>([]);
   const csvLock = useRef(false);
+  const csvAbort=useRef<AbortController|null>(null);
+  const csvRead=useRef(0);
+  const [excluded,setExcluded]=useState<number[]>([]);
+  const [processed,setProcessed]=useState(0);
+  const [batchTotal,setBatchTotal]=useState(0);
+  const [stopping,setStopping]=useState(false);
+  const [queueQuery,setQueueQuery]=useState('');
+  const [reviewStatus,setReviewStatus]=useState('All');
+  const [queueLimit,setQueueLimit]=useState(40);
+  useEffect(()=>{
+    setCsvText('');setCsvResults([]);setCsvPreviews([]);setExcluded([]);setReviewNotes({});
+    setQueueQuery('');setReviewStatus('All');setQueueLimit(40);
+    return ()=>{csvRead.current++;csvAbort.current?.abort();};
+  },[activeAccount.id]);
   const csvFileRef = useRef<HTMLInputElement | null>(null);
 
   // WhatsApp Intake State
@@ -926,6 +940,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   // Bulk CSV Handlers
   const handleParseCsv = (raw: string, sample = false) => {
     if (csvLock.current) return;
+    csvRead.current++;
+    setExcluded([]);setProcessed(0);setBatchTotal(0);
     setCsvSample(sample);
     setCsvResults([]);
     setCsvText(raw);
@@ -940,8 +956,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const session=getSessionGeneration(),read=++csvRead.current;
     const reader = new FileReader();
+    reader.onerror=()=>{if(read===csvRead.current&&session===getSessionGeneration())notify('Cannot read file. Try exporting as CSV again.','warning');};
     reader.onload = () => {
+      if(read!==csvRead.current||session!==getSessionGeneration())return;
       if (typeof reader.result === 'string') {
         handleParseCsv(reader.result);
       }
@@ -960,18 +979,33 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const eligible=useMemo(()=>csvPreviews.filter(r => r.isValidForImport && r.property.portfolio === 'Commercial' && !r.duplicates.some(d => d.reason !== 'Similar Floor & Carpet Area') && !csvResults.some(result => result.code === r.property.propertyCode && result.status === 'saved')),[csvPreviews,csvResults]);
+  const selectedRows=eligible.filter(r=>!excluded.includes(r.rowIndex));
   const handleImportValidCsv = async () => {
     if (csvLock.current || csvSample) return;
-    const candidates = csvPreviews.filter(r => r.isValidForImport && r.property.portfolio === 'Commercial' && !r.duplicates.some(d => d.reason !== 'Similar Floor & Carpet Area') && !csvResults.some(result => result.code === r.property.propertyCode && result.status === 'saved'));
+    const candidates = selectedRows;
     if (!candidates.length) { notify('No eligible commercial rows to import.', 'warning'); return; }
+    const session=getSessionGeneration();
+    const controller=new AbortController();
+    csvAbort.current=controller;
+    csvRead.current++;setBatchTotal(candidates.length);setProcessed(0);setStopping(false);
     csvLock.current = true;
     setCsvImporting(true);
     try {
-      const result = await bulkUpsertProperties(candidates.map(r => r.property));
-      setCsvResults(prev => [...prev.filter(r => r.status === 'saved'), ...result.results]);
+      const result = await bulkUpsertProperties(candidates.map(r => r.property),{signal:controller.signal,progress:setProcessed});
+      if(session!==getSessionGeneration())return;
+      setCsvResults(prev => [...prev.filter(r=>!result.results.some(next=>next.code===r.code)),...result.results]);
+      const attempted=new Set(result.results.map(r=>r.code));
+      setExcluded(prev=>Array.from(new Set([...prev,...candidates.filter(r=>attempted.has(r.property.propertyCode)).map(r=>r.rowIndex)])));
       const saved = result.results.filter(r => r.status === 'saved').length;
       notify(`${saved} of ${candidates.length} submitted to the server for review. Check the row results.`, saved === candidates.length ? 'success' : 'warning');
+    } catch {
+      if(session===getSessionGeneration()){
+        setExcluded(csvPreviews.map(r=>r.rowIndex));
+        notify('Import interrupted. Check saved listings before selecting rows again.','warning');
+      }
     } finally {
+      csvAbort.current=null;
       csvLock.current = false;
       setCsvImporting(false);
     }
@@ -1031,6 +1065,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ),
     [properties]
   );
+
+  const queueRows=useMemo(()=>{
+    const words=queueQuery.trim().toLowerCase().split(/\s+/);
+    return (queueFilter==='review'?submissionQueue:missingPhotosList).filter(item=>{
+      if(queueFilter==='review'&&reviewStatus!=='All'&&item.approvalStatus!==reviewStatus)return false;
+      const label=[item.propertyCode,item.projectName,item.location,item.propertyType].join(' ').toLowerCase();
+      return words.every(word=>label.includes(word));
+    });
+  },[queueQuery,queueFilter,reviewStatus,submissionQueue,missingPhotosList]);
 
   return (
     <div className="space-y-3 sm:space-y-5">
@@ -2423,18 +2466,27 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">
                   Parsed {csvPreviews.length} rows ·{' '}
-                  {csvPreviews.filter(r => r.isValidForImport && r.property.portfolio === 'Commercial' && !r.duplicates.some(d => d.reason !== 'Similar Floor & Carpet Area') && !csvResults.some(result => result.code === r.property.propertyCode && result.status === 'saved')).length} eligible rows
+                  {eligible.length} eligible · {selectedRows.length} selected
                 </span>
                 <button
                   type="button"
                   onClick={handleImportValidCsv}
-                  disabled={csvImporting || csvSample}
+                  disabled={csvImporting || csvSample || !selectedRows.length}
                   className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
                 >
-                  {csvImporting ? 'Saving to server…' : csvSample ? 'Sample preview only' : 'Save eligible rows to review queue'}
+                  {csvImporting ? 'Saving to server…' : csvSample ? 'Sample preview only' : 'Submit selected for review'}
                 </button>
               </div>
 
+              {!csvSample&&<div className="flex flex-wrap items-center gap-3 text-sm">
+                {csvImporting?<><progress value={processed} max={batchTotal}/><span role="status">{processed} of {batchTotal} processed</span>
+                  <button type="button" className="min-h-11 underline" disabled={stopping} onClick={()=>{csvAbort.current?.abort();setStopping(true);}}>{stopping?'Stopping…':'Stop after current row'}</button></>:<>
+                  <button type="button" className="min-h-11 underline" onClick={()=>setExcluded([])}>Select eligible</button>
+                  <button type="button" className="min-h-11 underline" onClick={()=>setExcluded(eligible.map(r=>r.rowIndex))}>Clear selection</button>
+                  {csvResults.some(r=>r.status==='failed')&&<button type="button" className="min-h-11 underline" onClick={()=>setExcluded(eligible.filter(r=>!csvResults.some(x=>x.status==='failed'&&x.code===r.property.propertyCode)).map(r=>r.rowIndex))}>Select failed only</button>}
+                  {csvResults.length>0&&<p>Check saved listings before retrying. Unprocessed rows stay selected.</p>}
+                </>}
+              </div>}
               {csvResults.length > 0 && <div role="status" className="space-y-1 rounded-lg border p-3"><strong>{csvResults.filter(r => r.status === 'saved').length} saved · {csvResults.filter(r => r.status === 'skipped').length} skipped · {csvResults.filter(r => r.status === 'failed').length} failed</strong><div className="max-h-44 overflow-auto">{csvResults.map((r,i) => <div key={i} className="text-xs py-1">{r.code} — {r.status}: {r.message}</div>)}</div><button type="button" onClick={() => setMode('queue')} className="font-semibold underline">Open verification queue</button></div>}
               <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
                 <table className="w-full text-left border-collapse text-[11px]">
@@ -2452,7 +2504,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
                     {csvPreviews.map((r) => (
                       <tr key={r.rowIndex}>
-                        <td className="p-2.5 font-mono-num">#{r.rowIndex}</td>
+                        <td className="p-2.5 font-mono-num"><label className="flex min-h-11 items-center gap-2">
+                          <input type="checkbox" aria-label={'Include row '+r.rowIndex} checked={!csvSample&&selectedRows.includes(r)} disabled={csvSample||csvImporting||!eligible.includes(r)}
+                            onChange={()=>setExcluded(old=>old.includes(r.rowIndex)?old.filter(i=>i!==r.rowIndex):[...old,r.rowIndex])}/>#{r.rowIndex}</label></td>
                         <td className="p-2.5 font-mono-num font-semibold">
                           {r.property.propertyCode}
                         </td>
@@ -2530,14 +2584,24 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </button>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="search" aria-label="Search review queue" placeholder="Code, project, locality or type" value={queueQuery}
+              className="min-h-11 w-full rounded border bg-transparent px-3 text-base" onChange={e=>{setQueueQuery(e.currentTarget.value);setQueueLimit(40);}}/>
+            {queueFilter==='review'&&['All','Draft','Pending Review','Returned for Correction'].map(status=>
+              <button type="button" key={status} aria-pressed={reviewStatus===status} className="min-h-11 rounded border px-2 text-xs aria-pressed:bg-orange-100 aria-pressed:text-black"
+                onClick={()=>{setReviewStatus(status);setQueueLimit(40);}}>{status}</button>)}
+            <span role="status">Showing {Math.min(queueLimit,queueRows.length)} of {queueRows.length}</span>
+            {queueRows.length>queueLimit&&<button type="button" className="min-h-11 underline" onClick={()=>setQueueLimit(n=>n+40)}>Show 40 more</button>}
+            {queueFilter==='no-photos'&&!queueRows.length&&<p>No matching listings with missing photos.</p>}
+          </div>
           {queueFilter === 'review' ? (
-            submissionQueue.length === 0 ? (
+            queueRows.length === 0 ? (
               <div className="py-10 text-center text-[#646D72]">
-                All submitted listings have been reviewed and approved.
+                No matching listings in the current queue.
               </div>
             ) : (
               <div className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
-                {submissionQueue.slice(0, 40).map((item) => {
+                {queueRows.slice(0,queueLimit).map((item) => {
                   const missing = minimumRequiredMissingFields(item);
                   return (
                     <div
@@ -2584,7 +2648,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           onClick={() => loadPropertyIntoForm(item)}
                           className="px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
                         >
-                          Edit / Add Photos
+                          {item.approvalStatus==='Draft'?'Resume draft':'Edit / Add Photos'}
                         </button>
                         {canApprove && (
                           <>
@@ -2646,7 +2710,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             )
           ) : (
             <div className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
-              {missingPhotosList.slice(0, 35).map((item) => (
+              {queueRows.slice(0,queueLimit).map((item) => (
                 <div
                   key={item.id}
                   className="py-3 flex flex-wrap items-center justify-between gap-2"
@@ -2691,24 +2755,54 @@ function SpecReview({fields,busy,projects,location,allowPlace,applyPlace}:{
   const [result,setResult]=useState('');
   const [expanded,setExpanded]=useState(false);
   const [documentSource,setDocumentSource]=useState(false);
-  const found=useMemo(()=>({...extractUnitSpecs(input),...extractOfferTerms(input)}),[input]);
+  const [aiEnabled,setAiEnabled]=useState(false);
+  const [aiBusy,setAiBusy]=useState(false);
+  const [aiValues,setAiValues]=useState<Record<string,string>>({});
+  const [aiMessage,setAiMessage]=useState('');
+  const [aiConfirmed,setAiConfirmed]=useState(false);
+  const aiRun=useRef(0);
+  useEffect(()=>{
+    let current=true;
+    if(expanded)void apiRequest<{enabled:boolean}>('/api/ai/text-intake/status').then(r=>{
+      if(current)setAiEnabled(Boolean(r.ok&&r.data?.enabled));
+    });
+    return()=>{current=false;aiRun.current++;};
+  },[expanded]);
+  const resetAi=()=>{aiRun.current++;setAiValues({});setAiConfirmed(false);setAiMessage('');setAiBusy(false);};
+  const askAi=async()=>{
+    if(!aiConfirmed||aiBusy||documentSource)return;
+    const generation=getSessionGeneration(),run=++aiRun.current;
+    setAiBusy(true);setAiMessage('');setAiValues({});setToggled([]);
+    const r=await apiRequest<{suggestions:Record<string,string>;usedFallback:boolean;hasConflicts:boolean}>('/api/ai/text-intake',{method:'POST',body:JSON.stringify({text:input,confirmNoConfidentialData:true})});
+    if(run!==aiRun.current||generation!==getSessionGeneration())return;
+    setAiBusy(false);
+    if(!r.ok||!r.data){setAiMessage('AI unavailable or input rejected. Remove confidential details and use local suggestions.');return;}
+    setAiValues(r.data.suggestions||{});
+    setAiMessage(r.data.hasConflicts?'Conflicting details — verify manually.':r.data.usedFallback?'AI unavailable; local fallback suggestions.':'Gemini suggestions — verify every value before filling.');
+  };
+  const found=useMemo(()=>({...extractUnitSpecs(input),...extractOfferTerms(input),...aiValues}),[input,aiValues]);
   const display=(key:string,value:string)=>['rent','sale','currentRent'].includes(key)?'₹'+Number(value).toLocaleString('en-IN'):value;
   const place=useMemo(()=>allowPlace?matchPlace(input,projects,CANONICAL_PUNE_LOCATIONS,location):null,
     [input,projects,location,allowPlace]);
   const placeKey=place?JSON.stringify([place.project?.id,place.project?.officialName,place.location]):'';
   const usePlace=!!place&&toggled.includes(placeKey);
   const matches=fields.filter(f=>f.visible&&found[f.key]);
-  const selected=matches.filter(f=>!f.value.trim()&&((documentSource||f.financial)?toggled.includes(f.key):!toggled.includes(f.key)));
-  const clear=()=>{setDocumentSource(false);setInput('');setToggled([]);setResult('');};
+  const selected=matches.filter(f=>!f.value.trim()&&((documentSource||f.financial||Object.hasOwn(aiValues,f.key))?toggled.includes(f.key):!toggled.includes(f.key)));
+  const clear=()=>{resetAi();setDocumentSource(false);setInput('');setToggled([]);setResult('');};
   return <details className="rounded-xl border p-3 space-y-2" onToggle={e=>{setExpanded(e.currentTarget.open);if(!e.currentTarget.open)clear();}}>
     <summary className="cursor-pointer py-2 text-sm font-semibold">Fill from text, PDF or image</summary>
-    <p>Paste one unit at a time in English, Hindi or Marathi. Use one detail per line and include units. Text stays on this device.</p>
+    <p>Paste one unit at a time in English, Hindi or Marathi. Use one detail per line and include units. Local extraction stays on this device. Optional Gemini text review sends only explicitly confirmed non-confidential text to Google.</p>
     {expanded&&!input&&<DocumentReader busy={busy} onRead={text=>{setDocumentSource(true);setInput(text);setToggled([]);setResult('');}}/>}
     {documentSource&&<p role="status">Check the extracted text and tick each field you want to use. Clear text to read another page.</p>}
     <textarea aria-label="Unit specifications" rows={4} maxLength={6000} disabled={busy} value={input}
       autoComplete="off" spellCheck={false} placeholder={'Gera Imperium Alpha, Kharadi\nCarpet: 850 sq ft\nBuilt-up: 1,200 sq ft\nRent: ₹50,000/month\nSale price: ₹85 lakh\nCurrent rent: ₹35,000'}
       className="w-full rounded-lg border bg-transparent p-3 text-base"
-      onChange={e=>{if(!e.currentTarget.value)setDocumentSource(false);setInput(e.currentTarget.value);setToggled([]);setResult('');}}/>
+      onChange={e=>{resetAi();if(!e.currentTarget.value)setDocumentSource(false);setInput(e.currentTarget.value);setToggled([]);setResult('');}}/>
+    {aiEnabled&&!documentSource&&input.trim()&&<div className="rounded-lg border p-3 space-y-2">
+      <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={aiConfirmed} disabled={aiBusy} onChange={e=>setAiConfirmed(e.currentTarget.checked)}/> I removed names, contacts, private prices and identifiers; send this text to Google Gemini for suggestions.</label>
+      <button type="button" disabled={busy||aiBusy||!aiConfirmed} onClick={()=>void askAi()} className="min-h-11 rounded-lg border px-3 font-semibold disabled:opacity-50">{aiBusy?'Reviewing…':'Suggest with Gemini'}</button>
+      <p role="status">{aiMessage}</p>
+    </div>}
     {input.trim()&&<p>Review each suggestion. Existing values stay unchanged. Tick each financial figure to use it. Use total prices only. For pre-leased units, label tenant income “Current rent”. Price visibility stays unchanged.</p>}
     {place&&<label className="flex min-h-11 items-center gap-2 border-b text-sm">
       <input type="checkbox" disabled={busy} checked={usePlace}
@@ -2795,3 +2889,4 @@ function ListingText({generated}:{generated:string}){
     <p role="status">{message}</p>
   </details>;
 }
+

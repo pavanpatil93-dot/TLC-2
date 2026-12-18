@@ -1,4 +1,5 @@
 import { VisitorAnalytics } from '../components/VisitorAnalytics';
+import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { OperationalDashboard } from '../components/OperationalDashboard';
 import { operationalSessionProvider } from '../lib/apiClient';
 import React, { useMemo, useState } from 'react';
@@ -1196,44 +1197,37 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </div>
 
             {dryRunPreview.tabBreakdown.length > 0 && (
-              <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
-                <table className="w-full text-left border-collapse text-[11px]">
-                  <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8]">
-                    <tr>
-                      <th className="py-2 px-3 font-semibold">Sheet Tab</th>
-                      <th className="py-2 px-2 font-semibold">Portfolio</th>
-                      <th className="py-2 px-2 font-semibold text-right">Rows</th>
-                      <th className="py-2 px-2 font-semibold text-right">Eligible</th>
-                      <th className="py-2 px-2 font-semibold text-right">Verified</th>
-                      <th className="py-2 px-2 font-semibold text-right">Reverify</th>
-                      <th className="py-2 px-2 font-semibold text-right">Dup</th>
-                      <th className="py-2 px-2 font-semibold text-right">Incomp.</th>
-                      <th className="py-2 px-3 font-semibold text-right">Closed</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] font-mono-num">
-                    {dryRunPreview.tabBreakdown.map((t) => (
-                      <tr key={t.sheetTitle}>
-                        <td className="py-2 px-3 font-sans font-medium">{t.sheetTitle}</td>
-                        <td className="py-2 px-2 font-sans">{t.portfolio}</td>
-                        <td className="py-2 px-2 text-right">{t.totalRows}</td>
-                        <td className="py-2 px-2 text-right font-semibold">{t.eligible}</td>
-                        <td className="py-2 px-2 text-right text-[#15803D] dark:text-[#4ADE80]">
-                          {t.verified}
-                        </td>
-                        <td className="py-2 px-2 text-right text-[#B45309] dark:text-[#FBBF24]">
-                          {t.unverified}
-                        </td>
-                        <td className="py-2 px-2 text-right">{t.duplicate}</td>
-                        <td className="py-2 px-2 text-right text-[#DC2626] dark:text-[#F87171]">
-                          {t.incomplete}
-                        </td>
-                        <td className="py-2 px-3 text-right">{t.closed}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ResponsiveDataList
+                items={dryRunPreview.tabBreakdown}
+                keyExtractor={(t) => t.sheetTitle}
+                renderMobileCard={(t) => (
+                  <div className="rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{t.sheetTitle}</span>
+                      <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{t.portfolio}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#ECE9E3] dark:border-[#252C32] font-mono-num text-[11px]">
+                      <div>Rows: <span className="font-semibold">{t.totalRows}</span></div>
+                      <div>Eligible: <span className="font-semibold">{t.eligible}</span></div>
+                      <div className="text-[#15803D] dark:text-[#4ADE80]">Verified: {t.verified}</div>
+                      <div className="text-[#B45309] dark:text-[#FBBF24]">Reverify: {t.unverified}</div>
+                      <div>Dup: {t.duplicate}</div>
+                      <div className="text-[#DC2626] dark:text-[#F87171]">Incomp: {t.incomplete}</div>
+                    </div>
+                  </div>
+                )}
+                columns={[
+                  { key: 'sheetTitle', header: 'Sheet Tab', render: (t) => <span className="font-medium">{t.sheetTitle}</span> },
+                  { key: 'portfolio', header: 'Portfolio', render: (t) => <span>{t.portfolio}</span> },
+                  { key: 'totalRows', header: 'Rows', align: 'right', render: (t) => <span className="font-mono-num">{t.totalRows}</span> },
+                  { key: 'eligible', header: 'Eligible', align: 'right', render: (t) => <span className="font-mono-num font-semibold">{t.eligible}</span> },
+                  { key: 'verified', header: 'Verified', align: 'right', render: (t) => <span className="font-mono-num text-[#15803D] dark:text-[#4ADE80]">{t.verified}</span> },
+                  { key: 'unverified', header: 'Reverify', align: 'right', render: (t) => <span className="font-mono-num text-[#B45309] dark:text-[#FBBF24]">{t.unverified}</span> },
+                  { key: 'duplicate', header: 'Dup', align: 'right', render: (t) => <span className="font-mono-num">{t.duplicate}</span> },
+                  { key: 'incomplete', header: 'Incomp.', align: 'right', render: (t) => <span className="font-mono-num text-[#DC2626] dark:text-[#F87171]">{t.incomplete}</span> },
+                  { key: 'closed', header: 'Closed', align: 'right', render: (t) => <span className="font-mono-num">{t.closed}</span> },
+                ]}
+              />
             )}
           </div>
         )}
@@ -1264,137 +1258,183 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               All historical listings match the latest Master Sheet lifecycle state.
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8] border-b border-[#ECE9E3] dark:border-[#252C32]">
-                  <tr>
-                    <th className="py-2 px-3 font-semibold">Code &amp; Tab</th>
-                    <th className="py-2 px-3 font-semibold">Project &amp; Location</th>
-                    <th className="py-2 px-3 font-semibold">Source Ref</th>
-                    <th className="py-2 px-3 font-semibold">Last Availability</th>
-                    <th className="py-2 px-3 font-semibold text-right">Reconfirm Lifecycle</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                  {sourceMissingProperties.map((prop) => {
-                    const isBusy = reconfirmBusyId === prop.id;
-                    const chosenClosedStatus =
-                      closedStatusByProp[prop.id] || AvailabilityStatus.WITHDRAWN;
-                    return (
-                      <tr
-                        key={prop.id}
-                        className="hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]"
+            <ResponsiveDataList
+              items={sourceMissingProperties}
+              keyExtractor={(prop) => prop.id}
+              renderMobileCard={(prop) => {
+                const isBusy = reconfirmBusyId === prop.id;
+                const chosenClosedStatus =
+                  closedStatusByProp[prop.id] || AvailabilityStatus.WITHDRAWN;
+                return (
+                  <div className="rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                        {prop.propertyCode}
+                      </span>
+                      <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{prop.tab}</span>
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenProperty(prop)}
+                        className="font-medium text-left hover:text-[#E96932]"
                       >
-                        <td className="py-2.5 px-3">
-                          <div className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                            {prop.propertyCode}
-                          </div>
-                          <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                            {prop.tab}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <button
-                            type="button"
-                            onClick={() => onOpenProperty(prop)}
-                            className="font-medium text-left hover:text-[#E96932]"
-                          >
-                            {prop.projectName}
-                          </button>
-                          <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                            {prop.location} · {formatNumber(prop.carpetAreaSqFt)} sq.ft ·{' '}
-                            {formatIndianCurrency(primaryAmountForProperty(prop))}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono-num text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                          <div>{prop.sourceRef || 'Master Sheet'}</div>
-                          {prop.sourceMissingDetectedAt && (
-                            <div>Detected {prop.sourceMissingDetectedAt.slice(0, 10)}</div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="font-medium">{prop.availabilityStatus}</div>
-                          <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                            {prop.verificationStatus}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleReconfirmAction(
-                                  prop.id,
-                                  'publish',
-                                  AvailabilityStatus.AVAILABLE
-                                )
-                              }
-                              className="min-h-11 px-2.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-semibold disabled:opacity-50"
-                            >
-                              {isBusy ? 'Saving...' : 'Reconfirm & Publish'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleReconfirmAction(
-                                  prop.id,
-                                  'reverification',
-                                  AvailabilityStatus.NOT_CONFIRMED
-                                )
-                              }
-                              className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
-                            >
-                              Move to Reverification
-                            </button>
-                            <select
-                              aria-label={`Closed status for ${prop.propertyCode}`}
-                              value={chosenClosedStatus}
-                              disabled={isBusy}
-                              onChange={(e) =>
-                                setClosedStatusByProp((prev) => ({
-                                  ...prev,
-                                  [prop.id]: e.target.value as AvailabilityStatus,
-                                }))
-                              }
-                              className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
-                            >
-                              <option value={AvailabilityStatus.WITHDRAWN}>Withdrawn</option>
-                              <option value={AvailabilityStatus.SOLD}>Sold</option>
-                              <option value={AvailabilityStatus.LEASED}>Leased</option>
-                              <option value={AvailabilityStatus.NOT_AVAILABLE}>Not Available</option>
-                            </select>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                void handleReconfirmAction(
-                                  prop.id,
-                                  'closed',
-                                  chosenClosedStatus
-                                )
-                              }
-                              className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-semibold disabled:opacity-50"
-                            >
-                              Mark Closed
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleReconfirmAction(prop.id, 'archive')}
-                              className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#2B1618] disabled:opacity-50"
-                            >
-                              Archive
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                        {prop.projectName}
+                      </button>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                        {prop.location} · {formatNumber(prop.carpetAreaSqFt)} sq.ft ·{' '}
+                        {formatIndianCurrency(primaryAmountForProperty(prop))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      <span>{prop.availabilityStatus} · {prop.verificationStatus}</span>
+                      <span className="font-mono-num">{prop.sourceRef || 'Master Sheet'}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleReconfirmAction(prop.id, 'publish', AvailabilityStatus.AVAILABLE)}
+                        className="min-h-11 px-2.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        {isBusy ? 'Saving...' : 'Reconfirm & Publish'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleReconfirmAction(prop.id, 'reverification', AvailabilityStatus.NOT_CONFIRMED)}
+                        className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+                      >
+                        Move to Reverification
+                      </button>
+                      <select
+                        aria-label={`Closed status for ${prop.propertyCode}`}
+                        value={chosenClosedStatus}
+                        disabled={isBusy}
+                        onChange={(e) => setClosedStatusByProp((prev) => ({ ...prev, [prop.id]: e.target.value as AvailabilityStatus }))}
+                        className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-[11px]"
+                      >
+                        <option value={AvailabilityStatus.WITHDRAWN}>Withdrawn</option>
+                        <option value={AvailabilityStatus.SOLD}>Sold</option>
+                        <option value={AvailabilityStatus.LEASED}>Leased</option>
+                        <option value={AvailabilityStatus.NOT_AVAILABLE}>Not Available</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleReconfirmAction(prop.id, 'closed', chosenClosedStatus)}
+                        className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        Mark Closed
+                      </button>
+                    </div>
+                  </div>
+                );
+              }}
+              columns={[
+                {
+                  key: 'code',
+                  header: 'Code & Tab',
+                  render: (prop) => (
+                    <>
+                      <div className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">{prop.propertyCode}</div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{prop.tab}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'project',
+                  header: 'Project & Location',
+                  render: (prop) => (
+                    <>
+                      <button type="button" onClick={() => onOpenProperty(prop)} className="font-medium text-left hover:text-[#E96932]">
+                        {prop.projectName}
+                      </button>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                        {prop.location} · {formatNumber(prop.carpetAreaSqFt)} sq.ft · {formatIndianCurrency(primaryAmountForProperty(prop))}
+                      </div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'source',
+                  header: 'Source Ref',
+                  render: (prop) => (
+                    <div className="font-mono-num text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      <div>{prop.sourceRef || 'Master Sheet'}</div>
+                      {prop.sourceMissingDetectedAt && <div>Detected {prop.sourceMissingDetectedAt.slice(0, 10)}</div>}
+                    </div>
+                  ),
+                },
+                {
+                  key: 'availability',
+                  header: 'Last Availability',
+                  render: (prop) => (
+                    <>
+                      <div className="font-medium">{prop.availabilityStatus}</div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{prop.verificationStatus}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'actions',
+                  header: 'Reconfirm Lifecycle',
+                  align: 'right',
+                  render: (prop) => {
+                    const isBusy = reconfirmBusyId === prop.id;
+                    const chosenClosedStatus = closedStatusByProp[prop.id] || AvailabilityStatus.WITHDRAWN;
+                    return (
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleReconfirmAction(prop.id, 'publish', AvailabilityStatus.AVAILABLE)}
+                          className="min-h-11 px-2.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          {isBusy ? 'Saving...' : 'Reconfirm & Publish'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleReconfirmAction(prop.id, 'reverification', AvailabilityStatus.NOT_CONFIRMED)}
+                          className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] disabled:opacity-50"
+                        >
+                          Move to Reverification
+                        </button>
+                        <select
+                          aria-label={`Closed status for ${prop.propertyCode}`}
+                          value={chosenClosedStatus}
+                          disabled={isBusy}
+                          onChange={(e) => setClosedStatusByProp((prev) => ({ ...prev, [prop.id]: e.target.value as AvailabilityStatus }))}
+                          className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
+                        >
+                          <option value={AvailabilityStatus.WITHDRAWN}>Withdrawn</option>
+                          <option value={AvailabilityStatus.SOLD}>Sold</option>
+                          <option value={AvailabilityStatus.LEASED}>Leased</option>
+                          <option value={AvailabilityStatus.NOT_AVAILABLE}>Not Available</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleReconfirmAction(prop.id, 'closed', chosenClosedStatus)}
+                          className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          Mark Closed
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleReconfirmAction(prop.id, 'archive')}
+                          className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#2B1618] disabled:opacity-50"
+                        >
+                          Archive
+                        </button>
+                      </div>
                     );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                  },
+                },
+              ]}
+            />
           )}
         </section>
       )}
@@ -1459,62 +1499,105 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               All Master Sheet inventory records meet minimum field completeness requirements.
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-[#ECE9E3] dark:border-[#252C32]">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8] border-b border-[#ECE9E3] dark:border-[#252C32]">
-                  <tr>
-                    <th className="py-2 px-3 font-semibold">Code &amp; Source</th>
-                    <th className="py-2 px-3 font-semibold">Sheet Tab / Row</th>
-                    <th className="py-2 px-3 font-semibold">Project &amp; Location</th>
-                    <th className="py-2 px-3 font-semibold">Missing Parameters</th>
-                    <th className="py-2 px-3 font-semibold text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                  {incompleteInventory.map((rec) => (
-                    <tr key={rec.tempId} className="hover:bg-[#FAF9F6] dark:hover:bg-[#1B2126]">
-                      <td className="py-2.5 px-3">
-                        <div className="font-mono-num font-semibold">{rec.propertyCode}</div>
-                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.tab}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div>{rec.sheetTitle}</div>
-                        <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                          {rec.sourceRef}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium">{rec.projectName || '— Missing Project —'}</div>
-                        <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                          {rec.location || '— Missing Location —'}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-[#B91C1C] dark:text-[#FCA5A5] font-medium">
-                        {rec.missingFields.join(', ')}
-                      </td>
-                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openIncompleteEditor(rec)}
-                            className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
-                          >
-                            Complete
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void dismissIncompleteProperty(rec.tempId)}
-                            className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
-                          >
-                            Dismiss
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ResponsiveDataList
+              items={incompleteInventory}
+              keyExtractor={(rec) => rec.tempId}
+              renderMobileCard={(rec) => (
+                <div className="rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                      {rec.propertyCode}
+                    </span>
+                    <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.tab}</span>
+                  </div>
+                  <div>
+                    <div className="font-medium">{rec.projectName || '— Missing Project —'}</div>
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      {rec.location || '— Missing Location —'} · {rec.sheetTitle} ({rec.sourceRef})
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-[#B91C1C] dark:text-[#FCA5A5] font-medium">
+                    Missing: {rec.missingFields.join(', ')}
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openIncompleteEditor(rec)}
+                      className="flex-1 min-h-11 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                    >
+                      Complete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void dismissIncompleteProperty(rec.tempId)}
+                      className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+              columns={[
+                {
+                  key: 'code',
+                  header: 'Code & Source',
+                  render: (rec) => (
+                    <>
+                      <div className="font-mono-num font-semibold">{rec.propertyCode}</div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.tab}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'sheet',
+                  header: 'Sheet Tab / Row',
+                  render: (rec) => (
+                    <>
+                      <div>{rec.sheetTitle}</div>
+                      <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">{rec.sourceRef}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'project',
+                  header: 'Project & Location',
+                  render: (rec) => (
+                    <>
+                      <div className="font-medium">{rec.projectName || '— Missing Project —'}</div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{rec.location || '— Missing Location —'}</div>
+                    </>
+                  ),
+                },
+                {
+                  key: 'missing',
+                  header: 'Missing Parameters',
+                  render: (rec) => <span className="text-[#B91C1C] dark:text-[#FCA5A5] font-medium">{rec.missingFields.join(', ')}</span>,
+                },
+                {
+                  key: 'action',
+                  header: 'Action',
+                  align: 'right',
+                  render: (rec) => (
+                    <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openIncompleteEditor(rec)}
+                        className="min-h-11 px-2.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold"
+                      >
+                        Complete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void dismissIncompleteProperty(rec.tempId)}
+                        className="min-h-11 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:hover:bg-[#2B1618]"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  ),
+                },
+              ]}
+            />
           )}
         </section>
       )}

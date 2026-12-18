@@ -107,7 +107,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       : '—';
 
   return (
-    <article className={`group flex min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm ${compact ? "focus-within:border-[#E96932]" : ""}`}>
+    <article data-card-kind="property" className={`group flex h-full min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm ${compact ? "focus-within:border-[#E96932]" : ""}`}>
       <div className={isStaff ? '' : compact ? 'flex flex-col' : 'flex flex-col'}>
         {/* Cover photograph: compact side-by-side mobile discovery */}
         <div className={`relative w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? (resolvedMedia.gallery.length ? "h-32" : "h-20") : compact ? "aspect-[16/9]" : "aspect-[16/9]"}`}>
@@ -251,12 +251,12 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
       </div>
 
       {/* Footer Action Bar */}
-      <div className={`px-3 sm:px-4 py-2 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] ${compact ? "grid gap-1.5" : "flex flex-wrap items-center justify-between gap-2"}`}>
+      <div data-card-footer="true" className={`px-3 sm:px-4 py-2 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] grid gap-1.5`}>
         <span className={`text-[11px] font-medium text-[#525A5F] dark:text-[#A5AEB4] ${compact ? "flex items-center gap-1.5" : "truncate"}`}>
           {compact && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current"/>}{property.availabilityStatus}
         </span>
 
-        <div className={compact ? "grid grid-cols-2 min-[400px]:grid-cols-[44px_minmax(0,1fr)_44px_minmax(0,1.2fr)] items-stretch gap-1 w-full" : "flex flex-wrap items-center gap-1.5 w-full sm:w-auto"}>
+        <div className={"grid grid-cols-[44px_minmax(0,1fr)_44px_minmax(0,1.2fr)] items-stretch gap-1 w-full"}>
           <button
             type="button"
             onClick={onToggleCompare}
@@ -277,7 +277,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             onClick={onToggleShortlist}
             aria-pressed={isShortlisted}
             aria-label={`${isShortlisted ? 'Saved — remove from shortlist' : 'Shortlist — add to shortlist'}: ${actionContext}`}
-            className={`min-h-11 rounded-md text-[11px] font-medium border transition-colors ${compact ? "px-1 break-words min-w-0" : "px-2.5"} ${
+            className={`min-h-11 rounded-md text-[11px] font-medium border transition-colors px-1 break-words min-w-0 ${
               isShortlisted
                 ? 'border-[#202629] bg-[#202629] text-white dark:border-[#F5F5F2] dark:bg-[#F5F5F2] dark:text-[#121619]'
                 : 'border-[#E2DFD8] dark:border-[#2C343A] bg-white dark:bg-[#171C20] text-[#444D52] dark:text-[#B4BDC2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
@@ -300,7 +300,7 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
             type="button"
             onClick={openListing}
             aria-label={`${detailActionLabel}: ${actionContext}`}
-            className={`min-h-11 rounded-md bg-[#202629] hover:bg-[#333B40] dark:bg-[#F5F5F2] dark:hover:bg-[#E2E0DC] text-xs font-semibold text-white dark:text-[#121619] transition-colors focus-visible:ring-2 focus-visible:ring-[#E96932] ${compact ? "px-1 min-w-0 leading-tight" : "flex-1 sm:flex-none px-3 whitespace-nowrap"}`}
+            className={`min-h-11 rounded-md bg-[#E96932] hover:bg-[#D95C25] text-xs font-semibold text-[#121619] transition-colors focus-visible:ring-2 focus-visible:ring-[#E96932] px-1 min-w-0 leading-tight break-words`}
           >
             {detailActionLabel}
           </button>

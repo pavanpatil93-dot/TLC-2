@@ -42,6 +42,7 @@ import {
 } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
+import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
 import { deriveCascade, EMPTY_CASCADE, chooseType, chooseTransaction, chooseLocation, publicAvailableRows, type Cascade, type PropertyType, type Transaction, type FitOut } from '../utils/homeSearchCascade';
@@ -548,53 +549,85 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               </button>
             </div>
 
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="text-[#646D72] dark:text-[#9AA3A8] border-b border-[#F0EDE7] dark:border-[#232A30]">
-                    <th className="py-2.5 pr-3 font-medium">Code</th>
-                    <th className="py-2.5 pr-3 font-medium">Project &amp; Location</th>
-                    <th className="py-2.5 pr-3 font-medium">Category</th>
-                    <th className="py-2.5 pr-3 font-medium text-right">Carpet</th>
-                    <th className="py-2.5 font-medium text-right">Rent / Price</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
-                  {featuredLive.map((p) => {
+            <ResponsiveDataList
+              className="mt-2"
+              items={featuredLive}
+              keyExtractor={(p) => p.id}
+              renderMobileCard={(p) => {
+                const isRental = isRentalTab(p.tab);
+                const amount = primaryAmountForProperty(p);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onOpenProperty(p)}
+                    className="w-full text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-3 hover:border-[#E96932] transition-colors space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-num text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                        {p.propertyCode}
+                      </span>
+                      <span className="text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">{p.tab}</span>
+                    </div>
+                    <div className="font-medium text-sm text-[#202629] dark:text-[#F5F5F2]">
+                      {p.projectName}
+                    </div>
+                    <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                      {p.location} {p.unitNumber ? `· Unit ${p.unitNumber}` : ''}
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs font-mono-num">
+                      <span>{formatNumber(p.carpetAreaSqFt)} sq.ft</span>
+                      <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                        {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              }}
+              columns={[
+                {
+                  key: 'code',
+                  header: 'Code',
+                  render: (p) => <span className="font-mono-num font-semibold whitespace-nowrap">{p.propertyCode}</span>,
+                },
+                {
+                  key: 'project',
+                  header: 'Project & Location',
+                  render: (p) => (
+                    <button type="button" onClick={() => onOpenProperty(p)} className="text-left hover:text-[#E96932]">
+                      <div className="font-medium text-[#202629] dark:text-[#F5F5F2]">{p.projectName}</div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                        {p.location} {p.unitNumber ? `· Unit ${p.unitNumber}` : ''}
+                      </div>
+                    </button>
+                  ),
+                },
+                {
+                  key: 'tab',
+                  header: 'Category',
+                  render: (p) => <span className="text-[#525A5F] dark:text-[#A5AEB4] whitespace-nowrap">{p.tab}</span>,
+                },
+                {
+                  key: 'carpet',
+                  header: 'Carpet',
+                  align: 'right',
+                  render: (p) => <span className="font-mono-num whitespace-nowrap">{formatNumber(p.carpetAreaSqFt)} sq.ft</span>,
+                },
+                {
+                  key: 'price',
+                  header: 'Rent / Price',
+                  align: 'right',
+                  render: (p) => {
                     const isRental = isRentalTab(p.tab);
                     const amount = primaryAmountForProperty(p);
                     return (
-                      <tr
-                        key={p.id}
-                        onClick={() => onOpenProperty(p)}
-                        className="cursor-pointer hover:bg-[#F8F7F4] dark:hover:bg-[#1D2429] transition-colors"
-                      >
-                        <td className="py-3 pr-3 font-mono-num font-semibold whitespace-nowrap">
-                          {p.propertyCode}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <div className="font-medium text-[#202629] dark:text-[#F5F5F2]">
-                            {p.projectName}
-                          </div>
-                          <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                            {p.location} {p.unitNumber ? `· Unit ${p.unitNumber}` : ''}
-                          </div>
-                        </td>
-                        <td className="py-3 pr-3 text-[#525A5F] dark:text-[#A5AEB4] whitespace-nowrap">
-                          {p.tab}
-                        </td>
-                        <td className="py-3 pr-3 text-right font-mono-num whitespace-nowrap">
-                          {formatNumber(p.carpetAreaSqFt)} sq.ft
-                        </td>
-                        <td className="py-3 text-right font-mono-num font-semibold whitespace-nowrap">
-                          {amount>0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
-                        </td>
-                      </tr>
+                      <span className="font-mono-num font-semibold whitespace-nowrap">
+                        {amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request'}
+                      </span>
                     );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                  },
+                },
+              ]}
+            />
           </section>
 
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-4">
