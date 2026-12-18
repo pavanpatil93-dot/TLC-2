@@ -1,5 +1,5 @@
--- Project cleanup governance columns and immutable audit trail
-ALTER TABLE IF EXISTS projects
+-- Project cleanup governance columns on tlc_projects and immutable audit trail
+ALTER TABLE IF EXISTS tlc_projects
   ADD COLUMN IF NOT EXISTS publication_state TEXT NOT NULL DEFAULT 'Published',
   ADD COLUMN IF NOT EXISTS archive_reason TEXT,
   ADD COLUMN IF NOT EXISTS provenance TEXT NOT NULL DEFAULT 'directory';
