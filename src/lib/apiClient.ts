@@ -1071,4 +1071,46 @@ export const tlcApi = {
       `/api/admin/enquiries/${encodeURIComponent(id)}/coordination`
     );
   },
+
+  async listCrmDeals() {
+    return apiRequest<{
+      deals: import('../types/tlc').CrmDealItem[];
+      summary: { totalDue: number; received: number; outstanding: number; unreconciledDeals: number };
+    }>('/api/crm/deals');
+  },
+
+  async createCrmDeal(payload: Record<string, unknown>) {
+    return apiRequest<{ deal: import('../types/tlc').CrmDealItem }>('/api/crm/deals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateCrmDealStage(dealId: string, stage: string) {
+    return apiRequest<{ deal: import('../types/tlc').CrmDealItem }>(
+      `/api/crm/deals/${encodeURIComponent(dealId)}/stage`,
+      { method: 'PATCH', body: JSON.stringify({ stage }) },
+    );
+  },
+
+  async recordCrmDealReceipt(dealId: string, receipt: { amount: number; receivedAt: string; reference: string; side?: 'Owner' | 'Client' }) {
+    return apiRequest<{
+      deal: import('../types/tlc').CrmDealItem;
+      payment: import('../types/tlc').CrmBrokeragePayment;
+      summary: { totalDue: number; received: number; outstanding: number; unreconciledDeals: number };
+    }>(`/api/crm/deals/${encodeURIComponent(dealId)}/receipts`, {
+      method: 'POST',
+      body: JSON.stringify(receipt),
+    });
+  },
+
+  async reconcileCrmDeal(dealId: string, note?: string) {
+    return apiRequest<{
+      deal: import('../types/tlc').CrmDealItem;
+      summary: { totalDue: number; received: number; outstanding: number; unreconciledDeals: number };
+    }>(`/api/crm/deals/${encodeURIComponent(dealId)}/reconcile`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+  },
 };
