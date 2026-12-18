@@ -44,7 +44,7 @@ export function getServerRuntime(): TlcServerRuntime {
       }
       try {
         const rows = await db.listProperties();
-        const commercialRows = rows.filter((r: any) => !r.division || r.division === 'Commercial');
+        const commercialRows = rows.filter((r: any) => r.division === 'Commercial');
         return { state: 'complete' as const, source: 'inventory' as const, authority: 'canonical-repository' as const, scope, observedAt, records: commercialRows as any[] };
       } catch {
         return { state: 'unavailable' as const, source: 'inventory' as const, scope, observedAt, reason: 'not-loaded' as const };
