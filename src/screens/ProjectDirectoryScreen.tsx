@@ -200,7 +200,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [reviewError,setReviewError]=useState('');
   const [reviewReason,setReviewReason]=useState('');
   const [reviewId,setReviewId]=useState('');
-  const changeReview=async(project:DirectoryProject,action:'submit'|'withdraw'|'reopen')=>{
+  const changeReview=async(project:DirectoryProject,action:'submit'|'withdraw'|'reopen'|'approve'|'publish')=>{
     if(!canEdit||reviewBusy||!reviewReason.trim())return;
     const session=getSessionGeneration();
     setReviewBusy(true);setReviewError('');
@@ -290,7 +290,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
         </div>
 
         {canEdit && <div role="group" aria-label="Project review queue" className="flex flex-wrap gap-2">
-          {['All projects','Draft','Under Review','Withdrawn'].map(label => (
+          {['All projects','Draft','Under Review','Approved','Published','Withdrawn'].map(label => (
             <button key={label} type="button" aria-pressed={queue===label}
               onClick={()=>{setQueue(label); setVisibleCount(48);}}
               className={'min-h-11 rounded-lg border px-3 text-sm font-semibold '+(queue===label?'bg-[#B84514] text-white':'border-slate-300')}>
@@ -374,10 +374,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   }
                 />
                 {canEdit && prj.id.startsWith('TLC-PRJ-DRAFT-') && <div className="rounded-lg border p-3 text-sm">
-                  <p className="font-semibold">Private project · {(prj as DirectoryProject & {publicationState?:string}).publicationState||'Draft'}</p>
+                  <p className="font-semibold">{reviewState(prj)==='Published'?'Public project':'Private project'} · {(prj as DirectoryProject & {publicationState?:string}).publicationState||'Draft'}</p>
                   <button type="button" className="min-h-11 underline" disabled={reviewBusy} onClick={()=>{setReviewId(prj.id);setReviewReason('');setReviewError('');}}>Manage review</button>
-                  {reviewId===prj.id && <div className="space-y-2"><label className="block">Review reason<textarea maxLength={500} className="block w-full rounded border p-2" value={reviewReason} onChange={e=>setReviewReason(e.target.value)}/></label>
-                  <div className="flex flex-wrap gap-2"><button type="button" disabled={reviewBusy||!reviewReason.trim()||!['Draft','Withdrawn'].includes(reviewState(prj))} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'submit')}>Submit for review</button><button type="button" disabled={reviewBusy||!reviewReason.trim()||!['Under Review','Approved','Published'].includes(reviewState(prj))} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'withdraw')}>Withdraw</button><button type="button" disabled={reviewBusy||!reviewReason.trim()||(prj as DirectoryProject & {publicationState?:string}).publicationState!=='Withdrawn'} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'reopen')}>Reopen for editing</button></div>
+                  {reviewId===prj.id && <div className="space-y-2"><label className="block">{reviewState(prj)==='Under Review'?'For approval, enter the official HTTPS source you checked. For withdrawal, enter a reason.':'Review reason'}<textarea maxLength={500} className="block w-full rounded border p-2" value={reviewReason} onChange={e=>setReviewReason(e.target.value)}/></label>
+                  <div className="flex flex-wrap gap-2"><button type="button" disabled={reviewBusy||!reviewReason.trim()||!['Draft','Withdrawn'].includes(reviewState(prj))} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'submit')}>Submit for review</button>
+                    {reviewState(prj)==='Under Review' && <button type="button" className="min-h-11 rounded border px-3" disabled={reviewBusy||!reviewReason.trim().startsWith('https://')} onClick={()=>void changeReview(prj,'approve')}>I verified the source · Approve</button>}
+                    {reviewState(prj)==='Approved' && <button type="button" className="min-h-11 rounded bg-[#B84514] px-3 text-white" disabled={reviewBusy||!reviewReason.trim()} onClick={()=>{if(window.confirm('Publish '+prj.officialName+' in the public directory?')) void changeReview(prj,'publish');}}>Publish project</button>}
+                    <button type="button" disabled={reviewBusy||!reviewReason.trim()||!['Under Review','Approved','Published'].includes(reviewState(prj))} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'withdraw')}>Withdraw</button><button type="button" disabled={reviewBusy||!reviewReason.trim()||(prj as DirectoryProject & {publicationState?:string}).publicationState!=='Withdrawn'} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'reopen')}>Reopen for editing</button></div>
                   {reviewError && <p role="alert">{reviewError}</p>}<p className="text-xs">Approval and public publication are not enabled.</p></div>}
                 </div>}
                 {prj.developerStockStatus === 'Sold Out' && <div className="rounded-lg border p-3 text-sm"><p className="font-semibold">Developer stock sold out</p><p className="mt-1">Lease, resale and pre-leased opportunities may still be available.</p><a className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+prj.officialName+' in '+prj.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}

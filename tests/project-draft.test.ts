@@ -30,3 +30,15 @@ test('withdrawn drafts can reopen for editing with an audit event, but cannot by
  assert.equal(projectPublicationTransition({...publication,state:'Approved',action:'reopen'}),null);
  assert.equal(projectPublicationTransition({...publication,state:'Withdrawn',action:'publish'}),null);
 });
+
+test('public drafts require audited approval and release, without disclosing evidence',()=>{
+ const draft=parseProjectDraft({...input,developerName:'Example developer'})!;
+ const approve={from:'Under Review',to:'Approved',actorId:'admin',reason:'https://example.org/project',at:new Date().toISOString()} as const;
+ const publish={...approve,from:'Approved',to:'Published',reason:'checked'} as const;
+ const released={...draft,publicationState:'Published',publicationHistory:[approve,publish]};
+ assert.equal(directoryProjects([released],false).length,1);
+ assert.equal(JSON.stringify(directoryProjects([released],false)).includes('example.org'),false);
+ for(const project of [{...released,publicationState:'Withdrawn'},{...released,publicationHistory:[publish]},{...released,publicationHistory:[{...approve,reason:'unchecked'},publish]}]){
+  assert.equal(directoryProjects([project],false).length,0);
+ }
+});
