@@ -417,7 +417,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     return projects
       .filter(
         (pr) =>
-          pr.division==='Commercial' && (!pr.id.startsWith('TLC-PRJ-DRAFT-') || (pr as DirectoryProject & {publicationState?:string}).publicationState==='Published') && (pr.officialName.toLowerCase().includes(q) ||
+          pr.division==='Commercial' && (!pr.id.startsWith('TLC-PRJ-DRAFT-') || (pr as typeof pr & {publicationState?:string}).publicationState==='Published') && (pr.officialName.toLowerCase().includes(q) ||
           pr.locality.toLowerCase().includes(q) ||
           pr.developerName.toLowerCase().includes(q))
       )
