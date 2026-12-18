@@ -1412,6 +1412,47 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     });
   }
 
+  app.post('/api/projects/:id/sourcing',requirePermission(p=>
+    p.tokenVerified===true && p.status==='Active' && [UserRole.DEVELOPER,UserRole.SUPER_ADMIN].includes(p.role)
+  ),async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    try{
+      const principal=req.principal!;
+      const admin=principal.role===UserRole.SUPER_ADMIN;
+      const {action,revision=0,accountId,note=''}=req.body??{};
+      const allowed=admin?['list','approve','decline','revoke','review']:['list','apply','submit'];
+      if(!allowed.includes(action)||(!admin&&accountId!==undefined)){
+        res.status(403).json({ok:false});return;
+      }
+      const target=admin?(action==='list'?null:accountId):principal.id;
+      if((admin&&action!=='list'&&(typeof target!=='string'||!target||target===principal.id))||
+         !Number.isSafeInteger(revision)||revision<0||revision>2147483647||
+         typeof note!=='string'||note.length>1000||(['apply','submit'].includes(action)&&!note.trim())){
+        res.status(400).json({ok:false,message:'Check the application or update details.'});return;
+      }
+      const id=String(req.params.id);
+      const sheet=id.startsWith('prj-');
+      if(!db.sourcing||!principal.email||(sheet&&(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()))){
+        res.status(503).json({ok:false});return;
+      }
+      const projects=sheet?(await masterSheet.fetchActiveProjects(false)).projects:await db.listProjects();
+      const project=projects.find(p=>p.id===id&&p.division==='Commercial');
+      if(!project||(!admin&&isPrivateProjectDraft(project))){
+        res.status(404).json({ok:false});return;
+      }
+      const [current]=await db.applyProjectEdits([project]);
+      if(!current||((current.developerStockStatus==='Sold Out'||isPrivateProjectDraft(current))&&
+          (!admin||action==='approve'))){
+        res.status(409).json({ok:false,message:'Manager access is unavailable for this project.'});return;
+      }
+      const rows=await db.sourcing(project,principal.id,principal.email,target,action,revision,note.trim());
+      if(action!=='list'&&!rows.length){
+        res.status(409).json({ok:false,message:'Request changed or action unavailable. Reload the list.'});return;
+      }
+      res.json({ok:true,rows});
+    }catch{res.status(503).json({ok:false,message:'Could not confirm manager access. Reload before retrying.'});}
+  });
+
   app.post('/api/admin/projects', requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'), async (req,res) => {
     res.set('Cache-Control','private, no-store');
     try {
