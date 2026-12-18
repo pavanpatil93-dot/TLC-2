@@ -72,7 +72,9 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const statusOptions = Array.from(new Set(projects.filter(p => p.division === 'Commercial').map(p => p.constructionStatus).filter(Boolean))).sort();
   const [visibleCount, setVisibleCount] = useState(48);
   const [selectedProject, setSelectedProject] = useState<DirectoryProject | null>(null);
+  const reviewState = (project: DirectoryProject) => (project as DirectoryProject & {publicationState?:string}).publicationState ?? 'Draft';
   const [editing, setEditing] = useState<DirectoryProject | null>(null);
+  const lockIdentity = editing?.id.startsWith('TLC-PRJ-DRAFT-') ?? false;
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const canEdit = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
@@ -350,7 +352,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   commonPhotoCount={media.projectGallery.length}
                   towerCount={towerCount}
                   stats={stats}
-                  onEdit={canEdit ? () => openEditor(prj) : undefined}
+                  onEdit={canEdit && (!prj.id.startsWith('TLC-PRJ-DRAFT-') || reviewState(prj)==='Draft') ? () => openEditor(prj) : undefined}
                   onQuickView={() => setSelectedProject(prj)}
                   onOpenFullPage={() => openProjectPage(prj)}
                   onShareWhatsApp={
@@ -363,7 +365,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   <p className="font-semibold">Private project · {(prj as DirectoryProject & {publicationState?:string}).publicationState||'Draft'}</p>
                   <button type="button" className="min-h-11 underline" disabled={reviewBusy} onClick={()=>{setReviewId(prj.id);setReviewReason('');setReviewError('');}}>Manage review</button>
                   {reviewId===prj.id && <div className="space-y-2"><label className="block">Review reason<textarea maxLength={500} className="block w-full rounded border p-2" value={reviewReason} onChange={e=>setReviewReason(e.target.value)}/></label>
-                  <div className="flex flex-wrap gap-2"><button type="button" disabled={reviewBusy||!reviewReason.trim()} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'submit')}>Submit for review</button><button type="button" disabled={reviewBusy||!reviewReason.trim()} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'withdraw')}>Withdraw</button><button type="button" disabled={reviewBusy||!reviewReason.trim()||(prj as DirectoryProject & {publicationState?:string}).publicationState!=='Withdrawn'} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'reopen')}>Reopen for editing</button></div>
+                  <div className="flex flex-wrap gap-2"><button type="button" disabled={reviewBusy||!reviewReason.trim()||!['Draft','Withdrawn'].includes(reviewState(prj))} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'submit')}>Submit for review</button><button type="button" disabled={reviewBusy||!reviewReason.trim()||!['Under Review','Approved','Published'].includes(reviewState(prj))} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'withdraw')}>Withdraw</button><button type="button" disabled={reviewBusy||!reviewReason.trim()||(prj as DirectoryProject & {publicationState?:string}).publicationState!=='Withdrawn'} className="min-h-11 rounded border px-3" onClick={()=>void changeReview(prj,'reopen')}>Reopen for editing</button></div>
                   {reviewError && <p role="alert">{reviewError}</p>}<p className="text-xs">Approval and public publication are not enabled.</p></div>}
                 </div>}
                 {prj.developerStockStatus === 'Sold Out' && <div className="rounded-lg border p-3 text-sm"><p className="font-semibold">Developer stock sold out</p><p className="mt-1">Lease, resale and pre-leased opportunities may still be available.</p><a className="mt-2 inline-flex min-h-11 items-center font-semibold underline" href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, I would like to request lease, resale or pre-leased inventory at '+prj.officialName+' in '+prj.locality+'.')}`} target="_blank" rel="noopener noreferrer">Request inventory from TLC</a></div>}
@@ -482,7 +484,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               <input
                 type="text"
                 required
-                value={officialName}
+                readOnly={lockIdentity} value={officialName}
                 onChange={(e) => setOfficialName(e.target.value)}
                 className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
               />
@@ -513,7 +515,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 <label className="block font-medium mb-1">Locality</label>
                 <input
                   type="text"
-                  required value={locality}
+                  required readOnly={lockIdentity} value={locality}
                   onChange={(e) => setLocality(e.target.value)}
                   className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
                 />
@@ -568,7 +570,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             <label className="block font-medium">Expected possession<input className="mt-1 w-full min-h-11 rounded-lg border px-3 text-base bg-transparent" value={expectedPossession} onChange={e=>setExpectedPossession(e.target.value)}/></label>
             <label className="block font-medium">Configurations / specifications<textarea className="mt-1 w-full min-h-20 rounded-lg border p-3 text-base bg-transparent" value={configurationsSummary} onChange={e=>setConfigurationsSummary(e.target.value)}/></label>
             <fieldset className="space-y-3 border-t pt-3"><legend className="font-semibold text-sm">Building specifications &amp; developer stock</legend><label className="block font-medium">Developer stock<select className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs.developerStockStatus||''} onChange={e=>setProjectSpecs(v=>({...v,developerStockStatus:e.target.value}))}>{developerStockStates.map(x=><option key={x} value={x}>{x||'Not recorded'}</option>)}</select></label><p className="text-xs text-slate-500">Sold out affects developer stock only, not leasing or resale listings.</p>{projectSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<input maxLength={240} className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs[key]||''} onChange={e=>setProjectSpecs(v=>({...v,[key]:e.target.value}))}/></label>)}</fieldset>
-            {!editing && <p className="text-xs text-slate-600">New projects are saved privately for review. They are not published automatically.</p>}
+            {lockIdentity && <p className="text-xs text-slate-600">Project name and locality identify this private draft and cannot be edited here.</p>}
+              {!editing && <p className="text-xs text-slate-600">New projects are saved privately for review. They are not published automatically.</p>}
             {saveError && <p role="alert" className="text-red-600">{saveError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <button
