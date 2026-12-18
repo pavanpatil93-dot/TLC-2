@@ -1,3 +1,4 @@
+import { canManageFollowUps, parseFollowUp, followUpHistory, appendFollowUp, type FollowUp, type FollowUpInput } from './enquiryOperations.js';
 import type { ProjectContactRow } from './projectContactDirectory.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { sameEnquiryReplay, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
@@ -181,6 +182,7 @@ export interface TlcDataRepository {
   listEnquiries(): Promise<PropertyEnquiry[]>;
   getEnquiryById(id: string): Promise<PropertyEnquiry | null>;
   createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry>;
+  enquiryFollowUps?(id: string, actor: AuthenticatedPrincipal, input?: FollowUpInput): Promise<FollowUp[] | null>;
   updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null>;
   getIncompleteInventoryState(): Promise<{
     syncedAt: string | null;
@@ -1565,6 +1567,32 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       const existing = await safeQuery<{payload: PropertyEnquiry}>(`SELECT payload FROM tlc_enquiries WHERE id = $1 AND requester_id = $2`, [enquiry.id, enquiry.requesterId]);
       if (!existing[0] || !sameEnquiryReplay(existing[0].payload, enquiry)) throw new EnquiryRetryConflict();
       return existing[0].payload;
+    },
+
+    async enquiryFollowUps(id, actor, input) {
+      if (!canManageFollowUps(actor)) return null;
+      const change = input === undefined ? undefined : parseFollowUp(input);
+      if (change === null) throw Error('Invalid follow-up');
+      const client = await requirePool().connect();
+      try {
+        await client.query('BEGIN');
+        const profiles = await client.query<{email:string;role:string;status:string}>(
+          'SELECT email, role, status FROM tlc_user_profiles WHERE user_id=$1 FOR SHARE',[actor.id]);
+        const profile=profiles.rows[0];
+        if(profiles.rowCount!==1 || !profile || profile.status!=='Active' ||
+           profile.email.trim().toLowerCase()!==actor.email.trim().toLowerCase() ||
+           resolveAuthoritativeRole(profile.role,actor.email)!==actor.role) {
+          await client.query('ROLLBACK'); return null;
+        }
+        const result=await client.query<{payload:PropertyEnquiry}>(
+          "SELECT payload FROM tlc_enquiries WHERE id=$1 AND jsonb_typeof(payload)='object' AND payload->>'id'=$1 FOR UPDATE",[id]);
+        if(result.rowCount!==1){await client.query('ROLLBACK');return null;}
+        const history=followUpHistory(result.rows[0].payload);
+        const next=change?appendFollowUp(history,change,actor.id,new Date().toISOString()):history;
+        if(next!==history) await client.query("UPDATE tlc_enquiries SET payload=jsonb_set(payload,'{tlcFollowUps}',$2::jsonb,true) WHERE id=$1",[id,JSON.stringify(next)]);
+        await client.query('COMMIT'); return next;
+      } catch(err) {await client.query('ROLLBACK').catch(()=>{});throw err;}
+      finally {client.release();}
     },
 
     async updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null> {

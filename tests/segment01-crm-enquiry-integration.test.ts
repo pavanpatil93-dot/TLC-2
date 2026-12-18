@@ -178,3 +178,82 @@ test('PostgreSQL concurrent retries persist exactly one receipt; conflicting rep
   assert.equal((await pool.query('SELECT id FROM tlc_enquiries WHERE id=$1',[other.id])).rowCount,1);
   assert.equal((await repo.getEnquiryById(record.id))?.message,'Synthetic retry');
 }));
+
+test('PostgreSQL follow-ups serialize concurrent appends, preserve status, reject conflicting replay and revoked staff',()=>fixture(async(repo,pool,owner)=>{
+  const {canManageFollowUps,FollowUpConflict}=await import('../server/enquiryOperations.js');
+  assert.equal(canManageFollowUps(owner),false);
+  const admin=actor(UserRole.ADMIN,'Active',owner.id);
+  assert.equal(await repo.enquiryFollowUps!(row.id,admin),null);
+  await pool.query('UPDATE tlc_user_profiles SET role=$2 WHERE user_id=$1',[admin.id,admin.role]);
+  const first={requestId:'synthetic-first-0001',note:'Call client',dueDate:'2026-12-19'};
+  const second={requestId:'synthetic-second-002',note:'Verify requirement'};
+  await Promise.all([repo.enquiryFollowUps!(row.id,admin,first),repo.enquiryFollowUps!(row.id,admin,second),repo.enquiryFollowUps!(row.id,admin,first)]);
+  const list=await repo.enquiryFollowUps!(row.id,admin);
+  assert.equal(list?.length,2);
+  assert.ok(list?.some(v=>v.note===first.note&&v.dueDate===first.dueDate));
+  await assert.rejects(repo.enquiryFollowUps!(row.id,admin,{...first,note:'Changed'}),FollowUpConflict);
+  await repo.updateEnquiryStatus(row.id,'Closed',admin);
+  const saved=(await pool.query('SELECT status,payload FROM tlc_enquiries')).rows[0];
+  assert.equal(saved.status,'Closed');assert.equal(saved.payload.privateExtension,'PRIVATE_EXTENSION');assert.equal(saved.payload.tlcFollowUps.length,2);
+  await pool.query("UPDATE tlc_user_profiles SET status='Suspended' WHERE user_id=$1",[admin.id]);
+  assert.equal(await repo.enquiryFollowUps!(row.id,admin,first),null);
+  assert.equal(await repo.enquiryFollowUps!(row.id,admin),null);
+}));
+
+test('follow-up validation, idempotency, and internal projection',async()=>{
+  const {parseFollowUp,appendFollowUp,stripEnquiryInternal,FollowUpConflict}=await import('../server/enquiryOperations.js');
+  const input=parseFollowUp({requestId:'synthetic-request-001',note:'  Follow up  ',dueDate:'2026-12-19'});
+  assert.ok(input);assert.equal(input.note,'Follow up');
+  for(const invalid of [{...input,dueDate:'2026-02-30'},{...input,actorId:'forged'},{...input,note:'x'.repeat(1001)},{...input,requestId:'short'}]) assert.equal(parseFollowUp(invalid),null);
+  const entries=appendFollowUp([],input,'admin','now');
+  assert.equal(appendFollowUp(entries,input,'admin','later'),entries);
+  assert.throws(()=>appendFollowUp(entries,{...input,note:'different'},'admin','later'),FollowUpConflict);
+  assert.equal(appendFollowUp(entries,input,'another-admin','later').length,2);
+  const safe=stripEnquiryInternal({...row,tlcFollowUps:entries,retryFingerprint:'private',leadDelivery:'private'} as unknown as PropertyEnquiry);
+  assert.doesNotMatch(JSON.stringify(safe),/tlcFollowUps|retryFingerprint|leadDelivery|Follow up/);
+});
+
+test('authoritative project resolution supports sold-out and reviewed sheet projects but rejects duplicates and private drafts',async()=>{
+  const {resolveEnquiryProject}=await import('../server/enquiryOperations.js');
+  const p={id:'prj-1',officialName:'Synthetic Park',locality:'Kharadi',division:'Commercial',verificationStatus:'Needs Review',developerStockStatus:'Sold Out'} as import('../src/types/tlc.js').DirectoryProject;
+  assert.equal(resolveEnquiryProject([p],[p],'prj-1'),p);
+  assert.equal(resolveEnquiryProject([p],[p],'synthetic-park-kharadi'),p);
+  assert.equal(resolveEnquiryProject([p],[p],'%'),null);
+  const other={...p,id:'prj-2'};
+  assert.equal(resolveEnquiryProject([p,other],[p,other],'synthetic-park'),null);
+  assert.equal(resolveEnquiryProject([p,p],[p,p],'prj-1'),null);
+  const draft={...p,id:'TLC-PRJ-DRAFT-x'};
+  assert.equal(resolveEnquiryProject([draft],[draft],draft.id),null);
+  assert.equal(resolveEnquiryProject([p],[{...p,division:'Residential'}],'prj-1'),null);
+});
+
+test('reconciliation counts duplicates and unconfirmed identities without disclosing inventory',async()=>{
+  const {reconciliationStatus}=await import('../server/enquiryOperations.js');
+  const p={id:'a',propertyCode:'A',priceOrRent:0,builtUpAreaSqFt:0} as PropertyItem;
+  const q={...p,id:'b',propertyCode:'B'};
+  const summary=reconciliationStatus([p,q,{...q,id:'c'}],new Set(['A','B','C']));
+  assert.equal(summary.storedRows,3);assert.equal(summary.identityRejectedRows,2);
+  assert.equal(summary.matchedConfirmedCodes,1);assert.equal(summary.unmatchedConfirmedCodes,2);
+  assert.equal(summary.confirmedInvalidAmount,1);assert.equal(summary.confirmedMissingBuiltUpArea,1);
+  assert.equal(summary.inventoryWriteEnabled,false);
+});
+
+test('HTTP follow-up and reconciliation endpoints enforce authorization and do not cache private responses',async()=>{
+  let principal:AuthenticatedPrincipal|null=actor(UserRole.OWNER), calls=0;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>principal},
+    db:{isConfigured:()=>true,listProperties:async()=>[],enquiryFollowUps:async()=>{calls++;return [];}},
+    masterSheet:{isAuthorizedSheet:()=>true,isConfigured:()=>true,confirmedInventoryCodes:async()=>new Set(['A'])}} as unknown as TlcServerDeps;
+  const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
+  try {
+    await once(server,'listening');const address=server.address();assert.ok(address&&typeof address!=='string');
+    const req=(path:string,body?:unknown)=>fetch('http://127.0.0.1:'+address.port+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer synthetic','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const follow='/api/admin/enquiries/enq-a/follow-ups', recon='/api/admin/inventory/reconciliation-status';
+    assert.equal((await req(follow)).status,403);assert.equal((await req(recon)).status,403);assert.equal(calls,0);
+    principal=actor(UserRole.ADMIN);
+    assert.equal((await req(follow,{note:'invalid'})).status,400);assert.equal(calls,0);
+    const good=await req(follow,{requestId:'synthetic-request-001',note:'Call'});assert.equal(good.status,200);assert.match(good.headers.get('cache-control')||'',/no-store/);assert.equal(calls,1);
+    assert.equal((await req(recon)).status,403);
+    principal=actor(UserRole.SUPER_ADMIN);
+    const r=await req(recon);assert.equal(r.status,200);assert.match(r.headers.get('cache-control')||'',/no-store/);assert.equal((await r.json()).unmatchedConfirmedCodes,1);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
+});
