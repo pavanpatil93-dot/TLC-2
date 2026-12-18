@@ -417,7 +417,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     return projects
       .filter(
         (pr) =>
-          pr.division==='Commercial' && !pr.id.startsWith('TLC-PRJ-DRAFT-') && (pr.officialName.toLowerCase().includes(q) ||
+          pr.division==='Commercial' && (!pr.id.startsWith('TLC-PRJ-DRAFT-') || (pr as typeof pr & {publicationState?:string}).publicationState==='Published') && (pr.officialName.toLowerCase().includes(q) ||
           pr.locality.toLowerCase().includes(q) ||
           pr.developerName.toLowerCase().includes(q))
       )
@@ -1405,7 +1405,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <label className="block font-medium">Power load (kW)<input type="number" min="0" step="any" value={powerLoadKw} onChange={e=>setPowerLoadKw(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label></>}
               </div>}
 
-              {!isResi && <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t pt-3"><legend className="font-semibold text-sm">Unit facilities &amp; compliance</legend>{unitSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<select value={unitSpecs[key]||''} onChange={e=>setUnitSpecs(v=>({...v,[key]:e.target.value}))} className="mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base">{(legalSpecificationField(key)?legalEvidenceStates:specificationStates).filter(v=>v!=='Verified by TLC'||canApprove).map(v=><option key={v} value={v}>{v||'Not recorded'}</option>)}</select></label>)}<p className="text-xs text-slate-500 sm:col-span-2">Compliance status is an internal record, not a certification. Confirm source documents before verification.</p></fieldset>}
+              {!isResi && <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t pt-3"><legend className="font-semibold text-sm">Unit facilities &amp; compliance</legend>{unitSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<select value={unitSpecs[key]||''} onChange={e=>{const value=e.currentTarget.value;setUnitSpecs(v=>({...v,[key]:value}));}} className="mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base">{(legalSpecificationField(key)?legalEvidenceStates:specificationStates).filter(v=>v!=='Verified by TLC'||canApprove).map(v=><option key={v} value={v}>{v||'Not recorded'}</option>)}</select></label>)}<p className="text-xs text-slate-500 sm:col-span-2">Compliance status is an internal record, not a certification. Confirm source documents before verification.</p></fieldset>}
               {/* Dynamic Commercial Office Specs */}
               {!isResi && !isShop && (
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">

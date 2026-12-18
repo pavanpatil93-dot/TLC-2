@@ -37,6 +37,10 @@ test('public drafts require audited approval and release, without disclosing evi
  const publish={...approve,from:'Approved',to:'Published',reason:'checked'} as const;
  const released={...draft,publicationState:'Published',publicationHistory:[approve,publish]};
  assert.equal(directoryProjects([released],false).length,1);
+ const result=directoryProjects([released],false)[0];
+ assert.equal(Reflect.get(result,'publicationState'),'Published');
+ assert.equal('publicationHistory' in result,false);
+ assert.equal(directoryProjects([{...released,publicationState:'Approved'}],false).length,0);
  assert.equal(JSON.stringify(directoryProjects([released],false)).includes('example.org'),false);
  for(const project of [{...released,publicationState:'Withdrawn'},{...released,publicationHistory:[publish]},{...released,publicationHistory:[{...approve,reason:'unchecked'},publish]}]){
   assert.equal(directoryProjects([project],false).length,0);
