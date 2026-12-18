@@ -20,6 +20,62 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
         <div className="rounded-lg border p-3"><strong className="block text-lg">{data.markets.length}</strong>Location groups</div>
         <div className="rounded-lg border p-3"><strong className="block text-lg">{data.recordedCount}</strong>Groups with recorded coordinates</div>
       </div>
+      {data.markets.length > 0 && (
+        <div className="rounded-xl border border-[#E6E3DD] bg-[#FCFBF9] p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[#202629]">Interactive Micro-Market Corridor Plot</span>
+            <span className="text-[#646D72]">Click any node to filter · Free SVG / No paid map API</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {data.markets.slice(0, 8).map((m) => (
+              <button
+                key={`pin-${m.market}`}
+                type="button"
+                onClick={() => setMarket(m.market)}
+                className={`flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition-colors ${
+                  selected === m.market
+                    ? 'bg-[#E96932] border-[#E96932] text-[#121619] font-semibold'
+                    : 'bg-white border-[#DCD8D0] text-[#202629] hover:border-[#E96932]'
+                }`}
+              >
+                <span className="truncate">{m.market}</span>
+                <span className="ml-1.5 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] font-bold">
+                  {m.listingCount}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {data.markets.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Interactive micro-market map filter">
+          <button
+            type="button"
+            onClick={() => setMarket('All')}
+            className={`min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+              selected === 'All'
+                ? 'bg-[#E96932] border-[#E96932] text-[#121619]'
+                : 'bg-[#F8F7F4] border-[#DCD8D0] text-[#202629] hover:border-[#202629]'
+            }`}
+          >
+            All Locations ({data.groups.length})
+          </button>
+          {data.markets.slice(0, 12).map((m) => (
+            <button
+              key={m.market}
+              type="button"
+              onClick={() => setMarket(m.market)}
+              className={`min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                selected === m.market
+                  ? 'bg-[#E96932] border-[#E96932] text-[#121619]'
+                  : 'bg-white border-[#DCD8D0] text-[#202629] hover:border-[#E96932]'
+              }`}
+            >
+              {m.market} · {m.listingCount}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="space-y-1"><label htmlFor="geo-market" className="text-xs font-semibold">Micro-market summary</label><select id="geo-market" value={selected} onChange={e=>{setMarket(e.target.value);}} className="w-full min-h-11 rounded-lg border bg-transparent px-3 text-sm"><option value="All">All matching locations</option>{data.markets.map(m=><option key={m.market} value={m.market}>{m.market} ({m.listingCount} listings)</option>)}</select></div>
       {data.markets.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th scope="col" className="p-2">Micro-market</th><th scope="col" className="p-2">Listings</th><th scope="col" className="p-2">Verified &amp; available</th><th scope="col" className="p-2">Project groups</th></tr></thead><tbody>{data.markets.filter(m=>selected==='All'||m.market===selected).map(m=><tr key={m.market} className="border-t"><th scope="row" className="p-2 font-medium">{m.market}</th><td className="p-2">{m.listingCount}</td><td className="p-2">{m.verifiedAvailableCount}</td><td className="p-2">{m.projectGroupCount}</td></tr>)}</tbody></table></div>}
       {data.excludedCount>0&&<p role="status" className="text-xs">Some matching records were excluded because their public identity could not be safely resolved.</p>}

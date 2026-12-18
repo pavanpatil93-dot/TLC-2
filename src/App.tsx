@@ -19,6 +19,10 @@ import { CompareScreen } from './screens/CompareScreen';
 import { ClientMatcherScreen } from './screens/ClientMatcherScreen';
 import { PublicRequirementRecommendations } from './components/PublicRequirementRecommendations';
 import { SavedScreen } from './screens/SavedScreen';
+import { FlexCoworkingScreen } from './screens/FlexCoworkingScreen';
+import { CommercialServicesScreen } from './screens/CommercialServicesScreen';
+import { ShortsFeedView } from './features/shorts/ShortsFeedView';
+import { createShortsHttpLoader } from './features/shorts/shortsHttpLoader';
 import { ProjectDirectoryScreen } from './screens/ProjectDirectoryScreen';
 import { CrmWorkspaceScreen } from './screens/CrmWorkspaceScreen';
 import { DealPipelineScreen } from './screens/DealPipelineScreen';
@@ -159,6 +163,12 @@ export const TlcWorkspaceRouter: React.FC = () => {
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
+      case 'shorts':
+        return <ShortsFeedView loadPage={createShortsHttpLoader()} />;
+      case 'flex':
+        return <FlexCoworkingScreen />;
+      case 'services':
+        return <CommercialServicesScreen />;
       case 'compare':
         return (
           <CompareScreen
