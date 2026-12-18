@@ -1942,14 +1942,14 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => onNavigate('projects')}
+                onClick={() => setRoute('projects')}
                 className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
               >
                 My Projects
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('enquiries')}
+                onClick={() => setRoute('enquiries')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
                 Project Enquiries ({enquiries.length})
@@ -1971,21 +1971,21 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => onNavigate('upload')}
+                onClick={() => setRoute('upload')}
                 className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
               >
                 List Property Free
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('my-listings')}
+                onClick={() => setRoute('my-listings')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
-                My Properties ({myProperties.length})
+                My Properties ({properties.length})
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('enquiries')}
+                onClick={() => setRoute('enquiries')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
                 My Enquiries ({enquiries.length})
@@ -2009,21 +2009,21 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => onNavigate('upload')}
+                onClick={() => setRoute('upload')}
                 className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
               >
                 List Property Free
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('my-listings')}
+                onClick={() => setRoute('my-listings')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
-                My Inventory ({myProperties.length})
+                My Inventory ({properties.length})
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('enquiries')}
+                onClick={() => setRoute('enquiries')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
                 My Enquiries ({enquiries.length})
