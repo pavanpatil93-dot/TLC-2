@@ -552,6 +552,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     buaNum,
     saleableArea,
     amountNum,
+    priceMode,
+    canApprove,
     preLeasedRent,
     savedDeposit,
     savedDepositText,
