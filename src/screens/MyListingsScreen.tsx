@@ -53,7 +53,10 @@ function ReviewedListingEdit({item,submit}:{item:PropertyItem;submit:(id:string,
     setBusy(true);try{if(await submit(item.id,patch)){setExpanded(false);setDraft({});}else setError('Changes were not confirmed. Refresh your listing before retrying.');}catch{setError('Changes were not confirmed. Refresh before retrying.');}finally{setBusy(false);}
   };
   return <div className="w-full">
-    <button type="button" aria-expanded={expanded} onClick={()=>{setExpanded(v=>!v);setError('');}} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Edit price &amp; specifications</button>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" aria-expanded={expanded} onClick={()=>{setExpanded(v=>!v);setError('');}} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Edit price &amp; specifications</button>
+      <a href={`mailto:support@theleasingcompany.in?subject=${encodeURIComponent(`Request edit: ${item.propertyCode || item.id}`)}`} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Request edit</a>
+    </div>
     {expanded&&<form onSubmit={save} className="mt-2 grid gap-2 rounded-lg border p-3 text-xs sm:grid-cols-2">
       <p className="sm:col-span-2">Enter only the values you want to change. Updated listings return to TLC verification before going live. Existing photos and confidential details are not overwritten.</p>
       {fields.map(([key,label])=><label key={key} className="space-y-1">{label}<input type="number" min="0" step={key==='bathrooms'?'1':'any'} value={draft[key]??''} placeholder={item[key]==null?'Not recorded':String(item[key])} onChange={e=>{const value=e.currentTarget.value;setDraft(d=>({...d,[key]:value}));}} className="block w-full min-h-11 rounded-lg border bg-transparent px-2 text-base"/></label>)}
