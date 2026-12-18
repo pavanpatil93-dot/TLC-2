@@ -147,6 +147,7 @@ export interface TlcDataRepository {
     }
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
+  sourcing?(project:DirectoryProject,actor:string,email:string,target:string|null,action:string,revision:number,note:string):Promise<{account_id:string;state:string}[]>;
   privateContacts?(project: DirectoryProject, change?: {revision:number;contacts:unknown[];actor:string}): Promise<{revision:number;contacts:unknown[]}|null>;
   createProjectDraft(project: DirectoryProject): Promise<boolean>;
   transitionProjectDraft?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
@@ -1007,6 +1008,32 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       };
       await this.upsertProperty(updated);
       return updated;
+    },
+
+    async sourcing(project,actor,email,target,action,revision,note) {
+      const key=[project.id,project.officialName,project.locality];
+      if(action==='list'){
+        return safeQuery<{account_id:string;state:string}>(
+          `SELECT account_id,account_email,affiliation,state,proposal,revision,updated_at
+           FROM tlc_metrics.sourcing_requests WHERE project_id=$1 AND source_name=$2 AND locality=$3
+           AND ($4::text IS NULL OR account_id=$4) ORDER BY updated_at DESC`,[...key,target]);
+      }
+      if(action==='apply'){
+        return safeQuery<{account_id:string;state:string}>(
+          `INSERT INTO tlc_metrics.sourcing_requests(project_id,source_name,locality,account_id,account_email,affiliation,last_actor)
+           VALUES($1,$2,$3,$4,$5,$6,$4) ON CONFLICT DO NOTHING RETURNING account_id,state`,[...key,actor,email,note]);
+      }
+      return safeQuery<{account_id:string;state:string}>(
+        `UPDATE tlc_metrics.sourcing_requests SET
+         state=CASE $6 WHEN 'approve' THEN 'Approved' WHEN 'decline' THEN 'Declined' WHEN 'revoke' THEN 'Revoked' ELSE state END,
+         proposal=CASE $6 WHEN 'submit' THEN $7 WHEN 'review' THEN '' ELSE proposal END,
+         revision=revision+1,updated_at=now(),last_actor=$8
+         WHERE project_id=$1 AND source_name=$2 AND locality=$3 AND account_id=$4 AND revision=$5
+         AND ((state='Pending' AND $6 IN ('approve','decline')) OR
+              (state='Approved' AND $6='revoke') OR
+              (state='Approved' AND $6='submit' AND proposal='' AND account_id=$8 AND account_email=$9) OR
+              ($6='review' AND proposal<>''))
+         RETURNING account_id,state`,[...key,target,revision,action,note,actor,email]);
     },
 
     async privateContacts(project, change) {
