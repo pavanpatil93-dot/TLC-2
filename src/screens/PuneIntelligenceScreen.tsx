@@ -71,6 +71,60 @@ function summarizeMarkets(properties: PropertyItem[], transaction: MarketTransac
   return [...groups.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
+type MarketTransaction = 'All' | StandardTransactionType;
+
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function eligibleInventory(property: PropertyItem): boolean {
+  return property.portfolio === 'Commercial' &&
+    property.approvalStatus === 'Approved' &&
+    property.verificationStatus === VerificationStatus.VERIFIED &&
+    property.availabilityStatus === AvailabilityStatus.AVAILABLE &&
+    property.archiveStatus === ArchiveStatus.ACTIVE &&
+    !property.sourceMissingFromMasterSheet;
+}
+
+function askingRate(property: PropertyItem): number | null {
+  const amount = primaryAmountForProperty(property);
+  const area = property.builtUpAreaSqFt;
+  if (area == null || !Number.isFinite(area) || area <= 0 || !Number.isFinite(amount) || amount <= 0) return null;
+  const rate = amount / area;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+function summarizeMarkets(properties: PropertyItem[], transaction: MarketTransaction) {
+  const groups = new Map<string, { name: string; count: number; leaseCount: number; saleCount: number; preLeasedCount: number; leaseRates: number[]; saleRates: number[]; preLeasedRates: number[] }>();
+  const seen = new Set<string>();
+  for (const property of properties) {
+    if (!eligibleInventory(property) || seen.has(property.id)) continue;
+    const tx = resolveStandardTransactionType(property.transactionType, property.tab);
+    if (transaction !== 'All' && tx !== transaction) continue;
+    seen.add(property.id);
+    const name = property.location.trim().replace(/\s+/g, ' ') || 'Location not specified';
+    const key = name.toLowerCase();
+    const group = groups.get(key) ?? { name, count: 0, leaseCount: 0, saleCount: 0, preLeasedCount: 0, leaseRates: [], saleRates: [], preLeasedRates: [] };
+    group.count++;
+    const rate = askingRate(property);
+    if (tx === StandardTransactionType.LEASE) {
+      group.leaseCount++;
+      if (rate !== null) group.leaseRates.push(rate);
+    } else if (tx === StandardTransactionType.PRE_LEASED_SALE) {
+      group.preLeasedCount++;
+      if (rate !== null) group.preLeasedRates.push(rate);
+    } else {
+      group.saleCount++;
+      if (rate !== null) group.saleRates.push(rate);
+    }
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 export const PuneIntelligenceScreen: React.FC = () => {
   const { properties, metroStations, inventoryLoadError } = useTlcStore();
 
