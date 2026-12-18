@@ -520,7 +520,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               <div>
                 <h3 className="text-base font-bold">{editing ? 'Edit project' : 'Add Directory Project'}</h3>
                 <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  Completeness: {Math.round(([name, developerName, locality, status, reraNumber].filter((v) => Boolean(String(v || '').trim())).length / 5) * 100)}%
+                  Completeness: {Math.round((([name, developerName, locality, status, reraNumber, areaRange, priceRange, expectedPossession, configurationsSummary].filter((v) => Boolean(String(v || '').trim())).length + (Object.values(projectSpecs).some((v) => Boolean(String(v || '').trim())) ? 1 : 0)) / 10) * 100)}%
                 </p>
               </div>
               <button type="button" onClick={()=>{if(!saving)closeEditor();}}>
