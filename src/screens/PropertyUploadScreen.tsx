@@ -254,11 +254,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     clearOffer();setPicked(true);setKindPicked(true);
     setPropertyCode(item.propertyCode);
     setSelectedProjectId(item.projectId || '');
-    setProjectName(item.projectName);
+    setProjectName(item.projectName || '');
     setTowerName(item.towerName || extractTowerFromUnitOrProperty(item));
-    setProjectSearch(item.projectName);
+    setProjectSearch(item.projectName || '');
     setDeveloperName(item.developerName || '');
-    setLocation(item.location || 'Kharadi');
+    setLocation(item.location || '');
     setUnitNumber(item.unitNumber || '');
     setFloor(item.floor || '');
     setPropertyType(item.propertyType || 'Office');
