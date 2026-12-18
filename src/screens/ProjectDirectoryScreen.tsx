@@ -172,13 +172,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [configurationsSummary,setConfigurationsSummary]=useState('');
   const openEditor = (project: DirectoryProject) => {
     setEditing(project);setProjectSpecs(Object.fromEntries([...projectSpecificationFields.map(([k])=>[k,project[k]||'']),['developerStockStatus',project.developerStockStatus||'']]));
-    setOfficialName(project.officialName);
-    setDeveloperName(project.developerName);
-    setLocality(project.locality);
-    setReraNumber(project.reraNumber);
+    setOfficialName(project.officialName ?? '');
+    setDeveloperName(project.developerName ?? '');
+    setLocality(project.locality ?? '');
+    setReraNumber(project.reraNumber ?? '');
     setConstructionStatus(project.constructionStatus);
-    setAreaRange(project.areaRange);
-    setPriceRange(project.priceRange);
+    setAreaRange(project.areaRange ?? '');
+    setPriceRange(project.priceRange ?? '');
     setExpectedPossession(project.expectedPossession || '');setConfigurationsSummary(project.configurationsSummary || '');
     setSaveError('');
     setAddOpen(true);
@@ -215,12 +215,20 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     finally{setReviewBusy(false);}
   };
 
+    const fields:Record<string,string>={officialName,developerName,locality,reraNumber,constructionStatus,areaRange,priceRange,expectedPossession,configurationsSummary,...projectSpecs};
+    const changes=editing?Object.fromEntries(Object.entries(fields).filter(([k,v])=>v.trim()!==String(editing[k as keyof DirectoryProject]??'').trim())):fields;
+    const reviewRows=Object.entries(changes).filter(([,value])=>editing||value.trim());
+    const labels:Record<string,string>={
+      ...Object.fromEntries(projectSpecificationFields),officialName:'Project name',developerName:'Developer',
+      locality:'Locality',reraNumber:'RERA number',constructionStatus:'Construction status',
+      areaRange:'Area range',priceRange:'Price guidance',expectedPossession:'Expected possession',
+      configurationsSummary:'Configurations',developerStockStatus:'Developer stock'
+    };
+
   const handleAddProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit || !officialName.trim() || !locality.trim() || !constructionStatus || saving) return;
     const session=getSessionGeneration();
-    const fields={officialName,developerName,locality,reraNumber,constructionStatus,areaRange,priceRange,expectedPossession,configurationsSummary,...projectSpecs};
-    const changes=editing?Object.fromEntries(Object.entries(fields).filter(([k,v])=>v.trim()!==String(editing[k as keyof typeof fields]??'').trim())):fields;
     if(editing&&!Object.keys(changes).length){closeEditor();return;}
     setSaving(true);setSaveError('');
     try {
@@ -589,9 +597,22 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             </div>
             <label className="block font-medium">Expected possession<input className="mt-1 w-full min-h-11 rounded-lg border px-3 text-base bg-transparent" value={expectedPossession} onChange={e=>setExpectedPossession(e.target.value)}/></label>
             <label className="block font-medium">Configurations / specifications<textarea className="mt-1 w-full min-h-20 rounded-lg border p-3 text-base bg-transparent" value={configurationsSummary} onChange={e=>setConfigurationsSummary(e.target.value)}/></label>
-            <fieldset className="space-y-3 border-t pt-3"><legend className="font-semibold text-sm">Building specifications &amp; developer stock</legend><label className="block font-medium">Developer stock<select className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs.developerStockStatus||''} onChange={e=>setProjectSpecs(v=>({...v,developerStockStatus:e.target.value}))}>{developerStockStates.map(x=><option key={x} value={x}>{x||'Not recorded'}</option>)}</select></label><p className="text-xs text-slate-500">Sold out affects developer stock only, not leasing or resale listings.</p>{projectSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<input maxLength={240} className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs[key]||''} onChange={e=>setProjectSpecs(v=>({...v,[key]:e.target.value}))}/></label>)}</fieldset>
+            <fieldset className="space-y-3 border-t pt-3"><legend className="font-semibold text-sm">Building specifications &amp; developer stock</legend><label className="block font-medium">Developer stock<select className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs.developerStockStatus||''} onChange={e=>{const value=e.currentTarget.value;setProjectSpecs(v=>({...v,developerStockStatus:value}));}}>{developerStockStates.map(x=><option key={x} value={x}>{x||'Not recorded'}</option>)}</select></label><p className="text-xs text-slate-500">Sold out affects developer stock only, not leasing or resale listings.</p>{projectSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<input maxLength={240} className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs[key]||''} onChange={e=>{const value=e.currentTarget.value;setProjectSpecs(v=>({...v,[key]:value}));}}/></label>)}</fieldset>
             {lockIdentity && <p className="text-xs text-slate-600">Project name and locality identify this private draft and cannot be edited here.</p>}
               {!editing && <p className="text-xs text-slate-600">New projects are saved privately for review. They are not published automatically.</p>}
+            <details className="rounded-lg border p-3">
+              <summary className="cursor-pointer font-semibold">{editing?'Review changes':'Preview draft'} ({reviewRows.length})</summary>
+              <dl className="divide-y">
+                {reviewRows.map(([key,value])=>{
+                  const previous=String(editing?.[key as keyof DirectoryProject]??'').trim();
+                  return <div key={key} className="py-2 break-words">
+                    <dt className="text-xs font-semibold">{labels[key]||key}</dt>
+                    {previous && <dd><del>{previous}</del></dd>}
+                    <dd>{value.trim()||'Will be cleared'}</dd>
+                  </div>;
+                })}
+              </dl>
+            </details>
             {saveError && <p role="alert" className="text-red-600">{saveError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <button
