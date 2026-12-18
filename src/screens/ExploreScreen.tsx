@@ -343,27 +343,27 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2" aria-label="Active filters">
               <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Active:</span>
               {txMode !== 'All' && (
-                <button type="button" onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label={`Remove ${txMode} filter`} onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {txMode} <span aria-hidden="true">×</span>
                 </button>
               )}
               {publicType !== 'All' && (
-                <button type="button" onClick={() => { setPublicType('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label={`Remove ${publicType} filter`} onClick={() => { setPublicType('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {publicType} <span aria-hidden="true">×</span>
                 </button>
               )}
               {filter.locations.map((loc) => (
-                <button key={loc} type="button" onClick={() => toggleLocation(loc)} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button key={loc} type="button" aria-label={`Remove ${loc} location filter`} onClick={() => toggleLocation(loc)} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {loc} <span aria-hidden="true">×</span>
                 </button>
               ))}
               {filter.maxBudget !== null && (
-                <button type="button" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label="Remove budget cap filter" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   Budget cap <span aria-hidden="true">×</span>
                 </button>
               )}
               {(filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
-                <button type="button" onClick={() => setFilter(f => ({ ...f, minAreaSqFt: null, maxAreaSqFt: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label="Remove area filter" onClick={() => setFilter(f => ({ ...f, minAreaSqFt: null, maxAreaSqFt: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   Area filter <span aria-hidden="true">×</span>
                 </button>
               )}
