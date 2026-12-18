@@ -32,7 +32,6 @@ const ALLOWED_ROLES = new Set<UserRole>([
   UserRole.SUPER_ADMIN,
   UserRole.ADMIN,
   UserRole.COMMERCIAL_MANAGER,
-  UserRole.RESIDENTIAL_MANAGER,
   UserRole.SALES_EXECUTIVE,
 ]);
 
@@ -91,6 +90,21 @@ export interface CreateBrokerageLedgerRouterDeps {
 
 export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDeps): Router {
   const router = Router();
+  const dealLocks = new Map<string, Promise<void>>();
+
+  const withDealLock = async <T>(dealId: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = dealLocks.get(dealId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((res) => { release = res; });
+    dealLocks.set(dealId, prev.then(() => next));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (dealLocks.get(dealId) === next) dealLocks.delete(dealId);
+    }
+  };
 
   const requireLedgerAccess = (req: Request, res: Response): BrokerageLedgerPrincipal | null => {
     const principal = deps.getPrincipal(req);
@@ -228,46 +242,55 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
-    const deal = await deps.store.getDeal(String(req.params.dealId));
-    if (!deal) {
-      res.status(404).json({ error: 'Deal not found.' });
-      return;
-    }
+    const dealId = String(req.params.dealId);
+    await withDealLock(dealId, async () => {
+      const deal = await deps.store.getDeal(dealId);
+      if (!deal) {
+        res.status(404).json({ error: 'Deal not found.' });
+        return;
+      }
 
-    const amount = typeof req.body?.amount === 'number' ? req.body.amount : Number(req.body?.amount);
-    const receivedAt = typeof req.body?.receivedAt === 'string' ? req.body.receivedAt.trim() : '';
-    const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
+      const amount = typeof req.body?.amount === 'number' ? req.body.amount : Number(req.body?.amount);
+      const receivedAt = typeof req.body?.receivedAt === 'string' ? req.body.receivedAt.trim() : '';
+      const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
 
-    const validation = validateBrokerageReceipt(deal, { amount, receivedAt, reference });
-    if (!validation.ok) {
-      res.status(400).json({ error: validation.error });
-      return;
-    }
+      const validation = validateBrokerageReceipt(deal, { amount, receivedAt, reference });
+      if (!validation.ok) {
+        res.status(400).json({ error: validation.error });
+        return;
+      }
 
-    const now = new Date().toISOString();
-    const payment: CrmBrokeragePayment = {
-      id: `rcpt_${crypto.randomUUID()}`,
-      receivedAt,
-      amount,
-      reference,
-      recordedBy: principal.userId ?? principal.role,
-    };
+      const now = new Date().toISOString();
+      const payment: CrmBrokeragePayment = {
+        id: `rcpt_${crypto.randomUUID()}`,
+        receivedAt,
+        amount,
+        reference,
+        recordedBy: principal.userId ?? principal.role,
+      };
 
-    deal.payments = [...(deal.payments ?? []), payment];
-    deal.updatedAt = now;
-    deal.auditHistory.push({
-      id: `audit_${crypto.randomUUID()}`,
-      dealId: deal.id,
-      action: 'receipt.recorded',
-      actorId: principal.userId ?? 'unknown',
-      actorRole: principal.role,
-      timestamp: now,
-      details: { paymentId: payment.id, amount, receivedAt, reference },
+      deal.payments = [...(deal.payments ?? []), payment];
+      deal.updatedAt = now;
+      deal.auditHistory.push({
+        id: `audit_${crypto.randomUUID()}`,
+        dealId: deal.id,
+        action: 'receipt.recorded',
+        actorId: principal.userId ?? 'unknown',
+        actorRole: principal.role,
+        timestamp: now,
+        details: {
+          paymentId: payment.id,
+          amount,
+          receivedAt,
+          reference,
+          side: req.body?.side === 'Client' ? 'Client' : 'Owner',
+        },
+      });
+
+      const saved = await deps.store.saveDeal(deal);
+      const summary = summarizeBrokerageLedger([saved]);
+      res.status(201).json({ deal: saved, payment, summary });
     });
-
-    const saved = await deps.store.saveDeal(deal);
-    const summary = summarizeBrokerageLedger([saved]);
-    res.status(201).json({ deal: saved, payment, summary });
   });
 
   router.post('/deals/:dealId/reconcile', async (req: Request, res: Response) => {

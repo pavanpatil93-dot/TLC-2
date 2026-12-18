@@ -36,7 +36,7 @@ test('unauthenticated and non-staff roles are denied access to brokerage ledger'
     await anon.close();
   }
 
-  for (const role of [UserRole.GUEST, UserRole.CLIENT, UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER]) {
+  for (const role of [UserRole.GUEST, UserRole.CLIENT, UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER, UserRole.RESIDENTIAL_MANAGER]) {
     const srv = await startTestServer({ userId: 'u1', role, status: 'Active', tokenVerified: true });
     try {
       const res = await fetch(`${srv.url}/api/crm/deals`);
