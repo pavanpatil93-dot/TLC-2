@@ -1,3 +1,4 @@
+import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
@@ -1375,9 +1376,33 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // TLC Master Sheet without mandatory project verification (individual
   // property verification & confidential data protections remain enforced).
   // =========================================================================
+  // Central read-only POC directory: private, live-identity-bound, no schema
+  // duplication and no provider calls with phone numbers or contact names.
+  app.get('/api/admin/project-contacts', requirePermission(p=>p.tokenVerified===true &&
+    p.role===UserRole.SUPER_ADMIN && p.status==='Active'),async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    const page=contactDirectoryPage(req.query);
+    if(!page){res.status(400).json({ok:false,code:'INVALID_DIRECTORY_PAGE'});return;}
+    try{
+      if(!db.listPrivateProjectContactRows||!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){
+        res.status(503).json({ok:false,code:'CONTACT_DIRECTORY_UNAVAILABLE'});return;
+      }
+      const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+      // Reject an empty authoritative snapshot. Never expose stale sheet identities.
+      if(!live.projects.some(p=>p.division==='Commercial')){
+        res.status(503).json({ok:false,code:'CONTACT_DIRECTORY_UNAVAILABLE'});return;
+      }
+      const sources=[...live.projects,...stored.filter(p=>!p.id.startsWith('prj-'))].filter(p=>p.division==='Commercial');
+      const [effective,rows]=await Promise.all([db.applyProjectEdits(sources),db.listPrivateProjectContactRows(sources.map(p=>p.id))]);
+      const items=buildProjectContactDirectory(sources,effective,rows);
+      const {offset,limit}=page;
+      res.json({ok:true,items:items.slice(offset,offset+limit),total:items.length,offset,limit});
+    }catch{res.status(503).json({ok:false,code:'CONTACT_DIRECTORY_UNAVAILABLE'});}
+  });
+
   for (const method of ['get','post'] as const) {
     app[method]('/api/admin/projects/:id/contacts', requirePermission(
-      p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+      p => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
     ), async (req,res) => {
       res.set('Cache-Control','private, no-store');
       try {
@@ -1392,24 +1417,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if(!source){res.status(404).json({ok:false});return;}
         let change;
         if(method==='post'){
-          const body=req.body;
-          const seen=new Set<string>();
-          const contacts:{name:string;phone:string;role:string}[]=[];
-          const invalid=()=>{res.status(400).json({ok:false,message:'Use a name, role and unique 10-digit Indian mobile number for each contact.'});};
-          if(!Number.isSafeInteger(body?.revision)||body.revision<0||!Array.isArray(body.contacts)||body.contacts.length>20){invalid();return;}
-          for(const item of body.contacts){
-            const name=typeof item?.name==='string'?item.name.trim():'';
-            const phone=typeof item?.phone==='string'?item.phone.replace(/[\s()-]/g,'').replace(/^(?:\+91|91|0)(?=[6-9]\d{9}$)/,''):'';
-            if(!name||name.length>100||!/^[6-9]\d{9}$/.test(phone)||seen.has(phone)||
-              !['Sales','Sourcing manager','Leasing','Other'].includes(item.role)){invalid();return;}
-            seen.add(phone);
-            contacts.push({name,phone,role:item.role});
-          }
+          const parsed=projectContactChange(req.body);
+          if(!parsed){res.status(400).json({ok:false,message:'Use a name, role and unique 10-digit Indian mobile number for each contact.'});return;}
+          const {contacts,revision}=parsed;
           const [effective]=await db.applyProjectEdits([source]);
           if(effective?.developerStockStatus==='Sold Out' && contacts.some(c=>c.role==='Sourcing manager')){
             res.status(409).json({ok:false,message:'Sold-out projects use TLC. Remove the sourcing manager before saving.'});return;
           }
-          change={revision:body.revision,contacts,actor:req.principal!.id};
+          change={revision,contacts,actor:req.principal!.id};
         }
         const result=await db.privateContacts(source,change);
         if(!result){res.status(409).json({ok:false,message:'Project or contacts changed. Reload before editing.'});return;}
@@ -1466,7 +1481,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if(!draft){res.status(400).json({ok:false,message:'Enter project name, locality and confirmed construction status.'});return;}
       if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicates.'});return;}
       const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
-      if(projectDraftDuplicate(draft,[...live.projects,...stored])||!await db.createProjectDraft(draft)){res.status(409).json({ok:false,message:'Matching project exists. Search the directory and edit it instead.'});return;}
+      if(!live.projects.some(p=>p.division==='Commercial')){res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicates.'});return;}
+      const sources=[...live.projects,...stored];
+      const effective=await db.applyProjectEdits(sources);
+      if(projectDraftDuplicate(draft,[...sources,...effective])||!await db.createProjectDraft(draft)){res.status(409).json({ok:false,message:'Matching project exists. Search the directory and edit it instead.'});return;}
       res.status(201).json({ok:true,project:draft});
     }catch(err){handleRouteError(res,err);}
   });
@@ -1538,7 +1556,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         Object.assign(changes, { [field]: value.trim() });
       }
       const id = String(req.params.id);
-      const sheet = id.startsWith('prj-') && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet();
+      const sheet = id.startsWith('prj-');
+      if(sheet&&(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
+        res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot edit a sheet project.'});return;
+      }
       const projects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
       const project = projects.find(item => item.id === id && item.division === 'Commercial');
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
@@ -1546,6 +1567,25 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       // transactional identity migration and duplicate check are available.
       if (project.id.startsWith('TLC-PRJ-DRAFT-') && ((changes.officialName !== undefined && changes.officialName !== project.officialName) || (changes.locality !== undefined && changes.locality !== project.locality))) {
         res.status(409).json({ok:false,message:'Draft name and locality cannot be changed in this editor.'}); return;
+      }
+      // Identity-changing edits must be checked against original and effective
+      // directory identities; do not permit stale source or duplicate IDs.
+      if(['officialName','locality','reraNumber'].some(field=>Object.hasOwn(changes,field))){
+        if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){
+          res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicate identity.'});return;
+        }
+        const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+        if(!live.projects.some(p=>p.division==='Commercial')){
+          res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicate identity.'});return;
+        }
+        const all=[...live.projects,...stored.filter(p=>!p.id.startsWith('prj-'))];
+        const effective=await db.applyProjectEdits(all);
+        const current=effective.find(p=>p.id===id);
+        if(!current){res.status(409).json({ok:false,message:'Project identity changed. Reload before editing.'});return;}
+        const candidate={...current,...changes};
+        if(projectDraftDuplicate(candidate,[...all,...effective].filter(p=>p.id!==id))){
+          res.status(409).json({ok:false,message:'Matching project name and locality or registration already exists.'});return;
+        }
       }
       const saved = await db.saveProjectEdit(project, changes);
       res.json({ ok: true, project: { ...project, ...saved } });
