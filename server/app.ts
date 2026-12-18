@@ -201,8 +201,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       return uniqueInventoryIdentities(rows).filter(item=>codes.has(codeKey(item.propertyCode)));
     },
     async getPropertyByIdOrCode(id) {
-      const [rows, codes] = await Promise.all([db.listProperties(), confirmation()]);
       const key=String(id).trim().toLowerCase();
+      const [rows, codes] = await Promise.all([db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties(), confirmation()]);
       const matches=uniqueInventoryIdentities(rows).filter(item =>
         (item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key) && codes.has(codeKey(item.propertyCode)));
       return matches.length===1 ? matches[0] : null;
