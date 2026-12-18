@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Building2, MapPin, Pencil } from 'lucide-react';
 import { DirectoryProject, PropertyMediaItem } from '../types/tlc';
 import { WhatsAppIcon } from './WhatsAppIcon';
+import { BrandedMediaPlaceholder } from './BrandedMediaPlaceholder';
 
 export interface ProjectMarketTelemetry {
   totalUnits: number;
@@ -75,15 +76,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               </span>
             </>
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center px-4 text-center bg-gradient-to-br from-[#F4F2EE] to-[#EAE6DF] dark:from-[#161B20] dark:to-[#111518] text-[#737C82] dark:text-[#8E989E]">
-              <Building2 className="w-6 h-6 mb-1.5 opacity-60 text-[#E96932]" />
-              <span className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                {imgFailed ? 'Project photo unavailable' : 'No approved project photo'}
-              </span>
-              <span className="text-[11px] mt-0.5 opacity-85 truncate max-w-full">
-                {project.locality} · {project.developerName}
-              </span>
-            </div>
+            <BrandedMediaPlaceholder label="Project photos coming soon" />
           )}
         </button>
 
