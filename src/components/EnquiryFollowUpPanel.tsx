@@ -16,6 +16,20 @@ interface EnquiryFollowUpPanelProps {
   enabled: boolean;
 }
 
+export function getKolkataDateString(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+}
+
+export function classifyFollowUpDueDate(
+  dueDate: string | undefined,
+  todayKolkata: string
+): 'today' | 'upcoming' | 'overdue' | 'none' {
+  if (!dueDate) return 'none';
+  if (dueDate === todayKolkata) return 'today';
+  if (dueDate > todayKolkata) return 'upcoming';
+  return 'overdue';
+}
+
 function makeRequestId(): string {
   return `fu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
@@ -99,13 +113,10 @@ export const EnquiryFollowUpPanel: React.FC<EnquiryFollowUpPanelProps> = ({
 
   if (!enabled) return null;
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getKolkataDateString();
   const filtered = items.filter((item) => {
     if (filter === 'all') return true;
-    if (!item.dueDate) return false;
-    if (filter === 'today') return item.dueDate === todayStr;
-    if (filter === 'upcoming') return item.dueDate > todayStr;
-    return item.dueDate < todayStr;
+    return classifyFollowUpDueDate(item.dueDate, todayStr) === filter;
   });
 
   return (

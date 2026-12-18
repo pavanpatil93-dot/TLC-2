@@ -2,15 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '../lib/apiClient';
 
-interface ReconciliationStatusData {
-  confirmedAvailableCount?: number;
-  databaseRecordCount?: number;
-  canonicalExclusionsCount?: number;
-  missingMatchesCount?: number;
-  publicEligibleCount?: number;
-  invalidCanonicalAmountCount?: number;
-  nonPositiveBuiltUpAreaCount?: number;
+export interface ReconciliationStatusData {
+  sheetConfirmedCodes?: number;
+  storedRows?: number;
+  publishableRows?: number;
+  unmatchedConfirmedCodes?: number;
+  identityRejectedRows?: number;
+  confirmedInvalidAmount?: number;
+  confirmedMissingBuiltUpArea?: number;
   checkedAt?: string;
+}
+
+export function formatReconciliationMetric(value: unknown): string | number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : '—';
 }
 
 interface SuperAdminReconciliationCardProps {
@@ -85,20 +89,46 @@ export const SuperAdminReconciliationCard: React.FC<SuperAdminReconciliationCard
       {data && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
           <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">Confirmed</div>
-            <div className="font-mono-num font-bold text-sm">{data.confirmedAvailableCount ?? 0}</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Sheet Confirmed</div>
+            <div className="font-mono-num font-bold text-sm">
+              {formatReconciliationMetric(data.sheetConfirmedCodes)}
+            </div>
           </div>
           <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">DB Records</div>
-            <div className="font-mono-num font-bold text-sm">{data.databaseRecordCount ?? 0}</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Stored Rows</div>
+            <div className="font-mono-num font-bold text-sm">
+              {formatReconciliationMetric(data.storedRows)}
+            </div>
           </div>
           <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">Public Eligible</div>
-            <div className="font-mono-num font-bold text-sm">{data.publicEligibleCount ?? 0}</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Publishable</div>
+            <div className="font-mono-num font-bold text-sm">
+              {formatReconciliationMetric(data.publishableRows)}
+            </div>
           </div>
           <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">Missing Matches</div>
-            <div className="font-mono-num font-bold text-sm">{data.missingMatchesCount ?? 0}</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Unmatched</div>
+            <div className="font-mono-num font-bold text-sm">
+              {formatReconciliationMetric(data.unmatchedConfirmedCodes)}
+            </div>
+          </div>
+          <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Identity Rejected</div>
+            <div className="font-mono-num font-bold text-sm">
+              {formatReconciliationMetric(data.identityRejectedRows)}
+            </div>
+          </div>
+          <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Invalid Amount</div>
+            <div className="font-mono-num font-bold text-sm">
+              {formatReconciliationMetric(data.confirmedInvalidAmount)}
+            </div>
+          </div>
+          <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] p-2.5">
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Missing Built-Up</div>
+            <div className="font-mono-num font-bold text-sm">
+              {formatReconciliationMetric(data.confirmedMissingBuiltUpArea)}
+            </div>
           </div>
         </div>
       )}
