@@ -3337,6 +3337,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 9. AUTHORIZED GOOGLE MASTER SHEET SYNC (ADMIN ONLY, SERVER-SIDE ONLY)
   // =========================================================================
+  app.get('/api/public/shorts', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({ items: [], nextCursor: null });
+  });
   app.get('/api/admin/inventory/reconciliation-status',
     (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
     requirePermission(p=>p.tokenVerified===true && p.role===UserRole.SUPER_ADMIN && p.status==='Active','Super Admin required.'),
