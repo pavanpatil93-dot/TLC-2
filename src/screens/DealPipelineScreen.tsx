@@ -200,7 +200,15 @@ export const DealPipelineScreen: React.FC = () => {
                     <button type="button" onClick={() => { setReceiptDealId(d.id); setReceiptError(''); }} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold">Record brokerage receipt</button>
                     <select
                       value={d.stage}
-                      onChange={(e) => updateDealStage(d.id, e.target.value as CrmDealStage)}
+                      onChange={async (e) => {
+                        const nextStage = e.target.value as CrmDealStage;
+                        try {
+                          const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
+                          if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+                        } catch {
+                          // Do not optimistically mutate stage on network failure
+                        }
+                      }}
                       aria-label={`Change stage for ${d.clientName}`}
                       className="w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
                     >
