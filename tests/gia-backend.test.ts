@@ -161,8 +161,11 @@ test('release customer discovery, direct links, enquiry and visit all enforce co
   assert.equal(body.count,1);
   assert.equal(body.items[0].id,gia.id);
   assert.ok(!JSON.stringify(body).includes('PRIVATE_'));
-  assert.equal((await fetch(base+'/public/properties/held')).status,404);
-  assert.equal((await fetch(base+'/public/properties/'+gia.id)).status,200);
+  assert.equal((await fetch(base+'/public/properties/held')).status,401);
+  assert.equal((await fetch(base+'/public/properties/'+gia.id)).status,401);
+  const detailHeaders={Authorization:'Bearer client'};
+  assert.equal((await fetch(base+'/public/properties/held',{headers:detailHeaders})).status,404);
+  assert.equal((await fetch(base+'/public/properties/'+gia.id,{headers:detailHeaders})).status,200);
   const submit=(propertyId:string,kind:string,contactConsent=true,token='client')=>post(base+'/enquiries/public',{
     requesterName:'Untrusted visitor',requesterPhone:'9999999999',contactConsent,propertyId,kind},token?{Authorization:'Bearer '+token}:{});
   assert.equal((await submit(gia.id,'Site Visit',true,'')).status,401);

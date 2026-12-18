@@ -7,6 +7,7 @@ import { createAuthSessionLookup } from './authSessionRepository.js';
 import { recordTraffic, trafficReport } from './traffic.js';
 import dns from 'dns';
 import { Pool } from 'pg';
+import { createPostgresShortsPublicHost, type ShortsPublicHost } from './tlcShortsPublicHost.mjs';
 import {
   AccountStatus,
   AvailabilityStatus,
@@ -93,6 +94,8 @@ export interface SchemaInspectionResult {
 }
 
 export interface TlcDataRepository {
+  /** Trusted, explicitly enabled approved-video repository; never accepts a browser-supplied adapter. */
+  publicShorts?: ShortsPublicHost | null;
   recordTraffic(values:(string|number)[]):Promise<void>;
   trafficReport(days:number):Promise<unknown>;
   isConfigured(): boolean;
@@ -350,6 +353,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
   }
 
   return {
+    publicShorts: createPostgresShortsPublicHost(pool, process.env.TLC_SHORTS_ENABLE_PUBLIC_READ === 'true', process.env.TLC_SHORTS_CURSOR_KEY),
     recordTraffic: values => recordTraffic(requirePool(),values),
     trafficReport: days => trafficReport(requirePool(),days),
     isConfigured() {

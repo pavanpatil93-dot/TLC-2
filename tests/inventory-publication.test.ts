@@ -548,11 +548,15 @@ test('actual public property photo endpoint rejects unrelated approved media and
 test('actual public property detail blocks pending inventory even for active staff and filters unrelated central photos',async()=>{
   let p={...fixture,verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved' as const,projectId:'prj-cp-0197'};
   const media={id:'good',scope:'UNIT',propertyId:fixture.id,propertyCode:fixture.propertyCode,url:'https://fixture.invalid/reviewed.png',category:'Cover',approvedForPublic:true,approvalStatus:'Approved'};
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'staff',role:UserRole.SUPER_ADMIN,status:'Active'})},
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async(token:string)=>token==='synthetic'?({id:'staff',role:UserRole.SUPER_ADMIN,status:'Active',tokenVerified:true}):token==='suspended'?({id:'staff',role:UserRole.SUPER_ADMIN,status:'Suspended',tokenVerified:true}):token==='unverified'?({id:'staff',role:UserRole.SUPER_ADMIN,status:'Active',tokenVerified:false}):null},
     db:{getPropertyByIdOrCode:async()=>p,listProperties:async()=>[p],listProjects:async()=>[],listCentralMedia:async()=>[media,{...media,id:'other',propertyId:'another',url:'https://fixture.invalid/PRIVATE_OTHER'}]},masterSheet:{confirmedInventoryCodes:async()=>new Set([fixture.propertyCode])}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const url='http://127.0.0.1:'+a.port+'/api/public/properties/'+fixture.id;
-    const ok=await fetch(url);assert.equal(ok.status,200);const body=await ok.json();assert.equal(body.centralMediaLibrary.length,1);assert.doesNotMatch(JSON.stringify(body),/PRIVATE_/);
+    const guest=await fetch(url);assert.equal(guest.status,401);assert.equal((await guest.json()).property,undefined);
+    for (const token of ['suspended','unverified']) {
+      const denied=await fetch(url,{headers:{Authorization:'Bearer '+token}});assert.equal(denied.status,403);assert.equal((await denied.json()).property,undefined);
+    }
+    const ok=await fetch(url,{headers:{Authorization:'Bearer synthetic'}});assert.equal(ok.status,200);const body=await ok.json();assert.equal(body.centralMediaLibrary.length,1);assert.doesNotMatch(JSON.stringify(body),/PRIVATE_/);
     p={...p,verificationStatus:VerificationStatus.PENDING};
     const denied=await fetch(url,{headers:{Authorization:'Bearer synthetic'}});assert.equal(denied.status,404);await denied.json();
   }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
@@ -691,12 +695,12 @@ test('private prices stay searchable without budget and remain private in direct
 });
 test('public inventory and detail HTTP responses redact every price mirror',async()=>{
   const p:PropertyItem={...fixture,approvalStatus:'Approved',verificationStatus:VerificationStatus.VERIFIED,priceMode:'on-request',rent:40000,depositText:'PRIVATE_DEPOSIT'};
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},db:{listProperties:async()=>[p],getPropertyByIdOrCode:async()=>p,listProjects:async()=>[],listCentralMedia:async()=>[]},masterSheet:{confirmedInventoryCodes:async()=>new Set([p.propertyCode])}} as unknown as TlcServerDeps;
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'client',role:UserRole.CLIENT,status:'Active',tokenVerified:true})},db:{listProperties:async()=>[p],getPropertyByIdOrCode:async()=>p,listProjects:async()=>[],listCentralMedia:async()=>[]},masterSheet:{confirmedInventoryCodes:async()=>new Set([p.propertyCode])}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{
     await once(server,'listening');const addr=server.address();assert.ok(addr&&typeof addr==='object');
     for(const path of ['/api/properties/public','/api/public/properties/'+p.id]){
-      const res=await fetch('http://127.0.0.1:'+addr.port+path);assert.equal(res.status,200);
+      const res=await fetch('http://127.0.0.1:'+addr.port+path,{headers:{Authorization:'Bearer synthetic'}});assert.equal(res.status,200);
       const body=await res.json();const row=body.property??body.items[0];
       assert.equal(row.priceMode,'on-request');assert.equal(row.priceOrRent,null);
       assert.doesNotMatch(JSON.stringify(body),/40000|PRIVATE_/);

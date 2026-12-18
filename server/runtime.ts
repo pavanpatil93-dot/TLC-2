@@ -4,7 +4,7 @@ import { createPostgresRepository, TlcDataRepository } from './db.js';
 import { AuthService, createSupabaseAuthService } from './auth.js';
 import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
 import { createTlcApiApp } from './app.js';
-import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
+import { selectCommercialOperationalRows } from './operationalInventoryScope.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 
 export interface TlcServerRuntime {
@@ -44,16 +44,12 @@ export function getServerRuntime(): TlcServerRuntime {
       }
       try {
         const rows = await db.listProperties();
-        const commercialRows = rows.filter((r: any) => r.division === 'Commercial');
-        return { state: 'complete' as const, source: 'inventory' as const, authority: 'canonical-repository' as const, scope, observedAt, records: commercialRows as any[] };
+        const commercialRows = selectCommercialOperationalRows(rows);
+        return { state: 'complete' as const, source: 'inventory' as const, authority: 'canonical-repository' as const, scope, observedAt, records: commercialRows };
       } catch {
         return { state: 'unavailable' as const, source: 'inventory' as const, scope, observedAt, reason: 'not-loaded' as const };
       }
     },
-    readFollowUps: async (scope) => ({ state: 'complete' as const, source: 'follow-up' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
-    readVisits: async (scope) => ({ state: 'complete' as const, source: 'visit' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
-    readNegotiations: async (scope) => ({ state: 'complete' as const, source: 'negotiation' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
-    readReceivables: async (scope) => ({ state: 'complete' as const, source: 'receivable' as const, authority: 'canonical-repository' as const, scope, observedAt: new Date().toISOString(), records: [] }),
   };
   const app = createTlcApiApp({
     config,
@@ -62,7 +58,7 @@ export function getServerRuntime(): TlcServerRuntime {
     masterSheet,
     operationalSourceReader: operationalReader,
   });
-  app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(operationalReader));
+  // Unwired operational sources intentionally remain absent; the assembler reports unavailable.
 
   const runtime: TlcServerRuntime = {
     config,

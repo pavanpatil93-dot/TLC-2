@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/screens/PropertyDetailPage.tsx'
+      - 'src/App.tsx'
       - 'tests/mobile-property-detail-browser.test.py'
       - '.github/workflows/mobile-property-detail-acceptance.yml'
 permissions:

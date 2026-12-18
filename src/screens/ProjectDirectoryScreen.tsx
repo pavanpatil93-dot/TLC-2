@@ -659,9 +659,6 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
         projects={projects}
         properties={properties}
         onOpenProject={(prj) => openProjectPage(prj)}
-        onUpdateProjectState={(prj, nextState) => {
-          upsertProject({ ...prj, publicationState: nextState } as DirectoryProject);
-        }}
       />
 
       {canEdit && <SuperAdminPocDirectory
