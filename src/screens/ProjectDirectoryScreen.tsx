@@ -653,14 +653,15 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           </form>
         </div>
       )}
-      <SuperAdminPocDirectory
-        enabled={isStaffSession && activeAccount.role === UserRole.SUPER_ADMIN}
+      {canEdit && <SuperAdminPocDirectory
+        key={JSON.stringify([activeAccount.id, getSessionGeneration()])}
+        enabled
         accountKey={`${activeAccount.id}:${activeAccount.role}`}
         onOpenProjectById={(projectId) => {
           const found = projects.find((p) => p.id === projectId);
           if (found) openProjectPage(found);
         }}
-      />
+      />}
     </div>
   );
 };
