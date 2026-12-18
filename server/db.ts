@@ -147,6 +147,7 @@ export interface TlcDataRepository {
     }
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
+  privateContacts?(project: DirectoryProject, change?: {revision:number;contacts:unknown[];actor:string}): Promise<{revision:number;contacts:unknown[]}|null>;
   createProjectDraft(project: DirectoryProject): Promise<boolean>;
   transitionProjectDraft?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
   applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
@@ -1006,6 +1007,27 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       };
       await this.upsertProperty(updated);
       return updated;
+    },
+
+    async privateContacts(project, change) {
+      const identity = [project.id, project.officialName, project.locality];
+      if (!change) {
+        const [row] = await safeQuery<{revision:number;contacts:unknown[];matches:boolean}>(
+          `SELECT revision,contacts,source_name=$2 AND source_locality=$3 AS matches
+             FROM tlc_metrics.project_contacts WHERE project_id=$1`,identity);
+        if (!row) return {revision:0,contacts:[]};
+        return row.matches ? {revision:row.revision,contacts:row.contacts} : null;
+      }
+      const values = [...identity,JSON.stringify(change.contacts),change.actor];
+      const [saved] = await safeQuery<{revision:number;contacts:unknown[]}>(
+        change.revision===0
+          ? `INSERT INTO tlc_metrics.project_contacts(project_id,source_name,source_locality,contacts,updated_by)
+             VALUES($1,$2,$3,$4::jsonb,$5) ON CONFLICT DO NOTHING RETURNING revision,contacts`
+          : `UPDATE tlc_metrics.project_contacts SET contacts=$4::jsonb,updated_by=$5,
+             revision=revision+1,updated_at=now()
+             WHERE project_id=$1 AND source_name=$2 AND source_locality=$3 AND revision=$6 RETURNING revision,contacts`,
+        change.revision===0 ? values : [...values,change.revision]);
+      return saved ?? null;
     },
 
     async applyProjectEdits(projects) {
