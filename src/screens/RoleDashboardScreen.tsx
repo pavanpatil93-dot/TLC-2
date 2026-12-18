@@ -1981,7 +1981,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 onClick={() => setRoute('my-listings')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
-                My Properties ({properties.length})
+                My Properties ({properties.filter((p) => p.submittedById === activeAccount.id).length})
               </button>
               <button
                 type="button"
@@ -2019,7 +2019,14 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 onClick={() => setRoute('my-listings')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
-                My Inventory ({properties.length})
+                My Inventory ({properties.filter((p) => p.submittedById === activeAccount.id).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoute('crm')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+              >
+                My Clients & Matching
               </button>
               <button
                 type="button"
