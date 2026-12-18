@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWhatsAppShareUrl } from '../src/utils/whatsapp.js';
+import { buildWhatsAppUrl } from '../src/utils/whatsapp.js';
 import { matchPropertiesForLead } from '../src/utils/matching.js';
 import type { CrmLead, PropertyItem } from '../src/types/tlc.js';
 
 test('WhatsApp share URL encodes commercial property message safely', () => {
-  const url = buildWhatsAppShareUrl('Office in Baner 2500 sq ft', '919876543210');
+  const url = buildWhatsAppUrl('Office in Baner 2500 sq ft', '919876543210');
   assert.match(url, /^https:\/\/wa\.me\/919876543210\?text=/);
   assert.ok(url.includes(encodeURIComponent('Office in Baner 2500 sq ft')));
 });
