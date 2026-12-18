@@ -64,9 +64,14 @@ export const DealPipelineScreen: React.FC = () => {
         receivedAt: receiptDate,
         reference: receiptReference.trim(),
       });
-      if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+      if (!res.ok || !res.data?.deal) {
+        setReceiptError(res.message || 'Failed to save receipt on server.');
+        return;
+      }
+      upsertDeal(res.data.deal);
     } catch {
-      upsertDeal({ ...receiptDeal, payments: [...(receiptDeal.payments ?? []), { id: `PAY-${crypto.randomUUID()}`, amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference.trim(), recordedBy: currentEmployee.name }], updatedAt: new Date().toISOString().slice(0, 10) });
+      setReceiptError('Network error: receipt was not saved.');
+      return;
     }
     setReceiptDealId(null);
     setReceiptError(''); setReceiptAmount(''); setReceiptReference(''); setReceiptDate('');
@@ -95,13 +100,12 @@ export const DealPipelineScreen: React.FC = () => {
     };
     try {
       const res = await tlcApi.createCrmDeal(payload);
-      if (res.ok && res.data?.deal) {
-        upsertDeal(res.data.deal);
-      } else {
-        upsertDeal({ ...payload, id: `DEAL-${Date.now().toString().slice(-4)}`, updatedAt: new Date().toISOString().slice(0, 10) });
+      if (!res.ok || !res.data?.deal) {
+        return;
       }
+      upsertDeal(res.data.deal);
     } catch {
-      upsertDeal({ ...payload, id: `DEAL-${Date.now().toString().slice(-4)}`, updatedAt: new Date().toISOString().slice(0, 10) });
+      return;
     }
     setClientName('');
     setPropertyCode('');
