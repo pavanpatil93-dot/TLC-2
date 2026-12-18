@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {extractOfferTerms as parse} from '../src/utils/extractUnitSpecs.js';
+assert.deepEqual(parse('Rent: ₹1,20,000/month\nDeposit: 5 months'),{rent:'120000',depositMonths:'5 months'});
+assert.deepEqual(parse('Price: 1.51 Cr | Current rent: Rs. 45,000'),{sale:'15100000',currentRent:'45000'});
+assert.deepEqual(parse('मासिक भाडे १.२ लाख; डिपॉझिट ३ महिने'),{rent:'120000',depositMonths:'3 months'});
+assert.deepEqual(parse('किराया: ५० हजार; बिक्री मूल्य २ करोड़'),{rent:'50000',sale:'20000000'});
+assert.deepEqual(parse('Sale price: INR 85,00,000'),{sale:'8500000'});
+assert.deepEqual(parse('Rent₹50k; rent: 50000'),{rent:'50000'});
+assert.deepEqual(parse('Passing rent 35k; Asking price ₹95 L'),{currentRent:'35000',sale:'9500000'});
+assert.deepEqual(parse('Rent 35k\nRent 45k\nDeposit 3 months'),{depositMonths:'3 months'});
+for(const line of ['Rent 95/sq ft','Price ₹20000 PSF','Rent 120000 yearly','Rent 30-40k','Rent: 90','Price: 9,88,0000','Price 9876543210','Rent 0','Price -45L','Price: 1.5','Contact: 9876543210','Deposit ₹1,05,000','Deposit 25 months','Rent: ₹35000 + GST','Rent 1L; Rent 90 PSF','Price: 2 Cr\nConfidential','Price on request\nPrice: 90 lakh','गोपनीय\nभाडे २५ हजार','Rent 50000\n'+'a'.repeat(6001)])assert.deepEqual(parse(line),{},line);

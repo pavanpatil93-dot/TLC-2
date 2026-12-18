@@ -59,6 +59,15 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
 
   const nearbyCount = matches.filter((m) => m.locationMatch === 'NEARBY').length;
   const shareCount = Math.min(5, displayedMatches.length);
+  const missingFollowUps = useMemo(() => {
+    if (!hasRequirement) return [];
+    const prompts: string[] = [];
+    if (parsed.locations.length === 0) prompts.push('Which Pune micro-market (e.g. Kharadi, Baner, Viman Nagar)?');
+    if (!parsed.transaction) prompts.push('Are you looking to Lease, Buy, or Pre-Leased Investment?');
+    if (!parsed.targetAreaSqFt) prompts.push('What approximate carpet or built-up area (sq.ft) do you need?');
+    if (!parsed.targetBudget) prompts.push('What is your monthly rent or purchase budget?');
+    return prompts;
+  }, [hasRequirement, parsed]);
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -73,6 +82,12 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
               Enter your location, carpet area, budget and transaction. Matching runs in this browser; do not include private contact details. Review the suggested properties before sharing.
             </p>
+            {missingFollowUps.length > 0 && (
+              <div className="mt-2 rounded-lg bg-[#FFF7ED] dark:bg-[#231B14] border border-[#FED7AA] dark:border-[#4A321F] px-3 py-2 text-xs text-[#9A3412] dark:text-[#FDBA74]">
+                <span className="font-semibold">Advisor follow-up: </span>
+                {missingFollowUps.join(' · ')}
+              </div>
+            )}
           </div>
           {displayedMatches.length > 0 && (
             <button

@@ -249,6 +249,12 @@ export interface PropertyItem {
   powerLoadKw?: number | null;
   ceilingHeightFt?: number | null;
   leaseTenureMonths?: number | null;
+  pantryStatus?: string;
+  powerBackupStatus?: string;
+  waterSupplyStatus?: string;
+  fireNocStatus?: string;
+  occupancyCertificateStatus?: string;
+  societyNocStatus?: string;
   noticePeriodMonths?: number | null;
   rentFreeDays?: number | null;
   agreementValue?: number | null;
@@ -329,6 +335,14 @@ export type CrmDealStage =
   | 'Brokerage Billed'
   | 'Commission Collected';
 
+export interface CrmBrokeragePayment {
+  id: string;
+  receivedAt: string; // ISO calendar date, based on recorded receipt
+  amount: number; // INR, inclusive of applicable recorded tax when applicable
+  reference: string;
+  recordedBy: string;
+}
+
 export interface CrmDealItem {
   id: string;
   leadId?: string;
@@ -341,6 +355,8 @@ export interface CrmDealItem {
   dealValue: number; // monthly rent or outright sale price
   brokerageAmount: number;
   gstIncluded: boolean;
+  /** Reconciled receipts only: stage changes never imply money received. */
+  payments?: CrmBrokeragePayment[];
   stage: CrmDealStage;
   expectedCloseDate: string;
   ownerName: string;
@@ -386,6 +402,14 @@ export interface DirectoryProject {
   priceRange: string;
   configurationsSummary: string;
   officialUrl?: string;
+  floorPlateDetails?: string;
+  parkingRatioDetails?: string;
+  visitorParkingDetails?: string;
+  powerBackupDetails?: string;
+  waterStpDetails?: string;
+  liftDetails?: string;
+  hvacDetails?: string;
+  developerStockStatus?: string;
   builderPocName?: string;
   builderPocPhone?: string;
   towers?: string[];
@@ -693,6 +717,9 @@ export type AppRoute =
   | 'crm'
   | 'pipeline'
   | 'matcher'
+  | 'shorts'
+  | 'flex'
+  | 'services'
   | 'compare'
   | 'saved'
   | 'tenants'

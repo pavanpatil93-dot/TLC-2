@@ -10,6 +10,12 @@ import {
   resolveStandardTransactionType,
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
+import {
+  summarizeCategoryBenchmarks,
+  summarizeLocalityBenchmarks,
+  summarizeSupplyDemand,
+  summarizeVerifiedAskingMarkets,
+} from '../../server/market/verifiedAskingBenchmarks';
 
 type MarketTransaction = 'All' | StandardTransactionType;
 
@@ -307,6 +313,61 @@ export const PuneIntelligenceScreen: React.FC = () => {
           </div>
         </div>
       )}
+
+      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#F0EDE7] dark:border-[#232A30]">
+          <div>
+            <h3 className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              Verified Asking-Price Benchmarks & Supply-Demand
+            </h3>
+            <p className="text-xs text-[#646D72]">
+              Based on verified commercial asking inventory only (not completed transaction prices). Samples &lt; 3 and confidential/conflicting records are suppressed.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
+            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Building-Wise Benchmarks</div>
+            {summarizeVerifiedAskingMarkets(properties).slice(0, 5).map((row) => (
+              <div key={`${row.location}-${row.projectName}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] last:border-0">
+                <span className="truncate">{row.projectName} ({row.location})</span>
+                <span className="font-mono-num font-medium shrink-0">
+                  {row.suppressed || row.medianAskingBuiltUpPsf == null
+                    ? `Insufficient data (${row.sampleSize})`
+                    : `₹${Math.round(row.medianAskingBuiltUpPsf).toLocaleString('en-IN')}/sf (${row.sampleSize})`}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
+            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Category-Wise Benchmarks</div>
+            {summarizeCategoryBenchmarks(properties).slice(0, 5).map((row) => (
+              <div key={`${row.category}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] last:border-0">
+                <span className="truncate">{row.category} · {row.transaction}</span>
+                <span className="font-mono-num font-medium shrink-0">
+                  {row.suppressed || row.medianAskingBuiltUpPsf == null
+                    ? `Insufficient data (${row.sampleSize})`
+                    : `₹${Math.round(row.medianAskingBuiltUpPsf).toLocaleString('en-IN')}/sf (${row.sampleSize})`}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
+            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Locality & Supply-Demand</div>
+            {summarizeSupplyDemand(properties, []).slice(0, 5).map((row) => (
+              <div key={`${row.location}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] last:border-0">
+                <span className="truncate">{row.location} · {row.transaction}</span>
+                <span className="font-mono-num font-medium shrink-0">
+                  {row.verifiedSupplyCount} supply / {row.activeDemandCount} demand
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

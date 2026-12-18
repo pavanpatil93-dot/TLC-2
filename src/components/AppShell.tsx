@@ -3,6 +3,7 @@ import { openModal } from '../utils/modalLifecycle';
 import {
   Bookmark,
   Building2,
+  Briefcase,
   Calendar,
   Compass,
   Eye,
@@ -201,6 +202,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'role-dashboard', label: 'Client Dashboard', icon: LayoutDashboard },
               { id: 'explore', label: 'Explore Properties', icon: Compass },
               { id: 'projects', label: 'Projects', icon: Building2 },
+              { id: 'flex', label: 'Flex Coworking', icon: Building2 },
+              { id: 'shorts', label: 'TLC Reels', icon: Compass },
+              { id: 'services', label: 'Commercial Services', icon: Briefcase },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
               {
                 id: 'enquiries',
@@ -308,6 +312,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
               { id: 'explore', label: 'Explore Properties', icon: Compass },
               { id: 'projects', label: 'Projects', icon: Building2 },
+              { id: 'flex', label: 'Flex Coworking', icon: Building2 },
+              { id: 'shorts', label: 'TLC Reels', icon: Compass },
+              { id: 'services', label: 'Commercial Services', icon: Briefcase },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
             ],
           },
@@ -359,6 +366,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     crm: 'CRM Workspace',
     pipeline: 'Deal Pipeline',
     matcher: 'Requirement Matcher',
+    shorts: 'TLC Shorts & Reels',
+    flex: 'TLC Flex Coworking',
+    services: 'Commercial Services',
     compare: 'Compare Properties',
     saved: 'Shortlisted Properties',
     tenants: 'Tenants & Leases',
@@ -711,7 +721,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             aria-label="Primary quick links"
             className={`${publicNavigation ? "hidden lg:flex gap-1 xl:gap-3" : "hidden xl:flex gap-6"} items-center text-sm font-medium text-[#525A5F] dark:text-[#A5AEB4]`}
           >
-            {publicNavigation ? ([{id:"dashboard",label:"Home",active:route==="dashboard",click:()=>handleNav("dashboard")},{id:"explore",label:"Properties",active:route==="property-detail"||(route==="explore"&&filter.tab!==InventoryTab.PRE_LEASED),click:()=>openPublicInventory()},{id:"projects",label:"Projects",active:route==="projects"||route==="project-detail",click:()=>handleNav("projects")},{id:"explore",label:"Pre-Leased",active:route==="explore"&&filter.tab===InventoryTab.PRE_LEASED,click:()=>openPublicInventory(true)},{id:"saved",label:"Shortlist",active:route==="saved",click:()=>handleNav("saved")}] as {id:AppRoute;label:string;active:boolean;click:()=>void}[]).filter(item=>canAccessRoute(activeAccount.role,item.id)).map(item=><button key={item.label} type="button" onClick={item.click} aria-current={item.active?"page":undefined} className={`min-h-11 rounded-lg px-2 xl:px-3 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${item.active?"bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]":"hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"}`}>{item.label}</button>) : quickHeaderLinks
+            {publicNavigation ? ([{id:"dashboard",label:"Home",active:route==="dashboard",click:()=>handleNav("dashboard")},{id:"explore",label:"Properties",active:route==="property-detail"||(route==="explore"&&filter.tab!==InventoryTab.PRE_LEASED),click:()=>openPublicInventory()},{id:"projects",label:"Projects",active:route==="projects"||route==="project-detail",click:()=>handleNav("projects")},{id:"flex",label:"Flex",active:route==="flex",click:()=>handleNav("flex")},{id:"shorts",label:"Reels",active:route==="shorts",click:()=>handleNav("shorts")},{id:"services",label:"Services",active:route==="services",click:()=>handleNav("services")},{id:"saved",label:"Shortlist",active:route==="saved",click:()=>handleNav("saved")}] as {id:AppRoute;label:string;active:boolean;click:()=>void}[]).filter(item=>canAccessRoute(activeAccount.role,item.id)).map(item=><button key={item.label} type="button" onClick={item.click} aria-current={item.active?"page":undefined} className={`min-h-11 rounded-lg px-2 xl:px-3 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${item.active?"bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]":"hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"}`}>{item.label}</button>) : quickHeaderLinks
               .filter(([id]) => canAccessRoute(activeAccount.role, id))
               .map(([id, label]) => (
                 <button

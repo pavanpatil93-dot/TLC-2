@@ -218,7 +218,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 no-print"
+      className="fixed inset-0 z-50 flex items-end justify-center p-0 md:items-stretch md:justify-end no-print"
       role="dialog"
       aria-modal="true"
       aria-label={`${property.projectName || property.propertyType} quick view`}
@@ -229,7 +229,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-5xl max-h-[92vh] rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] shadow-2xl flex flex-col overflow-hidden">
+      <div className="relative z-10 w-full max-h-[90dvh] rounded-t-2xl md:max-w-[560px] md:h-full md:max-h-none md:rounded-none md:rounded-l-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] shadow-2xl flex flex-col overflow-hidden">
         {/* Sticky Modal Header */}
         <header className="px-4 sm:px-6 py-4 bg-white dark:bg-[#171C20] border-b border-[#E6E3DD] dark:border-[#272E34] flex flex-wrap items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">

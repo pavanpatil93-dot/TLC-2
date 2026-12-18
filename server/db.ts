@@ -1,3 +1,5 @@
+import { canManageFollowUps, parseFollowUp, followUpHistory, appendFollowUp, type FollowUp, type FollowUpInput } from './enquiryOperations.js';
+import type { ProjectContactRow } from './projectContactDirectory.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { sameEnquiryReplay, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { isStaffRole, resolveAuthoritativeRole, type AuthenticatedPrincipal } from './roles.js';
@@ -5,6 +7,7 @@ import { createAuthSessionLookup } from './authSessionRepository.js';
 import { recordTraffic, trafficReport } from './traffic.js';
 import dns from 'dns';
 import { Pool } from 'pg';
+import { createPostgresShortsPublicHost, type ShortsPublicHost } from './tlcShortsPublicHost.mjs';
 import {
   AccountStatus,
   AvailabilityStatus,
@@ -91,9 +94,12 @@ export interface SchemaInspectionResult {
 }
 
 export interface TlcDataRepository {
+  /** Trusted, explicitly enabled approved-video repository; never accepts a browser-supplied adapter. */
+  publicShorts?: ShortsPublicHost | null;
   recordTraffic(values:(string|number)[]):Promise<void>;
   trafficReport(days:number):Promise<unknown>;
   isConfigured(): boolean;
+  getRawPool?(): Pool | null;
   ping(): Promise<{
     ok: boolean;
     latencyMs?: number;
@@ -112,6 +118,7 @@ export interface TlcDataRepository {
   ): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
   listProperties(): Promise<PropertyItem[]>;
+  findPublicPropertyCandidates?(key: string): Promise<PropertyItem[]>;
   searchPrivatePropertyIds(query: string): Promise<string[]>;
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
   upsertProperty(item: PropertyItem): Promise<PropertyItem>;
@@ -146,6 +153,11 @@ export interface TlcDataRepository {
     }
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
+  sourcing?(project:DirectoryProject,actor:string,email:string,target:string|null,action:string,revision:number,note:string):Promise<{account_id:string;state:string}[]>;
+  listPrivateProjectContactRows?(projectIds:readonly string[]):Promise<ProjectContactRow[]>;
+  privateContacts?(project: DirectoryProject, change?: {revision:number;contacts:unknown[];actor:string}): Promise<{revision:number;contacts:unknown[]}|null>;
+  createProjectDraft(project: DirectoryProject): Promise<boolean>;
+  transitionProjectDraft?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
   applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
   saveProjectEdit(project: DirectoryProject, changes: Partial<DirectoryProject>): Promise<Partial<DirectoryProject>>;
 
@@ -174,6 +186,7 @@ export interface TlcDataRepository {
   listEnquiries(): Promise<PropertyEnquiry[]>;
   getEnquiryById(id: string): Promise<PropertyEnquiry | null>;
   createEnquiry(enquiry: PropertyEnquiry): Promise<PropertyEnquiry>;
+  enquiryFollowUps?(id: string, actor: AuthenticatedPrincipal, input?: FollowUpInput): Promise<FollowUp[] | null>;
   updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null>;
   getIncompleteInventoryState(): Promise<{
     syncedAt: string | null;
@@ -341,10 +354,14 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
   }
 
   return {
+    publicShorts: createPostgresShortsPublicHost(pool, process.env.TLC_SHORTS_ENABLE_PUBLIC_READ === 'true', process.env.TLC_SHORTS_CURSOR_KEY),
     recordTraffic: values => recordTraffic(requirePool(),values),
     trafficReport: days => trafficReport(requirePool(),days),
     isConfigured() {
       return Boolean(pool);
+    },
+    getRawPool() {
+      return pool;
     },
 
     async ping() {
@@ -670,6 +687,26 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       return rows.map((r) => r.payload);
     },
 
+    async findPublicPropertyCandidates(key: string): Promise<PropertyItem[]> {
+      // Include every row sharing a candidate's canonical code or exact ID,
+      // even if it is not eligible for publication, to preserve ambiguity checks.
+      const rows = await safeQuery<{payload: PropertyItem}>(
+        `WITH candidates AS (
+          SELECT payload FROM tlc_properties
+          WHERE lower(payload->>'id')=$1 OR lower(btrim(payload->>'propertyCode'))=$1
+        )
+        SELECT p.payload FROM tlc_properties p WHERE EXISTS (
+          SELECT 1 FROM tlc_properties unusual WHERE
+            (unusual.payload->>'id') COLLATE "C" ~ '[^ -~]' OR
+            (unusual.payload->>'propertyCode') COLLATE "C" ~ '[^ -~]'
+        ) OR EXISTS (
+          SELECT 1 FROM candidates c WHERE
+          btrim(p.payload->>'id')=btrim(c.payload->>'id') OR
+          upper(btrim(p.payload->>'propertyCode'))=upper(btrim(c.payload->>'propertyCode'))
+        )`, [key]);
+      return rows.map(r=>r.payload);
+    },
+
     async getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null> {
       const rows = await safeQuery<{ payload: PropertyItem }>(
         `SELECT payload
@@ -985,6 +1022,60 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       return updated;
     },
 
+    async sourcing(project,actor,email,target,action,revision,note) {
+      const key=[project.id,project.officialName,project.locality];
+      if(action==='list'){
+        return safeQuery<{account_id:string;state:string}>(
+          `SELECT account_id,account_email,affiliation,state,proposal,revision,updated_at
+           FROM tlc_metrics.sourcing_requests WHERE project_id=$1 AND source_name=$2 AND locality=$3
+           AND ($4::text IS NULL OR account_id=$4) ORDER BY updated_at DESC`,[...key,target]);
+      }
+      if(action==='apply'){
+        return safeQuery<{account_id:string;state:string}>(
+          `INSERT INTO tlc_metrics.sourcing_requests(project_id,source_name,locality,account_id,account_email,affiliation,last_actor)
+           VALUES($1,$2,$3,$4,$5,$6,$4) ON CONFLICT DO NOTHING RETURNING account_id,state`,[...key,actor,email,note]);
+      }
+      return safeQuery<{account_id:string;state:string}>(
+        `UPDATE tlc_metrics.sourcing_requests SET
+         state=CASE $6 WHEN 'approve' THEN 'Approved' WHEN 'decline' THEN 'Declined' WHEN 'revoke' THEN 'Revoked' ELSE state END,
+         proposal=CASE $6 WHEN 'submit' THEN $7 WHEN 'review' THEN '' ELSE proposal END,
+         revision=revision+1,updated_at=now(),last_actor=$8
+         WHERE project_id=$1 AND source_name=$2 AND locality=$3 AND account_id=$4 AND revision=$5
+         AND ((state='Pending' AND $6 IN ('approve','decline')) OR
+              (state='Approved' AND $6='revoke') OR
+              (state='Approved' AND $6='submit' AND proposal='' AND account_id=$8 AND account_email=$9) OR
+              ($6='review' AND proposal<>''))
+         RETURNING account_id,state`,[...key,target,revision,action,note,actor,email]);
+    },
+
+    async listPrivateProjectContactRows(projectIds) {
+      if (!projectIds.length) return [];
+      return safeQuery<ProjectContactRow>(
+        'SELECT project_id,source_name,source_locality,contacts,revision FROM tlc_metrics.project_contacts WHERE project_id=ANY($1::text[]) ORDER BY project_id',
+        [[...projectIds]]);
+    },
+
+    async privateContacts(project, change) {
+      const identity = [project.id, project.officialName, project.locality];
+      if (!change) {
+        const [row] = await safeQuery<{revision:number;contacts:unknown[];matches:boolean}>(
+          `SELECT revision,contacts,source_name=$2 AND source_locality=$3 AS matches
+             FROM tlc_metrics.project_contacts WHERE project_id=$1`,identity);
+        if (!row) return {revision:0,contacts:[]};
+        return row.matches ? {revision:row.revision,contacts:row.contacts} : null;
+      }
+      const values = [...identity,JSON.stringify(change.contacts),change.actor];
+      const [saved] = await safeQuery<{revision:number;contacts:unknown[]}>(
+        change.revision===0
+          ? `INSERT INTO tlc_metrics.project_contacts(project_id,source_name,source_locality,contacts,updated_by)
+             VALUES($1,$2,$3,$4::jsonb,$5) ON CONFLICT DO NOTHING RETURNING revision,contacts`
+          : `UPDATE tlc_metrics.project_contacts SET contacts=$4::jsonb,updated_by=$5,
+             revision=revision+1,updated_at=now()
+             WHERE project_id=$1 AND source_name=$2 AND source_locality=$3 AND revision=$6 RETURNING revision,contacts`,
+        change.revision===0 ? values : [...values,change.revision]);
+      return saved ?? null;
+    },
+
     async applyProjectEdits(projects) {
       const edits = await safeQuery<{project_id: string; source_name: string; source_locality: string; changes: Partial<DirectoryProject>}>(
         'SELECT project_id, source_name, source_locality, changes FROM tlc_metrics.project_edits'
@@ -999,6 +1090,21 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async saveProjectEdit(project, changes) {
+      // Draft specifications live in the same row as publication state, so a
+      // concurrent review cannot approve a stale overlay. Existing sheet edits
+      // retain their original overlay mechanism.
+      if (project.id.startsWith('TLC-PRJ-DRAFT-')) {
+        const rows = await safeQuery<{payload: DirectoryProject}>(
+          `UPDATE tlc_projects SET payload = payload || $2::jsonb ||
+             jsonb_build_object('publicationState','Draft',
+               'publicationHistory', COALESCE(payload->'publicationHistory','[]'::jsonb)),
+             updated_at=NOW()
+           WHERE id=$1 AND payload->>'division'='Commercial'
+             AND COALESCE(payload->>'publicationState','Draft')='Draft'
+           RETURNING payload`, [project.id, JSON.stringify(changes)]);
+        if (!rows.length) throw new Error('Only private drafts in Draft state can be edited.');
+        return rows[0].payload;
+      }
       const rows = await safeQuery<{changes: Partial<DirectoryProject>}>(
         `INSERT INTO tlc_metrics.project_edits AS existing (project_id, source_name, source_locality, changes)
          VALUES ($1, $2, $3, $4::jsonb)
@@ -1018,6 +1124,27 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `SELECT payload FROM tlc_projects ORDER BY official_name ASC`
       );
       return rows.map((r) => r.payload);
+    },
+
+    // Atomic state and audit append for private draft records. Publication remains
+    // disabled at public routes until the full authorization integration is mounted.
+    async transitionProjectDraft(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean> {
+      if (!id.startsWith('TLC-PRJ-DRAFT-') || event.from !== expected) return false;
+      const rows = await safeQuery<{id:string}>(
+        `UPDATE tlc_projects SET payload = jsonb_set(
+          jsonb_set(payload, '{publicationState}', to_jsonb($3::text)),
+          '{publicationHistory}', COALESCE(payload->'publicationHistory', '[]'::jsonb) || jsonb_build_array($4::jsonb)),
+          updated_at = NOW()
+          WHERE id = $1 AND payload->>'division' = 'Commercial'
+          AND COALESCE(payload->>'publicationState', 'Draft') = $2
+          RETURNING id`, [id, expected, event.to, JSON.stringify(event)]);
+      return rows.length === 1;
+    },
+
+    async createProjectDraft(project) {
+      if (!project.id.startsWith('TLC-PRJ-DRAFT-') || project.division !== 'Commercial' || project.verificationStatus !== 'Needs Review') throw Error('Invalid project draft');
+      const rows = await safeQuery<{id:string}>(`INSERT INTO tlc_projects (id, official_name, location, payload, updated_at) VALUES ($1,$2,$3,$4::jsonb,NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,[project.id,project.officialName,project.locality,JSON.stringify(project)]);
+      return rows.length===1;
     },
 
     async bulkUpsertProjects(projects: DirectoryProject[]): Promise<number> {
@@ -1166,8 +1293,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       const normName = (projectName || '').trim().toLowerCase();
       for (const m of all) {
         const sameProject =
-          (projectId && m.projectId === projectId) ||
-          (normName && (m.projectName || '').trim().toLowerCase() === normName);
+          projectId
+            ? m.projectId === projectId
+            : !m.projectId && normName && (m.projectName || '').trim().toLowerCase() === normName;
         if (!sameProject) continue;
         const shouldBeCover = m.id === mediaId;
         if (Boolean(m.isProjectCover) !== shouldBeCover) {
@@ -1447,6 +1575,32 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       const existing = await safeQuery<{payload: PropertyEnquiry}>(`SELECT payload FROM tlc_enquiries WHERE id = $1 AND requester_id = $2`, [enquiry.id, enquiry.requesterId]);
       if (!existing[0] || !sameEnquiryReplay(existing[0].payload, enquiry)) throw new EnquiryRetryConflict();
       return existing[0].payload;
+    },
+
+    async enquiryFollowUps(id, actor, input) {
+      if (!canManageFollowUps(actor)) return null;
+      const change = input === undefined ? undefined : parseFollowUp(input);
+      if (change === null) throw Error('Invalid follow-up');
+      const client = await requirePool().connect();
+      try {
+        await client.query('BEGIN');
+        const profiles = await client.query<{email:string;role:string;status:string}>(
+          'SELECT email, role, status FROM tlc_user_profiles WHERE user_id=$1 FOR SHARE',[actor.id]);
+        const profile=profiles.rows[0];
+        if(profiles.rowCount!==1 || !profile || profile.status!=='Active' ||
+           profile.email.trim().toLowerCase()!==actor.email.trim().toLowerCase() ||
+           resolveAuthoritativeRole(profile.role,actor.email)!==actor.role) {
+          await client.query('ROLLBACK'); return null;
+        }
+        const result=await client.query<{payload:PropertyEnquiry}>(
+          "SELECT payload FROM tlc_enquiries WHERE id=$1 AND jsonb_typeof(payload)='object' AND payload->>'id'=$1 FOR UPDATE",[id]);
+        if(result.rowCount!==1){await client.query('ROLLBACK');return null;}
+        const history=followUpHistory(result.rows[0].payload);
+        const next=change?appendFollowUp(history,change,actor.id,new Date().toISOString()):history;
+        if(next!==history) await client.query("UPDATE tlc_enquiries SET payload=jsonb_set(payload,'{tlcFollowUps}',$2::jsonb,true) WHERE id=$1",[id,JSON.stringify(next)]);
+        await client.query('COMMIT'); return next;
+      } catch(err) {await client.query('ROLLBACK').catch(()=>{});throw err;}
+      finally {client.release();}
     },
 
     async updateEnquiryStatus(id: string, status: EnquiryStatus, actor: AuthenticatedPrincipal): Promise<PropertyEnquiry | null> {

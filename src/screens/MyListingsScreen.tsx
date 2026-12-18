@@ -53,11 +53,14 @@ function ReviewedListingEdit({item,submit}:{item:PropertyItem;submit:(id:string,
     setBusy(true);try{if(await submit(item.id,patch)){setExpanded(false);setDraft({});}else setError('Changes were not confirmed. Refresh your listing before retrying.');}catch{setError('Changes were not confirmed. Refresh before retrying.');}finally{setBusy(false);}
   };
   return <div className="w-full">
-    <button type="button" aria-expanded={expanded} onClick={()=>{setExpanded(v=>!v);setError('');}} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Edit price &amp; specifications</button>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" aria-expanded={expanded} onClick={()=>{setExpanded(v=>!v);setError('');}} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Edit price &amp; specifications</button>
+      <a href={`mailto:support@theleasingcompany.in?subject=${encodeURIComponent(`Request edit: ${item.propertyCode || item.id}`)}`} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Request edit</a>
+    </div>
     {expanded&&<form onSubmit={save} className="mt-2 grid gap-2 rounded-lg border p-3 text-xs sm:grid-cols-2">
       <p className="sm:col-span-2">Enter only the values you want to change. Updated listings return to TLC verification before going live. Existing photos and confidential details are not overwritten.</p>
-      {fields.map(([key,label])=><label key={key} className="space-y-1">{label}<input type="number" min="0" step={key==='bathrooms'?'1':'any'} value={draft[key]??''} placeholder={item[key]==null?'Not recorded':String(item[key])} onChange={e=>setDraft(d=>({...d,[key]:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2 text-base"/></label>)}
-      <label className="space-y-1">New furnishing<select value={draft.furnishing??''} onChange={e=>setDraft(d=>({...d,furnishing:e.target.value}))} className="block w-full min-h-11 rounded-lg border bg-transparent px-2"><option value="">Keep current</option>{Object.values(FurnishingType).map(v=><option key={v}>{v}</option>)}</select></label>
+      {fields.map(([key,label])=><label key={key} className="space-y-1">{label}<input type="number" min="0" step={key==='bathrooms'?'1':'any'} value={draft[key]??''} placeholder={item[key]==null?'Not recorded':String(item[key])} onChange={e=>{const value=e.currentTarget.value;setDraft(d=>({...d,[key]:value}));}} className="block w-full min-h-11 rounded-lg border bg-transparent px-2 text-base"/></label>)}
+      <label className="space-y-1">New furnishing<select value={draft.furnishing??''} onChange={e=>{const furnishing=e.currentTarget.value;setDraft(d=>({...d,furnishing}));}} className="block w-full min-h-11 rounded-lg border bg-transparent px-2"><option value="">Keep current</option>{Object.values(FurnishingType).map(v=><option key={v}>{v}</option>)}</select></label>
       {error&&<p role="alert" className="sm:col-span-2 text-[#B84514]">{error}</p>}
       <button disabled={busy} className="min-h-11 rounded-lg bg-[#E96932] px-3 font-semibold disabled:opacity-50" type="submit">{busy?'Submitting…':'Submit changes for review'}</button>
     </form>}
@@ -85,7 +88,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
 
   const roleCategory = getPrimaryRoleCategory(activeAccount.role);
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Verified' | 'Pending'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Verified' | 'Pending' | 'Drafts' | 'Returned'>('All');
   const [projectFilter, setProjectFilter] = useState<string>('All');
   const isDeveloper = activeAccount.role === UserRole.DEVELOPER;
 
@@ -121,10 +124,12 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
     return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name) || a.location.localeCompare(b.location));
   }, [isDeveloper, activeAccount.id, accountListings, enquiries]);
   const verifiedCount = accountListings.filter(p => p.verificationStatus === VerificationStatus.VERIFIED).length;
-  const counts = { All: accountListings.length, Verified: verifiedCount, Pending: accountListings.length - verifiedCount };
+  const counts = { Drafts:accountListings.filter(p=>p.approvalStatus==='Draft').length, Returned:accountListings.filter(p=>p.approvalStatus==='Returned for Correction').length, All: accountListings.length, Verified: verifiedCount, Pending: accountListings.length - verifiedCount };
   const availabilityOptions = [AvailabilityStatus.AVAILABLE, AvailabilityStatus.ON_HOLD, AvailabilityStatus.UNDER_NEGOTIATION, AvailabilityStatus.LEASED, AvailabilityStatus.SOLD];
   const myListings = useMemo(() => {
     return accountListings.filter((p) => {
+      if(statusFilter==='Drafts'&&p.approvalStatus!=='Draft')return false;
+      if(statusFilter==='Returned'&&p.approvalStatus!=='Returned for Correction')return false;
       if (isDeveloper && projectFilter !== 'All' && (p.submittedById !== activeAccount.id || projectKey(p) !== projectFilter)) return false;
       if (
         statusFilter === 'Verified' &&
@@ -180,7 +185,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#EFECE6] dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#272E34]">
-          {(['All', 'Verified', 'Pending'] as const).map((tab) => (
+          {(['All', 'Verified', 'Pending', 'Drafts', 'Returned'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
@@ -300,17 +305,21 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                       <option value={AvailabilityStatus.SOLD}>Sold</option>
                     </select>
 
-                    {roleCategory==='admin' ? <button
-                      type="button"
-                      onClick={() => startUploadProperty(item)}
-                      className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Edit &amp; Photos</span>
-                    </button> : <a href={'https://wa.me/919766880099?text='+encodeURIComponent('Hi TLC, please help me review changes for listing '+item.propertyCode)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-semibold">Request edit</a>}
+                    {(roleCategory === 'admin' || item.submittedById === activeAccount.id) && (
+                      <button
+                        type="button"
+                        onClick={() => startUploadProperty(item)}
+                        className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-medium whitespace-nowrap"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[#E8622A]" />
+                        <span>{roleCategory === 'admin' ? 'Edit & Photos' : 'Edit Property'}</span>
+                      </button>
+                    )}
 
                     {roleCategory!=='admin' && submitOwnListingEdit && <ReviewedListingEdit key={activeAccount.id+':'+item.id} item={item} submit={submitOwnListingEdit}/>}
-                    {(roleCategory === 'admin' || (roleCategory === 'broker' && ownListingSummaries.some(p=>p.id===item.id && p.isLive===true))) && (
+                    {(roleCategory === 'admin' ||
+                      (roleCategory === 'broker' && ownListingSummaries.some(p => p.id === item.id && p.isLive === true)) ||
+                      (roleCategory === 'owner' && item.submittedById === activeAccount.id && item.approvalStatus === 'Approved')) && (
                       <button
                         type="button"
                         onClick={() => onShareProperties([item])}

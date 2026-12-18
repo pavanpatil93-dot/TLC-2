@@ -85,7 +85,7 @@ export const ProjectQuickViewModal: React.FC<ProjectQuickViewModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 no-print"
+      className="fixed inset-0 z-50 flex items-end justify-center md:items-stretch md:justify-end no-print"
       role="dialog"
       aria-modal="true"
       aria-label={`${project.officialName} quick view`}
@@ -96,7 +96,7 @@ export const ProjectQuickViewModal: React.FC<ProjectQuickViewModalProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-5xl max-h-[92vh] rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] shadow-2xl flex flex-col overflow-hidden">
+      <div className="relative z-10 w-full md:max-w-[680px] max-h-[92dvh] md:max-h-[100dvh] rounded-t-2xl md:rounded-none border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] shadow-2xl flex flex-col overflow-hidden">
         {/* Sticky Header */}
         <header className="px-4 sm:px-6 py-4 bg-white dark:bg-[#171C20] border-b border-[#E6E3DD] dark:border-[#272E34] flex flex-wrap items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">

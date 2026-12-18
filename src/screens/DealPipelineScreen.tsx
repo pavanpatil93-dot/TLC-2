@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FileText, Plus, Printer, X } from 'lucide-react';
 import { CrmDealItem, CrmDealStage } from '../types/tlc';
 import { BrokerageMath, formatIndianCurrency, formatIndianCurrencyFull } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
+import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../utils/brokerageLedger';
+import { tlcApi } from '../lib/apiClient';
+
 
 const STAGES: CrmDealStage[] = [
   'LOI / Token',
@@ -16,6 +19,11 @@ export const DealPipelineScreen: React.FC = () => {
   const { deals, updateDealStage, upsertDeal, currentEmployee } = useTlcStore();
 
   const [loiDeal, setLoiDeal] = useState<CrmDealItem | null>(null);
+  const [receiptDealId, setReceiptDealId] = useState<string | null>(null);
+  const [receiptAmount, setReceiptAmount] = useState('');
+  const [receiptReference, setReceiptReference] = useState('');
+  const [receiptDate, setReceiptDate] = useState('');
+  const [receiptError, setReceiptError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
 
   const [clientName, setClientName] = useState('');
@@ -32,19 +40,50 @@ export const DealPipelineScreen: React.FC = () => {
   const visibleDeals = deals.filter((d) => (stageFilter === 'All' || d.stage === stageFilter) && `${d.clientName} ${d.projectName} ${d.propertyCode} ${d.assignedTo}`.toLowerCase().includes(search.trim().toLowerCase()));
   const activeDeals = deals.filter((d) => d.stage !== 'Commission Collected');
 
-  const totalBrokerage = activeDeals.reduce((sum, d) => sum + d.brokerageAmount, 0);
-  const collected = deals
-    .filter((d) => d.stage === 'Commission Collected')
-    .reduce((sum, d) => sum + d.brokerageAmount, 0);
+  useEffect(() => {
+    let active = true;
+    tlcApi.listCrmDeals().then((res) => {
+      if (!active || !res.ok || !Array.isArray(res.data?.deals)) return;
+      for (const d of res.data.deals) upsertDeal(d);
+    }).catch(() => {
+      // Offline or unauthenticated session; keep local store state
+    });
+    return () => { active = false; };
+  }, [upsertDeal]);
 
-  const handleCreateDeal = (e: React.FormEvent) => {
+  const ledger = summarizeBrokerageLedger(deals);
+  const receiptDeal = deals.find((deal) => deal.id === receiptDealId) ?? null;
+  const recordReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!receiptDeal) return;
+    const validation = validateBrokerageReceipt(receiptDeal, { amount: Number(receiptAmount), receivedAt: receiptDate, reference: receiptReference });
+    if (!validation.ok) { setReceiptError(validation.error); return; }
+    try {
+      const res = await tlcApi.recordCrmDealReceipt(receiptDeal.id, {
+        amount: Number(receiptAmount),
+        receivedAt: receiptDate,
+        reference: receiptReference.trim(),
+      });
+      if (!res.ok || !res.data?.deal) {
+        setReceiptError(res.message || 'Failed to save receipt on server.');
+        return;
+      }
+      upsertDeal(res.data.deal);
+    } catch {
+      setReceiptError('Network error: receipt was not saved.');
+      return;
+    }
+    setReceiptDealId(null);
+    setReceiptError(''); setReceiptAmount(''); setReceiptReference(''); setReceiptDate('');
+  };
+
+  const handleCreateDeal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() || !projectName.trim()) return;
     const val = Number(dealValue);
     const brok = Number(brokerageAmount);
     if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok < 0 || !closeDate) return;
-    upsertDeal({
-      id: `DEAL-${Date.now().toString().slice(-4)}`,
+    const payload = {
       clientName: clientName.trim(),
       propertyCode: propertyCode.trim().toUpperCase() || 'TLC-NEW',
       projectName: projectName.trim(),
@@ -53,13 +92,21 @@ export const DealPipelineScreen: React.FC = () => {
       dealValue: val,
       brokerageAmount: brok,
       gstIncluded: applyGst,
-      stage: 'LOI / Token',
+      stage: 'LOI / Token' as CrmDealStage,
       expectedCloseDate: closeDate,
       ownerName: 'Owner Desk',
       assignedTo: currentEmployee.name,
       notes: 'Created from Deal Pipeline board.',
-      updatedAt: new Date().toISOString().slice(0, 10),
-    });
+    };
+    try {
+      const res = await tlcApi.createCrmDeal(payload);
+      if (!res.ok || !res.data?.deal) {
+        return;
+      }
+      upsertDeal(res.data.deal);
+    } catch {
+      return;
+    }
     setClientName('');
     setPropertyCode('');
     setProjectName('');
@@ -80,15 +127,15 @@ export const DealPipelineScreen: React.FC = () => {
             <div className="text-lg font-bold font-mono-num">{activeDeals.length}</div>
           </div>
           <div>
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">Open pipeline brokerage (excl. GST)</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Total agreed brokerage payable</div>
             <div className="text-lg font-bold font-mono-num">
-              {formatIndianCurrency(totalBrokerage)}
+              {formatIndianCurrency(ledger.totalDue)}
             </div>
           </div>
           <div>
-            <div className="text-[#646D72] dark:text-[#9AA3A8]">Brokerage marked collected (excl. GST)</div>
+            <div className="text-[#646D72] dark:text-[#9AA3A8]">Recorded receipts (incl. applicable GST)</div>
             <div className="text-lg font-bold font-mono-num text-[#16A34A]">
-              {formatIndianCurrency(collected)}
+              {formatIndianCurrency(ledger.received)}
             </div>
           </div>
         </div>
@@ -103,7 +150,7 @@ export const DealPipelineScreen: React.FC = () => {
         </button>
       </div>
 
-      <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] no-print">Amounts reflect recorded deal stages, not reconciled payments or a cash ledger.</p>
+      <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] no-print">Receipts are manually entered records, not independently bank-verified. Outstanding: {formatIndianCurrency(ledger.outstanding)}. Unreconciled legacy deals: {ledger.unreconciledDeals}. Stage changes do not record receipts.</p>
       <div className="flex flex-wrap gap-2 no-print"><input aria-label="Search deals" type="search" placeholder="Client, project, property code, assignee" value={search} onChange={(e) => setSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm" /><select aria-label="Filter deal stage" value={stageFilter} onChange={(e) => setStageFilter(e.target.value as typeof stageFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs"><option value="All">All stages</option>{STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select><span role="status" className="self-center text-xs">{visibleDeals.length} deals</span></div>
       {/* 5-Stage Pipeline Columns */}
       <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-5 gap-3 no-print">
@@ -149,9 +196,19 @@ export const DealPipelineScreen: React.FC = () => {
                       </span>
                     </div>
 
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Recorded receipts: {formatIndianCurrency(summarizeBrokerageLedger([d]).received)} · Outstanding: {formatIndianCurrency(summarizeBrokerageLedger([d]).outstanding)}</div>
+                    <button type="button" onClick={() => { setReceiptDealId(d.id); setReceiptError(''); }} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold">Record brokerage receipt</button>
                     <select
                       value={d.stage}
-                      onChange={(e) => updateDealStage(d.id, e.target.value as CrmDealStage)}
+                      onChange={async (e) => {
+                        const nextStage = e.target.value as CrmDealStage;
+                        try {
+                          const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
+                          if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+                        } catch {
+                          // Do not optimistically mutate stage on network failure
+                        }
+                      }}
                       aria-label={`Change stage for ${d.clientName}`}
                       className="w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
                     >
@@ -178,6 +235,19 @@ export const DealPipelineScreen: React.FC = () => {
         })}
       </div>
 
+      {receiptDeal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 no-print">
+          <form onSubmit={recordReceipt} className="w-full max-w-sm space-y-3 rounded-xl bg-white p-5 text-[#202629] shadow-xl">
+            <h3 className="text-base font-bold">Record brokerage receipt</h3>
+            <p className="text-xs">Enter only confirmed receipt details. Outstanding: {formatIndianCurrency(summarizeBrokerageLedger([receiptDeal]).outstanding)}</p>
+            <label className="block text-xs">Received amount (INR)<input required type="number" min="0.01" step="0.01" className="mt-1 min-h-11 w-full rounded-md border p-2" value={receiptAmount} onChange={(e) => setReceiptAmount(e.target.value)} /></label>
+            <label className="block text-xs">Receipt date<input required type="date" className="mt-1 min-h-11 w-full rounded-md border p-2" value={receiptDate} onChange={(e) => setReceiptDate(e.target.value)} /></label>
+            <label className="block text-xs">Payment reference<input required maxLength={120} className="mt-1 min-h-11 w-full rounded-md border p-2" value={receiptReference} onChange={(e) => setReceiptReference(e.target.value)} /></label>
+            {receiptError && <p role="alert" className="text-xs text-red-700">{receiptError}</p>}
+            <div className="flex gap-2"><button type="submit" className="min-h-11 flex-1 rounded-md bg-[#E96932] font-semibold">Save receipt</button><button type="button" onClick={() => setReceiptDealId(null)} className="min-h-11 flex-1 rounded-md border">Cancel</button></div>
+          </form>
+        </div>
+      )}
       {/* Printable LOI Preview Modal */}
       {loiDeal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

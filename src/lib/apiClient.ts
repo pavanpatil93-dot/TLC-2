@@ -552,9 +552,31 @@ export const tlcApi = {
   },
 
   async getPublicProperties() {
-    return apiRequest<{ ok: boolean; items: PropertyItem[]; count: number }>(
-      '/api/properties/public'
-    );
+    type Inventory = { ok: boolean; items: PropertyItem[]; count: number };
+    const generation = getSessionGeneration();
+    const read = async (): Promise<ApiResponse<Inventory>> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 18000);
+      try {
+        const result = await apiRequest<Inventory>('/api/properties/public', {
+          signal: controller.signal, cache: 'no-store',
+        });
+        if (result.ok && !Array.isArray(result.data?.items)) {
+          return { ok: false, status: result.status, code: 'INVALID_INVENTORY_RESPONSE' };
+        }
+        return result;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const first = await read();
+    if (first.ok || generation !== getSessionGeneration() ||
+        !(first.code === 'NETWORK_ERROR' || [408, 502, 503, 504].includes(first.status))) return first;
+    await new Promise(resolve => setTimeout(resolve, 700 + Math.random() * 500));
+    if (generation !== getSessionGeneration()) {
+      return { ok: false, status: 0, code: 'AUTH_TRANSITION' } as ApiResponse<Inventory>;
+    }
+    return read();
   },
 
   async getMyPropertySummaries() {
@@ -1048,5 +1070,75 @@ export const tlcApi = {
     return apiRequest<{ ok: boolean; coordination: EnquiryCoordinationPayload }>(
       `/api/admin/enquiries/${encodeURIComponent(id)}/coordination`
     );
+  },
+
+  async listCrmDeals() {
+    return apiRequest<{
+      deals: import('../types/tlc').CrmDealItem[];
+      summary: { totalDue: number; received: number; outstanding: number; unreconciledDeals: number };
+    }>('/api/crm/deals');
+  },
+
+  async createCrmDeal(payload: Record<string, unknown>) {
+    return apiRequest<{ deal: import('../types/tlc').CrmDealItem }>('/api/crm/deals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateCrmDealStage(dealId: string, stage: string) {
+    return apiRequest<{ deal: import('../types/tlc').CrmDealItem }>(
+      `/api/crm/deals/${encodeURIComponent(dealId)}/stage`,
+      { method: 'PATCH', body: JSON.stringify({ stage }) },
+    );
+  },
+
+  async recordCrmDealReceipt(dealId: string, receipt: { amount: number; receivedAt: string; reference: string; side?: 'Owner' | 'Client' }) {
+    return apiRequest<{
+      deal: import('../types/tlc').CrmDealItem;
+      payment: import('../types/tlc').CrmBrokeragePayment;
+      summary: { totalDue: number; received: number; outstanding: number; unreconciledDeals: number };
+    }>(`/api/crm/deals/${encodeURIComponent(dealId)}/receipts`, {
+      method: 'POST',
+      body: JSON.stringify(receipt),
+    });
+  },
+
+  async reconcileCrmDeal(dealId: string, note?: string) {
+    return apiRequest<{
+      deal: import('../types/tlc').CrmDealItem;
+      summary: { totalDue: number; received: number; outstanding: number; unreconciledDeals: number };
+    }>(`/api/crm/deals/${encodeURIComponent(dealId)}/reconcile`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+  },
+
+  async listSiteVisits() {
+    return apiRequest<{ visits: Array<Record<string, unknown>> }>('/api/crm/site-visits');
+  },
+
+  async createSiteVisit(payload: {
+    leadId?: string;
+    clientName: string;
+    assignedTo?: string;
+    propertyOrProject: string;
+    visitDateIst: string;
+    visitTimeIst: string;
+    meetingLocation: string;
+    contactPerson: string;
+    instructions?: string;
+  }) {
+    return apiRequest<{ visit: Record<string, unknown> }>('/api/crm/site-visits', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateSiteVisit(id: string, patch: { status?: string; visitDateIst?: string; visitTimeIst?: string; meetingLocation?: string; instructions?: string }) {
+    return apiRequest<{ visit: Record<string, unknown> }>(`/api/crm/site-visits/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
   },
 };

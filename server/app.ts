@@ -1,11 +1,21 @@
+import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
+import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
+import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
+import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
+import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
+import { createSafeTextIntake } from './ai/safeTextIntake.js';
+import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
+import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
+import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
 import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
+import { createProjectCleanupRouter, type ProjectCleanupRepository } from './projectCleanupRoute.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
@@ -115,12 +125,14 @@ function commercialFormPrice(input: Partial<PropertyItem>, existing?: PropertyIt
 }
 
 export interface TlcServerDeps {
+  pgPool?: import('pg').Pool;
   config: ServerRuntimeConfig;
   authService: AuthService;
   db: TlcDataRepository;
   masterSheet: MasterSheetService;
   // Trusted server capability only; absent until canonical evidence readers are approved.
   operationalSourceReader?: OperationalSourceReader;
+  projectCleanupRepo?: ProjectCleanupRepository;
   publicationCandidate?: CandidateAuthority & { dependencies: Parameters<typeof createSuperAdminRuntime>[0] };
 }
 
@@ -198,8 +210,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       return uniqueInventoryIdentities(rows).filter(item=>codes.has(codeKey(item.propertyCode)));
     },
     async getPropertyByIdOrCode(id) {
-      const [rows, codes] = await Promise.all([db.listProperties(), confirmation()]);
       const key=String(id).trim().toLowerCase();
+      const [rows, codes] = await Promise.all([db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties(), confirmation()]);
       const matches=uniqueInventoryIdentities(rows).filter(item =>
         (item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key) && codes.has(codeKey(item.propertyCode)));
       return matches.length===1 ? matches[0] : null;
@@ -256,6 +268,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.use('/api', express.json({ limit: '10mb' }));
   app.use('/api', attachPrincipal);
+  const safeTextIntake = createSafeTextIntake();
+  const pilotPermission = requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active');
+  app.get('/api/ai/text-intake/status', pilotPermission, safeTextIntake.status);
+  app.post('/api/ai/text-intake', pilotPermission, safeTextIntake.handle);
+
   if (deps.publicationCandidate) {
     if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
       throw new Error('Publication candidate requires isolated non-production configuration');
@@ -929,6 +946,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (isAdmin && payload.priceMode !== undefined && !['public','on-request'].includes(payload.priceMode)) {
           res.status(400).json({ok:false,message:'Invalid price visibility.'}); return;
         }
+        for(const [field] of unitSpecificationFields){if(!Object.hasOwn(payload,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof payload[field]!=='string'||!allowed.includes(payload[field]!)||(!isAdmin&&payload[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
         const priceMode = isAdmin && payload.priceMode === 'public' ? 'public' : 'on-request';
         const today = new Date().toISOString().slice(0, 10);
         const generatedId = `prop-${crypto.randomUUID()}`;
@@ -1070,6 +1088,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid edit field.',field:clean.field});return;}
           patch=clean.patch;
         }
+        for(const [field] of unitSpecificationFields){if(!Object.hasOwn(patch,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof patch[field]!=='string'||!allowed.includes(patch[field]!)||(!isAdmin&&patch[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
         const pricing=commercialFormPrice(patch,existing);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         patch={...patch,...pricing};
@@ -1364,19 +1383,179 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // TLC Master Sheet without mandatory project verification (individual
   // property verification & confidential data protections remain enforced).
   // =========================================================================
+  // Central read-only POC directory: private, live-identity-bound, no schema
+  // duplication and no provider calls with phone numbers or contact names.
+  app.get('/api/admin/project-contacts', requirePermission(p=>p.tokenVerified===true &&
+    p.role===UserRole.SUPER_ADMIN && p.status==='Active'),async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    const page=contactDirectoryPage(req.query);
+    if(!page){res.status(400).json({ok:false,code:'INVALID_DIRECTORY_PAGE'});return;}
+    try{
+      if(!db.listPrivateProjectContactRows||!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){
+        res.status(503).json({ok:false,code:'CONTACT_DIRECTORY_UNAVAILABLE'});return;
+      }
+      const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+      // Reject an empty authoritative snapshot. Never expose stale sheet identities.
+      if(!live.projects.some(p=>p.division==='Commercial')){
+        res.status(503).json({ok:false,code:'CONTACT_DIRECTORY_UNAVAILABLE'});return;
+      }
+      const sources=[...live.projects,...stored.filter(p=>!p.id.startsWith('prj-'))].filter(p=>p.division==='Commercial');
+      const [effective,rows]=await Promise.all([db.applyProjectEdits(sources),db.listPrivateProjectContactRows(sources.map(p=>p.id))]);
+      const items=buildProjectContactDirectory(sources,effective,rows);
+      const {offset,limit}=page;
+      res.json({ok:true,items:items.slice(offset,offset+limit),total:items.length,offset,limit});
+    }catch{res.status(503).json({ok:false,code:'CONTACT_DIRECTORY_UNAVAILABLE'});}
+  });
+
+  for (const method of ['get','post'] as const) {
+    app[method]('/api/admin/projects/:id/contacts', requirePermission(
+      p => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    ), async (req,res) => {
+      res.set('Cache-Control','private, no-store');
+      try {
+        const id=String(req.params.id);
+        if (!db.privateContacts) {res.status(503).json({ok:false});return;}
+        const sheet=id.startsWith('prj-');
+        if(sheet && (!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
+          res.status(503).json({ok:false});return;
+        }
+        const list=sheet?(await masterSheet.fetchActiveProjects(false)).projects:await db.listProjects();
+        const source=list.find(p=>p.id===id && p.division==='Commercial');
+        if(!source){res.status(404).json({ok:false});return;}
+        let change;
+        if(method==='post'){
+          const parsed=projectContactChange(req.body);
+          if(!parsed){res.status(400).json({ok:false,message:'Use a name, role and unique 10-digit Indian mobile number for each contact.'});return;}
+          const {contacts,revision}=parsed;
+          const [effective]=await db.applyProjectEdits([source]);
+          if(effective?.developerStockStatus==='Sold Out' && contacts.some(c=>c.role==='Sourcing manager')){
+            res.status(409).json({ok:false,message:'Sold-out projects use TLC. Remove the sourcing manager before saving.'});return;
+          }
+          change={revision,contacts,actor:req.principal!.id};
+        }
+        const result=await db.privateContacts(source,change);
+        if(!result){res.status(409).json({ok:false,message:'Project or contacts changed. Reload before editing.'});return;}
+        res.json({ok:true,...result});
+      }catch{res.status(503).json({ok:false,message:'Private contacts unavailable. Reload before retrying.'});}
+    });
+  }
+
+  app.post('/api/projects/:id/sourcing',requirePermission(p=>
+    p.tokenVerified===true && p.status==='Active' && [UserRole.DEVELOPER,UserRole.SUPER_ADMIN].includes(p.role)
+  ),async(req,res)=>{
+    res.set('Cache-Control','private, no-store');
+    try{
+      const principal=req.principal!;
+      const admin=principal.role===UserRole.SUPER_ADMIN;
+      const {action,revision=0,accountId,note=''}=req.body??{};
+      const allowed=admin?['list','approve','decline','revoke','review']:['list','apply','submit'];
+      if(!allowed.includes(action)||(!admin&&accountId!==undefined)){
+        res.status(403).json({ok:false});return;
+      }
+      const target=admin?(action==='list'?null:accountId):principal.id;
+      if((admin&&action!=='list'&&(typeof target!=='string'||!target||target===principal.id))||
+         !Number.isSafeInteger(revision)||revision<0||revision>2147483647||
+         typeof note!=='string'||note.length>1000||(['apply','submit'].includes(action)&&!note.trim())){
+        res.status(400).json({ok:false,message:'Check the application or update details.'});return;
+      }
+      const id=String(req.params.id);
+      const sheet=id.startsWith('prj-');
+      if(!db.sourcing||!principal.email||(sheet&&(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()))){
+        res.status(503).json({ok:false});return;
+      }
+      const projects=sheet?(await masterSheet.fetchActiveProjects(false)).projects:await db.listProjects();
+      const project=projects.find(p=>p.id===id&&p.division==='Commercial');
+      if(!project||(!admin&&isPrivateProjectDraft(project))){
+        res.status(404).json({ok:false});return;
+      }
+      const [current]=await db.applyProjectEdits([project]);
+      if(!current||((current.developerStockStatus==='Sold Out'||isPrivateProjectDraft(current))&&
+          (!admin||action==='approve'))){
+        res.status(409).json({ok:false,message:'Manager access is unavailable for this project.'});return;
+      }
+      const rows=await db.sourcing(project,principal.id,principal.email,target,action,revision,note.trim());
+      if(action!=='list'&&!rows.length){
+        res.status(409).json({ok:false,message:'Request changed or action unavailable. Reload the list.'});return;
+      }
+      res.json({ok:true,rows});
+    }catch{res.status(503).json({ok:false,message:'Could not confirm manager access. Reload before retrying.'});}
+  });
+
+  app.post('/api/admin/projects', requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'), async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const draft=parseProjectDraft(req.body);
+      if(!draft){res.status(400).json({ok:false,message:'Enter project name, locality and confirmed construction status.'});return;}
+      if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicates.'});return;}
+      const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+      if(!live.projects.some(p=>p.division==='Commercial')){res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicates.'});return;}
+      const sources=[...live.projects,...stored];
+      const effective=await db.applyProjectEdits(sources);
+      if(projectDraftDuplicate(draft,[...sources,...effective])||!await db.createProjectDraft(draft)){res.status(409).json({ok:false,message:'Matching project exists. Search the directory and edit it instead.'});return;}
+      res.status(201).json({ok:true,project:draft});
+    }catch(err){handleRouteError(res,err);}
+  });
+  app.post('/api/admin/projects/:id/publication', requirePermission(
+    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+  ), async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    try {
+      const id=String(req.params.id);
+      const body=req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(k=>!['action','reason'].includes(k)) ||
+          !['submit','withdraw','reopen','approve','publish'].includes(body.action) || typeof body.reason !== 'string' ||
+          !body.reason.trim() || body.reason.length>500) {
+        res.status(400).json({ok:false,message:'Choose a valid review action and provide a reason or source.'}); return;
+      }
+      if (!id.startsWith('TLC-PRJ-DRAFT-') || !db.transitionProjectDraft) {
+        res.status(404).json({ok:false,message:'Draft workflow unavailable.'}); return;
+      }
+      const project=(await db.listProjects()).find(p=>p.id===id && p.division==='Commercial');
+      if (!project) {res.status(404).json({ok:false,message:'Draft not found.'});return;}
+      const state=(project as DirectoryProject & {publicationState?: import('./projectPublication.js').ProjectPublicationState}).publicationState ?? 'Draft';
+      const releasing=body.action==='approve'||body.action==='publish';
+      if(releasing){
+        if(!project.developerName?.trim() || (body.action==='approve' ? !validSource(body.reason.trim()) : !approvedRecord(project))){
+          res.status(400).json({ok:false,message:'A developer name and recorded verification source are required. Use a direct HTTPS source without query parameters.'});return;
+        }
+        if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){
+          res.status(503).json({ok:false,message:'Cannot verify project duplicates.'});return;
+        }
+        const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(true),db.listProjects()]);
+        if(!live.projects.length){res.status(503).json({ok:false,message:'Directory unavailable.'});return;}
+        const others=await db.applyProjectEdits([...live.projects,...stored.filter(p=>p.id!==id)]);
+        if(projectDraftDuplicate(project,others)){
+          res.status(409).json({ok:false,message:'Matching project name and locality or registration already exists.'});return;
+        }
+      }
+      const event=projectPublicationTransition({state,action:body.action,actorId:req.principal!.id,
+        role:'SUPER_ADMIN',active:true,commercial:true,duplicate:false,evidenceConfirmed:releasing,
+        reason:body.reason,at:new Date().toISOString()});
+      if (!event || !await db.transitionProjectDraft(id,state,event)) {
+        res.status(409).json({ok:false,message:'Invalid or conflicting draft transition.'});return;
+      }
+      res.json({ok:true,state:event.to});
+    } catch(err){handleRouteError(res,err);}
+  });
   app.patch('/api/admin/projects/:id', requirePermission(
     p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ), async (req, res) => {
     try {
       const fields = ['officialName', 'developerName', 'locality', 'reraNumber',
-        'constructionStatus', 'areaRange', 'priceRange'] as const;
+        'constructionStatus', 'areaRange', 'priceRange', 'expectedPossession', 'configurationsSummary','floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails','waterStpDetails','liftDetails','hvacDetails','developerStockStatus'] as const;
       const changes: Partial<DirectoryProject> = {};
-      const body = req.body ?? {};
+      res.set('Cache-Control','private, no-store');
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some(field => !(fields as readonly string[]).includes(field))) {
+        res.status(400).json({ok:false,message:'Invalid project edit fields.'}); return;
+      }
       for (const field of fields) {
         if (!Object.hasOwn(body, field)) continue;
         const value = body[field];
         if (typeof value !== 'string' || value.trim().length > 240 ||
-          (['officialName', 'developerName', 'locality'].includes(field) && !value.trim()) ||
+          (['officialName', 'locality'].includes(field) && !value.trim()) ||
+          (field === 'developerStockStatus' && !['','Unknown','Available','Sold Out'].includes(value)) ||
           (field === 'constructionStatus' && !['Ready to Move', 'Completed', 'Under Construction', 'New Launch'].includes(value))) {
           res.status(400).json({ ok: false, message: 'Check the project details and try again.' });
           return;
@@ -1384,10 +1563,37 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         Object.assign(changes, { [field]: value.trim() });
       }
       const id = String(req.params.id);
-      const sheet = id.startsWith('prj-') && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet();
+      const sheet = id.startsWith('prj-');
+      if(sheet&&(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
+        res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot edit a sheet project.'});return;
+      }
       const projects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
       const project = projects.find(item => item.id === id && item.division === 'Commercial');
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
+      // Draft identity is derived from name and locality. Keep those immutable until a
+      // transactional identity migration and duplicate check are available.
+      if (project.id.startsWith('TLC-PRJ-DRAFT-') && ((changes.officialName !== undefined && changes.officialName !== project.officialName) || (changes.locality !== undefined && changes.locality !== project.locality))) {
+        res.status(409).json({ok:false,message:'Draft name and locality cannot be changed in this editor.'}); return;
+      }
+      // Identity-changing edits must be checked against original and effective
+      // directory identities; do not permit stale source or duplicate IDs.
+      if(['officialName','locality','reraNumber'].some(field=>Object.hasOwn(changes,field))){
+        if(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()){
+          res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicate identity.'});return;
+        }
+        const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+        if(!live.projects.some(p=>p.division==='Commercial')){
+          res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot check duplicate identity.'});return;
+        }
+        const all=[...live.projects,...stored.filter(p=>!p.id.startsWith('prj-'))];
+        const effective=await db.applyProjectEdits(all);
+        const current=effective.find(p=>p.id===id);
+        if(!current){res.status(409).json({ok:false,message:'Project identity changed. Reload before editing.'});return;}
+        const candidate={...current,...changes};
+        if(projectDraftDuplicate(candidate,[...all,...effective].filter(p=>p.id!==id))){
+          res.status(409).json({ok:false,message:'Matching project name and locality or registration already exists.'});return;
+        }
+      }
       const saved = await db.saveProjectEdit(project, changes);
       res.json({ ok: true, project: { ...project, ...saved } });
     } catch (err) { handleRouteError(res, err); }
@@ -1581,7 +1787,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const today = new Date().toISOString().slice(0, 10);
-        const approveNow = isApprover && Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
+        const approveNow = isApprover && !String(body.projectId||'').startsWith('TLC-PRJ-DRAFT-') && Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
 
         const record: PropertyMediaItem = {
           id: body.id?.trim() || `cm-${crypto.randomUUID().slice(0, 12)}`,
@@ -1776,7 +1982,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 5C. SHAREABLE PUBLIC PROPERTY & PROJECT PAGES + OG IMAGE / HTML PREVIEWS
   // =========================================================================
-  app.get('/api/public/properties/:codeOrId', async (req, res) => {
+  app.get('/api/public/properties/:codeOrId', requirePermission(
+    p => p.tokenVerified === true && p.role !== UserRole.GUEST,
+    'Sign in with a verified account to view full property details.'
+  ), async (req, res) => {
     try {
       const codeOrId = decodeURIComponent(String(req.params.codeOrId || '')).trim();
       const prop = await publicDb.getPropertyByIdOrCode(codeOrId);
@@ -1829,7 +2038,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const edited = await db.applyProjectEdits(projects).catch(() => projects);
       const original = findProjectBySlugOrId(projects, idOrSlug);
       const project = original ? edited.find(item => item.id === original.id) : findProjectBySlugOrId(edited, idOrSlug);
-      if (!project || project.division !== 'Commercial') {
+      if (!project || project.division !== 'Commercial' || isPrivateProjectDraft(project)) {
         res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
       }
@@ -2537,10 +2746,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 7. OWNERSHIP-SCOPED ENQUIRIES
   // =========================================================================
-  const stripEnquiryInternal = (e: PropertyEnquiry): PropertyEnquiry => {
-    const { leadDelivery, retryFingerprint, ...safe } = e;
-    return safe;
-  };
+  async function currentEnquiryProject(id: string) {
+    try {
+      if (!masterSheet.isConfigured() || !masterSheet.isAuthorizedSheet()) throw Error();
+      const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
+      if (!live.projects.some(p=>p.division==='Commercial')) throw Error();
+      const sources=[...live.projects,...stored.filter(p=>!p.id.startsWith('prj-'))];
+      return resolveEnquiryProject(sources,await db.applyProjectEdits(sources),id);
+    } catch {
+      throw new DatabaseUnavailableError('Project enquiry directory temporarily unavailable.','PROJECT_ENQUIRY_DIRECTORY_UNAVAILABLE');
+    }
+  }
   async function currentEnquiryPartner(listing: PropertyItem | null) {
     const profile = listing?.submittedById && (listing.submittedByRole === UserRole.BROKER || listing.submittedByRole === UserRole.DEVELOPER)
       ? await db.getUserProfileById(listing.submittedById) : null;
@@ -2617,9 +2833,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         return;
       }
       const resolvedProject = !resolvedProperty && body.projectId?.trim()
-        ? findProjectBySlugOrId(await db.listProjects(), body.projectId.trim())
+        ? await currentEnquiryProject(body.projectId.trim())
         : null;
-      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial' || resolvedProject.verificationStatus === 'Needs Review')) {
+      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
@@ -2694,7 +2910,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Enquiry unavailable.' });
           return;
         }
-        res.json({ ok: true, enquiry: projected });
+        res.json({ ok: true, enquiry: stripEnquiryInternal(projected) });
       } catch (err) {
         if (err instanceof InvalidEnquiryStatusError) {
           res.status(400).json({ok:false,code:err.code,message:err.message});
@@ -2780,9 +2996,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       let resolvedProject: DirectoryProject | null = null;
       if (!resolvedProperty && body.projectId?.trim()) {
-        const projects = await db.listProjects().catch(() => []);
-        resolvedProject = findProjectBySlugOrId(projects, body.projectId.trim());
-        if (!resolvedProject || resolvedProject.division !== 'Commercial' || resolvedProject.verificationStatus === 'Needs Review') {
+        resolvedProject = await currentEnquiryProject(body.projectId.trim());
+        if (!resolvedProject || resolvedProject.division !== 'Commercial') {
           res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
           return;
         }
@@ -2896,11 +3111,30 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  for (const method of ['get','post'] as const) {
+    app[method]('/api/admin/enquiries/:id/follow-ups',
+      (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
+      requirePermission(canManageFollowUps,'Active TLC admin access required.'),async(req,res)=>{
+        const id=String(req.params.id||'').trim();
+        const input=method==='post'?parseFollowUp(req.body):undefined;
+        if(!id||id.length>128||input===null){res.status(400).json({ok:false,code:'INVALID_FOLLOW_UP'});return;}
+        try{
+          if(!db.enquiryFollowUps) throw Error();
+          const items=await db.enquiryFollowUps(id,req.principal!,input);
+          if(!items){res.status(404).json({ok:false,code:'ENQUIRY_UNAVAILABLE'});return;}
+          res.json({ok:true,items});
+        }catch(err){
+          if(err instanceof FollowUpConflict){res.status(409).json({ok:false,code:'FOLLOW_UP_CONFLICT_OR_LIMIT'});return;}
+          res.status(503).json({ok:false,code:'FOLLOW_UP_UNAVAILABLE'});
+        }
+      });
+  }
+
   // Admin-Only Visit & Deal Coordination Helper (Manual wa.me links, strictly audited & never public)
   app.get(
     '/api/admin/enquiries/:id/coordination',
     requirePermission(
-      (p) => isStaffRole(p.role),
+      (p) => p.tokenVerified === true && canViewConfidentialVault(p.role,p.status),
       'Enquiry & site-visit coordination details are restricted to authorized TLC staff.'
     ),
     async (req, res) => {
@@ -3110,6 +3344,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 9. AUTHORIZED GOOGLE MASTER SHEET SYNC (ADMIN ONLY, SERVER-SIDE ONLY)
   // =========================================================================
+  // The approved Shorts repository is authoritative. Never pretend an unconfigured
+  // database is a successful empty feed, and never expose unreviewed property video URLs.
+  app.get(['/api/public/shorts', '/api/public/shorts/:shortId'], async (req, res) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    if (!db.publicShorts) {
+      res.status(503).json({ error: 'shorts-unavailable' });
+      return;
+    }
+    try {
+      const result = await db.publicShorts.handle({ method: req.method, target: req.originalUrl });
+      res.set(result.headers).status(result.status).json(result.body);
+    } catch {
+      res.status(503).json({ error: 'shorts-unavailable' });
+    }
+  });
+  if (deps.projectCleanupRepo) {
+    app.use('/api/admin/projects', createProjectCleanupRouter(deps.projectCleanupRepo));
+  }
+  app.get('/api/admin/inventory/reconciliation-status',
+    (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
+    requirePermission(p=>p.tokenVerified===true && p.role===UserRole.SUPER_ADMIN && p.status==='Active','Super Admin required.'),
+    async(_req,res)=>{
+      try{
+        if(!db.isConfigured()||!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet()) throw Error();
+        const [rows,codes]=await Promise.all([db.listProperties(),confirmation()]);
+        res.json({ok:true,...reconciliationStatus(rows,codes),checkedAt:new Date().toISOString()});
+      }catch{res.status(503).json({ok:false,code:'INVENTORY_RECONCILIATION_UNAVAILABLE'});}
+    });
   // Admin-only Dry-Run Preview (ZERO writes to database or Master Sheet)
   app.post(
     '/api/admin/sync/master-sheet/dry-run',
@@ -3138,9 +3401,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        const [existingProperties, existingBrokers] = db.isConfigured()
-          ? await Promise.all([db.listProperties(), db.listBrokerProfiles()])
-          : [[], []];
+        if (!db.isConfigured()) {
+          res.status(503).json({ok:false,code:'DATABASE_NOT_CONFIGURED'});return;
+        }
+        const [existingProperties, existingBrokers] = await Promise.all([db.listProperties(), db.listBrokerProfiles()]);
         const preview = await masterSheet.previewInventorySync(existingProperties, existingBrokers);
 
         await db.recordAuditLog({
@@ -3303,6 +3567,65 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  app.use(
+    '/api/crm/site-visits',
+    createSiteVisitsRouter({
+      store: createInMemorySiteVisitStore(),
+      getPrincipal: (req) =>
+        req.principal
+          ? {
+              userId: req.principal.id,
+              role: req.principal.role,
+              status: req.principal.status,
+              tokenVerified: req.principal.tokenVerified,
+            }
+          : null,
+    }),
+  );
+
+  const crmPgPool = (deps as { pgPool?: import('pg').Pool }).pgPool;
+  if (crmPgPool) {
+    app.use(
+      '/api/crm',
+      createBrokerageLedgerRouter({
+        store: createPostgresBrokerageLedgerStore(crmPgPool),
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else if (process.env.NODE_ENV === 'production') {
+    app.use('/api/crm', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'LEDGER_DB_REQUIRED',
+        message: 'Persistent PostgreSQL brokerage ledger store is required in production.',
+      });
+    });
+  } else {
+    app.use(
+      '/api/crm',
+      createBrokerageLedgerRouter({
+        store: createInMemoryBrokerageLedgerStore(),
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  }
+
   // Explicit JSON 404 for unknown /api/* paths so API requests never fall through to static HTML
   app.use('/api', (_req, res) => {
     res.status(404).json({
@@ -3314,3 +3637,4 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   return app;
 }
+
