@@ -1949,6 +1949,13 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setRoute('projects')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+              >
+                Claim / Update Project
+              </button>
+              <button
+                type="button"
                 onClick={() => setRoute('enquiries')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
