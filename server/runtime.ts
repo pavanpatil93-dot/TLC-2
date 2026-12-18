@@ -59,8 +59,8 @@ export function getServerRuntime(): TlcServerRuntime {
     authService,
     db,
     masterSheet,
+    operationalSourceReader: operationalReader,
   });
-  app.use(OPERATIONAL_DASHBOARD_PATH, createOperationalDashboardRouter(operationalReader));
 
   const runtime: TlcServerRuntime = {
     config,
