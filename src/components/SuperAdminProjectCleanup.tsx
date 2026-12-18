@@ -93,7 +93,7 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
             Super Admin Project Cleanup &amp; Governance
           </h3>
         </div>
-        {selectedList.length > 0 && (
+        {selectedList.length > 0 && onUpdateProjectState && (
           <button
             type="button"
             onClick={() => setShowArchivePreview((v) => !v)}
@@ -105,6 +105,11 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
         )}
       </div>
 
+      {!onUpdateProjectState && (
+        <div role="status" className="text-xs rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[#92400E] dark:bg-[#2D2412] dark:text-[#FCD34D]">
+          Governance queues are read-only until audited bulk transitions are available. Use the existing project editor and private draft review workflow for approved updates.
+        </div>
+      )}
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Project cleanup queues">
         {(
           [
@@ -135,7 +140,7 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
         ))}
       </div>
 
-      {showArchivePreview && selectedList.length > 0 && (
+      {showArchivePreview && selectedList.length > 0 && onUpdateProjectState && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] p-3 space-y-2 text-xs text-[#92400E] dark:text-[#FCD34D]">
           <div className="flex items-center gap-1.5 font-semibold">
             <AlertTriangle className="w-4 h-4 shrink-0" />
