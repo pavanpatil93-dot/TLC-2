@@ -404,7 +404,7 @@ export async function buildOgMetadataForRoutePath(
   }
 
   const normalizedPath = String(pathname || '/').split('?')[0].split('#')[0];
-  const isIndexablePublicShell = /^\/(?:properties|projects)?\/?$/i.test(normalizedPath);
+  const isIndexablePublicShell = /^\/(?:properties|projects|shorts)?\/?$/i.test(normalizedPath);
   if (isIndexablePublicShell) {
     return null;
   }
