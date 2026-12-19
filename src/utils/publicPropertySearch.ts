@@ -9,7 +9,9 @@ function normalizeSearch(value: string): string { return value.normalize('NFKC')
 // Whole-token, curated aliases only. Retain the literal path for property codes and names.
 const SEARCH_ALIASES: Readonly<Record<string,string>> = Object.freeze({
   kp: 'koregaon park', bkc: 'bandra kurla complex', hinjawadi: 'hinjewadi',
-  viman: 'viman nagar', sb: 'senapati bapat', fc: 'fergusson college', jm: 'jangali maharaj',
+  viman: 'viman nagar', vimannagar: 'viman nagar', kalyaninagar: 'kalyani nagar',
+  sb: 'senapati bapat', fc: 'fergusson college', jm: 'jangali maharaj',
+  yerwada: 'yerawada', pimpri: 'pcmc', chinchwad: 'pcmc', koreagaon: 'koregaon',
 });
 function expandPublicAliases(value:string):string {
   return value.split(' ').map(token => Object.prototype.hasOwnProperty.call(SEARCH_ALIASES,token) ? SEARCH_ALIASES[token] : token).join(' ');
@@ -80,7 +82,7 @@ const compactSearch = (value: string) => value.replace(/\s+/g, '');
 export function buildPublicSearchIndex(rows: readonly PropertyItem[], canonicalLocation: SearchNormalizer, canonicalProject: SearchNormalizer): PublicSearchEntry[] {
   return rows.filter(isPublicDiscoveryRow).map(property => {
     const identity = [...new Set([property.projectName, property.location, canonicalLocation(property.location), canonicalProject(property.projectName)].map(normalizeSearch).filter(Boolean).flatMap(value=>[value,expandPublicAliases(value)]))];
-    const fields=[...identity,...[property.propertyCode,property.propertyType,property.transactionType,property.furnishing].map(value=>normalizeSearch(String(value??'')))];
+    const fields=[...identity,...[property.propertyCode,property.propertyType,property.subType,property.transactionType,property.furnishing].map(value=>normalizeSearch(String(value??'')))];
     return {property,identity,fields,tokenSet:new Set(fields.flatMap(f=>f.split(' '))),identityWords:[...new Set(identity.flatMap(f=>f.split(' ')))],compactIdentity:new Set(identity.map(compactSearch)),normalizedCode:normalizeSearch(property.propertyCode),normalizedProject:normalizeSearch(property.projectName),normalizedLocation:normalizeSearch(property.location)};
   });
 }
