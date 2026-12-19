@@ -24,6 +24,7 @@ export const DealPipelineScreen: React.FC = () => {
   const [receiptReference, setReceiptReference] = useState('');
   const [receiptDate, setReceiptDate] = useState('');
   const [receiptError, setReceiptError] = useState('');
+  const [ledgerError, setLedgerError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
 
   const [clientName, setClientName] = useState('');
@@ -43,8 +44,13 @@ export const DealPipelineScreen: React.FC = () => {
   useEffect(() => {
     let active = true;
     tlcApi.listCrmDeals().then((res) => {
-      if (!active || !res.ok || !Array.isArray(res.data?.deals)) return;
-      for (const d of res.data.deals) upsertDeal(d);
+      if (!active) return;
+      if (res.ok && Array.isArray(res.data?.deals)) {
+        setLedgerError('');
+        for (const d of res.data.deals) upsertDeal(d);
+      } else if (res.status === 503) {
+        setLedgerError(res.message || 'Persistent brokerage ledger database table is pending migration.');
+      }
     }).catch(() => {
       // Offline or unauthenticated session; keep local store state
     });
@@ -82,7 +88,8 @@ export const DealPipelineScreen: React.FC = () => {
     if (!clientName.trim() || !projectName.trim()) return;
     const val = Number(dealValue);
     const brok = Number(brokerageAmount);
-    if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok < 0 || !closeDate) return;
+    if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok <= 0 || !closeDate) return;
+    setLedgerError('');
     const payload = {
       clientName: clientName.trim(),
       propertyCode: propertyCode.trim().toUpperCase() || 'TLC-NEW',
@@ -101,10 +108,12 @@ export const DealPipelineScreen: React.FC = () => {
     try {
       const res = await tlcApi.createCrmDeal(payload);
       if (!res.ok || !res.data?.deal) {
+        setLedgerError(res.message || 'Deal was not saved: persistent ledger storage unavailable.');
         return;
       }
       upsertDeal(res.data.deal);
     } catch {
+      setLedgerError('Network error: deal was not saved.');
       return;
     }
     setClientName('');
@@ -150,6 +159,11 @@ export const DealPipelineScreen: React.FC = () => {
         </button>
       </div>
 
+      {ledgerError && (
+        <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3.5 py-2.5 text-xs text-[#92400E] dark:text-[#FCD34D] no-print">
+          {ledgerError}
+        </div>
+      )}
       <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] no-print">Receipts are manually entered records, not independently bank-verified. Outstanding: {formatIndianCurrency(ledger.outstanding)}. Unreconciled legacy deals: {ledger.unreconciledDeals}. Stage changes do not record receipts.</p>
       <div className="flex flex-wrap gap-2 no-print"><input aria-label="Search deals" type="search" placeholder="Client, project, property code, assignee" value={search} onChange={(e) => setSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm" /><select aria-label="Filter deal stage" value={stageFilter} onChange={(e) => setStageFilter(e.target.value as typeof stageFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs"><option value="All">All stages</option>{STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select><span role="status" className="self-center text-xs">{visibleDeals.length} deals</span></div>
       {/* 5-Stage Pipeline Columns */}
@@ -204,9 +218,14 @@ export const DealPipelineScreen: React.FC = () => {
                         const nextStage = e.target.value as CrmDealStage;
                         try {
                           const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
-                          if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+                          if (res.ok && res.data?.deal) {
+                            setLedgerError('');
+                            upsertDeal(res.data.deal);
+                          } else {
+                            setLedgerError(res.message || 'Stage update was not saved on server.');
+                          }
                         } catch {
-                          // Do not optimistically mutate stage on network failure
+                          setLedgerError('Network error: stage update was not saved.');
                         }
                       }}
                       aria-label={`Change stage for ${d.clientName}`}

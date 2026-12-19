@@ -6,8 +6,7 @@ import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
 import { createTlcApiApp } from './app.js';
 import { selectCommercialOperationalRows } from './operationalInventoryScope.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
-import type { ProjectCleanupRepository } from './projectCleanupRoute.js';
-import { normalizeProjectNameKey } from '../src/components/SuperAdminProjectCleanup.js';
+import { createPostgresProjectCleanupRepository } from './projectCleanupPostgres.js';
 
 export interface TlcServerRuntime {
   config: ServerRuntimeConfig;
@@ -53,30 +52,14 @@ export function getServerRuntime(): TlcServerRuntime {
       }
     },
   };
-  const projectCleanupRepo: ProjectCleanupRepository = {
-    getProjectForCleanup: async (projectId) => {
-      if (!db.isConfigured()) return null;
-      const [projects, properties] = await Promise.all([db.listProjects(), db.listProperties()]);
-      const found = projects.find((p) => p.id === projectId);
-      if (!found) return null;
-      const targetKey = normalizeProjectNameKey(found.officialName || '');
-      const linkedPropertyCount = properties.filter(
-        (prop) => normalizeProjectNameKey(prop.projectName || '') === targetKey
-      ).length;
-      return {
-        id: found.id,
-        officialName: found.officialName,
-        division: found.division,
-        publicationState: (found as any).publicationState || 'Published',
-        provenance: (found as any).provenance || 'directory',
-        linkedPropertyCount,
-      };
-    },
-    saveProjectGovernance: async (_project, _audit) => {
-      throw new Error('Project governance persistence is not yet enabled on this runtime.');
-    },
-  };
+  const rawPool = db.getRawPool?.() ?? null;
+  const projectCleanupRepo = createPostgresProjectCleanupRepository({
+    pool: rawPool,
+    db,
+    masterSheet,
+  });
   const app = createTlcApiApp({
+    pgPool: rawPool ?? undefined,
     config,
     authService,
     db,

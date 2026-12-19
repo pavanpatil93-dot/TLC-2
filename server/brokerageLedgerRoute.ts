@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { UserRole } from '../src/types/tlc.js';
 import type { CrmBrokeragePayment, CrmDealItem, CrmDealStage } from '../src/types/tlc.js';
 import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../src/utils/brokerageLedger.js';
+import { BrokerageReceiptConflictError } from './brokerageLedgerPostgres.js';
 
 export interface BrokerageAuditEntry {
   id: string;
@@ -36,8 +37,8 @@ const ALLOWED_ROLES = new Set<UserRole>([
 ]);
 
 export function canManageBrokerageLedger(principal: BrokerageLedgerPrincipal | null | undefined): boolean {
-  if (!principal || principal.tokenVerified === false) return false;
-  if (principal.status && principal.status !== 'Active') return false;
+  if (!principal || principal.tokenVerified !== true) return false;
+  if (principal.status !== 'Active') return false;
   return ALLOWED_ROLES.has(principal.role);
 }
 
@@ -84,7 +85,7 @@ export function createInMemoryBrokerageLedgerStore(initial: PersistentDealRecord
 }
 
 export interface CreateBrokerageLedgerRouterDeps {
-  store: BrokerageLedgerStore;
+  store: BrokerageLedgerStore | null;
   getPrincipal: (req: Request) => BrokerageLedgerPrincipal | null;
 }
 
@@ -107,6 +108,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
   };
 
   const requireLedgerAccess = (req: Request, res: Response): BrokerageLedgerPrincipal | null => {
+    res.set('Cache-Control', 'private, no-store');
     const principal = deps.getPrincipal(req);
     if (!principal) {
       res.status(401).json({ error: 'Authentication required.' });
@@ -116,17 +118,42 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       res.status(403).json({ error: 'Insufficient permissions for brokerage ledger.' });
       return null;
     }
+    if (!deps.store) {
+      res.status(503).json({
+        ok: false,
+        code: 'LEDGER_DB_REQUIRED',
+        error: 'Persistent PostgreSQL brokerage ledger store is unavailable.',
+      });
+      return null;
+    }
     return principal;
   };
 
-  router.get('/deals', async (req: Request, res: Response) => {
+  const safe = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
+    try {
+      await fn(req, res);
+    } catch (err: any) {
+      if (res.headersSent) return;
+      if (err instanceof BrokerageReceiptConflictError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      res.status(503).json({
+        ok: false,
+        code: 'LEDGER_STORAGE_UNAVAILABLE',
+        error: 'Persistent brokerage ledger storage is unavailable. No write was confirmed.',
+      });
+    }
+  };
+
+  router.get('/deals', safe(async (req: Request, res: Response) => {
     if (!requireLedgerAccess(req, res)) return;
-    const deals = await deps.store.listDeals();
+    const deals = await deps.store!.listDeals();
     const summary = summarizeBrokerageLedger(deals);
     res.json({ deals, summary });
-  });
+  }));
 
-  router.post('/deals', async (req: Request, res: Response) => {
+  router.post('/deals', safe(async (req: Request, res: Response) => {
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
@@ -200,15 +227,15 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       ],
     };
 
-    const saved = await deps.store.saveDeal(deal);
+    const saved = await deps.store!.saveDeal(deal);
     res.status(201).json({ deal: saved });
-  });
+  }));
 
-  router.patch('/deals/:dealId/stage', async (req: Request, res: Response) => {
+  router.patch('/deals/:dealId/stage', safe(async (req: Request, res: Response) => {
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
-    const deal = await deps.store.getDeal(String(req.params.dealId));
+    const deal = await deps.store!.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
       return;
@@ -234,17 +261,17 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       details: { previousStage, nextStage: stage },
     });
 
-    const saved = await deps.store.saveDeal(deal);
+    const saved = await deps.store!.saveDeal(deal);
     res.json({ deal: saved });
-  });
+  }));
 
-  router.post('/deals/:dealId/receipts', async (req: Request, res: Response) => {
+  router.post('/deals/:dealId/receipts', safe(async (req: Request, res: Response) => {
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
     const dealId = String(req.params.dealId);
     await withDealLock(dealId, async () => {
-      const deal = await deps.store.getDeal(dealId);
+      const deal = await deps.store!.getDeal(dealId);
       if (!deal) {
         res.status(404).json({ error: 'Deal not found.' });
         return;
@@ -287,17 +314,17 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
         },
       });
 
-      const saved = await deps.store.saveDeal(deal);
+      const saved = await deps.store!.saveDeal(deal);
       const summary = summarizeBrokerageLedger([saved]);
       res.status(201).json({ deal: saved, payment, summary });
     });
-  });
+  }));
 
-  router.post('/deals/:dealId/reconcile', async (req: Request, res: Response) => {
+  router.post('/deals/:dealId/reconcile', safe(async (req: Request, res: Response) => {
     const principal = requireLedgerAccess(req, res);
     if (!principal) return;
 
-    const deal = await deps.store.getDeal(String(req.params.dealId));
+    const deal = await deps.store!.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
       return;
@@ -318,19 +345,19 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       details: { note: typeof req.body?.note === 'string' ? req.body.note.trim() : 'Reconciled without assumed receipts' },
     });
 
-    const saved = await deps.store.saveDeal(deal);
+    const saved = await deps.store!.saveDeal(deal);
     res.json({ deal: saved, summary: summarizeBrokerageLedger([saved]) });
-  });
+  }));
 
-  router.get('/deals/:dealId/audit', async (req: Request, res: Response) => {
+  router.get('/deals/:dealId/audit', safe(async (req: Request, res: Response) => {
     if (!requireLedgerAccess(req, res)) return;
-    const deal = await deps.store.getDeal(String(req.params.dealId));
+    const deal = await deps.store!.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
       return;
     }
     res.json({ dealId: deal.id, auditHistory: deal.auditHistory });
-  });
+  }));
 
   return router;
 }

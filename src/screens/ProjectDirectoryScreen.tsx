@@ -102,6 +102,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
     return projects.filter((prj) => {
+      if (String((prj as any).publicationState || 'Published').toLowerCase().includes('archiv')) return false;
       if (queueActive && (prj.division !== 'Commercial' || !prj.id.startsWith('TLC-PRJ-DRAFT-') || reviewState(prj) !== queue)) return false;
       if (!isStaff && prj.division !== 'Commercial') return false;
       if (divisionFilter !== 'All' && prj.division !== divisionFilter) return false;
@@ -659,6 +660,18 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
         projects={projects}
         properties={properties}
         onOpenProject={(prj) => openProjectPage(prj)}
+        onUpdateProjectState={(prj, nextState, reason) => {
+          const updated: Record<string, unknown> = {
+            ...prj,
+            publicationState: nextState,
+          };
+          if (reason) {
+            updated.archiveReason = reason;
+          } else {
+            delete updated.archiveReason;
+          }
+          upsertProject(updated as unknown as DirectoryProject);
+        }}
       />
 
       {canEdit && <SuperAdminPocDirectory

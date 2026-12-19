@@ -5,6 +5,7 @@ import { createPostgresSiteVisitStore } from './siteVisitsPostgres.js';
 import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
+import { createAiRouter } from './ai/routes.js';
 import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
@@ -17,6 +18,8 @@ import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
 import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './superAdminOperationalRoute.js';
 import { createProjectCleanupRouter, type ProjectCleanupRepository } from './projectCleanupRoute.js';
+import { isProjectPubliclyVisible } from './projectCleanup.js';
+import { createPostgresShortsService, ShortsServiceError } from './tlcShortsPostgresService.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
@@ -273,6 +276,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const pilotPermission = requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active');
   app.get('/api/ai/text-intake/status', pilotPermission, safeTextIntake.status);
   app.post('/api/ai/text-intake', pilotPermission, safeTextIntake.handle);
+  app.use(
+    '/api/ai/assistant',
+    createAiRouter({
+      authMiddleware: requirePermission(
+        (p) =>
+          p.tokenVerified === true &&
+          p.status === 'Active' &&
+          isStaffRole(p.role) &&
+          p.role !== UserRole.READ_ONLY,
+        'TLC AI Assistant is restricted to active authorized TLC staff.'
+      ),
+      getRateLimitKey: (req) => req.principal?.id || req.ip || 'staff',
+      getExistingInventory: async () => (db.isConfigured() ? db.listProperties().catch(() => []) : []),
+      getExistingProjects: async () => (db.isConfigured() ? db.listProjects().catch(() => []) : []),
+    })
+  );
 
   if (deps.publicationCandidate) {
     if (config.isProduction !== false || process.env.NODE_ENV === 'production' || deps.operationalSourceReader)
@@ -1635,15 +1654,32 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         try {
           const live = await masterSheet.fetchActiveProjects(forceRefresh);
 
+          const dbById = new Map(dbProjects.map((p) => [p.id, p]));
+          const liveWithGovernance = live.projects.map((lp) => {
+            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
+            if (!stored) return lp;
+            return {
+              ...lp,
+              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
+              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
+              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
+            } as DirectoryProject;
+          });
           const customProjects = dbProjects.filter((p) => !p.id.startsWith('prj-'));
           const directory = (
             customProjects.length > 0
-              ? [...live.projects, ...customProjects].sort((a, b) =>
+              ? [...liveWithGovernance, ...customProjects].sort((a, b) =>
                   a.officialName.localeCompare(b.officialName)
                 )
-              : live.projects).filter((p) => p.division === 'Commercial');
+              : liveWithGovernance).filter((p) => p.division === 'Commercial');
           // A directory GET must never reconcile or mutate stored inventory.
-          const combinedProjects = directoryProjects(dbAvailable ? await db.applyProjectEdits(directory) : directory, staffViewer);
+          const editedDirectory = dbAvailable
+            ? await db.applyProjectEdits(directory).catch((err) => {
+                if (err instanceof DatabaseUnavailableError) return directory;
+                throw err;
+              })
+            : directory;
+          const combinedProjects = directoryProjects(editedDirectory, staffViewer);
           const commercialCount = combinedProjects.length;
           const residentialCount = 0;
 
@@ -2031,15 +2067,29 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get('/api/public/projects/:idOrSlug', async (req, res) => {
     try {
       const idOrSlug = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
-      let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
-      if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+      const dbStored = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
+      let projects = dbStored;
+      if (!findProjectBySlugOrId(projects, idOrSlug) && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
-        if (live) projects = live.projects;
+        if (live) {
+          const dbById = new Map(dbStored.map((p) => [p.id, p]));
+          const mergedLive = live.projects.map((lp) => {
+            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
+            if (!stored) return lp;
+            return {
+              ...lp,
+              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
+              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
+              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
+            } as DirectoryProject;
+          });
+          projects = [...mergedLive, ...dbStored.filter((p) => !p.id.startsWith('prj-'))];
+        }
       }
       const edited = await db.applyProjectEdits(projects).catch(() => projects);
       const original = findProjectBySlugOrId(projects, idOrSlug);
       const project = original ? edited.find(item => item.id === original.id) : findProjectBySlugOrId(edited, idOrSlug);
-      if (!project || project.division !== 'Commercial' || isPrivateProjectDraft(project)) {
+      if (!project || project.division !== 'Commercial' || isPrivateProjectDraft(project) || !isProjectPubliclyVisible(project as any)) {
         res.status(404).json({ ok: false, message: 'Project not found.' });
         return;
       }
@@ -3347,20 +3397,155 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // The approved Shorts repository is authoritative. Never pretend an unconfigured
   // database is a successful empty feed, and never expose unreviewed property video URLs.
-  app.get(['/api/public/shorts', '/api/public/shorts/:shortId'], async (req, res) => {
+  const shortsService = createPostgresShortsService({
+    pool: db.getRawPool?.() ?? deps.pgPool ?? null,
+    db,
+    masterSheet,
+  });
+
+  app.get('/api/public/shorts/status', async (_req, res) => {
     res.set('Cache-Control', 'private, no-store, max-age=0');
     res.set('X-Robots-Tag', 'noindex, nofollow');
     if (!db.publicShorts) {
-      res.status(503).json({ error: 'shorts-unavailable' });
+      res.json({ ok: true, available: false });
       return;
     }
-    try {
-      const result = await db.publicShorts.handle({ method: req.method, target: req.originalUrl });
-      res.set(result.headers).status(result.status).json(result.body);
-    } catch {
-      res.status(503).json({ error: 'shorts-unavailable' });
+    if (db.getRawPool?.() || deps.pgPool) {
+      const ready = await shortsService.isSchemaReady();
+      res.json({ ok: true, available: ready });
+      return;
     }
+    res.json({ ok: true, available: true });
   });
+
+  app.get(
+    ['/api/public/shorts', '/api/public/shorts/:shortId', '/api/public/shorts/:shortId/:action'],
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store, max-age=0');
+      res.set('X-Robots-Tag', 'noindex, nofollow');
+      if (!db.publicShorts) {
+        res.status(503).json({ error: 'shorts-unavailable' });
+        return;
+      }
+      try {
+        const result = await db.publicShorts.handle({ method: req.method, target: req.originalUrl });
+        res.set(result.headers).status(result.status).json(result.body);
+      } catch {
+        res.status(503).json({ error: 'shorts-unavailable' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/shorts/submissions',
+    (_req, res, next) => {
+      res.set('Cache-Control', 'private, no-store');
+      next();
+    },
+    requirePermission(
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        [
+          UserRole.OWNER,
+          UserRole.BROKER,
+          UserRole.DEVELOPER,
+          UserRole.ADMIN,
+          UserRole.SUPER_ADMIN,
+        ].includes(p.role),
+      'Active authenticated Owner, Broker, Developer, or TLC Admin account required to submit Shorts.'
+    ),
+    async (req, res) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const record = await shortsService.submitShort(req.principal!, {
+          url: typeof body.url === 'string' ? body.url.trim() : '',
+          associations: Array.isArray(body.associations) ? (body.associations as any) : [],
+          category: typeof body.category === 'string' ? (body.category as any) : undefined,
+        });
+        res.status(201).json({ ok: true, record });
+      } catch (err) {
+        if (err instanceof ShortsServiceError) {
+          res.status(err.statusCode).json({ ok: false, code: err.code, message: err.message });
+          return;
+        }
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.get(
+    '/api/admin/shorts',
+    (_req, res, next) => {
+      res.set('Cache-Control', 'private, no-store');
+      next();
+    },
+    requirePermission(
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        [UserRole.ADMIN, UserRole.SUPER_ADMIN].includes(p.role),
+      'Active TLC Admin or Super Admin required.'
+    ),
+    async (req, res) => {
+      try {
+        const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+        const items = await shortsService.listAdminShorts(limit);
+        res.json({ ok: true, count: items.length, items });
+      } catch (err) {
+        if (err instanceof ShortsServiceError) {
+          res.status(err.statusCode).json({ ok: false, code: err.code, message: err.message });
+          return;
+        }
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/shorts/moderate',
+    (_req, res, next) => {
+      res.set('Cache-Control', 'private, no-store');
+      next();
+    },
+    requirePermission(
+      (p) =>
+        p.tokenVerified === true &&
+        p.status === 'Active' &&
+        [UserRole.ADMIN, UserRole.SUPER_ADMIN].includes(p.role),
+      'Active TLC Admin or Super Admin required.'
+    ),
+    async (req, res) => {
+      const body = req.body;
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        Object.keys(body).some(
+          (k) =>
+            !['id', 'action', 'expectedVersion', 'rightsBasis', 'commercialCategory', 'embedAllowed'].includes(k)
+        ) ||
+        !['approve', 'reject', 'publish', 'withdraw'].includes(body.action) ||
+        typeof body.id !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(body.id) ||
+        !Number.isSafeInteger(body.expectedVersion) ||
+        body.expectedVersion < 1
+      ) {
+        res.status(400).json({ ok: false, code: 'INVALID_SHORTS_COMMAND' });
+        return;
+      }
+      try {
+        const out = await shortsService.moderateShort(req.principal!, body);
+        res.json(out);
+      } catch (err) {
+        if (err instanceof ShortsServiceError) {
+          res.status(err.statusCode).json({ ok: false, code: err.code, message: err.message });
+          return;
+        }
+        res.status(409).json({ ok: false, code: 'SHORTS_MODERATION_NOT_CONFIRMED' });
+      }
+    }
+  );
   if (deps.projectCleanupRepo) {
     app.use('/api/admin/projects', createProjectCleanupRouter(deps.projectCleanupRepo));
   }
@@ -3585,48 +3770,26 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }),
   );
 
-  const crmPgPool = (deps as { pgPool?: import('pg').Pool }).pgPool;
-  if (crmPgPool) {
-    app.use(
-      '/api/crm',
-      createBrokerageLedgerRouter({
-        store: createPostgresBrokerageLedgerStore(crmPgPool),
-        getPrincipal: (req) =>
-          req.principal
-            ? {
-                userId: req.principal.id,
-                role: req.principal.role,
-                status: req.principal.status,
-                tokenVerified: req.principal.tokenVerified,
-              }
-            : null,
-      }),
-    );
-  } else if (process.env.NODE_ENV === 'production') {
-    app.use('/api/crm', (_req, res) => {
-      res.status(503).json({
-        ok: false,
-        code: 'LEDGER_DB_REQUIRED',
-        message: 'Persistent PostgreSQL brokerage ledger store is required in production.',
-      });
-    });
-  } else {
-    app.use(
-      '/api/crm',
-      createBrokerageLedgerRouter({
-        store: createInMemoryBrokerageLedgerStore(),
-        getPrincipal: (req) =>
-          req.principal
-            ? {
-                userId: req.principal.id,
-                role: req.principal.role,
-                status: req.principal.status,
-                tokenVerified: req.principal.tokenVerified,
-              }
-            : null,
-      }),
-    );
-  }
+  const crmPgPool = db.getRawPool?.() ?? deps.pgPool;
+  app.use(
+    '/api/crm',
+    createBrokerageLedgerRouter({
+      store: crmPgPool
+        ? createPostgresBrokerageLedgerStore(crmPgPool)
+        : process.env.NODE_ENV === 'production'
+          ? null
+          : createInMemoryBrokerageLedgerStore(),
+      getPrincipal: (req) =>
+        req.principal
+          ? {
+              userId: req.principal.id,
+              role: req.principal.role,
+              status: req.principal.status,
+              tokenVerified: req.principal.tokenVerified,
+            }
+          : null,
+    }),
+  );
 
   // Explicit JSON 404 for unknown /api/* paths so API requests never fall through to static HTML
   app.use('/api', (_req, res) => {
