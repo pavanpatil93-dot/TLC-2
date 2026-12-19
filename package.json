@@ -9,12 +9,13 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
-    "build": "npm run test:auth && npm run test:projects && npm run test:ai && tsc --noEmit && vite build",
+    "build": "npm run test:auth && npm run test:projects && npm run test:ai && npm run test:dev-handoff && tsc --noEmit && vite build",
     "test:auth": "tsx --test tests/auth-session.test.ts",
     "lint": "tsc --noEmit",
     "preview": "NODE_ENV=production tsx server.ts",
     "test:projects": "node --import tsx --test tests/project-directory.test.ts tests/project-draft.test.ts tests/project-contact-directory.test.ts",
-    "test:ai": "node --import tsx --test tests/ai-intelligence.test.ts tests/ai-safe-text-intake.test.ts tests/project-range-display.test.ts tests/dev4-market-intelligence.test.ts tests/dev04-runtime-integration.test.ts tests/dev4-advisor-security.test.ts"
+    "test:ai": "node --import tsx --test tests/ai-intelligence.test.ts tests/ai-safe-text-intake.test.ts tests/project-range-display.test.ts tests/dev4-market-intelligence.test.ts tests/dev04-runtime-integration.test.ts tests/dev4-advisor-security.test.ts",
+    "test:dev-handoff": "node --import tsx --test tests/dev2-cycle5.test.ts tests/dev3-sprint24-site-visits.test.ts"
   },
   "dependencies": {
     "@google/genai": "2.32.0",

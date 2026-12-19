@@ -1,6 +1,7 @@
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
+import { createPostgresSiteVisitStore } from './siteVisitsPostgres.js';
 import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
@@ -3567,10 +3568,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  const siteVisitPool = db.getRawPool?.() ?? deps.pgPool;
   app.use(
     '/api/crm/site-visits',
     createSiteVisitsRouter({
-      store: createInMemorySiteVisitStore(),
+      store: siteVisitPool ? createPostgresSiteVisitStore(siteVisitPool) : process.env.NODE_ENV === 'production' ? null : createInMemorySiteVisitStore(),
       getPrincipal: (req) =>
         req.principal
           ? {
