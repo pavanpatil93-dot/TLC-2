@@ -9,6 +9,15 @@ import {
   type BrokerageLedgerPrincipal,
   type PersistentDealRecord,
 } from '../server/brokerageLedgerRoute.js';
+import {
+  BROKER_FREE_ACTIVE_LISTING_LIMIT,
+  calculateJointDealSplit,
+  evaluateBrokerFreeListingLimit,
+} from '../server/brokerageLedgerPostgres.js';
+import {
+  OFFICIAL_TLC_WHATSAPP_DISPLAY,
+  redactWhatsAppShareText,
+} from '../src/components/WhatsAppShareModal.js';
 
 function startTestServer(principal: BrokerageLedgerPrincipal | null, initialDeals: PersistentDealRecord[] = []) {
   const app = express();
@@ -200,3 +209,95 @@ test('ledger database failure is sanitized and only returned to verified active 
     assert.equal((await res.json()).code,'LEDGER_STORAGE_UNAVAILABLE');
   } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+test('10-free-listing broker limit enforces free quota and paid-entitlement boundary', () => {
+  assert.equal(BROKER_FREE_ACTIVE_LISTING_LIMIT, 10);
+  assert.deepEqual(evaluateBrokerFreeListingLimit(0), {
+    limit: 10,
+    activeCount: 0,
+    remainingFree: 10,
+    withinFreeQuota: true,
+    canPublishFreeListing: true,
+    requiresPaidEntitlement: false,
+  });
+  assert.deepEqual(evaluateBrokerFreeListingLimit(9), {
+    limit: 10,
+    activeCount: 9,
+    remainingFree: 1,
+    withinFreeQuota: true,
+    canPublishFreeListing: true,
+    requiresPaidEntitlement: false,
+  });
+  assert.deepEqual(evaluateBrokerFreeListingLimit(10), {
+    limit: 10,
+    activeCount: 10,
+    remainingFree: 0,
+    withinFreeQuota: false,
+    canPublishFreeListing: false,
+    requiresPaidEntitlement: true,
+  });
+  assert.equal(evaluateBrokerFreeListingLimit(14).remainingFree, 0);
+  assert.throws(() => evaluateBrokerFreeListingLimit(-1));
+  assert.throws(() => evaluateBrokerFreeListingLimit(2.5));
+});
+
+test('50:50 joint-deal split arithmetic preserves exact paise conservation, expenses, referral, GST, and closure rules', () => {
+  // Odd-rupee amount with approved expenses, GST, and full collection
+  const split = calculateJointDealSplit({
+    grossBrokerageInr: 105001,
+    approvedExpensesInr: 5000,
+    gstIncluded: true,
+    externalReferralApplied: true,
+    isClosedWon: true,
+    isFullyCollected: true,
+  });
+  assert.equal(split.netDistributableInr, 100001);
+  assert.equal(split.tlcShareInr, 50000.5);
+  assert.equal(split.partnerBrokerShareInr, 50000.5);
+  assert.equal(split.tlcShareInr + split.partnerBrokerShareInr, split.netDistributableInr);
+  assert.equal(split.externalReferralInr, 10000.1);
+  assert.equal(split.tlcNetAfterReferralInr, 40000.4);
+  assert.equal(split.gstAmountInr, 18900.18);
+  assert.equal(split.totalPayableInr, 123901.18);
+  assert.equal(split.settlementWindowWorkingDays, 7);
+  assert.equal(split.eligibleForSettlement, true);
+
+  // Odd-paise split still conserves total paise without floating-point loss
+  const oddPaise = calculateJointDealSplit({
+    grossBrokerageInr: 100.01,
+    isClosedWon: true,
+    isFullyCollected: false,
+  });
+  assert.equal(oddPaise.tlcShareInr, 50.01);
+  assert.equal(oddPaise.partnerBrokerShareInr, 50);
+  assert.equal(oddPaise.eligibleForSettlement, false);
+
+  // Unsuccessful closure earns zero commission
+  const lostDeal = calculateJointDealSplit({
+    grossBrokerageInr: 250000,
+    isClosedWon: false,
+    isFullyCollected: true,
+  });
+  assert.equal(lostDeal.totalPayableInr, 0);
+  assert.equal(lostDeal.tlcShareInr, 0);
+  assert.equal(lostDeal.partnerBrokerShareInr, 0);
+  assert.equal(lostDeal.eligibleForSettlement, false);
+
+  assert.throws(() => calculateJointDealSplit({ grossBrokerageInr: 10000, approvedExpensesInr: 15000 }));
+});
+
+test('WhatsApp share redaction preserves official TLC Desk +91 9766880099 and strips confidential contacts and unit numbers', () => {
+  assert.equal(OFFICIAL_TLC_WHATSAPP_DISPLAY, '+91 9766880099');
+  const raw = [
+    '*Office Available for Lease*',
+    '*Ref Code:* LO-045',
+    '*Building:* Gera Imperium Alpha',
+    'Contact owner Ramesh Kulkarni on +91 9822001122 or ramesh@owner.in for Unit A-704',
+    '*Enquiries & Site Visits:* TLC Desk — +91 9766880099',
+  ].join('\n');
+
+  const redacted = redactWhatsAppShareText(raw, ['9822001122', 'Ramesh Kulkarni', 'Unit A-704']);
+  assert.ok(redacted.includes('+91 9766880099'));
+  assert.doesNotMatch(redacted, /9822001122|ramesh@owner\.in|Ramesh Kulkarni|Unit A-704/i);
+});
+

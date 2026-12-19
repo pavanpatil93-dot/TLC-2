@@ -34,6 +34,7 @@ export const DealPipelineScreen: React.FC = () => {
   const [transaction, setTransaction] = useState<'Lease' | 'Sale'>('Lease');
   const [dealValue, setDealValue] = useState('');
   const [brokerageAmount, setBrokerageAmount] = useState('');
+  const [brokerageSide, setBrokerageSide] = useState<'Owner' | 'Client' | 'Split'>('Owner');
   const [applyGst, setApplyGst] = useState(false);
   const [closeDate, setCloseDate] = useState('');
   const [search, setSearch] = useState('');
@@ -98,6 +99,7 @@ export const DealPipelineScreen: React.FC = () => {
       transaction,
       dealValue: val,
       brokerageAmount: brok,
+      brokerageSide,
       gstIncluded: applyGst,
       stage: 'LOI / Token' as CrmDealStage,
       expectedCloseDate: closeDate,
@@ -121,6 +123,7 @@ export const DealPipelineScreen: React.FC = () => {
     setProjectName('');
     setDealValue('');
     setBrokerageAmount('');
+    setBrokerageSide('Owner');
     setApplyGst(false);
     setCloseDate('');
     setAddOpen(false);
@@ -204,7 +207,9 @@ export const DealPipelineScreen: React.FC = () => {
                       <div className="mt-1 font-medium">{d.transaction === 'Lease' ? 'Monthly rent' : 'Sale value'}: {formatIndianCurrencyFull(d.dealValue)}</div>
                     </div>
                     <div className="pt-2 border-t border-[#F0EDE7] dark:border-[#232A30] flex items-center justify-between">
-                      <span className="text-[#646D72] dark:text-[#9AA3A8]">Brokerage</span>
+                      <span className="text-[#646D72] dark:text-[#9AA3A8]">
+                        Brokerage{(d as CrmDealItem & { brokerageSide?: string }).brokerageSide === 'Split' ? ' (50:50 Joint Split)' : ''}
+                      </span>
                       <span className="font-mono-num font-semibold">
                         {formatIndianCurrency(d.brokerageAmount)}
                       </span>
@@ -353,6 +358,14 @@ export const DealPipelineScreen: React.FC = () => {
                   )}
                 </span>
               </div>
+              {(loiDeal as CrmDealItem & { brokerageSide?: string }).brokerageSide === 'Split' && (
+                <div className="flex justify-between text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">
+                  <span>Joint Broker Split (50:50 net excl. expenses)</span>
+                  <span className="font-mono-num">
+                    TLC {formatIndianCurrencyFull(Math.ceil((loiDeal.brokerageAmount * 100) / 2) / 100)} · Partner {formatIndianCurrencyFull(Math.floor((loiDeal.brokerageAmount * 100) / 2) / 100)}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="text-[#525A5F] dark:text-[#A5AEB4]">
@@ -460,6 +473,18 @@ export const DealPipelineScreen: React.FC = () => {
               </div>
             </div>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Enter agreed brokerage before tax. No automatic fee or GST assumption.</p>
+            <div>
+              <label className="block font-medium mb-1">Brokerage Side / Split</label>
+              <select
+                value={brokerageSide}
+                onChange={(e) => setBrokerageSide(e.target.value as 'Owner' | 'Client' | 'Split')}
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+              >
+                <option value="Owner">Owner</option>
+                <option value="Client">Client</option>
+                <option value="Split">Split (50:50 Joint Broker)</option>
+              </select>
+            </div>
             <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={applyGst} onChange={(e) => setApplyGst(e.target.checked)} /> Add GST at the existing calculator rate (18%)</label>
             <label className="block font-medium">Expected close date *<input type="date" required value={closeDate} onChange={(e) => setCloseDate(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3" /></label>
             <div className="flex justify-end gap-2 pt-2">
