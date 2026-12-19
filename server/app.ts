@@ -9,6 +9,8 @@ import { createSourcingIntakeRouter, createInMemorySourcingIntakeStore } from '.
 import { createPostgresSourcingIntakeStore } from './sourcingIntakePostgres.js';
 import { createDeveloperPortalRouter, createInMemoryDeveloperPortalStore } from './developerPortalRoute.js';
 import { createPostgresDeveloperPortalStore } from './developerPortalPostgres.js';
+import { createWhatsAppCommRouter, createInMemoryWhatsAppCommStore } from './whatsappCommRoute.js';
+import { createPostgresWhatsAppCommStore } from './whatsappCommPostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { projectPublicationTransition } from './projectPublication.js';
@@ -689,12 +691,76 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           resourceId: p.id,
           metadata: { company: p.company ?? null, reraNumber: p.reraNumber ?? null },
         });
+        await db.recordAuditLog({
+          actorId: p.id,
+          actorEmail: p.email,
+          actorRole: p.role,
+          action: 'NEW_USER_REGISTRATION_NOTIFICATION',
+          resourceType: 'admin_notification',
+          resourceId: p.id,
+          metadata: {
+            role: p.role,
+            status: p.status,
+            name: p.name,
+            notifyChannel: 'admin_inbox',
+          },
+        });
       }
       sendSession(res, result);
     } catch (err) {
       handleRouteError(res, err);
     }
   });
+
+  app.patch(
+    '/api/auth/profile',
+    requirePermission((p) => p.tokenVerified === true, 'Authentication required.'),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const body = (req.body ?? {}) as {
+          name?: unknown;
+          phone?: unknown;
+          company?: unknown;
+          reraNumber?: unknown;
+        };
+        const existing = await db.getUserProfileById(principal.id);
+        const cleanName = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : (existing?.name ?? principal.name);
+        const cleanPhone =
+          typeof body.phone === 'string'
+            ? body.phone.replace(/\D/g, '').slice(-10) || undefined
+            : existing?.phone ?? principal.phone;
+        const cleanCompany =
+          typeof body.company === 'string'
+            ? body.company.trim() || undefined
+            : existing?.company ?? principal.company;
+        const cleanRera =
+          typeof body.reraNumber === 'string'
+            ? body.reraNumber.trim() || undefined
+            : existing?.reraNumber ?? principal.reraNumber;
+
+        const saved = await db.upsertUserProfile({
+          userId: principal.id,
+          email: existing?.email ?? principal.email,
+          name: cleanName,
+          phone: cleanPhone ?? '',
+          role: existing?.role ?? principal.role,
+          status: existing?.status ?? principal.status,
+          company: cleanCompany,
+          reraNumber: cleanRera,
+        });
+        if (!saved) {
+          res.status(503).json({ ok: false, message: 'Could not save profile updates.' });
+          return;
+        }
+        const updated = await db.getUserProfileById(principal.id);
+        res.json({ ok: true, profile: updated });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    },
+  );
 
   app.post('/api/auth/otp/send', async (req, res) => {
     try {
@@ -3820,6 +3886,38 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: false,
         code: 'DEVELOPER_DB_REQUIRED',
         message: 'Persistent PostgreSQL developer portal store is required in production.',
+      });
+    });
+  }
+
+  const whatsappCommStore = crmPgPool
+    ? createPostgresWhatsAppCommStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryWhatsAppCommStore();
+
+  if (whatsappCommStore) {
+    app.use(
+      '/api/crm/communications',
+      createWhatsAppCommRouter({
+        store: whatsappCommStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/crm/communications', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'WHATSAPP_COMM_DB_REQUIRED',
+        message: 'Persistent PostgreSQL CRM communication store is required in production.',
       });
     });
   }
