@@ -7,6 +7,11 @@ export function databasePublicationEnabled(): boolean {
   return process.env.TLC_DATABASE_PROPERTY_AUTHORITY === '1';
 }
 
+/** Opt-in DB-first project directory authority; preserves Master Sheet fallback when unset. */
+export function databaseProjectAuthorityEnabled(): boolean {
+  return process.env.TLC_DATABASE_PROJECT_AUTHORITY === '1';
+}
+
 export function databasePublicEligible(item: PropertyItem): boolean {
   const stamp = item.databasePublicationApprovedAt;
   return typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) &&
