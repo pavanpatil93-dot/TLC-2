@@ -123,18 +123,27 @@ export function isAllowedPublicRegistrationRole(role: UserRole): boolean {
   return PUBLIC_SELF_REGISTER_ROLES.has(role);
 }
 
-/**
- * Enforces that internal staff/admin roles can only be held by verified @theleasingcompany.in accounts.
- */
-export function resolveAuthoritativeRole(
-  candidateRole: unknown,
-  email: string
-): UserRole {
+// Explicit server-managed exceptions; Gmail users can never self-register as staff.
+function listedEmail(value: string | undefined, email: string): boolean {
+  return (value ?? '').split(',').some(item => item.trim().toLowerCase() === email && email !== '');
+}
+export function isAuthorizedPersonalStaffEmail(email: string): boolean {
+  const clean = email.trim().toLowerCase();
+  return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@gmail\.com$/.test(clean) &&
+    listedEmail(process.env.TLC_AUTHORIZED_PERSONAL_STAFF, clean);
+}
+export function isAllowedTeamEmail(email: string): boolean {
+  const clean = email.trim().toLowerCase();
+  return clean.endsWith(STAFF_EMAIL_DOMAIN) ||
+    listedEmail(process.env.TLC_AUTHORIZED_PERSONAL_ADMINS, clean) || isAuthorizedPersonalStaffEmail(clean);
+}
+export function resolveAuthoritativeRole(candidateRole: unknown, email: string): UserRole {
   const normalized = normalizeRole(candidateRole);
-  const cleanEmail = email.trim().toLowerCase();
-  const authorizedPersonalAdmins = (process.env.TLC_AUTHORIZED_PERSONAL_ADMINS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
-  if (normalized === UserRole.ADMIN && authorizedPersonalAdmins.includes(cleanEmail)) return normalized;
-  if (INTERNAL_STAFF_ROLES.has(normalized) && !cleanEmail.endsWith(STAFF_EMAIL_DOMAIN)) {
+  const clean = email.trim().toLowerCase();
+  if (normalized === UserRole.ADMIN && listedEmail(process.env.TLC_AUTHORIZED_PERSONAL_ADMINS, clean)) return normalized;
+  if (INTERNAL_STAFF_ROLES.has(normalized) && !clean.endsWith(STAFF_EMAIL_DOMAIN)) {
+    if (normalized !== UserRole.SUPER_ADMIN && normalized !== UserRole.ADMIN &&
+        normalized !== UserRole.RESIDENTIAL_MANAGER && isAuthorizedPersonalStaffEmail(clean)) return normalized;
     return UserRole.CLIENT;
   }
   return normalized;
