@@ -797,7 +797,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors min-h-11 ${publicNavigation ? "px-2 sm:px-3.5" : "px-3.5 py-2"}`}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="hidden min-[360px]:inline">{primaryActionLabel}</span><span className="min-[360px]:hidden">{publicNavigation ? "List Free" : primaryActionLabel}</span>
+              <span className="hidden sm:inline">{primaryActionLabel}</span><span className="sm:hidden">{publicNavigation ? "List Free" : primaryActionLabel}</span>
             </button>
           </div>
         </header>

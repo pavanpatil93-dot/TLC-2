@@ -1,15 +1,17 @@
-"""Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
+"""Mounted candidate bundle: validates live response, empty-state UX and synthetic populated UX only."""
 import json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
+from mobile_public_fixture import populated_inventory
 
 LOCAL = 'http://127.0.0.1:4173'
 LIVE = 'https://tlc-pune.onrender.com'
 def read(path):
     with urllib.request.urlopen(LIVE + path, timeout=90) as r:
         return json.load(r)
-inventory = read('/api/properties/public')
+live_inventory = read('/api/properties/public')
 projects = read('/api/projects')
-assert inventory.get('ok') and len(inventory.get('items', [])) > 0
+assert live_inventory.get('ok') and isinstance(live_inventory.get('items'), list)
+print('Live public inventory count:', len(live_inventory['items']))
 assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
 for _ in range(40):
     try:
@@ -24,6 +26,7 @@ with sync_playwright() as p:
         browser = engine.launch()
         ctx = browser.new_context(**p.devices[device], service_workers='block')
         page = ctx.new_page()
+        inventory = live_inventory
         def intercept(route):
             path = route.request.url.split('?')[0]
             if '/api/' in path:
@@ -41,6 +44,19 @@ with sync_playwright() as p:
         page.goto(LOCAL, wait_until='domcontentloaded')
         expect(page.get_by_role('heading', name='Commercial properties in Pune', exact=True)).to_be_visible(timeout=20000)
         expect(page.get_by_role('heading', name='Featured commercial properties', exact=True)).to_be_visible()
+        expect(page.locator('#home-property-results [role=status]')).to_contain_text(str(len(live_inventory['items'])), timeout=20000)
+        # Exercise an empty API result without changing production, even if live inventory is populated later.
+        if live_inventory['items']:
+            inventory = {'ok':True,'count':0,'items':[]}
+            page.reload(wait_until='domcontentloaded')
+        expect(page.get_by_text('No listings available.',exact=True)).to_be_visible(timeout=20000)
+        expect(page.get_by_text('No properties match your current filters',exact=True)).to_be_visible()
+        expect(page.get_by_role('group',name='Step 1: Property type').get_by_role('button',name='All',exact=True)).to_be_disabled()
+        expect(page.get_by_role('region',name='Property assistance')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Empty-inventory layout overflow'
+        # Keep every populated-search assertion; data below is browser-intercepted, never published.
+        inventory = populated_inventory()
+        page.reload(wait_until='domcontentloaded')
         expect(page.locator('#home-property-results [role=status]')).to_contain_text(str(len(inventory['items'])), timeout=20000)
         filters = page.get_by_role('region', name='Property search and filters')
         expect(filters.get_by_role('searchbox')).to_be_visible()
@@ -86,7 +102,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('region', name='Property assistance')).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Horizontal page overflow'
         assert page.locator('#home-property-results').evaluate('(e) => e.compareDocumentPosition(document.querySelector("[aria-label=\\\"Property assistance\\\"]")) & Node.DOCUMENT_POSITION_FOLLOWING'), 'Assistance precedes results'
-        print(device, 'mobile homepage passed; public inventory count:', len(inventory['items']))
+        print(device, 'mobile homepage: empty and populated synthetic UI passed; live count:', len(live_inventory['items']))
         nav = page.get_by_role('navigation', name='Mobile navigation')
         for label in ['Home','Explore','Projects','Saved','Account']:
             expect(nav.get_by_role('button', name=label, exact=True)).to_be_visible()
@@ -97,6 +113,18 @@ with sync_playwright() as p:
         expect(page.get_by_role('dialog', name='Navigation menu')).not_to_be_visible()
         nav.get_by_role('button', name='Explore', exact=True).click()
         expect(nav.get_by_role('button', name='Explore', exact=True)).to_have_attribute('aria-current','page')
+        page.get_by_role('button',name='Locations — geographic discovery').click()
+        geography = page.get_by_role('region',name='Geographic property discovery')
+        geography.get_by_role('button',name='Recorded locations',exact=True).click()
+        plot = geography.get_by_role('group',name='Recorded geographic locations')
+        expect(plot.get_by_role('button')).to_have_count(1)
+        expect(geography.get_by_role('heading',name='Fixture Office West',exact=True)).to_be_visible()
+        plot.get_by_role('button').click()
+        expect(geography.get_by_role('heading',name='Fixture Office East',exact=True)).to_be_visible()
+        expect(geography.get_by_role('heading',name='Fixture Office West',exact=True)).to_have_count(0)
+        geography.get_by_role('button',name='Show all matching locations').click()
+        expect(geography.get_by_role('heading',name='Fixture Office West',exact=True)).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Geographic discovery overflow'
         nav.get_by_role('button', name='Home', exact=True).click()
         expect(nav.get_by_role('button', name='Home', exact=True)).to_have_attribute('aria-current','page')
         page.set_viewport_size({'width':320,'height':720})
