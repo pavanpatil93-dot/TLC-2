@@ -6,6 +6,8 @@ import { buildWhatsAppUrl, formatShortlistForWhatsApp } from '../src/utils/whats
 
 test('Brokerage ledger RBAC denies inactive, unverified, and non-commercial-staff roles', () => {
   assert.equal(canManageBrokerageLedger(null), false);
+  assert.equal(canManageBrokerageLedger({role:UserRole.ADMIN}),false);
+  assert.equal(canManageBrokerageLedger({role:UserRole.ADMIN,status: 'Active',tokenVerified:true}),false);
   assert.equal(canManageBrokerageLedger({ userId: 'u1', role: UserRole.ADMIN, status: 'Suspended', tokenVerified: true }), false);
   assert.equal(canManageBrokerageLedger({ userId: 'u1', role: UserRole.ADMIN, status: 'Active', tokenVerified: false }), false);
   assert.equal(canManageBrokerageLedger({ userId: 'u1', role: UserRole.RESIDENTIAL_MANAGER, status: 'Active', tokenVerified: true }), false);

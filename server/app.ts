@@ -3591,7 +3591,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }),
   );
 
-  const crmPgPool = (deps as { pgPool?: import('pg').Pool }).pgPool;
+  const crmPgPool = db.getRawPool?.() ?? deps.pgPool;
   if (crmPgPool) {
     app.use(
       '/api/crm',
@@ -3609,7 +3609,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }),
     );
   } else if (process.env.NODE_ENV === 'production') {
-    app.use('/api/crm', (_req, res) => {
+    app.use('/api/crm/deals', (req, res) => {
+      res.set('Cache-Control','private, no-store');
+      if (!req.principal?.tokenVerified) { res.status(401).json({ok:false,code:'AUTH_REQUIRED'}); return; }
+      if (req.principal.status !== 'Active' || ![UserRole.SUPER_ADMIN,UserRole.ADMIN,UserRole.COMMERCIAL_MANAGER,UserRole.SALES_EXECUTIVE].includes(req.principal.role)) {
+        res.status(403).json({ok:false,code:'FORBIDDEN'}); return;
+      }
       res.status(503).json({
         ok: false,
         code: 'LEDGER_DB_REQUIRED',

@@ -341,6 +341,7 @@ export interface CrmBrokeragePayment {
   amount: number; // INR, inclusive of applicable recorded tax when applicable
   reference: string;
   recordedBy: string;
+  side?: 'Owner' | 'Client';
 }
 
 export interface CrmDealItem {
