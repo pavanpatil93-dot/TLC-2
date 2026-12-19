@@ -15,7 +15,7 @@ import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
-import { databasePublicationEnabled, databasePublicEligible, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
+import { databasePublicationEnabled, databaseProjectAuthorityEnabled, databasePublicEligible, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
 import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
@@ -1665,6 +1665,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           );
           mediaAvailable = true;
         }
+      }
+
+      const databaseProjectAuthority = databaseProjectAuthorityEnabled();
+      if (databaseProjectAuthority) {
+        if (!dbAvailable) {
+          res.status(503).json({
+            ok: false,
+            code: 'PROJECT_DIRECTORY_UNAVAILABLE',
+            message: 'The project directory database is temporarily unavailable.',
+            projects: [],
+            centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, []),
+          });
+          return;
+        }
+        dbProjects = dbProjects.filter((p) => p.division === 'Commercial');
+        const storedProjects = directoryProjects(await db.applyProjectEdits(dbProjects), staffViewer);
+        const commercialCount = storedProjects.length;
+        res.json({
+          ok: true,
+          source: 'supabase-postgres',
+          mediaAvailable,
+          directoryFreshness: 'stored',
+          count: storedProjects.length,
+          commercialCount,
+          residentialCount: 0,
+          projects: storedProjects,
+          centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, storedProjects),
+        });
+        return;
       }
 
       // Always prefer authoritative Master Sheet dataset (with 5-min memory TTL cache) so DB never gets stuck on stale partial counts (e.g. 356 / 942 vs 943)
