@@ -218,6 +218,8 @@ export interface PropertyItem {
   archiveStatus: ArchiveStatus;
   lastVerifiedDate: string;
   verifiedBy: string;
+  /** Server-owned explicit database publication approval; never accepted from client input. */
+  databasePublicationApprovedAt?: string;
   ownerName: string;
   ownerPhone: string;
   source: string;
