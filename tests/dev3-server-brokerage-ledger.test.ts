@@ -197,6 +197,6 @@ test('ledger database failure is sanitized and only returned to verified active 
     const res=await fetch(url);
     assert.equal(res.status,503);
     assert.equal(res.headers.get('cache-control'),'private, no-store');
-    assert.equal((await res.json()).code,'LEDGER_UNAVAILABLE');
+    assert.equal((await res.json()).code,'LEDGER_STORAGE_UNAVAILABLE');
   } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
