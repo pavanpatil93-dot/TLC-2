@@ -7,6 +7,8 @@ import { createBetaFeedbackRouter, createInMemoryBetaFeedbackStore } from './bet
 import { createPostgresBetaFeedbackStore } from './betaFeedbackPostgres.js';
 import { createSourcingIntakeRouter, createInMemorySourcingIntakeStore } from './sourcingIntakeRoute.js';
 import { createPostgresSourcingIntakeStore } from './sourcingIntakePostgres.js';
+import { createDeveloperPortalRouter, createInMemoryDeveloperPortalStore } from './developerPortalRoute.js';
+import { createPostgresDeveloperPortalStore } from './developerPortalPostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { projectPublicationTransition } from './projectPublication.js';
@@ -3734,6 +3736,61 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: false,
         code: 'SOURCING_INTAKE_DB_REQUIRED',
         message: 'Persistent PostgreSQL sourcing intake store is required in production.',
+      });
+    });
+  }
+
+  const developerPortalStore = crmPgPool
+    ? createPostgresDeveloperPortalStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryDeveloperPortalStore();
+
+  if (developerPortalStore) {
+    app.use(
+      '/api/developer',
+      createDeveloperPortalRouter({
+        store: developerPortalStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+        getProjectById: async (projectId: string) => {
+          const stored = await db.listProjects();
+          const sheetProjects =
+            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+              ? (await masterSheet.fetchActiveProjects(false)).projects
+              : [];
+          const all = [...sheetProjects, ...stored];
+          const found = all.find((p) => p.id === projectId);
+          if (!found) return null;
+          const [effective] = await db.applyProjectEdits([found]);
+          const target = (effective || found) as typeof found & {
+            submittedById?: string;
+            authorizedAccountIds?: string[];
+          };
+          return {
+            id: target.id,
+            officialName: target.officialName,
+            division: target.division,
+            developerStockStatus: target.developerStockStatus,
+            submittedById: target.submittedById,
+            authorizedAccountIds: target.authorizedAccountIds,
+          };
+        },
+      }),
+    );
+  } else {
+    app.use('/api/developer', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'DEVELOPER_DB_REQUIRED',
+        message: 'Persistent PostgreSQL developer portal store is required in production.',
       });
     });
   }
