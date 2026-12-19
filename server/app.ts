@@ -3,6 +3,10 @@ import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from 
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
 import { createPostgresSiteVisitStore } from './siteVisitsPostgres.js';
 import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
+import { createBetaFeedbackRouter, createInMemoryBetaFeedbackStore } from './betaFeedbackRoute.js';
+import { createPostgresBetaFeedbackStore } from './betaFeedbackPostgres.js';
+import { createSourcingIntakeRouter, createInMemorySourcingIntakeStore } from './sourcingIntakeRoute.js';
+import { createPostgresSourcingIntakeStore } from './sourcingIntakePostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { projectPublicationTransition } from './projectPublication.js';
@@ -3668,6 +3672,70 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             : null,
       }),
     );
+  }
+
+  const betaFeedbackStore = crmPgPool
+    ? createPostgresBetaFeedbackStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryBetaFeedbackStore();
+
+  if (betaFeedbackStore) {
+    app.use(
+      '/api/beta/feedback',
+      createBetaFeedbackRouter({
+        store: betaFeedbackStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/beta/feedback', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'BETA_FEEDBACK_DB_REQUIRED',
+        message: 'Persistent PostgreSQL feedback store is required in production.',
+      });
+    });
+  }
+
+  const sourcingIntakeStore = crmPgPool
+    ? createPostgresSourcingIntakeStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemorySourcingIntakeStore();
+
+  if (sourcingIntakeStore) {
+    app.use(
+      '/api/intake',
+      createSourcingIntakeRouter({
+        store: sourcingIntakeStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/intake', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'SOURCING_INTAKE_DB_REQUIRED',
+        message: 'Persistent PostgreSQL sourcing intake store is required in production.',
+      });
+    });
   }
 
   // Explicit JSON 404 for unknown /api/* paths so API requests never fall through to static HTML

@@ -1141,4 +1141,75 @@ export const tlcApi = {
       body: JSON.stringify(patch),
     });
   },
+
+  async submitBetaFeedback(payload: {
+    category: 'Bug' | 'UX / Mobile' | 'Data / Attribution' | 'Intake Flow' | 'Feature Request';
+    screen: string;
+    description: string;
+    consentedContact?: string;
+  }) {
+    return apiRequest<{ feedback: Record<string, unknown>; acknowledgment: string }>('/api/beta/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listBetaFeedback() {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/beta/feedback');
+  },
+
+  async acknowledgeBetaFeedback(id: string, status: 'Acknowledged' | 'Resolved', adminNote?: string) {
+    return apiRequest<{ feedback: Record<string, unknown> }>(`/api/beta/feedback/${encodeURIComponent(id)}/ack`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, adminNote }),
+    });
+  },
+
+  async createIntakeInvitation(payload: { intakeScope: 'All' | 'Commercial Project' | 'Commercial Property' | 'Land'; label?: string; expiresInHours?: number }) {
+    return apiRequest<{ invitation: Record<string, unknown>; inviteToken: string }>('/api/intake/invitations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listIntakeInvitations() {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/invitations');
+  },
+
+  async revokeIntakeInvitation(id: string) {
+    return apiRequest<{ id: string; revokedAt: string }>(`/api/intake/invitations/${encodeURIComponent(id)}/revoke`, {
+      method: 'POST',
+    });
+  },
+
+  async validateIntakeToken(token: string) {
+    return apiRequest<{ intakeScope: string; label: string; expiresAt: string }>(
+      `/api/intake/validate?token=${encodeURIComponent(token)}`,
+    );
+  },
+
+  async submitSourcingIntake(payload: {
+    inviteToken?: string;
+    intakeType: 'Commercial Project' | 'Commercial Property' | 'Land';
+    canonicalProjectId?: string;
+    title: string;
+    locality: string;
+    payload: Record<string, unknown>;
+  }) {
+    return apiRequest<{ submission: Record<string, unknown> }>('/api/intake/submissions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listSourcingIntake() {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/submissions');
+  },
+
+  async reviewSourcingIntake(id: string, payload: { status: 'Approved' | 'Needs Revision' | 'Rejected'; reason: string; canonicalProjectId?: string }) {
+    return apiRequest<{ submission: Record<string, unknown> }>(`/api/intake/submissions/${encodeURIComponent(id)}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
 };

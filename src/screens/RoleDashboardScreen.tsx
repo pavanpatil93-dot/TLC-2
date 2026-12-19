@@ -2,6 +2,7 @@ import { VisitorAnalytics } from '../components/VisitorAnalytics';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { SuperAdminReconciliationCard } from '../components/SuperAdminReconciliationCard';
 import { OperationalDashboard } from '../components/OperationalDashboard';
+import { BetaIntakeAndFeedbackPanel } from '../components/BetaIntakeAndFeedbackPanel';
 import { operationalSessionProvider } from '../lib/apiClient';
 import React, { useMemo, useState } from 'react';
 import {
@@ -2078,6 +2079,13 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           </div>
         </section>
       )}
+
+      <BetaIntakeAndFeedbackPanel
+        activeRole={activeAccount.role}
+        activeStatus={activeAccount.status}
+        onPostProperty={() => setRoute('upload')}
+        onImportWhatsApp={() => setRoute('upload')}
+      />
 
       <OperationalDashboard sessionProvider={operationalSessionProvider} />
       {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics enquiryChannels={{
