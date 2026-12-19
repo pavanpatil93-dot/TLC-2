@@ -248,7 +248,7 @@ test('public property media strips private tower labels while retaining approved
 
 import { sitemap } from '../server/searchPages.js';
 test('technical SEO meta/noindex rules distinguish public indexable pages from private/non-public routes', async () => {
-  for (const publicShell of ['/', '/properties', '/projects']) {
+  for (const publicShell of ['/', '/properties', '/projects', '/shorts']) {
     assert.equal(await buildOgMetadataForRoutePath(publicShell, req, config, db, sheet), null, publicShell);
   }
   const publicProjMeta = await buildOgMetadataForRoutePath('/projects/' + project.id, req, config, db, sheet);
