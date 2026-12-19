@@ -461,7 +461,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                       contactPerson: visitContact.trim(),
                     });
                     if (!res.ok) {
-                      notify('Site visit not confirmed. ' + (res.message || 'Please retry later.'), 'error');
+                      notify('Site visit not confirmed. ' + (res.message || 'Please retry later.'), 'warning');
                       return;
                     }
                     addLeadActivity(selectedLead.id, {
@@ -473,7 +473,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     setVisitFormOpen(false);
                     setVisitDate(''); setVisitTime(''); setVisitLocation(''); setVisitContact('');
                   } catch {
-                    notify('Site visit not confirmed. Please retry later.', 'error');
+                    notify('Site visit not confirmed. Please retry later.', 'warning');
                   } finally { setVisitSaving(false); }
                 }}>
                   <p className="text-xs font-semibold">Schedule: {matchedForSelected[0].property.projectName || matchedForSelected[0].property.propertyCode} (IST)</p>
