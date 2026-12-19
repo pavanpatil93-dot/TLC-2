@@ -160,7 +160,7 @@ export function createDeveloperPortalRouter(deps: {
     if (!p || !p.tokenVerified) {
       return { errorStatus: 401, message: 'Authentication required.' };
     }
-    if (p.status !== 'Active') {
+    if (p.status !== 'Active' || !p.userId?.trim()) {
       return { errorStatus: 403, message: 'Active account required.' };
     }
     if (p.role !== UserRole.DEVELOPER && p.role !== UserRole.SUPER_ADMIN) {
@@ -303,7 +303,7 @@ export function createDeveloperPortalRouter(deps: {
         return;
       }
       const project = await deps.getProjectById(projectId);
-      if (!project) {
+      if (!project || (project.division && project.division !== 'Commercial')) {
         res.status(404).json({ ok: false, message: 'Commercial project not found.' });
         return;
       }

@@ -18,6 +18,7 @@ import { matchPropertiesForLead } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi } from '../lib/apiClient';
 import { buildWhatsAppUrl, formatShortlistForWhatsApp } from '../utils/whatsapp';
+import { redactWhatsAppShareText } from '../components/WhatsAppShareModal';
 
 interface CrmWorkspaceScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -424,7 +425,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                       type="button"
                       onClick={() => {
                         const top = matchedForSelected.slice(0, 3).map((m) => m.property);
-                        const msg = formatShortlistForWhatsApp(top);
+                        const confidential = top.flatMap((p) => [p.ownerPhone, p.brokerPhone, p.ownerName, p.brokerName, p.unitNumber, p.remarks]);
+                        const msg = redactWhatsAppShareText(formatShortlistForWhatsApp(top), confidential);
                         const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
                         window.open(url, '_blank', 'noopener,noreferrer');
                         const summary = `Share Initiated: ${top.length} matched commercial properties (${top.map((p) => p.propertyCode).join(', ')})`;
@@ -437,9 +439,9 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                           leadId: selectedLead.id,
                           targetType: 'Shortlist',
                           summary,
-                        });
+                        }).catch(() => {});
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#E8622A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[#E8622A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#D45520] focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       <span>WhatsApp Shortlist ({Math.min(3, matchedForSelected.length)})</span>
@@ -451,7 +453,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                         setVisitFormOpen((v) => !v);
                         setVisitFeedback(null);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] px-2.5 py-1.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
                       <Calendar className="w-3.5 h-3.5 text-[#E8622A]" />
                       <span>{visitFormOpen ? 'Close Visit Form' : 'Schedule Site Visit'}</span>
@@ -459,7 +461,9 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const msg = `Hi ${selectedLead.name}, confirming your commercial property visit in ${selectedLead.location} via The Leasing Company (TLC). Reply if you need to reschedule.`;
+                        const msg = redactWhatsAppShareText(
+                          `Hi ${selectedLead.name}, confirming your commercial property visit in ${selectedLead.location} via The Leasing Company (TLC). Reply if you need to reschedule.`,
+                        );
                         const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
                         window.open(url, '_blank', 'noopener,noreferrer');
                         const summary = `Share Initiated: Site Visit confirmation template for ${selectedLead.name}`;
@@ -473,9 +477,9 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                           targetType: 'Site Visit',
                           templateKey: 'site_visit_confirmation',
                           summary,
-                        });
+                        }).catch(() => {});
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] px-2.5 py-1.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
                       <Share2 className="w-3.5 h-3.5 text-[#E8622A]" />
                       <span>WhatsApp Visit Template</span>
@@ -485,7 +489,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                       onClick={() =>
                         onShareProperties(matchedForSelected.slice(0, 3).map((m) => m.property))
                       }
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
+                      className="inline-flex min-h-11 items-center gap-1 px-2 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       <span>Share Modal</span>
@@ -534,60 +538,64 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                       actor: currentEmployee?.name || 'TLC Staff',
                     });
                   }}
-                  className="grid grid-cols-1 sm:grid-cols-4 gap-2 rounded-xl border border-[#E6E3DD] bg-[#FBF9F5] p-3 text-xs"
+                  className="grid grid-cols-1 sm:grid-cols-4 gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FBF9F5] dark:bg-[#121619] p-3 text-xs"
                 >
                   <input
                     type="date"
+                    aria-label="Site visit date (IST)"
                     value={visitDateIst}
                     onChange={(e) => setVisitDateIst(e.target.value)}
-                    className="min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                    className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-xs text-[#202629] dark:text-[#F5F5F2]"
                   />
                   <input
                     type="text"
+                    aria-label="Site visit time (IST)"
                     placeholder="IST Time (e.g. 11:30 AM IST)"
                     value={visitTimeIst}
                     onChange={(e) => setVisitTimeIst(e.target.value)}
-                    className="min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                    className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-xs text-[#202629] dark:text-[#F5F5F2]"
                   />
                   <input
                     type="text"
+                    aria-label="Meeting location"
                     placeholder="Meeting Location *"
                     value={visitLocation}
                     onChange={(e) => setVisitLocation(e.target.value)}
-                    className="min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                    className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-xs text-[#202629] dark:text-[#F5F5F2]"
                   />
                   <button
                     type="submit"
                     disabled={visitBusy}
-                    className="min-h-9 rounded-lg bg-[#E8622A] px-3 font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
+                    className="min-h-11 rounded-lg bg-[#E8622A] px-3 font-semibold text-white hover:bg-[#D45520] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   >
                     {visitBusy ? 'Saving...' : 'Confirm Schedule'}
                   </button>
                   <input
                     type="text"
+                    aria-label="Visit instructions"
                     placeholder="Instructions (optional)"
                     value={visitInstructions}
                     onChange={(e) => setVisitInstructions(e.target.value)}
-                    className="sm:col-span-4 min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                    className="sm:col-span-4 min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-xs text-[#202629] dark:text-[#F5F5F2]"
                   />
                 </form>
               )}
 
               {visitFeedback && (
-                <div className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629]">
+                <div role="status" className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs text-[#202629] dark:text-[#F5F5F2]">
                   {visitFeedback}
                 </div>
               )}
 
               {siteVisits.filter((v) => v.leadId === selectedLead.id).length > 0 && (
-                <div className="rounded-xl border border-[#E6E3DD] divide-y divide-[#ECE9E3] text-xs">
+                <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] divide-y divide-[#ECE9E3] dark:divide-[#252C32] text-xs">
                   {siteVisits
                     .filter((v) => v.leadId === selectedLead.id)
                     .map((v) => (
                       <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                         <div>
-                          <span className="font-semibold text-[#202629]">{v.propertyOrProject}</span>
-                          <span className="text-[#646D72]"> · {v.visitDateIst} {v.visitTimeIst} · {v.meetingLocation} · <strong>{v.status}</strong></span>
+                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{v.propertyOrProject}</span>
+                          <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {v.visitDateIst} {v.visitTimeIst} · {v.meetingLocation} · <strong>{v.status}</strong></span>
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {(['Confirmed', 'Completed', 'Cancelled'] as const).map((nextStatus) => (
@@ -595,18 +603,22 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                               key={nextStatus}
                               type="button"
                               onClick={async () => {
-                                const res = await tlcApi.updateSiteVisit(v.id, {
-                                  status: nextStatus,
-                                  expectedVersion: v.version ?? 1,
-                                });
-                                if (res.ok && res.data?.visit) {
-                                  setSiteVisits((prev) => prev.map((item) => (item.id === v.id ? (res.data!.visit as typeof v) : item)));
-                                  setVisitFeedback(`Site visit updated to ${nextStatus}.`);
-                                } else {
-                                  setVisitFeedback(res.message || 'Conflict or error updating site visit.');
+                                try {
+                                  const res = await tlcApi.updateSiteVisit(v.id, {
+                                    status: nextStatus,
+                                    expectedVersion: v.version ?? 1,
+                                  });
+                                  if (res.ok && res.data?.visit) {
+                                    setSiteVisits((prev) => prev.map((item) => (item.id === v.id ? (res.data!.visit as typeof v) : item)));
+                                    setVisitFeedback(`Site visit updated to ${nextStatus}.`);
+                                  } else {
+                                    setVisitFeedback(res.message || 'Conflict or error updating site visit.');
+                                  }
+                                } catch {
+                                  setVisitFeedback('Network error updating site visit.');
                                 }
                               }}
-                              className="rounded border border-[#DCD8D0] px-2 py-1 text-[11px] font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                              className="min-h-11 rounded border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1 text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]"
                             >
                               {nextStatus}
                             </button>

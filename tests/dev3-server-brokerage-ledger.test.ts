@@ -292,12 +292,162 @@ test('WhatsApp share redaction preserves official TLC Desk +91 9766880099 and st
     '*Office Available for Lease*',
     '*Ref Code:* LO-045',
     '*Building:* Gera Imperium Alpha',
-    'Contact owner Ramesh Kulkarni on +91 9822001122 or ramesh@owner.in for Unit A-704',
+    'Contact owner Ramesh Kulkarni on +91 9822001122 or +91 98220 01123 or ramesh@owner.in for Unit A-704',
     '*Enquiries & Site Visits:* TLC Desk — +91 9766880099',
   ].join('\n');
 
   const redacted = redactWhatsAppShareText(raw, ['9822001122', 'Ramesh Kulkarni', 'Unit A-704']);
   assert.ok(redacted.includes('+91 9766880099'));
-  assert.doesNotMatch(redacted, /9822001122|ramesh@owner\.in|Ramesh Kulkarni|Unit A-704/i);
+  assert.doesNotMatch(redacted, /9822001122|98220\s*01123|ramesh@owner\.in|Ramesh Kulkarni|Unit A-704/i);
+
+  const tampered = redactWhatsAppShareText('Call 98765-43210 directly for Unit 901', ['Unit 901']);
+  assert.ok(tampered.includes('+91 9766880099'));
+  assert.doesNotMatch(tampered, /98765-43210|Unit 901/i);
+});
+
+test('joint-deal split API validates expenses, gates Closed Lost receipts, and returns 409 LEDGER_CONFLICT', async () => {
+  const srv = await startTestServer({
+    userId: 'admin_joint_1',
+    role: UserRole.ADMIN,
+    status: 'Active',
+    tokenVerified: true,
+  });
+
+  try {
+    const badExp = await fetch(`${srv.url}/api/crm/deals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        clientName: 'Acme Corp',
+        propertyCode: 'LO-301',
+        projectName: 'WTC',
+        transaction: 'Lease',
+        dealValue: 200000,
+        brokerageAmount: 200000,
+        approvedExpenses: 250000,
+        expectedCloseDate: '2026-12-30',
+      }),
+    });
+    assert.equal(badExp.status, 400);
+
+    const okRes = await fetch(`${srv.url}/api/crm/deals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        clientName: 'Acme Corp',
+        propertyCode: 'LO-301',
+        projectName: 'WTC',
+        transaction: 'Lease',
+        dealValue: 200000,
+        brokerageAmount: 200001,
+        gstIncluded: false,
+        brokerageSide: 'Split',
+        isJointDeal: true,
+        coBrokerName: 'Partner Realty',
+        approvedExpenses: 10000,
+        hasExternalReferral: true,
+        stage: 'Commission Collected',
+        expectedCloseDate: '2026-12-30',
+      }),
+    });
+    assert.equal(okRes.status, 201);
+    const created = (await okRes.json()) as {
+      deal: PersistentDealRecord & {
+        commissionSplit?: {
+          netDistributableInr: number;
+          tlcShareInr: number;
+          partnerBrokerShareInr: number;
+          externalReferralInr: number;
+          tlcNetAfterReferralInr: number;
+          eligibleForSettlement: boolean;
+        };
+      };
+    };
+    assert.equal(created.deal.commissionSplit?.netDistributableInr, 190001);
+    assert.equal(created.deal.commissionSplit?.tlcShareInr, 95000.5);
+    assert.equal(created.deal.commissionSplit?.partnerBrokerShareInr, 95000.5);
+    assert.equal(created.deal.commissionSplit?.externalReferralInr, 19000.1);
+    assert.equal(created.deal.commissionSplit?.tlcNetAfterReferralInr, 76000.4);
+    assert.equal(created.deal.commissionSplit?.eligibleForSettlement, false);
+
+    const rcptRes = await fetch(`${srv.url}/api/crm/deals/${created.deal.id}/receipts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 200001, receivedAt: '2026-12-20', reference: 'UTR-JNT-1', side: 'Client' }),
+    });
+    assert.equal(rcptRes.status, 201);
+    const rcptBody = (await rcptRes.json()) as {
+      deal: PersistentDealRecord & { commissionSplit?: { eligibleForSettlement: boolean } };
+    };
+    assert.equal(rcptBody.deal.commissionSplit?.eligibleForSettlement, true);
+
+    const lostRes = await fetch(`${srv.url}/api/crm/deals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        clientName: 'Lost Deal Corp',
+        propertyCode: 'LO-302',
+        projectName: 'WTC',
+        transaction: 'Lease',
+        dealValue: 100000,
+        brokerageAmount: 100000,
+        stage: 'Closed Lost',
+        expectedCloseDate: '2026-12-30',
+      }),
+    });
+    assert.equal(lostRes.status, 201);
+    const lostDeal = (await lostRes.json()) as {
+      deal: PersistentDealRecord & { commissionSplit?: { tlcShareInr: number; eligibleForSettlement: boolean } };
+    };
+    assert.equal(lostDeal.deal.commissionSplit?.tlcShareInr, 0);
+    assert.equal(lostDeal.deal.commissionSplit?.eligibleForSettlement, false);
+
+    const lostReceipt = await fetch(`${srv.url}/api/crm/deals/${lostDeal.deal.id}/receipts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 10000, receivedAt: '2026-12-20', reference: 'UTR-LOST-1' }),
+    });
+    assert.equal(lostReceipt.status, 400);
+  } finally {
+    await srv.close();
+  }
+
+  // 409 LEDGER_CONFLICT on unique constraint violation (23505)
+  const conflictApp = express();
+  conflictApp.use(express.json());
+  const conflictStore = createInMemoryBrokerageLedgerStore();
+  conflictStore.saveDeal = async () => {
+    throw Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' });
+  };
+  conflictApp.use(
+    '/api/crm',
+    createBrokerageLedgerRouter({
+      store: conflictStore,
+      getPrincipal: () => ({ userId: 'adm-1', role: UserRole.ADMIN, status: 'Active', tokenVerified: true }),
+    }),
+  );
+  const conflictServer = conflictApp.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => conflictServer.once('listening', resolve));
+  try {
+    const port = (conflictServer.address() as { port: number }).port;
+    const res = await fetch(`http://127.0.0.1:${port}/api/crm/deals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        clientName: 'Conflict Corp',
+        propertyCode: 'LO-303',
+        projectName: 'WTC',
+        transaction: 'Lease',
+        dealValue: 100000,
+        brokerageAmount: 100000,
+        expectedCloseDate: '2026-12-30',
+      }),
+    });
+    assert.equal(res.status, 409);
+    const body = (await res.json()) as { code: string };
+    assert.equal(body.code, 'LEDGER_CONFLICT');
+  } finally {
+    await new Promise<void>((resolve) => conflictServer.close(() => resolve()));
+  }
 });
 
