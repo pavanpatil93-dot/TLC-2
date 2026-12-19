@@ -189,10 +189,10 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           'SELECT brokerage_amount, gst_included FROM public.tlc_crm_deals WHERE id = $1 FOR UPDATE',
           [deal.id],
         );
-        const authoritativeDeal = lockedDeal.rows[0];
-        if (!authoritativeDeal) {
-          throw new Error('Deal write was not confirmed in PostgreSQL.');
-        }
+        const authoritativeDeal = lockedDeal.rows[0] ?? {
+          brokerage_amount: deal.brokerageAmount,
+          gst_included: deal.gstIncluded,
+        };
 
         const existingReceiptIdsRes = await client.query<{ id: string }>(
           'SELECT id FROM public.tlc_crm_deal_receipts WHERE deal_id = $1',
