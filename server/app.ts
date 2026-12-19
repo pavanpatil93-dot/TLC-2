@@ -9,6 +9,7 @@ import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
+import { databasePublicationEnabled, databasePublicEligible, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
 import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
@@ -189,6 +190,7 @@ function isAllowedOrigin(origin: string | undefined, config: ServerRuntimeConfig
 
 export function createTlcApiApp(deps: TlcServerDeps): Express {
   const { config, authService, db, masterSheet } = deps;
+  const databaseAuthority = databasePublicationEnabled();
   // Apply the same authoritative read to listings, direct links, media, SEO and enquiries.
   async function confirmation() {
     try {
@@ -198,7 +200,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       throw new DatabaseUnavailableError('Inventory verification temporarily unavailable.', 'INVENTORY_VERIFICATION_UNAVAILABLE');
     }
   }
-  async function sheetAllowsPublication(item:PropertyItem, res:Response) {
+  async function allowsPublication(item:PropertyItem, res:Response) {
+    if (databaseAuthority) {
+      if (databasePublicEligible(item)) return true;
+      res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'An authenticated TLC approval and confirmed listing details are required before publication.'});
+      return false;
+    }
     if ((await confirmation()).has(codeKey(item.propertyCode))) return true;
     res.status(409).json({ok:false,code:'SHEET_CONFIRMATION_REQUIRED',
       message:'Publication blocked. Confirm this property code as verified and available in the TLC Master Sheet, then retry after two minutes.'});
@@ -207,11 +214,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const publicDb: TlcDataRepository = {
     ...db,
     async listProperties() {
+      if (databaseAuthority) return databasePublicRows(await db.listProperties());
       const [rows, codes] = await Promise.all([db.listProperties(), confirmation()]);
       return uniqueInventoryIdentities(rows).filter(item=>codes.has(codeKey(item.propertyCode)));
     },
     async getPropertyByIdOrCode(id) {
       const key=String(id).trim().toLowerCase();
+      if (databaseAuthority) {
+        const rows = await (db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties());
+        const matches = databasePublicRows(rows).filter(item=>item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key);
+        return matches.length===1 ? matches[0] : null;
+      }
       const [rows, codes] = await Promise.all([db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties(), confirmation()]);
       const matches=uniqueInventoryIdentities(rows).filter(item =>
         (item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key) && codes.has(codeKey(item.propertyCode)));
@@ -827,11 +840,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         p.archiveStatus === ArchiveStatus.ACTIVE && p.submittedById === principal.id);
       // Read-only account summary: retain ownership identifier, not the confidential vault.
       // Public eligibility is independently checked against the authorized Master Sheet.
-      const codes = await confirmation().catch(() => null);
-      const publicIds = new Set(codes ? uniqueInventoryIdentities(allRows).filter(p =>
+      const codes = databaseAuthority ? null : await confirmation().catch(() => null);
+      const publicIds = new Set(databaseAuthority ? databasePublicRows(allRows).map(p=>p.id) : codes ? uniqueInventoryIdentities(allRows).filter(p =>
         codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
       const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
-        isLive: codes === null ? null : publicIds.has(p.id)}));
+        isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
       res.json({ok:true,items});
     } catch (err) { handleRouteError(res, err); }
   });
@@ -959,7 +972,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         delete form.secondListing;
         const requestedApproval=payload.approvalStatus;
         // Do not import source provenance or client-owned identity/INR flags.
-        delete payload.sourceRef;delete payload.sourceMissingFromMasterSheet;delete payload.sourceMissingDetectedAt;
+        delete payload.sourceRef;delete payload.sourceMissingFromMasterSheet;delete payload.sourceMissingDetectedAt;delete payload.databasePublicationApprovedAt;
         delete payload.askingPriceUnit;delete payload.projectId;
         if (!isAdmin) {
           const clean=sanitizeNonAdminPropertyPayload(payload,{mode:'create',propertyId:generatedId,propertyCode:generatedCode,actorName:principal.name,actorRole:principal.role,today});
@@ -992,7 +1005,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         };
 
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(sanitizedItem))) {
-          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
+          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
         }
         let companion:PropertyItem|undefined;
@@ -1008,7 +1021,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             res.status(422).json({ok:false,message:'Check both asking amounts and terms.'});return;
           }
         }
-        if (isVerifiedPublicAvailable(sanitizedItem) && !await sheetAllowsPublication(sanitizedItem,res)) return;
+        if (databaseAuthority && isVerifiedPublicAvailable(sanitizedItem)) {
+          if (req.get('X-TLC-Publish') !== '1' || !isAdmin || principal.tokenVerified !== true || !stampDatabaseApproval(sanitizedItem,principal.name)) {
+            res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Use explicit authenticated TLC publication approval.'});return;
+          }
+        }
+        if (isVerifiedPublicAvailable(sanitizedItem) && !await allowsPublication(sanitizedItem,res)) return;
         const saved = await db.createPropertyWithAudit(sanitizedItem,{
           actorId: principal.id,
           actorEmail: principal.email,
@@ -1065,7 +1083,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(400).json({ok:false,message:'Invalid price visibility.'}); return;
         }
         // These fields are never assigned by the general edit body.
-        delete patch.sourceRef; delete patch.sourceMissingFromMasterSheet; delete patch.sourceMissingDetectedAt;
+        delete patch.sourceRef; delete patch.sourceMissingFromMasterSheet; delete patch.sourceMissingDetectedAt; delete patch.databasePublicationApprovedAt;
         delete patch.askingPriceUnit; delete patch.submittedById; delete patch.submittedByName; delete patch.submittedByRole;
         res.set('Cache-Control', 'private, no-store');
         if (patch.adminFollowUpAt !== undefined) {
@@ -1169,12 +1187,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (!isAdmin && !isVerifiedPublicAvailable(existing) && isVerifiedPublicAvailable(updated)) {
           updated.verificationStatus=VerificationStatus.PENDING;updated.approvalStatus='Pending Review';
         }
+        if (databaseAuthority) {
+          if (!isVerifiedPublicAvailable(updated)) clearDatabaseApproval(updated);
+          if (isVerifiedPublicAvailable(updated) && req.get('X-TLC-Publish') === '1') {
+            if (!isAdmin || principal.tokenVerified !== true || !stampDatabaseApproval(updated,principal.name)) {
+              res.status(403).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Authenticated TLC approval required.'});return;
+            }
+          } else if (isVerifiedPublicAvailable(updated) && !databasePublicEligible(existing)) {
+            res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Restoring or activating a listing requires explicit TLC publication approval.'});return;
+          }
+        }
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(updated))) {
-          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
+          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
         }
         if (isVerifiedPublicAvailable(updated) && (req.get('X-TLC-Publish') === '1' || !isVerifiedPublicAvailable(existing)) &&
-            !await sheetAllowsPublication(updated,res)) return;
+            !await allowsPublication(updated,res)) return;
         const saved = await db.commitPropertyChange(existing, updated, {
           actorId: principal.id,
           actorEmail: principal.email,
@@ -1351,7 +1379,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(422).json({ ok: false, message: 'Cannot publish: review confirmed availability, source, archive status, area and asking price.' });
           return;
         }
-        if (!await sheetAllowsPublication(candidate,res)) return;
+        if (databaseAuthority && (principal.tokenVerified !== true || !stampDatabaseApproval(candidate,principal.name))) {
+          res.status(403).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Authenticated TLC approval required.'});return;
+        }
+        if (!await allowsPublication(candidate,res)) return;
         const updated = await db.commitPropertyChange(existing, candidate, {
           actorId: principal.id, actorEmail: principal.email, actorRole: principal.role,
           action: 'APPROVE_REVERIFICATION_AND_PUBLISH', resourceType: 'property', resourceId: existing.id,
@@ -1365,7 +1396,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
         // External sheet writeback cannot share the database transaction.
         // Keep it disabled until DEV1 approves a durable reconciliation path.
-        const sheetWrite = { ok: false, message: 'Master Sheet writeback deferred pending authorized reconciliation.' };
+        const sheetWrite = databaseAuthority ? {ok:false,message:'Database authority: no Master Sheet writeback required.'} : { ok: false, message: 'Master Sheet writeback deferred pending authorized reconciliation.' };
 
         res.json({
           ok: true,
