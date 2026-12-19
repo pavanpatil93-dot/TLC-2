@@ -519,7 +519,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (body.role !== undefined && normalizeRole(body.role) !== nextRole) {
           res.status(403).json({
             ok: false,
-            message: 'Internal staff/admin roles require a verified @theleasingcompany.in email.',
+            message: 'Staff roles require a work email or an explicitly authorized personal account with an eligible role.',
           });
           return;
         }

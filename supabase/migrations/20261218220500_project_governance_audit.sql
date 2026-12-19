@@ -1,10 +1,11 @@
--- Project cleanup governance columns on tlc_projects and immutable audit trail
-ALTER TABLE IF EXISTS tlc_projects
-  ADD COLUMN IF NOT EXISTS publication_state TEXT NOT NULL DEFAULT 'Published',
+-- Add nullable metadata only. Legacy sheet rows have no proven provenance.
+-- A separate stable-identity and transactional write gate is required before use.
+ALTER TABLE public.tlc_projects
+  ADD COLUMN IF NOT EXISTS publication_state TEXT,
   ADD COLUMN IF NOT EXISTS archive_reason TEXT,
-  ADD COLUMN IF NOT EXISTS provenance TEXT NOT NULL DEFAULT 'directory';
+  ADD COLUMN IF NOT EXISTS provenance TEXT;
 
-CREATE TABLE IF NOT EXISTS project_governance_audit (
+CREATE TABLE IF NOT EXISTS public.project_governance_audit (
   id BIGSERIAL PRIMARY KEY,
   project_id TEXT NOT NULL,
   action TEXT NOT NULL CHECK (action IN ('archive', 'restore', 'verify', 'publish')),
@@ -12,6 +13,8 @@ CREATE TABLE IF NOT EXISTS project_governance_audit (
   reason TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
+ALTER TABLE public.project_governance_audit ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.project_governance_audit FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON SEQUENCE public.project_governance_audit_id_seq FROM PUBLIC, anon, authenticated;
 CREATE INDEX IF NOT EXISTS idx_project_governance_audit_project_id
-  ON project_governance_audit (project_id, created_at DESC);
+  ON public.project_governance_audit (project_id, created_at DESC);

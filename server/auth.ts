@@ -7,6 +7,7 @@ import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
 import {
   AuthenticatedPrincipal,
   isAllowedPublicRegistrationRole,
+  isAllowedTeamEmail,
   isStaffRole,
   normalizeAccountStatus,
   normalizeRole,
@@ -30,6 +31,8 @@ export interface SessionPayload {
 
 export interface ProfileLookupFn {
   (userId: string, email: string): Promise<{
+    userId?: string;
+    email?: string;
     role?: string;
     status?: AccountStatus;
     name?: string;
@@ -88,7 +91,7 @@ function normalizeIndianPhoneE164(phone: string): { digits: string; e164: string
   return { digits, e164: `+91${digits}` };
 }
 
-async function buildPrincipalFromSupabaseUser(
+export async function buildPrincipalFromSupabaseUser(
   user: User,
   profileLookup?: ProfileLookupFn
 ): Promise<AuthenticatedPrincipal> {
@@ -98,10 +101,15 @@ async function buildPrincipalFromSupabaseUser(
   const dbProfile = profileLookup ? await profileLookup(user.id, email) : null;
 
   // Role precedence: DB authoritative profile > Supabase app_metadata (server-managed) > restricted user_metadata
-  // Never allow a non-@theleasingcompany.in user to receive an internal staff/admin role.
+  // Personal-email staff require an allowlisted exact address AND an authoritative, matching profile.
   const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? (isStaffRole(normalizeRole(userMeta.role)) ? UserRole.CLIENT : userMeta.role) ?? UserRole.CLIENT;
   const resolvedRole = resolveAuthoritativeRole(rawRoleCandidate, email);
-  const authoritativeRole = isStaffRole(resolvedRole) && (!user.email_confirmed_at || (!dbProfile && !appMeta.role)) ? UserRole.CLIENT : resolvedRole;
+  const personalStaff = isStaffRole(resolvedRole) && !email.endsWith(STAFF_EMAIL_DOMAIN);
+  const matchingProfile = dbProfile?.userId === user.id && dbProfile.email?.trim().toLowerCase() === email &&
+    dbProfile.status === 'Active' && dbProfile.role === rawRoleCandidate;
+  const authoritativeRole = isStaffRole(resolvedRole) &&
+    (!user.email_confirmed_at || (!dbProfile && !appMeta.role) || (personalStaff && !matchingProfile))
+      ? UserRole.CLIENT : resolvedRole;
 
   const statusCandidate = dbProfile?.status ?? appMeta.status ?? userMeta.account_status ?? 'Active';
   const status = normalizeAccountStatus(statusCandidate);
@@ -221,11 +229,11 @@ export function createSupabaseAuthService(
           message: 'Email address and password are required.',
         };
       }
-      if (requireStaff && (!config.staffSignInEnabled || resolveAuthoritativeRole(UserRole.ADMIN, cleanEmail) !== UserRole.ADMIN)) {
+      if (requireStaff && (!config.staffSignInEnabled || !isAllowedTeamEmail(cleanEmail))) {
         return {
           ok: false,
           statusCode: 403,
-          message: 'TLC Team & Admin sign-in is restricted to verified @theleasingcompany.in accounts.',
+          message: 'TLC Team & Admin sign-in requires a verified work email or explicitly approved personal account.',
         };
       }
 
@@ -255,7 +263,7 @@ export function createSupabaseAuthService(
         };
       }
 
-      if (requireStaff && !isStaffRole(principal.role)) {
+      if (requireStaff && (!isStaffRole(principal.role) || principal.status !== 'Active')) {
         return {
           ok: false,
           statusCode: 403,

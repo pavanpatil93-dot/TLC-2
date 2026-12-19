@@ -655,6 +655,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
         </div>
       )}
       <SuperAdminProjectCleanup
+        key={JSON.stringify([activeAccount.id, getSessionGeneration()])}
         enabled={isStaffSession && activeAccount.role === UserRole.SUPER_ADMIN}
         projects={projects}
         properties={properties}

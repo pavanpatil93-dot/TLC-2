@@ -132,3 +132,61 @@ test('createProjectCleanupRouter enforces Super Admin RBAC, provenance protectio
     server.close();
   }
 });
+
+import { buildCleanupReview } from '../server/projectCleanupReview';
+import type { DirectoryProject, PropertyItem } from '../src/types/tlc';
+
+test('cleanup review matches explicit project IDs, alternate names and duplicate names without proposing deletion', () => {
+  const project = (id:string, officialName:string, extra:object = {}) => ({id, officialName, division:'Commercial', locality:'Pune', ...extra}) as DirectoryProject;
+  const rows = buildCleanupReview([
+    project('prj-1','Gera Imperium Alpha',{alternateName:'GIA'}),
+    project('prj-2','Gera-Imperium Alpha'),
+    project('prj-3','GPT Project',{provenance:'ChatGPT'}),
+    project('prj-4','Unknown'),
+    project('TLC-PRJ-DRAFT-1','Draft'),
+    project('prj-5','Residential',{division:'Residential'}),
+  ], [
+    {projectName:'GIA'} as PropertyItem,
+    {projectId:'prj-1',projectName:'alternate spelling'} as PropertyItem,
+  ]);
+  assert.equal(rows.length,5);
+  assert.equal(rows.find(r=>r.id==='prj-1')?.linkedUnits,2);
+  assert.equal(rows.filter(r=>r.duplicate).length,2);
+  assert.equal(rows.find(r=>r.id==='prj-3')?.protection,'Protected AI-assisted upload');
+  assert.equal(rows.find(r=>r.id==='prj-4')?.provenance,'Unknown');
+  assert.equal(rows.find(r=>r.id==='TLC-PRJ-DRAFT-1')?.queue,'pending');
+  assert.ok(rows.every(r=>!r.archiveEligible));
+  assert.equal(evaluateProjectArchiveEligibility({id:'p',officialName:'Unknown',linkedPropertyCount:0}).eligible,false);
+  assert.equal(evaluateProjectArchiveEligibility({id:'prj-1',officialName:'Sheet',linkedPropertyCount:0,provenance:'master-sheet'}).eligible,false);
+  assert.throws(()=>transitionProjectGovernanceState({id:'TLC-PRJ-DRAFT-1',officialName:'Draft'},'publish','admin'));
+});
+test('cleanup HTTP review is private, paginated and refuses mutations without touching records', async () => {
+  const app=express(); let reads=0, writes=0;
+  app.use((req,_res,next)=>{
+    if(req.headers['x-test-role']) (req as any).principal={id:'fixture',role:req.headers['x-test-role'],status:req.headers['x-test-status']??'Active',tokenVerified:true};
+    next();
+  });
+  const items=buildCleanupReview([{id:'prj-1',officialName:'First',division:'Commercial',locality:'Pune'} as DirectoryProject],[]);
+  app.use('/api/admin/projects',createProjectCleanupRouter({
+    mutationsEnabled:false,
+    listReview:async()=>{reads++;return items;},
+    getProjectForCleanup:async()=>{throw Error('Must not read for mutation');},
+    saveProjectGovernance:async()=>{writes++;},
+  }));
+  const server=app.listen(0,'127.0.0.1'); await once(server,'listening');
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const base=`http://127.0.0.1:${addr.port}/api/admin/projects`;
+  try {
+    assert.equal((await fetch(base+'/cleanup-review')).status,401);
+    assert.equal((await fetch(base+'/cleanup-review',{headers:{'x-test-role':UserRole.ADMIN}})).status,403);
+    assert.equal((await fetch(base+'/cleanup-review',{headers:{'x-test-role':UserRole.SUPER_ADMIN,'x-test-status':'Suspended'}})).status,403);
+    const headers={'x-test-role':UserRole.SUPER_ADMIN};
+    assert.equal((await fetch(base+'/cleanup-review?limit=101',{headers})).status,400);
+    assert.equal(reads,0);
+    const result=await fetch(base+'/cleanup-review?limit=1',{headers});
+    assert.equal(result.status,200); assert.equal(result.headers.get('cache-control'),'private, no-store');
+    assert.equal((await result.json()).total,1);
+    assert.equal((await fetch(base+'/prj-1/governance',{method:'POST',headers})).status,503);
+    assert.equal(writes,0);
+  }finally{server.close();}
+});

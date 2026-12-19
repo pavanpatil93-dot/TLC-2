@@ -7,7 +7,7 @@ import { createTlcApiApp } from './app.js';
 import { selectCommercialOperationalRows } from './operationalInventoryScope.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import type { ProjectCleanupRepository } from './projectCleanupRoute.js';
-import { normalizeProjectNameKey } from '../src/components/SuperAdminProjectCleanup.js';
+import { buildCleanupReview } from './projectCleanupReview.js';
 
 export interface TlcServerRuntime {
   config: ServerRuntimeConfig;
@@ -54,24 +54,18 @@ export function getServerRuntime(): TlcServerRuntime {
     },
   };
   const projectCleanupRepo: ProjectCleanupRepository = {
-    getProjectForCleanup: async (projectId) => {
-      if (!db.isConfigured()) return null;
-      const [projects, properties] = await Promise.all([db.listProjects(), db.listProperties()]);
-      const found = projects.find((p) => p.id === projectId);
-      if (!found) return null;
-      const targetKey = normalizeProjectNameKey(found.officialName || '');
-      const linkedPropertyCount = properties.filter(
-        (prop) => normalizeProjectNameKey(prop.projectName || '') === targetKey
-      ).length;
-      return {
-        id: found.id,
-        officialName: found.officialName,
-        division: found.division,
-        publicationState: (found as any).publicationState || 'Published',
-        provenance: (found as any).provenance || 'directory',
-        linkedPropertyCount,
-      };
+    mutationsEnabled: false,
+    listReview: async () => {
+      if (!db.isConfigured() || !masterSheet.isConfigured() || !masterSheet.isAuthorizedSheet()) throw Error('Unavailable');
+      const [live, stored, properties] = await Promise.all([
+        masterSheet.fetchActiveProjects(false), db.listProjects(), db.listProperties(),
+      ]);
+      if (!live.projects.some(p => p.division === 'Commercial')) throw Error('Unavailable');
+      const directory = [...live.projects, ...stored.filter(p => !p.id.startsWith('prj-'))];
+      const edited = await db.applyProjectEdits(directory);
+      return buildCleanupReview(edited, properties);
     },
+    getProjectForCleanup: async () => null,
     saveProjectGovernance: async (_project, _audit) => {
       throw new Error('Project governance persistence is not yet enabled on this runtime.');
     },

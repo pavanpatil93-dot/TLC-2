@@ -731,7 +731,7 @@ const AuthDialog: React.FC<{
             <div className="rounded-lg border border-[#E96932]/30 bg-[#FFF1EB]/60 dark:bg-[#2B201B]/60 p-3 flex items-start gap-2.5 text-xs">
               <ShieldCheck className="w-4 h-4 text-[#E96932] shrink-0 mt-0.5" />
               <div className="text-[#444D52] dark:text-[#D5DADC]">
-                Sign in with your <strong>@theleasingcompany.in</strong> email and staff PIN to open
+                Sign in with your <strong>TLC work email or approved Gmail address</strong> and password to open
                 the Admin Portal (Inventory Approval, CRM Leads, Calls, Pipeline, Tenants &amp; User Management).
               </div>
             </div>
