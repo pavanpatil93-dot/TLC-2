@@ -21,8 +21,7 @@ import { PublicRequirementRecommendations } from './components/PublicRequirement
 import { SavedScreen } from './screens/SavedScreen';
 import { FlexCoworkingScreen } from './screens/FlexCoworkingScreen';
 import { CommercialServicesScreen } from './screens/CommercialServicesScreen';
-import { ShortsFeedView } from './features/shorts/ShortsFeedView';
-import { createShortsHttpLoader } from './features/shorts/shortsHttpLoader';
+import { ShortsScreen } from './screens/ShortsScreen';
 import { ProjectDirectoryScreen } from './screens/ProjectDirectoryScreen';
 import { CrmWorkspaceScreen } from './screens/CrmWorkspaceScreen';
 import { DealPipelineScreen } from './screens/DealPipelineScreen';
@@ -184,7 +183,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
           />
         );
       case 'shorts':
-        return <ShortsFeedView loadPage={createShortsHttpLoader()} />;
+        return <ShortsScreen key={JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, portalView])} />;
       case 'flex':
         return <FlexCoworkingScreen />;
       case 'services':

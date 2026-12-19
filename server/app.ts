@@ -3347,7 +3347,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // The approved Shorts repository is authoritative. Never pretend an unconfigured
   // database is a successful empty feed, and never expose unreviewed property video URLs.
-  app.get(['/api/public/shorts', '/api/public/shorts/:shortId'], async (req, res) => {
+  // Report configuration separately from an authoritative feed read; this is not a DB health check.
+  app.get('/api/public/shorts/status', (_req, res) => {
+    res.set('Cache-Control', 'private, no-store, max-age=0');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.json({ ok: true, available: Boolean(db.publicShorts) });
+  });
+  app.get(['/api/public/shorts', '/api/public/shorts/:shortId', '/api/public/shorts/:shortId/playback', '/api/public/shorts/:shortId/association'], async (req, res) => {
     res.set('Cache-Control', 'private, no-store, max-age=0');
     res.set('X-Robots-Tag', 'noindex, nofollow');
     if (!db.publicShorts) {

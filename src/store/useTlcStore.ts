@@ -157,7 +157,7 @@ function parseBrowserLocationState(): {
   }
 
   const page = pathname.replace(/\/$/, '').toLowerCase();
-  const route = page === '/properties' ? 'explore' : page === '/projects' ? 'projects' : 'dashboard';
+  const route = page === '/properties' ? 'explore' : page === '/projects' ? 'projects' : page === '/shorts' ? 'shorts' : 'dashboard';
   return { route, propertySlug: null, projectSlug: null, urlRef };
 }
 
@@ -744,7 +744,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects)(?:\/|$)/i.test(window.location.pathname)) {
+    if (/^\/(properties|projects|shorts)(?:\/|$)/i.test(window.location.pathname)) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -822,8 +822,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     if (nextRoute !== 'property-detail' && nextRoute !== 'project-detail') {
-      if (nextRoute === 'explore' || nextRoute === 'projects') {
-        const path = nextRoute === 'explore' ? '/properties' : '/projects';
+      if (nextRoute === 'explore' || nextRoute === 'projects' || nextRoute === 'shorts') {
+        const path = nextRoute === 'explore' ? '/properties' : nextRoute === 'shorts' ? '/shorts' : '/projects';
         const ref = activeReferral?.refToken;
         if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
