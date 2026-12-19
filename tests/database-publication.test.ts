@@ -54,3 +54,51 @@ test('database authority public API does not call Sheets and hides archived and 
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
   }
 });
+
+test('authenticated API creates drafts, requires explicit publish, rejects forged approvals and preserves archived records',async()=>{
+  const original=process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
+  process.env.TLC_DATABASE_PROPERTY_AUTHORITY='1';
+  const archived={...row,id:'archived',propertyCode:'CP-3',archiveStatus:ArchiveStatus.ARCHIVED};
+  const rows=new Map<string,PropertyItem>([[archived.id,archived]]);
+  let sheetCalls=0;
+  const app=createTlcApiApp({
+    config:{isProduction:true,isVercel:false,resolvedAllowedOrigins:[]},
+    authService:{verifyAccessToken:async(token:string)=>token==='staff'
+      ? {id:'staff-id',name:'Authorized staff',email:'staff@example.invalid',role:'Super Administrator',status:'Active',tokenVerified:true}
+      : null},
+    db:{isConfigured:()=>true,listProperties:async()=>[...rows.values()],
+      getPropertyByIdOrCode:async(id:string)=>rows.get(id)??null,
+      createPropertyWithAudit:async(item:PropertyItem)=>{rows.set(item.id,structuredClone(item));return rows.get(item.id);},
+      commitPropertyChange:async(_old:PropertyItem,item:PropertyItem)=>{rows.set(item.id,structuredClone(item));return rows.get(item.id);}},
+    masterSheet:{confirmedInventoryCodes:async()=>{sheetCalls++;throw Error('sheet offline');}}
+  } as unknown as TlcServerDeps);
+  const server=app.listen(0,'127.0.0.1');
+  try{
+    await new Promise<void>((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+    const address=server.address();if(!address||typeof address==='string')throw Error('No test listener');
+    const base='http://127.0.0.1:'+address.port;
+    const write=(path:string,method:string,data:unknown,publish=false,authenticated=true)=>fetch(base+path,{method,
+      headers:{'Content-Type':'application/json',...(authenticated?{Authorization:'Bearer staff'}:{}),...(publish?{'X-TLC-Publish':'1'}:{})},body:JSON.stringify(data)});
+    const create={portfolio:'Commercial',tab:InventoryTab.OFFICE_LEASE,transactionType:'Lease',
+      projectName:'Fixture Building',location:'Kharadi',builtUpAreaSqFt:800,priceOrRent:40000,priceMode:'public'};
+    const states={verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',availabilityStatus:AvailabilityStatus.AVAILABLE};
+    assert.equal((await write('/api/properties','POST',create,false,false)).status,401);
+    assert.equal((await write('/api/properties','POST',{...create,...states,databasePublicationApprovedAt:'2026-12-19T12:00:00Z'})).status,409);
+    const created=await write('/api/properties','POST',create);
+    assert.equal(created.status,201);const draft=(await created.json()).item;
+    assert.equal(draft.databasePublicationApprovedAt,undefined);
+    assert.equal((await write('/api/properties/'+draft.id,'PATCH',states)).status,409);
+    const published=await write('/api/properties/'+draft.id,'PATCH',states,true);
+    assert.equal(published.status,200);
+    assert.equal(databasePublicEligible(rows.get(draft.id)!),true);
+    assert.equal((await write('/api/properties/archived','PATCH',{archiveStatus:ArchiveStatus.ACTIVE})).status,409);
+    assert.equal(rows.get('archived')?.archiveStatus,ArchiveStatus.ARCHIVED);
+    assert.equal((await write('/api/properties/'+draft.id,'PATCH',{archiveStatus:ArchiveStatus.ARCHIVED})).status,200);
+    assert.equal(rows.get(draft.id)?.databasePublicationApprovedAt,undefined);
+    const list=await fetch(base+'/api/properties/public');assert.equal((await list.json()).count,0);
+    assert.equal(sheetCalls,0);
+  }finally{
+    if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
+    server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
