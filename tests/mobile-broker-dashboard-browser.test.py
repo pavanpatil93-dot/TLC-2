@@ -1,6 +1,7 @@
 """Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
 import json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
+from mobile_public_fixture import public_listing
 
 LOCAL = 'http://127.0.0.1:4173'
 LIVE = 'https://tlc-pune.onrender.com'
@@ -9,7 +10,9 @@ def read(path):
         return json.load(r)
 inventory = read('/api/properties/public')
 projects = read('/api/projects')
-assert inventory.get('ok') and len(inventory.get('items', [])) > 0
+assert inventory.get('ok') and isinstance(inventory.get('items'), list)
+print('Live public inventory count:', len(inventory['items']))
+# The broker's own draft is synthetic, independent of the public approval queue.
 assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
 for _ in range(40):
     try:
@@ -27,7 +30,7 @@ with sync_playwright() as p:
         principal = {'id':'fixture-broker','email':'broker@example.invalid','name':'Synthetic Broker','phone':'9999999999','role':'Broker','status':'Active','division':'Commercial','authProvider':'email','tokenVerified':True}
         lead = {'id':'fixture-consented-lead','kind':'Property Enquiry','projectName':'Synthetic routed lead','location':'Kharadi','requesterId':'','requesterName':'Fixture Client','requesterRole':'Registered Client','message':'','status':'New','createdAt':'2026-12-17','updatedAt':'2026-12-17'}
         req = {'id':'fixture-requirement','requirementCode':'REQ-FIXTURE','postedByAccountId':principal['id'],'segment':'Commercial','status':'Active','title':'Office requirement'}
-        own = dict(inventory['items'][0],id='fixture-broker-listing',propertyCode='BROKER-FIXTURE',projectName='Synthetic broker listing',submittedById=principal['id'],isLive=False,approvalStatus='Pending Review',verificationStatus='Pending')
+        own = dict(public_listing(),id='fixture-broker-listing',propertyCode='BROKER-FIXTURE',projectName='Synthetic broker listing',submittedById=principal['id'],isLive=False,approvalStatus='Pending Review',verificationStatus='Pending')
         foreign = dict(own,id='foreign-listing',propertyCode='FOREIGN-FIXTURE',projectName='Foreign listing',submittedById='other-account',ownerName=principal['name'])
         def intercept(route):
 

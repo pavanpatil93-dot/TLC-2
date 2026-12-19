@@ -102,3 +102,60 @@ test('authenticated API creates drafts, requires explicit publish, rejects forge
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
   }
 });
+
+test('database project authority serves commercial projects from DB without calling Sheets and fails closed on DB error', async () => {
+  const original = process.env.TLC_DATABASE_PROJECT_AUTHORITY;
+  process.env.TLC_DATABASE_PROJECT_AUTHORITY = '1';
+  let sheetCalls = 0;
+  let dbShouldFail = false;
+  const { createTlcApiApp } = await import('../server/app.js');
+  const { DatabaseUnavailableError } = await import('../server/db.js');
+  const app = createTlcApiApp({
+    config: { isProduction: false, corsAllowedOrigins: [] } as any,
+    authService: { authenticateRequest: async () => null } as any,
+    masterSheet: {
+      isConfigured: () => true,
+      isAuthorizedSheet: () => true,
+      fetchActiveProjects: async () => {
+        sheetCalls += 1;
+        return { sheetId: 'sheet-1', projects: [], stats: {}, tabsScanned: 0, fetchedAt: new Date().toISOString() };
+      },
+    } as any,
+    db: {
+      isConfigured: () => true,
+      listProjects: async () => {
+        if (dbShouldFail) throw new DatabaseUnavailableError('DB down');
+        return [
+          { id: 'prj-1', officialName: 'Gera Imperium Alpha', division: 'Commercial', location: 'Kharadi', status: 'Ready' },
+          { id: 'prj-2', officialName: 'Private Res', division: 'Residential', location: 'Baner', status: 'Ready' },
+        ];
+      },
+      listCentralMedia: async () => [],
+      applyProjectEdits: async (items: any[]) => items,
+      listProperties: async () => [],
+    } as any,
+  });
+  const server = app.listen(0);
+  try {
+    const port = (server.address() as any).port;
+    const res = await fetch(`http://127.0.0.1:${port}/api/projects`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.source, 'supabase-postgres');
+    assert.equal(body.commercialCount, 1);
+    assert.equal(body.projects[0].officialName, 'Gera Imperium Alpha');
+    assert.equal(sheetCalls, 0);
+
+    dbShouldFail = true;
+    const failRes = await fetch(`http://127.0.0.1:${port}/api/projects`);
+    assert.equal(failRes.status, 503);
+    const failBody = await failRes.json();
+    assert.equal(failBody.code, 'PROJECT_DIRECTORY_UNAVAILABLE');
+    assert.equal(sheetCalls, 0);
+  } finally {
+    if (original === undefined) delete process.env.TLC_DATABASE_PROJECT_AUTHORITY;
+    else process.env.TLC_DATABASE_PROJECT_AUTHORITY = original;
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
