@@ -174,6 +174,29 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
         </button>
       </div>
 
+      {activeAccount.role === UserRole.BROKER && (() => {
+        const activeSlots = accountListings.filter(
+          (p) =>
+            p.portfolio === 'Commercial' &&
+            p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+            p.approvalStatus !== 'Draft' &&
+            ![AvailabilityStatus.SOLD, AvailabilityStatus.LEASED, AvailabilityStatus.NOT_AVAILABLE, AvailabilityStatus.WITHDRAWN].includes(p.availabilityStatus),
+        ).length;
+        const limit = 10;
+        const remaining = Math.max(0, limit - activeSlots);
+        return (
+          <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#FBF9F5] dark:bg-[#171C20] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Broker Free Active Quota:</strong> {activeSlots} / {limit} active listings used ({remaining} free remaining).
+            </span>
+            {remaining === 0 && (
+              <span className="text-[#B84514] dark:text-[#F48A5D] font-medium">
+                Mark a closed listing Sold/Leased or save new entries as Draft until additional slots open.
+              </span>
+            )}
+          </div>
+        );
+      })()}
       {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory refresh failed. Displayed listings may be out of date.</span><button type="button" onClick={() => void refreshLiveWorkspace()} className="min-h-11 rounded-lg border border-current px-3 font-semibold">Retry refresh</button></div>}
       {isDeveloper && <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Commercial project performance</h3><p className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">Account-linked commercial inventory and enquiries currently loaded. No estimated leads, revenue, or completed site visits.</p></div><button type="button" onClick={() => setRoute('enquiries')} className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold">Open enquiry workspace</button></div>

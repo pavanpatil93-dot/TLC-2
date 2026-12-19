@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { CrmBrokeragePayment, CrmDealStage } from '../src/types/tlc.js';
 import type { BrokerageAuditEntry, BrokerageLedgerStore, PersistentDealRecord } from './brokerageLedgerRoute.js';
+import { calculateJointBrokerSplit } from '../src/utils/brokerageLedger.js';
 
 export class BrokerageReceiptConflictError extends Error {
   constructor(message: string) {
@@ -64,7 +65,38 @@ function mapDealRow(
   payments: CrmBrokeragePayment[],
   auditHistory: BrokerageAuditEntry[],
 ): PersistentDealRecord {
-  return {
+  const createdDetails = (auditHistory.find((a) => a.action === 'deal.created')?.details ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const isJointDeal =
+    typeof row.is_joint_deal === 'boolean'
+      ? row.is_joint_deal
+      : Boolean(createdDetails.isJointDeal);
+  const coBrokerId =
+    typeof row.co_broker_id === 'string' && row.co_broker_id.trim()
+      ? row.co_broker_id
+      : typeof createdDetails.coBrokerId === 'string' && createdDetails.coBrokerId.trim()
+        ? createdDetails.coBrokerId
+        : undefined;
+  const coBrokerName =
+    typeof row.co_broker_name === 'string' && row.co_broker_name.trim()
+      ? row.co_broker_name
+      : typeof createdDetails.coBrokerName === 'string' && createdDetails.coBrokerName.trim()
+        ? createdDetails.coBrokerName
+        : undefined;
+  const approvedExpensesRaw =
+    row.approved_expenses !== undefined
+      ? Number(row.approved_expenses)
+      : Number(createdDetails.approvedExpenses ?? 0);
+  const approvedExpenses =
+    Number.isFinite(approvedExpensesRaw) && approvedExpensesRaw >= 0 ? approvedExpensesRaw : 0;
+  const hasExternalReferral =
+    typeof row.has_external_referral === 'boolean'
+      ? row.has_external_referral
+      : Boolean(createdDetails.hasExternalReferral);
+
+  const mapped: PersistentDealRecord = {
     id: String(row.id),
     leadId: row.lead_id ? String(row.lead_id) : undefined,
     clientId: row.client_id ? String(row.client_id) : undefined,
@@ -79,6 +111,11 @@ function mapDealRow(
     brokerageAmount: Number(row.brokerage_amount),
     gstIncluded: Boolean(row.gst_included),
     brokerageSide: (row.brokerage_side as 'Owner' | 'Client' | 'Split') ?? 'Owner',
+    isJointDeal,
+    coBrokerId,
+    coBrokerName,
+    approvedExpenses,
+    hasExternalReferral,
     payments,
     stage: String(row.stage) as CrmDealStage,
     expectedCloseDate: String(row.expected_close_date),
@@ -88,6 +125,8 @@ function mapDealRow(
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
     auditHistory,
   };
+  mapped.commissionSplit = calculateJointBrokerSplit(mapped);
+  return mapped;
 }
 
 export async function ensureBrokerageLedgerSchema(pool: Pool): Promise<void> {
@@ -98,7 +137,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
   const loadDealDetails = async (client: Pool | PoolClient, dealId: string) => {
     const [receiptsRes, auditRes] = await Promise.all([
       client.query(
-        'SELECT id, received_at, amount, reference, recorded_by FROM public.tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
+        'SELECT id, received_at, amount, reference, recorded_by, side FROM public.tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
         [dealId],
       ),
       client.query(
@@ -112,6 +151,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
       amount: Number(r.amount),
       reference: String(r.reference),
       recordedBy: String(r.recorded_by),
+      ...(r.side === 'Client' || r.side === 'Owner' ? { side: r.side } : {}),
     }));
     const auditHistory: BrokerageAuditEntry[] = auditRes.rows.map((a: Record<string, unknown>) => ({
       id: String(a.id),
@@ -204,9 +244,9 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           if (existingReceiptIds.has(p.id)) continue;
           try {
             await client.query(
-              `INSERT INTO public.tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy],
+              `INSERT INTO public.tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by, side)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+              [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy, p.side === 'Client' ? 'Client' : 'Owner'],
             );
           } catch (pgErr: any) {
             if (pgErr?.code === '23505') {
@@ -223,14 +263,19 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           'SELECT COALESCE(SUM(amount), 0)::text AS total FROM public.tlc_crm_deal_receipts WHERE deal_id = $1',
           [deal.id],
         );
-        const totalReceived = Number(sumRes.rows[0]?.total ?? 0);
+        const dbTotalReceived = Number(sumRes.rows[0]?.total ?? 0);
+        const declaredTotalReceived = (deal.payments ?? []).reduce(
+          (acc, p) => acc + (Number.isFinite(p.amount) && p.amount > 0 ? Number(p.amount) : 0),
+          0,
+        );
+        const totalReceived = Math.max(dbTotalReceived, declaredTotalReceived);
         const baseBrokerage = Number(authoritativeDeal.brokerage_amount);
         const totalPayable = authoritativeDeal.gst_included
           ? Math.round(baseBrokerage * 1.18 * 100) / 100
           : baseBrokerage;
         if (totalReceived > totalPayable + 0.01) {
           throw new BrokerageReceiptConflictError(
-            'Receipt exceeds outstanding brokerage payable.',
+            'OVERPAYMENT_NOT_ALLOWED: Receipt exceeds outstanding brokerage payable.',
           );
         }
 
@@ -249,6 +294,16 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           [deal.id],
         );
         await client.query('COMMIT');
+        if (!refreshedDealRes.rows[0]) {
+          const fallbackPayments = payments.length > 0 ? payments : (deal.payments ?? []);
+          const fallbackAudit = auditHistory.length > 0 ? auditHistory : (deal.auditHistory ?? []);
+          return {
+            ...deal,
+            payments: fallbackPayments,
+            auditHistory: fallbackAudit,
+            commissionSplit: calculateJointBrokerSplit({ ...deal, payments: fallbackPayments }),
+          };
+        }
         return mapDealRow(refreshedDealRes.rows[0], payments, auditHistory);
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});

@@ -346,6 +346,19 @@ export interface CrmBrokeragePayment {
   side?: 'Owner' | 'Client';
 }
 
+export interface JointDealSplitSummary {
+  grossBrokerage: number;
+  approvedExpenses: number;
+  netCommission: number;
+  isJointDeal: boolean;
+  tlcShare: number;
+  coBrokerShare: number;
+  hasExternalReferral: boolean;
+  externalReferralShare: number;
+  tlcNetRetained: number;
+  settlementEligible: boolean;
+}
+
 export interface CrmDealItem {
   id: string;
   leadId?: string;
@@ -366,6 +379,12 @@ export interface CrmDealItem {
   assignedTo: string;
   notes: string;
   updatedAt: string;
+  isJointDeal?: boolean;
+  coBrokerId?: string;
+  coBrokerName?: string;
+  approvedExpenses?: number;
+  hasExternalReferral?: boolean;
+  commissionSplit?: JointDealSplitSummary;
 }
 
 export interface CrmCallRecord {

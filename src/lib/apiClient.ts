@@ -580,7 +580,17 @@ export const tlcApi = {
   },
 
   async getMyPropertySummaries() {
-    return apiRequest<{ ok: boolean; items: Array<PropertyItem & { isLive: boolean | null }> }>('/api/properties/mine');
+    return apiRequest<{
+      ok: boolean;
+      items: Array<PropertyItem & { isLive: boolean | null }>;
+      quota?: {
+        activeCount: number;
+        freeLimit: number;
+        remaining: number;
+        allowed: boolean;
+        paidSlotsEnabled: boolean;
+      };
+    }>('/api/properties/mine');
   },
 
   async getReverificationProperties() {

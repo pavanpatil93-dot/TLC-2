@@ -6,6 +6,7 @@ import {
   formatProjectForWhatsApp,
   formatPropertyForWhatsApp,
   formatShortlistForWhatsApp,
+  sanitizeWhatsAppShareText,
 } from '../utils/whatsapp';
 import { resolveProjectPageMedia, resolvePropertyMedia } from '../utils/projectMedia';
 import { useTlcStore } from '../store/useTlcStore';
@@ -139,13 +140,37 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     ownToken,
   ]);
 
+  const safeText = useMemo(
+    () => sanitizeWhatsAppShareText(text, properties, project),
+    [text, properties, project],
+  );
+
   if (!open || (!properties.length && !project)) return null;
 
+  const logShareInitiated = () => {
+    if (!isAuthenticated) return;
+    const canLog =
+      activeAccount.role === UserRole.BROKER ||
+      [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMMERCIAL_MANAGER, UserRole.SALES_EXECUTIVE].includes(
+        activeAccount.role,
+      );
+    if (!canLog) return;
+    const targetType = project ? 'Project' : properties.length > 1 ? 'Shortlist' : 'Property';
+    const targetId = project?.id ?? primaryProperty?.id;
+    const summary = project
+      ? `Share Initiated: Project ${project.officialName}`
+      : properties.length > 1
+        ? `Share Initiated: ${properties.length} properties shortlist`
+        : `Share Initiated: Property ${primaryProperty?.propertyCode ?? ''}`.trim();
+    void tlcApi.logWhatsAppCommunication({ targetType, targetId, summary }).catch(() => {});
+  };
+
   const handleCopy = async () => {
-    if (blocked || !text.trim()) return;
+    if (blocked || !safeText.trim()) return;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(safeText);
       setCopied(true);
+      logShareInitiated();
       notify('Privacy-safe WhatsApp message copied to clipboard', 'success');
     } catch {
       notify('Copy blocked by browser — select text manually.', 'warning');
@@ -266,7 +291,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
         <div className="grid grid-cols-2 gap-2 pt-2 sm:flex sm:flex-wrap sm:justify-end">
           <button
             type="button"
-            disabled={blocked || !text.trim()}
+            disabled={blocked || !safeText.trim()}
             onClick={handleCopy}
             className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
@@ -274,9 +299,15 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             <span>{copied ? 'Copied' : 'Copy Message'}</span>
           </button>
           <a
-            href={blocked || !recipientValid || !text.trim() ? undefined : buildWhatsAppUrl(text, recipientPhone)}
-            aria-disabled={blocked || !recipientValid || !text.trim()}
-            onClick={e => { if (blocked || !recipientValid || !text.trim()) e.preventDefault(); }}
+            href={blocked || !recipientValid || !safeText.trim() ? undefined : buildWhatsAppUrl(safeText, recipientPhone)}
+            aria-disabled={blocked || !recipientValid || !safeText.trim()}
+            onClick={e => {
+              if (blocked || !recipientValid || !safeText.trim()) {
+                e.preventDefault();
+              } else {
+                logShareInitiated();
+              }
+            }}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Send via WhatsApp"
