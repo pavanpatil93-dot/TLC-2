@@ -9,6 +9,128 @@ export class BrokerageReceiptConflictError extends Error {
   }
 }
 
+export const BROKER_FREE_ACTIVE_LISTING_LIMIT = 10;
+
+export interface BrokerFreeListingQuotaResult {
+  limit: number;
+  activeCount: number;
+  remainingFree: number;
+  withinFreeQuota: boolean;
+  canPublishFreeListing: boolean;
+  requiresPaidEntitlement: boolean;
+}
+
+export function evaluateBrokerFreeListingLimit(activeListingCount: number): BrokerFreeListingQuotaResult {
+  if (!Number.isInteger(activeListingCount) || activeListingCount < 0) {
+    throw new Error('activeListingCount must be a non-negative integer.');
+  }
+  const remainingFree = Math.max(0, BROKER_FREE_ACTIVE_LISTING_LIMIT - activeListingCount);
+  const withinFreeQuota = activeListingCount < BROKER_FREE_ACTIVE_LISTING_LIMIT;
+  return {
+    limit: BROKER_FREE_ACTIVE_LISTING_LIMIT,
+    activeCount: activeListingCount,
+    remainingFree,
+    withinFreeQuota,
+    canPublishFreeListing: withinFreeQuota,
+    requiresPaidEntitlement: !withinFreeQuota,
+  };
+}
+
+export interface JointDealSplitInput {
+  grossBrokerageInr: number;
+  approvedExpensesInr?: number;
+  gstIncluded?: boolean;
+  externalReferralApplied?: boolean;
+  isClosedWon?: boolean;
+  isFullyCollected?: boolean;
+}
+
+export interface JointDealSplitResult {
+  grossBrokerageInr: number;
+  approvedExpensesInr: number;
+  netDistributableInr: number;
+  tlcShareInr: number;
+  partnerBrokerShareInr: number;
+  externalReferralInr: number;
+  tlcNetAfterReferralInr: number;
+  gstAmountInr: number;
+  totalPayableInr: number;
+  settlementWindowWorkingDays: number;
+  eligibleForSettlement: boolean;
+}
+
+const toPaise = (inr: number): number => Math.round((inr + Number.EPSILON) * 100);
+const toRupees = (paise: number): number => Math.round(paise) / 100;
+
+/**
+ * Q037 Joint-deal split arithmetic:
+ * - Zero commission on unsuccessful closure (isClosedWon === false).
+ * - 50:50 net split after approved deductible expenses, computed in exact integer paise.
+ * - Optional external referral: 20% of TLC's brokerage share.
+ * - Settlement within 7 working days after full collection and successful closure.
+ */
+export function calculateJointDealSplit(input: JointDealSplitInput): JointDealSplitResult {
+  const {
+    grossBrokerageInr,
+    approvedExpensesInr = 0,
+    gstIncluded = false,
+    externalReferralApplied = false,
+    isClosedWon = true,
+    isFullyCollected = false,
+  } = input;
+
+  if (!Number.isFinite(grossBrokerageInr) || grossBrokerageInr < 0) {
+    throw new Error('grossBrokerageInr must be a finite non-negative amount.');
+  }
+  if (!Number.isFinite(approvedExpensesInr) || approvedExpensesInr < 0) {
+    throw new Error('approvedExpensesInr must be a finite non-negative amount.');
+  }
+
+  const grossPaise = toPaise(grossBrokerageInr);
+  const expensesPaise = toPaise(approvedExpensesInr);
+  if (expensesPaise > grossPaise) {
+    throw new Error('approvedExpensesInr cannot exceed grossBrokerageInr.');
+  }
+
+  if (!isClosedWon) {
+    return {
+      grossBrokerageInr: 0,
+      approvedExpensesInr: 0,
+      netDistributableInr: 0,
+      tlcShareInr: 0,
+      partnerBrokerShareInr: 0,
+      externalReferralInr: 0,
+      tlcNetAfterReferralInr: 0,
+      gstAmountInr: 0,
+      totalPayableInr: 0,
+      settlementWindowWorkingDays: 7,
+      eligibleForSettlement: false,
+    };
+  }
+
+  const netPaise = grossPaise - expensesPaise;
+  const partnerBrokerSharePaise = Math.floor(netPaise / 2);
+  const tlcSharePaise = netPaise - partnerBrokerSharePaise;
+  const externalReferralPaise = externalReferralApplied ? Math.round(tlcSharePaise * 0.2) : 0;
+  const tlcNetAfterReferralPaise = tlcSharePaise - externalReferralPaise;
+  const gstPaise = gstIncluded ? Math.round(grossPaise * 0.18) : 0;
+  const totalPayablePaise = grossPaise + gstPaise;
+
+  return {
+    grossBrokerageInr: toRupees(grossPaise),
+    approvedExpensesInr: toRupees(expensesPaise),
+    netDistributableInr: toRupees(netPaise),
+    tlcShareInr: toRupees(tlcSharePaise),
+    partnerBrokerShareInr: toRupees(partnerBrokerSharePaise),
+    externalReferralInr: toRupees(externalReferralPaise),
+    tlcNetAfterReferralInr: toRupees(tlcNetAfterReferralPaise),
+    gstAmountInr: toRupees(gstPaise),
+    totalPayableInr: toRupees(totalPayablePaise),
+    settlementWindowWorkingDays: 7,
+    eligibleForSettlement: Boolean(isClosedWon && isFullyCollected),
+  };
+}
+
 export const BROKERAGE_LEDGER_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS public.tlc_crm_deals (
   id TEXT PRIMARY KEY,
@@ -98,7 +220,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
   const loadDealDetails = async (client: Pool | PoolClient, dealId: string) => {
     const [receiptsRes, auditRes] = await Promise.all([
       client.query(
-        'SELECT id, received_at, amount, reference, recorded_by FROM public.tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
+        'SELECT id, received_at, amount, reference, recorded_by, side FROM public.tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
         [dealId],
       ),
       client.query(
@@ -112,6 +234,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
       amount: Number(r.amount),
       reference: String(r.reference),
       recordedBy: String(r.recorded_by),
+      side: r.side === 'Client' ? 'Client' : 'Owner',
     }));
     const auditHistory: BrokerageAuditEntry[] = auditRes.rows.map((a: Record<string, unknown>) => ({
       id: String(a.id),
@@ -204,9 +327,9 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           if (existingReceiptIds.has(p.id)) continue;
           try {
             await client.query(
-              `INSERT INTO public.tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy],
+              `INSERT INTO public.tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by, side)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+              [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy, p.side === 'Client' ? 'Client' : 'Owner'],
             );
           } catch (pgErr: any) {
             if (pgErr?.code === '23505') {

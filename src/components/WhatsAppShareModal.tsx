@@ -21,6 +21,41 @@ interface WhatsAppShareModalProps {
   onClose: () => void;
 }
 
+export const OFFICIAL_TLC_WHATSAPP_DISPLAY = '+91 9766880099';
+export const OFFICIAL_TLC_WHATSAPP_DIGITS = '919766880099';
+const TLC_DESK_TOKEN = '__TLC_OFFICIAL_WHATSAPP_DESK__';
+
+function escapeLiteralRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function redactWhatsAppShareText(
+  rawText: string,
+  confidentialValues: Array<string | undefined | null> = [],
+): string {
+  if (!rawText) return '';
+  let out = rawText
+    .replace(/\+91[\s-]?9766880099/g, TLC_DESK_TOKEN)
+    .replace(/\b919766880099\b/g, TLC_DESK_TOKEN)
+    .replace(/\b9766880099\b/g, TLC_DESK_TOKEN);
+
+  for (const raw of confidentialValues) {
+    const cleaned = (raw ?? '').trim();
+    if (!cleaned || cleaned === '-' || /^n\/?a$/i.test(cleaned)) continue;
+    if (cleaned.replace(/\D/g, '').endsWith('9766880099')) continue;
+    out = out.replace(new RegExp(escapeLiteralRegex(cleaned), 'gi'), '[redacted]');
+  }
+
+  out = out
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[contact protected]')
+    .replace(
+      /(?<![A-Za-z0-9])(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}(?![A-Za-z0-9])/g,
+      `[contact protected — enquire via ${OFFICIAL_TLC_WHATSAPP_DISPLAY}]`,
+    );
+
+  return out.split(TLC_DESK_TOKEN).join(OFFICIAL_TLC_WHATSAPP_DISPLAY);
+}
+
 function validShareRecipient(value: string): boolean {
   const input = value.trim();
   if (!input) return true;
@@ -87,6 +122,32 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     return resolvePropertyMedia(primaryProperty, centralMediaLibrary, projects, false).whatsappThumbnail;
   }, [project, primaryProperty, centralMediaLibrary, projects]);
 
+  const confidentialValues = useMemo(() => {
+    const out: string[] = [];
+    for (const p of properties) {
+      const safeContext = new Set(
+        [p.propertyCode, p.projectName, p.location, 'TLC Owner Desk', 'The Leasing Company']
+          .map((s) => (s ?? '').trim().toLowerCase())
+          .filter(Boolean),
+      );
+      for (const phone of [p.ownerPhone, p.brokerPhone]) {
+        const cleaned = (phone ?? '').trim();
+        if (cleaned.replace(/\D/g, '').length >= 6) out.push(cleaned);
+      }
+      const unit = (p.unitNumber ?? '').trim();
+      if (unit.length >= 2 && unit !== '-' && !safeContext.has(unit.toLowerCase())) {
+        out.push(unit);
+      }
+      for (const person of [p.ownerName, p.brokerName]) {
+        const cleaned = (person ?? '').trim();
+        if (cleaned.length >= 4 && !safeContext.has(cleaned.toLowerCase())) {
+          out.push(cleaned);
+        }
+      }
+    }
+    return out;
+  }, [properties]);
+
   useEffect(() => {
     if (!open || (!properties.length && !project)) return;
     const verifiedToken = brokerShare ? ownToken : myReferralToken || activeReferral?.refToken || undefined;
@@ -112,18 +173,16 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             }
           : undefined;
 
-    if (project) {
-      setText(
-        formatProjectForWhatsApp(project, {
+    const rawFormatted = project
+      ? formatProjectForWhatsApp(project, {
           verifiedUnitsCount: projectUnitsCount,
           sender,
         })
-      );
-    } else if (properties.length === 1) {
-      setText(formatPropertyForWhatsApp(properties[0], { areaBasis, sender }));
-    } else {
-      setText(formatShortlistForWhatsApp(properties, areaBasis, sender));
-    }
+      : properties.length === 1
+        ? formatPropertyForWhatsApp(properties[0], { areaBasis, sender })
+        : formatShortlistForWhatsApp(properties, areaBasis, sender);
+
+    setText(redactWhatsAppShareText(rawFormatted, confidentialValues));
     setCopied(false);
   }, [
     open,
@@ -137,14 +196,17 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     activeReferral,
     brokerShare,
     ownToken,
+    confidentialValues,
   ]);
 
   if (!open || (!properties.length && !project)) return null;
 
+  const safeText = redactWhatsAppShareText(text, confidentialValues);
+
   const handleCopy = async () => {
-    if (blocked || !text.trim()) return;
+    if (blocked || !safeText.trim()) return;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(safeText);
       setCopied(true);
       notify('Privacy-safe WhatsApp message copied to clipboard', 'success');
     } catch {
@@ -163,7 +225,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             </h2>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] flex items-center gap-1 mt-0.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
-              Owner contacts, unit numbers &amp; internal remarks stripped automatically
+              Owner contacts, unit numbers &amp; internal remarks stripped automatically · TLC Desk {OFFICIAL_TLC_WHATSAPP_DISPLAY}
             </p>
           </div>
           <button
@@ -266,7 +328,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
         <div className="grid grid-cols-2 gap-2 pt-2 sm:flex sm:flex-wrap sm:justify-end">
           <button
             type="button"
-            disabled={blocked || !text.trim()}
+            disabled={blocked || !safeText.trim()}
             onClick={handleCopy}
             className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
@@ -274,9 +336,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             <span>{copied ? 'Copied' : 'Copy Message'}</span>
           </button>
           <a
-            href={blocked || !recipientValid || !text.trim() ? undefined : buildWhatsAppUrl(text, recipientPhone)}
-            aria-disabled={blocked || !recipientValid || !text.trim()}
-            onClick={e => { if (blocked || !recipientValid || !text.trim()) e.preventDefault(); }}
+            href={blocked || !recipientValid || !safeText.trim() ? undefined : buildWhatsAppUrl(safeText, recipientPhone)}
+            aria-disabled={blocked || !recipientValid || !safeText.trim()}
+            onClick={e => { if (blocked || !recipientValid || !safeText.trim()) e.preventDefault(); }}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Send via WhatsApp"
