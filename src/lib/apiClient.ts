@@ -1135,10 +1135,182 @@ export const tlcApi = {
     });
   },
 
-  async updateSiteVisit(id: string, patch: { status?: string; visitDateIst?: string; visitTimeIst?: string; meetingLocation?: string; instructions?: string }) {
+  async updateSiteVisit(id: string, patch: { status?: string; visitDateIst?: string; visitTimeIst?: string; meetingLocation?: string; instructions?: string; expectedVersion?: number }) {
     return apiRequest<{ visit: Record<string, unknown> }>(`/api/crm/site-visits/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    });
+  },
+
+  async getDeveloperProjectContacts(projectId: string) {
+    return apiRequest<{
+      projectId: string;
+      revision: number;
+      contacts: Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>;
+      soldOutTlcRouting: boolean;
+      updatedBy: string;
+      updatedAt: string;
+    }>(`/api/developer/projects/${encodeURIComponent(projectId)}/contacts`);
+  },
+
+  async saveDeveloperProjectContacts(
+    projectId: string,
+    payload: {
+      expectedRevision: number;
+      contacts: Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>;
+    },
+  ) {
+    return apiRequest<{
+      projectId: string;
+      revision: number;
+      contacts: Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>;
+      soldOutTlcRouting: boolean;
+      updatedBy: string;
+      updatedAt: string;
+    }>(`/api/developer/projects/${encodeURIComponent(projectId)}/contacts`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listDeveloperClaims() {
+    return apiRequest<{
+      claims: Array<{
+        id: string;
+        projectId: string;
+        projectName: string;
+        developerId: string;
+        type: 'Claim' | 'Correction';
+        status: 'Submitted' | 'Under Review' | 'Approved' | 'Needs Correction';
+        note: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+    }>('/api/developer/claims');
+  },
+
+  async createDeveloperClaim(payload: { projectId: string; projectName?: string; type: 'Claim' | 'Correction'; note: string }) {
+    return apiRequest<{
+      claim: {
+        id: string;
+        projectId: string;
+        projectName: string;
+        developerId: string;
+        type: 'Claim' | 'Correction';
+        status: 'Submitted' | 'Under Review' | 'Approved' | 'Needs Correction';
+        note: string;
+        createdAt: string;
+        updatedAt: string;
+      };
+    }>('/api/developer/claims', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getDeveloperMonetizationStatus() {
+    return apiRequest<{
+      freeLeadThreshold: number;
+      uniqueLeadsUsed: number;
+      freeLeadsRemaining: number;
+      billingActive: boolean;
+      planLabel: string;
+    }>('/api/developer/monetization-status');
+  },
+
+  async updateMyProfile(patch: { name?: string; phone?: string; company?: string; reraNumber?: string }) {
+    return apiRequest<{ ok: boolean; profile: Record<string, unknown> }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  async logWhatsAppCommunication(payload: {
+    leadId?: string;
+    targetType: 'Property' | 'Project' | 'Shortlist' | 'Site Visit' | 'Follow-Up';
+    targetId?: string;
+    summary: string;
+    templateKey?: string;
+  }) {
+    return apiRequest<{ event: Record<string, unknown> }>('/api/crm/communications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listWhatsAppCommunications(leadId?: string) {
+    const qs = leadId ? `?leadId=${encodeURIComponent(leadId)}` : '';
+    return apiRequest<{ items: Array<Record<string, unknown>> }>(`/api/crm/communications${qs}`);
+  },
+
+  async submitBetaFeedback(payload: {
+    category: 'Bug' | 'UX / Mobile' | 'Data / Attribution' | 'Intake Flow' | 'Feature Request';
+    screen: string;
+    description: string;
+    consentedContact?: string;
+  }) {
+    return apiRequest<{ feedback: Record<string, unknown>; acknowledgment: string }>('/api/beta/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listBetaFeedback() {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/beta/feedback');
+  },
+
+  async acknowledgeBetaFeedback(id: string, status: 'Acknowledged' | 'Resolved', adminNote?: string) {
+    return apiRequest<{ feedback: Record<string, unknown> }>(`/api/beta/feedback/${encodeURIComponent(id)}/ack`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, adminNote }),
+    });
+  },
+
+  async createIntakeInvitation(payload: { intakeScope: 'All' | 'Commercial Project' | 'Commercial Property' | 'Land'; label?: string; expiresInHours?: number }) {
+    return apiRequest<{ invitation: Record<string, unknown>; inviteToken: string }>('/api/intake/invitations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listIntakeInvitations() {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/invitations');
+  },
+
+  async revokeIntakeInvitation(id: string) {
+    return apiRequest<{ id: string; revokedAt: string }>(`/api/intake/invitations/${encodeURIComponent(id)}/revoke`, {
+      method: 'POST',
+    });
+  },
+
+  async validateIntakeToken(token: string) {
+    return apiRequest<{ intakeScope: string; label: string; expiresAt: string }>(
+      `/api/intake/validate?token=${encodeURIComponent(token)}`,
+    );
+  },
+
+  async submitSourcingIntake(payload: {
+    inviteToken?: string;
+    intakeType: 'Commercial Project' | 'Commercial Property' | 'Land';
+    canonicalProjectId?: string;
+    title: string;
+    locality: string;
+    payload: Record<string, unknown>;
+  }) {
+    return apiRequest<{ submission: Record<string, unknown> }>('/api/intake/submissions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listSourcingIntake() {
+    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/submissions');
+  },
+
+  async reviewSourcingIntake(id: string, payload: { status: 'Approved' | 'Needs Revision' | 'Rejected'; reason: string; canonicalProjectId?: string }) {
+    return apiRequest<{ submission: Record<string, unknown> }>(`/api/intake/submissions/${encodeURIComponent(id)}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     });
   },
 };

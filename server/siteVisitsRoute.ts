@@ -43,14 +43,22 @@ export interface SiteVisitRecord {
   contactPerson: string;
   instructions: string;
   status: SiteVisitStatus;
+  version?: number;
   createdBy: string;
   updatedAt: string;
+}
+
+export class SiteVisitConflictError extends Error {
+  constructor(message = 'Site visit was modified concurrently. Refresh and retry.') {
+    super(message);
+    this.name = 'SiteVisitConflictError';
+  }
 }
 
 export interface SiteVisitStore {
   list(ownerId?: string): Promise<SiteVisitRecord[]>;
   get(id: string, ownerId?: string): Promise<SiteVisitRecord | null>;
-  save(visit: SiteVisitRecord): Promise<SiteVisitRecord>;
+  save(visit: SiteVisitRecord, expectedVersion?: number): Promise<SiteVisitRecord>;
 }
 
 export function createInMemorySiteVisitStore(initial: SiteVisitRecord[] = []): SiteVisitStore {
@@ -64,7 +72,11 @@ export function createInMemorySiteVisitStore(initial: SiteVisitRecord[] = []): S
       const found = map.get(id);
       return found && (!ownerId || found.createdBy === ownerId) ? structuredClone(found) : null;
     },
-    async save(visit: SiteVisitRecord) {
+    async save(visit: SiteVisitRecord, expectedVersion?: number) {
+      const existing = map.get(visit.id);
+      if (existing && typeof expectedVersion === 'number' && (existing.version ?? 1) !== expectedVersion) {
+        throw new SiteVisitConflictError();
+      }
       const copy = structuredClone(visit);
       map.set(copy.id, copy);
       return structuredClone(copy);
@@ -170,6 +182,12 @@ export function createSiteVisitsRouter(deps: {
     }
 
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const expectedVersion = typeof body.expectedVersion === 'number' ? body.expectedVersion : undefined;
+    if (expectedVersion !== undefined && (visit.version ?? 1) !== expectedVersion) {
+      res.status(409).json({ error: 'Site visit was modified concurrently. Refresh and retry.' });
+      return;
+    }
+
     if (body.status !== undefined) {
       if (typeof body.status !== 'string' || !VALID_STATUSES.has(body.status as SiteVisitStatus)) {
         res.status(400).json({ error: 'Invalid site visit status.' });
@@ -195,10 +213,19 @@ export function createSiteVisitsRouter(deps: {
     if (typeof body.instructions === 'string') {
       visit.instructions = body.instructions.trim();
     }
+    visit.version = (visit.version ?? 1) + 1;
     visit.updatedAt = new Date().toISOString();
 
-    const saved = await deps.store!.save(visit);
-    res.json({ visit: saved });
+    try {
+      const saved = await deps.store!.save(visit, expectedVersion);
+      res.json({ visit: saved });
+    } catch (err) {
+      if (err instanceof SiteVisitConflictError) {
+        res.status(409).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
   }));
 
   return router;
