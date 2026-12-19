@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Plus, Search, Share2, Sparkles, X } from 'lucide-react';
 import {
   CrmActivity,
@@ -71,16 +71,32 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [visitFormOpen, setVisitFormOpen] = useState(false);
-  const [visitDate, setVisitDate] = useState('');
-  const [visitTime, setVisitTime] = useState('');
-  const [visitLocation, setVisitLocation] = useState('');
-  const [visitContact, setVisitContact] = useState('');
-  const [visitSaving, setVisitSaving] = useState(false);
 
   // Activity form
   const [actType, setActType] = useState<CrmActivity['type']>('Call');
   const [actSummary, setActSummary] = useState('');
+
+  // Persistent site visits & scheduling form
+  const [siteVisits, setSiteVisits] = useState<Array<{ id: string; leadId?: string; clientName: string; propertyOrProject: string; visitDateIst: string; visitTimeIst: string; meetingLocation: string; status: string; version?: number }>>([]);
+  const [visitFormOpen, setVisitFormOpen] = useState(false);
+  const [visitDateIst, setVisitDateIst] = useState(today);
+  const [visitTimeIst, setVisitTimeIst] = useState('11:00 AM IST');
+  const [visitLocation, setVisitLocation] = useState('');
+  const [visitInstructions, setVisitInstructions] = useState('');
+  const [visitBusy, setVisitBusy] = useState(false);
+  const [visitFeedback, setVisitFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    tlcApi.listSiteVisits().then((res) => {
+      if (!cancelled && res.ok && Array.isArray(res.data?.visits)) {
+        setSiteVisits(res.data.visits as typeof siteVisits);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // New lead form
   const [name, setName] = useState('');
@@ -110,7 +126,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
 
   const filteredLeads = useMemo(() => scopedLeads.filter((lead) => followUpFilter === 'All' || followUpState(lead, today) === followUpFilter), [scopedLeads, followUpFilter, today]);
   const followUpCounts = useMemo(() => ({ All: scopedLeads.length, Due: scopedLeads.filter((l) => followUpState(l, today) === 'Due').length, Upcoming: scopedLeads.filter((l) => followUpState(l, today) === 'Upcoming').length, Unscheduled: scopedLeads.filter((l) => followUpState(l, today) === 'Unscheduled').length }), [scopedLeads, today]);
-  const openLead = (id: string) => { setActSummary(''); setActType('Call'); setSelectedLeadId(id); setVisitFormOpen(false); setVisitDate(''); setVisitTime(''); setVisitLocation(''); setVisitContact(''); };
+  const openLead = (id: string) => { setActSummary(''); setActType('Call'); setSelectedLeadId(id); };
 
   const selectedLead = useMemo(
     () => leads.find((l) => l.id === selectedLeadId) ?? null,
@@ -411,10 +427,16 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                         const msg = formatShortlistForWhatsApp(top);
                         const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
                         window.open(url, '_blank', 'noopener,noreferrer');
+                        const summary = `Share Initiated: ${top.length} matched commercial properties (${top.map((p) => p.propertyCode).join(', ')})`;
                         addLeadActivity(selectedLead.id, {
                           type: 'WhatsApp',
-                          summary: `Share Initiated: ${top.length} matched commercial properties (${top.map((p) => p.propertyCode).join(', ')})`,
+                          summary,
                           actor: currentEmployee?.name || 'TLC Staff',
+                        });
+                        void tlcApi.logWhatsAppCommunication({
+                          leadId: selectedLead.id,
+                          targetType: 'Shortlist',
+                          summary,
                         });
                       }}
                       className="inline-flex items-center gap-1 rounded-lg bg-[#E8622A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#D45520]"
@@ -424,12 +446,39 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setVisitFormOpen(open => !open)}
-                      disabled={visitSaving}
+                      onClick={() => {
+                        setVisitLocation(selectedLead.location || 'Site Reception');
+                        setVisitFormOpen((v) => !v);
+                        setVisitFeedback(null);
+                      }}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] px-2.5 py-1.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
                     >
                       <Calendar className="w-3.5 h-3.5 text-[#E8622A]" />
-                      <span>Schedule Site Visit</span>
+                      <span>{visitFormOpen ? 'Close Visit Form' : 'Schedule Site Visit'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg = `Hi ${selectedLead.name}, confirming your commercial property visit in ${selectedLead.location} via The Leasing Company (TLC). Reply if you need to reschedule.`;
+                        const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
+                        window.open(url, '_blank', 'noopener,noreferrer');
+                        const summary = `Share Initiated: Site Visit confirmation template for ${selectedLead.name}`;
+                        addLeadActivity(selectedLead.id, {
+                          type: 'WhatsApp',
+                          summary,
+                          actor: currentEmployee?.name || 'TLC Staff',
+                        });
+                        void tlcApi.logWhatsAppCommunication({
+                          leadId: selectedLead.id,
+                          targetType: 'Site Visit',
+                          templateKey: 'site_visit_confirmation',
+                          summary,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] px-2.5 py-1.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-[#E8622A]" />
+                      <span>WhatsApp Visit Template</span>
                     </button>
                     <button
                       type="button"
@@ -445,45 +494,129 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                 )}
               </div>
 
-              {visitFormOpen && selectedLead && matchedForSelected.length > 0 && (
-                <form className="grid gap-2 rounded-xl border border-[#DCD8D0] p-3" onSubmit={async e => {
-                  e.preventDefault();
-                  if (visitSaving || !visitDate || !visitTime || !visitLocation.trim() || !visitContact.trim()) return;
-                  setVisitSaving(true);
-                  try {
-                    const res = await tlcApi.createSiteVisit({
-                      leadId: selectedLead.id,
-                      clientName: selectedLead.name,
-                      propertyOrProject: matchedForSelected[0].property.projectName || matchedForSelected[0].property.propertyCode,
-                      visitDateIst: visitDate,
-                      visitTimeIst: visitTime,
-                      meetingLocation: visitLocation.trim(),
-                      contactPerson: visitContact.trim(),
-                    });
-                    if (!res.ok) {
-                      notify('Site visit not confirmed. ' + (res.message || 'Please retry later.'), 'warning');
-                      return;
+              {visitFormOpen && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!visitDateIst || !visitTimeIst.trim() || !visitLocation.trim()) return;
+                    setVisitBusy(true);
+                    setVisitFeedback(null);
+                    let visitNote = '';
+                    try {
+                      const res = await tlcApi.createSiteVisit({
+                        leadId: selectedLead.id,
+                        clientName: selectedLead.name,
+                        assignedTo: currentEmployee?.name || 'TLC Staff',
+                        propertyOrProject: matchedForSelected[0]?.property.projectName || selectedLead.location || 'Commercial Site',
+                        visitDateIst,
+                        visitTimeIst: visitTimeIst.trim(),
+                        meetingLocation: visitLocation.trim(),
+                        contactPerson: selectedLead.name,
+                        instructions: visitInstructions.trim() || 'Scheduled from CRM Workspace',
+                      });
+                      if (res.ok && res.data?.visit) {
+                        setSiteVisits((prev) => [res.data!.visit as (typeof siteVisits)[number], ...prev]);
+                        setVisitFormOpen(false);
+                        setVisitInstructions('');
+                        setVisitFeedback('Site visit scheduled and saved.');
+                      } else {
+                        visitNote = ` (Pending sync: ${res.message || 'server error'})`;
+                        setVisitFeedback(res.message || 'Could not save site visit.');
+                      }
+                    } catch {
+                      visitNote = ' (Pending sync: offline)';
+                      setVisitFeedback('Offline: site visit pending sync.');
                     }
+                    setVisitBusy(false);
                     addLeadActivity(selectedLead.id, {
                       type: 'Site Visit',
-                      summary: `Site visit scheduled for ${visitDate} at ${visitTime} IST · ${visitLocation.trim()}`,
+                      summary: `Site Visit Scheduled for ${selectedLead.name} on ${visitDateIst} ${visitTimeIst} (${visitLocation})${visitNote}`,
                       actor: currentEmployee?.name || 'TLC Staff',
                     });
-                    notify('Site visit scheduled.', 'success');
-                    setVisitFormOpen(false);
-                    setVisitDate(''); setVisitTime(''); setVisitLocation(''); setVisitContact('');
-                  } catch {
-                    notify('Site visit not confirmed. Please retry later.', 'warning');
-                  } finally { setVisitSaving(false); }
-                }}>
-                  <p className="text-xs font-semibold">Schedule: {matchedForSelected[0].property.projectName || matchedForSelected[0].property.propertyCode} (IST)</p>
-                  <label className="grid gap-1 text-xs">Date <input required type="date" min={today} value={visitDate} onChange={e => setVisitDate(e.target.value)} className="rounded-lg border p-2" /></label>
-                  <label className="grid gap-1 text-xs">Time (IST) <input required type="time" value={visitTime} onChange={e => setVisitTime(e.target.value)} className="rounded-lg border p-2" /></label>
-                  <label className="grid gap-1 text-xs">Meeting location <input required value={visitLocation} onChange={e => setVisitLocation(e.target.value)} className="rounded-lg border p-2" /></label>
-                  <label className="grid gap-1 text-xs">Contact person <input required value={visitContact} onChange={e => setVisitContact(e.target.value)} className="rounded-lg border p-2" /></label>
-                  <button type="submit" disabled={visitSaving} className="rounded-lg bg-[#B84514] px-3 py-2 text-white disabled:opacity-50">{visitSaving ? 'Saving…' : 'Confirm site visit'}</button>
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-4 gap-2 rounded-xl border border-[#E6E3DD] bg-[#FBF9F5] p-3 text-xs"
+                >
+                  <input
+                    type="date"
+                    value={visitDateIst}
+                    onChange={(e) => setVisitDateIst(e.target.value)}
+                    className="min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="IST Time (e.g. 11:30 AM IST)"
+                    value={visitTimeIst}
+                    onChange={(e) => setVisitTimeIst(e.target.value)}
+                    className="min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Meeting Location *"
+                    value={visitLocation}
+                    onChange={(e) => setVisitLocation(e.target.value)}
+                    className="min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={visitBusy}
+                    className="min-h-9 rounded-lg bg-[#E8622A] px-3 font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
+                  >
+                    {visitBusy ? 'Saving...' : 'Confirm Schedule'}
+                  </button>
+                  <input
+                    type="text"
+                    placeholder="Instructions (optional)"
+                    value={visitInstructions}
+                    onChange={(e) => setVisitInstructions(e.target.value)}
+                    className="sm:col-span-4 min-h-9 rounded-lg border border-[#DCD8D0] bg-white px-2 text-xs"
+                  />
                 </form>
               )}
+
+              {visitFeedback && (
+                <div className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629]">
+                  {visitFeedback}
+                </div>
+              )}
+
+              {siteVisits.filter((v) => v.leadId === selectedLead.id).length > 0 && (
+                <div className="rounded-xl border border-[#E6E3DD] divide-y divide-[#ECE9E3] text-xs">
+                  {siteVisits
+                    .filter((v) => v.leadId === selectedLead.id)
+                    .map((v) => (
+                      <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                        <div>
+                          <span className="font-semibold text-[#202629]">{v.propertyOrProject}</span>
+                          <span className="text-[#646D72]"> · {v.visitDateIst} {v.visitTimeIst} · {v.meetingLocation} · <strong>{v.status}</strong></span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {(['Confirmed', 'Completed', 'Cancelled'] as const).map((nextStatus) => (
+                            <button
+                              key={nextStatus}
+                              type="button"
+                              onClick={async () => {
+                                const res = await tlcApi.updateSiteVisit(v.id, {
+                                  status: nextStatus,
+                                  expectedVersion: v.version ?? 1,
+                                });
+                                if (res.ok && res.data?.visit) {
+                                  setSiteVisits((prev) => prev.map((item) => (item.id === v.id ? (res.data!.visit as typeof v) : item)));
+                                  setVisitFeedback(`Site visit updated to ${nextStatus}.`);
+                                } else {
+                                  setVisitFeedback(res.message || 'Conflict or error updating site visit.');
+                                }
+                              }}
+                              className="rounded border border-[#DCD8D0] px-2 py-1 text-[11px] font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                            >
+                              {nextStatus}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+
               <div className="divide-y divide-[#F0EDE7] dark:divide-[#232A30] border border-[#E6E3DD] dark:border-[#272E34] rounded-xl">
                 {matchedForSelected.map(({ property: p, score }) => {
                   const amt = primaryAmountForProperty(p);

@@ -2,8 +2,9 @@ import { VisitorAnalytics } from '../components/VisitorAnalytics';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { SuperAdminReconciliationCard } from '../components/SuperAdminReconciliationCard';
 import { OperationalDashboard } from '../components/OperationalDashboard';
-import { operationalSessionProvider } from '../lib/apiClient';
-import React, { useMemo, useState } from 'react';
+import { BetaIntakeAndFeedbackPanel } from '../components/BetaIntakeAndFeedbackPanel';
+import { operationalSessionProvider, tlcApi } from '../lib/apiClient';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -105,6 +106,119 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     inventoryLoadError,
     refreshLiveWorkspace,
   } = useTlcStore();
+
+  const [devPocs, setDevPocs] = useState<Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>>([]);
+  const [pocName, setPocName] = useState('');
+  const [pocRole, setPocRole] = useState<'Sourcing manager' | 'Sales' | 'Director'>('Sourcing manager');
+  const [pocPhone, setPocPhone] = useState('');
+  const [pocEmail, setPocEmail] = useState('');
+  const [selectedDevProjectId, setSelectedDevProjectId] = useState('');
+  const [devPocRevision, setDevPocRevision] = useState(0);
+  const [devPocSoldOut, setDevPocSoldOut] = useState(false);
+  const [devPocBusy, setDevPocBusy] = useState(false);
+  const [devPocMessage, setDevPocMessage] = useState<string | null>(null);
+  const [editingPocId, setEditingPocId] = useState<string | null>(null);
+  const [editPocName, setEditPocName] = useState('');
+  const [editPocRole, setEditPocRole] = useState<'Sourcing manager' | 'Sales' | 'Director'>('Sales');
+  const [editPocPhone, setEditPocPhone] = useState('');
+  const [editPocEmail, setEditPocEmail] = useState('');
+  const [devClaims, setDevClaims] = useState<Array<{ id: string; projectId: string; projectName: string; type: 'Claim' | 'Correction'; status: string; note: string; createdAt: string }>>([]);
+  const [claimProjectId, setClaimProjectId] = useState('');
+  const [claimType, setClaimType] = useState<'Claim' | 'Correction'>('Claim');
+  const [claimNote, setClaimNote] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [devMonetization, setDevMonetization] = useState<{ freeLeadThreshold: number; uniqueLeadsUsed: number; freeLeadsRemaining: number; planLabel: string } | null>(null);
+
+  const devAssociatedProjects = useMemo(() => {
+    if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
+    return projects.filter((proj) => {
+      const p = proj as { submittedById?: string; authorizedAccountIds?: string[] };
+      return p.submittedById === activeAccount.id || (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(activeAccount.id));
+    });
+  }, [projects, activeAccount]);
+
+  useEffect(() => {
+    if (activeAccount?.role !== UserRole.DEVELOPER) return;
+    if (!selectedDevProjectId && devAssociatedProjects.length > 0) {
+      setSelectedDevProjectId(devAssociatedProjects[0].id);
+    }
+  }, [activeAccount?.role, devAssociatedProjects, selectedDevProjectId]);
+
+  useEffect(() => {
+    if (activeAccount?.role !== UserRole.DEVELOPER || !selectedDevProjectId) return;
+    let cancelled = false;
+    setDevPocBusy(true);
+    setDevPocMessage(null);
+    tlcApi.getDeveloperProjectContacts(selectedDevProjectId).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.data) {
+        setDevPocs(res.data.contacts);
+        setDevPocRevision(res.data.revision);
+        setDevPocSoldOut(res.data.soldOutTlcRouting);
+      } else if (res.message) {
+        setDevPocMessage(res.message);
+      }
+      setDevPocBusy(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccount?.role, selectedDevProjectId]);
+
+  useEffect(() => {
+    if (activeAccount?.role !== UserRole.DEVELOPER) return;
+    let cancelled = false;
+    tlcApi.listDeveloperClaims().then((res) => {
+      if (!cancelled && res.ok && res.data) {
+        setDevClaims(res.data.claims);
+      }
+    });
+    tlcApi.getDeveloperMonetizationStatus().then((res) => {
+      if (!cancelled && res.ok && res.data) {
+        setDevMonetization(res.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccount?.role]);
+
+  const [profileName, setProfileName] = useState(activeAccount?.name || '');
+  const [profilePhone, setProfilePhone] = useState(activeAccount?.phone || '');
+  const [profileCompany, setProfileCompany] = useState(activeAccount?.company || '');
+  const [profileRera, setProfileRera] = useState(activeAccount?.reraNumber || '');
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [brokerProfileId, setBrokerProfileId] = useState<string | null>(null);
+  const [brokerVerificationStatus, setBrokerVerificationStatus] = useState<string>('Pending Verification');
+  const [brokerLocations, setBrokerLocations] = useState('');
+
+  useEffect(() => {
+    if (!activeAccount) return;
+    setProfileName(activeAccount.name || '');
+    setProfilePhone(activeAccount.phone || '');
+    setProfileCompany(activeAccount.company || '');
+    setProfileRera(activeAccount.reraNumber || '');
+  }, [activeAccount]);
+
+  useEffect(() => {
+    if (activeAccount?.role !== UserRole.BROKER) return;
+    let cancelled = false;
+    tlcApi.getBrokers().then((res) => {
+      if (cancelled || !res.ok || !res.data?.items?.length) return;
+      const own = res.data.items.find((b) => b.claimedByAccountId === activeAccount.id) ?? res.data.items[0];
+      if (own) {
+        setBrokerProfileId(own.id);
+        setBrokerVerificationStatus(own.verificationStatus || 'Pending Verification');
+        setBrokerLocations((own.workingLocations || []).join(', '));
+        if (own.reraNumber) setProfileRera(own.reraNumber);
+        if (own.company) setProfileCompany(own.company);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccount?.role, activeAccount?.id]);
 
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [syncLoading, setSyncLoading] = useState(false);
@@ -902,6 +1016,35 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   return (
     <div className="space-y-3 sm:space-y-5">
+      {(activeAccount.role === UserRole.OWNER ||
+        activeAccount.role === UserRole.BROKER ||
+        activeAccount.role === UserRole.DEVELOPER) && (
+        <div className="rounded-xl border border-[#F5C2AA] bg-[#FFF8F4] px-4 py-3 text-xs text-[#202629] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="font-bold text-[#B84514]">
+              Welcome to TLC {activeAccount.role} Portal
+            </span>
+            <span className="text-[#444D52]">
+              {' '}
+              · Account Status: <strong>{activeAccount.status}</strong>
+              {activeAccount.status !== 'Active'
+                ? ' (Pending admin verification — you can prepare your profile and drafts now)'
+                : activeAccount.role === UserRole.BROKER
+                  ? ' (Verified direct publication enabled · Free until 100 verified brokers)'
+                  : activeAccount.role === UserRole.DEVELOPER
+                    ? ' (Free until 10,000 unique leads · Claim projects & manage POCs below)'
+                    : ' (List commercial properties free · TLC manages enquiries)'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRoute('settings')}
+            className="text-xs font-semibold text-[#B84514] hover:underline"
+          >
+            Account &amp; Security →
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#E6E3DD] dark:border-[#272E34]">
         <div>
           <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -1931,7 +2074,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       </div>
 
       {activeAccount.role === UserRole.DEVELOPER && (
-        <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-4">
+        <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[#202629]">Developer Portal — My Projects & Enquiries</h2>
@@ -1949,13 +2092,6 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setRoute('projects')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
-              >
-                Claim / Update Project
-              </button>
-              <button
-                type="button"
                 onClick={() => setRoute('enquiries')}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
               >
@@ -1963,14 +2099,32 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </button>
             </div>
           </div>
-          {(() => {
-            const devProjects = projects.filter((proj) => {
-              const p = proj as { submittedById?: string; authorizedAccountIds?: string[] };
-              return p.submittedById === activeAccount.id || (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(activeAccount.id));
-            });
-            return devProjects.length > 0 ? (
-              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
-                {devProjects.slice(0, 4).map((proj) => (
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+              <div className="text-[11px] text-[#646D72]">Associated Projects</div>
+              <div className="text-lg font-bold text-[#202629]">{devAssociatedProjects.length}</div>
+            </div>
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+              <div className="text-[11px] text-[#646D72]">Active Enquiries</div>
+              <div className="text-lg font-bold text-[#202629]">{enquiries.length}</div>
+            </div>
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+              <div className="text-[11px] text-[#646D72]">Claim &amp; Correction Requests</div>
+              <div className="text-lg font-bold text-[#202629]">{devClaims.length}</div>
+            </div>
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+              <div className="text-[11px] text-[#646D72]">Free Lead Quota</div>
+              <div className="text-sm font-bold text-[#15803D]">
+                {devMonetization ? `${devMonetization.freeLeadsRemaining.toLocaleString()} / ${devMonetization.freeLeadThreshold.toLocaleString()}` : '10,000 / 10,000'}
+              </div>
+              <div className="text-[10px] text-[#646D72]">Free until 10,000 unique leads</div>
+            </div>
+          </div>
+
+          {devAssociatedProjects.length > 0 ? (
+            <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
+              {devAssociatedProjects.slice(0, 6).map((proj) => (
                 <div key={proj.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
                   <div>
                     <span className="font-semibold text-[#202629]">{proj.officialName}</span>
@@ -1982,102 +2136,618 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setRoute('projects')}
-                      className="font-semibold text-[#B84514] hover:underline"
+                      onClick={() => setSelectedDevProjectId(proj.id)}
+                      className={`font-semibold hover:underline ${selectedDevProjectId === proj.id ? 'text-[#202629]' : 'text-[#B84514]'}`}
                     >
-                      Manage →
+                      {selectedDevProjectId === proj.id ? 'Selected' : 'Manage POCs'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoute('projects')}
+                      className="font-semibold text-[#646D72] hover:underline"
+                    >
+                      Directory →
                     </button>
                   </div>
                 </div>
               ))}
+            </div>
+          ) : (
+            <p className="text-xs text-[#646D72]">No verified developer-associated projects linked to this account yet. Submit a Project Claim below to associate your commercial projects.</p>
+          )}
+
+          <div className="border-t border-[#ECE9E3] pt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-[#202629]">Project POCs &amp; Sourcing Managers</h3>
+              {devAssociatedProjects.length > 0 && (
+                <select
+                  aria-label="Select project for POC management"
+                  value={selectedDevProjectId}
+                  onChange={(e) => setSelectedDevProjectId(e.target.value)}
+                  className="min-h-9 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] bg-white"
+                >
+                  {devAssociatedProjects.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.officialName} ({proj.locality})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {devPocSoldOut && (
+              <div className="rounded-lg border border-[#F5C2AA] bg-[#FFF1EB] px-3 py-2 text-xs text-[#B84514]">
+                This project is marked <strong>Sold Out</strong>. Leasing and resale enquiries route to TLC; Sourcing manager assignment is disabled.
               </div>
-            ) : (
-              <p className="text-xs text-[#646D72]">No verified developer-associated projects linked to this account yet. Use Claim / Update Project to associate your commercial projects.</p>
-            );
-          })()}
-        </section>
-      )}
+            )}
+            {devPocMessage && (
+              <div className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629]">
+                {devPocMessage}
+              </div>
+            )}
 
-      {activeAccount.role === UserRole.OWNER && (
-        <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-[#202629]">Owner Portal — My Properties & Availability</h2>
-              <p className="text-xs text-[#646D72]">
-                Post commercial properties free, manage availability & approval status, track enquiries, and share on WhatsApp. Enquiries are managed centrally by TLC.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setRoute('upload')}
-                className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!selectedDevProjectId || !pocName.trim() || !pocPhone.trim()) return;
+                if (devPocSoldOut && pocRole === 'Sourcing manager') {
+                  setDevPocMessage('Sold-out projects route to TLC. Select Sales or Director.');
+                  return;
+                }
+                const nextContacts = [
+                  ...devPocs,
+                  { id: `poc_${Date.now()}`, name: pocName.trim(), role: pocRole, phone: pocPhone.trim(), email: pocEmail.trim() || undefined },
+                ];
+                setDevPocBusy(true);
+                setDevPocMessage(null);
+                const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
+                  expectedRevision: devPocRevision,
+                  contacts: nextContacts,
+                });
+                setDevPocBusy(false);
+                if (res.ok && res.data) {
+                  setDevPocs(res.data.contacts);
+                  setDevPocRevision(res.data.revision);
+                  setPocName('');
+                  setPocPhone('');
+                  setPocEmail('');
+                  setDevPocMessage('Project contacts saved.');
+                } else {
+                  setDevPocMessage(res.message || 'Could not save project contact.');
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-5 gap-2"
+            >
+              <input
+                type="text"
+                placeholder="Contact Name *"
+                value={pocName}
+                onChange={(e) => setPocName(e.target.value)}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+              />
+              <select
+                value={pocRole}
+                onChange={(e) => setPocRole(e.target.value as 'Sourcing manager' | 'Sales' | 'Director')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] bg-white"
               >
-                List Property Free
-              </button>
+                <option value="Sourcing manager" disabled={devPocSoldOut}>Sourcing manager</option>
+                <option value="Sales">Sales</option>
+                <option value="Director">Director</option>
+              </select>
+              <input
+                type="tel"
+                placeholder="10-digit Mobile *"
+                value={pocPhone}
+                onChange={(e) => setPocPhone(e.target.value)}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+              />
+              <input
+                type="email"
+                placeholder="Email (optional)"
+                value={pocEmail}
+                onChange={(e) => setPocEmail(e.target.value)}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+              />
               <button
-                type="button"
-                onClick={() => setRoute('my-listings')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                type="submit"
+                disabled={devPocBusy || !selectedDevProjectId}
+                className="min-h-10 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
               >
-                My Properties ({properties.filter((p) => p.submittedById === activeAccount.id).length})
+                {devPocBusy ? 'Saving...' : 'Add & Save POC'}
               </button>
+            </form>
+
+            {devPocs.length > 0 && (
+              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
+                {devPocs.map((poc) => (
+                  <div key={poc.id} className="px-3 py-2 text-xs space-y-2">
+                    {editingPocId === poc.id ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                        <input
+                          type="text"
+                          value={editPocName}
+                          onChange={(e) => setEditPocName(e.target.value)}
+                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
+                        />
+                        <select
+                          value={editPocRole}
+                          onChange={(e) => setEditPocRole(e.target.value as 'Sourcing manager' | 'Sales' | 'Director')}
+                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs bg-white"
+                        >
+                          <option value="Sourcing manager" disabled={devPocSoldOut}>Sourcing manager</option>
+                          <option value="Sales">Sales</option>
+                          <option value="Director">Director</option>
+                        </select>
+                        <input
+                          type="tel"
+                          value={editPocPhone}
+                          onChange={(e) => setEditPocPhone(e.target.value)}
+                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
+                        />
+                        <input
+                          type="email"
+                          value={editPocEmail}
+                          onChange={(e) => setEditPocEmail(e.target.value)}
+                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={devPocBusy}
+                            onClick={async () => {
+                              if (!selectedDevProjectId || !editPocName.trim() || !editPocPhone.trim()) return;
+                              const nextContacts = devPocs.map((p) =>
+                                p.id === poc.id
+                                  ? { ...p, name: editPocName.trim(), role: editPocRole, phone: editPocPhone.trim(), email: editPocEmail.trim() || undefined }
+                                  : p,
+                              );
+                              setDevPocBusy(true);
+                              const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
+                                expectedRevision: devPocRevision,
+                                contacts: nextContacts,
+                              });
+                              setDevPocBusy(false);
+                              if (res.ok && res.data) {
+                                setDevPocs(res.data.contacts);
+                                setDevPocRevision(res.data.revision);
+                                setEditingPocId(null);
+                                setDevPocMessage('Contact updated.');
+                              } else {
+                                setDevPocMessage(res.message || 'Could not update contact.');
+                              }
+                            }}
+                            className="rounded bg-[#E8622A] px-2.5 py-1 text-white font-semibold"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPocId(null)}
+                            className="rounded border border-[#DCD8D0] px-2.5 py-1 text-[#202629]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-[#202629]">{poc.name}</span>
+                          <span className="text-[#646D72]"> · {poc.role} · {poc.phone}{poc.email ? ` · ${poc.email}` : ''}</span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPocId(poc.id);
+                              setEditPocName(poc.name);
+                              setEditPocRole(poc.role);
+                              setEditPocPhone(poc.phone);
+                              setEditPocEmail(poc.email || '');
+                            }}
+                            className="text-xs font-semibold text-[#202629] hover:underline"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={devPocBusy}
+                            onClick={async () => {
+                              if (!selectedDevProjectId) return;
+                              const nextContacts = devPocs.filter((p) => p.id !== poc.id);
+                              setDevPocBusy(true);
+                              const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
+                                expectedRevision: devPocRevision,
+                                contacts: nextContacts,
+                              });
+                              setDevPocBusy(false);
+                              if (res.ok && res.data) {
+                                setDevPocs(res.data.contacts);
+                                setDevPocRevision(res.data.revision);
+                                setDevPocMessage('Contact removed.');
+                              } else {
+                                setDevPocMessage(res.message || 'Could not remove contact.');
+                              }
+                            }}
+                            className="text-xs font-semibold text-[#B84514] hover:underline"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-[#ECE9E3] pt-4 space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-[#202629]">Project Claim &amp; Correction Requests</h3>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const targetProjectId = claimProjectId || projects[0]?.id;
+                if (!targetProjectId || !claimNote.trim()) return;
+                const proj = projects.find((p) => p.id === targetProjectId);
+                setClaimBusy(true);
+                const res = await tlcApi.createDeveloperClaim({
+                  projectId: targetProjectId,
+                  projectName: proj?.officialName,
+                  type: claimType,
+                  note: claimNote.trim(),
+                });
+                setClaimBusy(false);
+                if (res.ok && res.data?.claim) {
+                  setDevClaims((prev) => [res.data!.claim, ...prev]);
+                  setClaimNote('');
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+            >
+              <select
+                value={claimProjectId || projects[0]?.id || ''}
+                onChange={(e) => setClaimProjectId(e.target.value)}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] bg-white"
+              >
+                {projects.slice(0, 50).map((proj) => (
+                  <option key={proj.id} value={proj.id}>
+                    {proj.officialName} ({proj.locality})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={claimType}
+                onChange={(e) => setClaimType(e.target.value as 'Claim' | 'Correction')}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] bg-white"
+              >
+                <option value="Claim">Claim Project Association</option>
+                <option value="Correction">Request Data Correction</option>
+              </select>
+              <input
+                type="text"
+                placeholder="Verification or correction note *"
+                value={claimNote}
+                onChange={(e) => setClaimNote(e.target.value)}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+              />
               <button
-                type="button"
-                onClick={() => setRoute('enquiries')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                type="submit"
+                disabled={claimBusy}
+                className="min-h-10 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
               >
-                My Enquiries ({enquiries.length})
+                {claimBusy ? 'Submitting...' : 'Submit Request'}
               </button>
-            </div>
+            </form>
+            {devClaims.length > 0 && (
+              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
+                {devClaims.slice(0, 5).map((claim) => (
+                  <div key={claim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                    <div>
+                      <span className="font-semibold text-[#202629]">{claim.projectName}</span>
+                      <span className="text-[#646D72]"> · {claim.type} · {claim.note}</span>
+                    </div>
+                    <span className="rounded-full bg-[#FFF1EB] px-2 py-0.5 text-[11px] font-semibold text-[#B84514]">
+                      {claim.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       )}
 
-      {activeAccount.role === UserRole.BROKER && (
-        <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-[#202629]">
-                Broker Network — {activeAccount.status === 'Active' ? 'Verified Direct Publication' : 'Pending Admin Approval'}
-              </h2>
-              <p className="text-xs text-[#646D72]">
-                Manage commercial inventory, client requirements, verified property matching, and WhatsApp sharing.
-              </p>
+      {activeAccount.role === UserRole.OWNER && (() => {
+        const ownerProps = properties.filter((p) => p.submittedById === activeAccount.id);
+        const ownerLive = ownerProps.filter((p) => p.approvalStatus === 'Approved' && p.verificationStatus === 'Verified').length;
+        const ownerReturned = ownerProps.filter((p) => p.approvalStatus === 'Returned for Correction' || p.approvalStatus === 'Rejected').length;
+        const ownerVisits = enquiries.filter((e) => e.kind === 'Site Visit').length;
+        return (
+          <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#202629]">Owner Portal — My Properties & Availability</h2>
+                <p className="text-xs text-[#646D72]">
+                  Post commercial properties free, manage availability, photos &amp; approval status, track enquiries, and share on WhatsApp. Enquiries are managed centrally by TLC.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRoute('upload')}
+                  className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+                >
+                  List Property Free
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoute('my-listings')}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                >
+                  My Properties ({ownerProps.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoute('enquiries')}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                >
+                  Enquiry &amp; Visit History ({enquiries.length})
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setRoute('upload')}
-                className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
-              >
-                List Property Free
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoute('my-listings')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
-              >
-                My Inventory ({properties.filter((p) => p.submittedById === activeAccount.id).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoute('crm')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
-              >
-                My Clients & Matching
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoute('enquiries')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
-              >
-                My Enquiries ({enquiries.length})
-              </button>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">My Properties</div>
+                <div className="text-lg font-bold text-[#202629]">{ownerProps.length}</div>
+              </div>
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">Approved &amp; Live</div>
+                <div className="text-lg font-bold text-[#15803D]">{ownerLive}</div>
+              </div>
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">TLC Enquiries</div>
+                <div className="text-lg font-bold text-[#202629]">{enquiries.length}</div>
+              </div>
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">Site Visits Requested</div>
+                <div className="text-lg font-bold text-[#202629]">{ownerVisits}</div>
+              </div>
             </div>
-          </div>
-        </section>
-      )}
+
+            {ownerReturned > 0 && (
+              <div className="rounded-lg border border-[#F5C2AA] bg-[#FFF1EB] px-3 py-2 text-xs text-[#B84514]">
+                Notification: {ownerReturned} listing{ownerReturned === 1 ? '' : 's'} returned for correction. Open My Properties to review and resubmit.
+              </div>
+            )}
+
+            {ownerProps.length > 0 && (
+              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
+                {ownerProps.slice(0, 5).map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                    <div>
+                      <span className="font-semibold text-[#202629]">{item.projectName}</span>
+                      <span className="text-[#646D72]"> · {item.location} · {item.approvalStatus} · {item.availabilityStatus}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => startUploadProperty(item)}
+                        className="font-semibold text-[#B84514] hover:underline"
+                      >
+                        Edit &amp; Photos →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setProfileBusy(true);
+                setProfileMsg(null);
+                const res = await tlcApi.updateMyProfile({
+                  name: profileName,
+                  phone: profilePhone,
+                  company: profileCompany,
+                });
+                setProfileBusy(false);
+                setProfileMsg(res.ok ? 'Owner profile saved.' : (res.message || 'Could not save profile.'));
+              }}
+              className="border-t border-[#ECE9E3] pt-4 space-y-2"
+            >
+              <h3 className="text-xs font-bold uppercase tracking-wide text-[#202629]">Owner Profile</h3>
+              {profileMsg && <p className="text-xs text-[#15803D]">{profileMsg}</p>}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  placeholder="Full Name *"
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+                />
+                <input
+                  type="tel"
+                  placeholder="10-digit Mobile"
+                  value={profilePhone}
+                  onChange={(e) => setProfilePhone(e.target.value)}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+                />
+                <input
+                  type="text"
+                  placeholder="Entity / Company (optional)"
+                  value={profileCompany}
+                  onChange={(e) => setProfileCompany(e.target.value)}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+                />
+                <button
+                  type="submit"
+                  disabled={profileBusy}
+                  className="min-h-10 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
+                >
+                  {profileBusy ? 'Saving...' : 'Save Owner Profile'}
+                </button>
+              </div>
+            </form>
+          </section>
+        );
+      })()}
+
+      {activeAccount.role === UserRole.BROKER && (() => {
+        const brokerProps = properties.filter((p) => p.submittedById === activeAccount.id);
+        const brokerLive = brokerProps.filter((p) => p.approvalStatus === 'Approved' && p.verificationStatus === 'Verified').length;
+        return (
+          <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#202629]">
+                  Broker Network — {activeAccount.status === 'Active' ? 'Verified Direct Publication' : 'Pending Admin Approval'}
+                </h2>
+                <p className="text-xs text-[#646D72]">
+                  Manage commercial inventory, client requirements, verified property matching, and WhatsApp sharing. Free access for the first 100 verified brokers.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRoute('upload')}
+                  className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+                >
+                  List Property Free
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoute('my-listings')}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                >
+                  My Inventory ({brokerProps.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoute('crm')}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                >
+                  My Clients &amp; Matching
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoute('enquiries')}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
+                >
+                  My Enquiries ({enquiries.length})
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">My Inventory</div>
+                <div className="text-lg font-bold text-[#202629]">{brokerProps.length}</div>
+              </div>
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">Published Direct</div>
+                <div className="text-lg font-bold text-[#15803D]">{brokerLive}</div>
+              </div>
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">Broker Enquiries</div>
+                <div className="text-lg font-bold text-[#202629]">{enquiries.length}</div>
+              </div>
+              <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
+                <div className="text-[11px] text-[#646D72]">Verification Status</div>
+                <div className="text-xs font-bold text-[#B84514]">{brokerVerificationStatus}</div>
+                <div className="text-[10px] text-[#646D72]">Free until 100 verified brokers</div>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setProfileBusy(true);
+                setProfileMsg(null);
+                const locations = brokerLocations
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                const payload = {
+                  name: profileName.trim() || activeAccount.name,
+                  phone: profilePhone.trim() || undefined,
+                  company: profileCompany.trim() || undefined,
+                  reraNumber: profileRera.trim() || undefined,
+                  workingLocations: locations,
+                };
+                const res = brokerProfileId
+                  ? await tlcApi.updateBroker(brokerProfileId, payload)
+                  : await tlcApi.createBroker(payload);
+                await tlcApi.updateMyProfile({
+                  name: payload.name,
+                  phone: payload.phone,
+                  company: payload.company,
+                  reraNumber: payload.reraNumber,
+                });
+                setProfileBusy(false);
+                if (res.ok && res.data?.profile) {
+                  setBrokerProfileId(res.data.profile.id);
+                  setBrokerVerificationStatus(res.data.profile.verificationStatus || 'Pending Verification');
+                  setProfileMsg('Broker profile saved.');
+                } else {
+                  setProfileMsg(res.message || 'Could not save broker profile.');
+                }
+              }}
+              className="border-t border-[#ECE9E3] pt-4 space-y-2"
+            >
+              <h3 className="text-xs font-bold uppercase tracking-wide text-[#202629]">Broker Profile &amp; RERA Details</h3>
+              {profileMsg && <p className="text-xs text-[#15803D]">{profileMsg}</p>}
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                <input
+                  type="text"
+                  placeholder="Broker Name *"
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+                />
+                <input
+                  type="text"
+                  placeholder="Firm / Company"
+                  value={profileCompany}
+                  onChange={(e) => setProfileCompany(e.target.value)}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+                />
+                <input
+                  type="text"
+                  placeholder="MahaRERA Number"
+                  value={profileRera}
+                  onChange={(e) => setProfileRera(e.target.value)}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+                />
+                <input
+                  type="text"
+                  placeholder="Working Locations (comma-separated)"
+                  value={brokerLocations}
+                  onChange={(e) => setBrokerLocations(e.target.value)}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629]"
+                />
+                <button
+                  type="submit"
+                  disabled={profileBusy}
+                  className="min-h-10 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
+                >
+                  {profileBusy ? 'Saving...' : 'Save Broker Profile'}
+                </button>
+              </div>
+            </form>
+          </section>
+        );
+      })()}
+
+      <BetaIntakeAndFeedbackPanel
+        activeRole={activeAccount.role}
+        activeStatus={activeAccount.status}
+        onPostProperty={() => setRoute('upload')}
+        onImportWhatsApp={() => setRoute('upload')}
+      />
 
       <OperationalDashboard sessionProvider={operationalSessionProvider} />
       {activeAccount.role===UserRole.SUPER_ADMIN && <VisitorAnalytics enquiryChannels={{

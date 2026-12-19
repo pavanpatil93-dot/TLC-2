@@ -3,6 +3,7 @@ import { PhotoSlider } from './PhotoSlider';
 import { AdminCard } from './AdminCard';
 import { UserRole } from '../types/tlc';
 import React from 'react';
+import { getAttributionDisplay } from '../utils/attributionTimeline';
 import {
   Bookmark,
   Building2,
@@ -235,6 +236,45 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Attribution & IST Posted Age */}
+          {(() => {
+            const pExt = property as PropertyItem & {
+              submittedByName?: string;
+              submittedByOrganization?: string;
+              firstPublishedAt?: string;
+              createdAt?: string;
+              updatedAt?: string;
+              consentToDisplayAttribution?: boolean;
+            };
+            const attr = getAttributionDisplay({
+              submittedByName: pExt.submittedByName,
+              submittedByOrganization: pExt.submittedByOrganization,
+              submitterVerified: property.verificationStatus === VerificationStatus.VERIFIED,
+              consentToDisplayAttribution: pExt.consentToDisplayAttribution,
+              firstPublishedAt: pExt.firstPublishedAt,
+              createdAt: pExt.createdAt,
+              updatedAt: pExt.updatedAt,
+            });
+            return (
+              <div className="pt-2 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                <span className="truncate flex items-center gap-1" title={attr.postedTooltip}>
+                  <span>{attr.postedAgeLabel}</span>
+                  {attr.displayName && (
+                    <>
+                      <span>·</span>
+                      <span className="font-medium text-[#202629] dark:text-[#F5F5F2]">
+                        {attr.displayName}{attr.organization ? ` (${attr.organization})` : ''}
+                      </span>
+                      {attr.isVerified && (
+                        <CheckCircle2 className="w-3 h-3 text-[#15803D] shrink-0" aria-label="Verified broker" />
+                      )}
+                    </>
+                  )}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Staff-only POC line */}
           {superAdmin ? <AdminCard key={activeAccount.id+":"+property.id} property={property}/> : isStaff && (
