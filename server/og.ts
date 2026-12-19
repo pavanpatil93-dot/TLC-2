@@ -9,6 +9,7 @@ import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
 import { MasterSheetService } from './masterSheet.js';
 import { isVerifiedPublicAvailable, isApprovedPropertyMedia, projectPublicProperty } from './projections.js';
+import { isProjectPubliclyVisible } from './projectCleanup.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -120,7 +121,7 @@ export function findProjectBySlugOrId(
   projects: DirectoryProject[],
   identifier: string
 ): DirectoryProject | null {
-  projects = projects.filter((p) => p.division === 'Commercial' && !isPrivateProjectDraft(p));
+  projects = projects.filter((p) => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
   const clean = decodeURIComponent(String(identifier || '')).trim().toLowerCase();
   if (!clean) return null;
 
@@ -402,5 +403,18 @@ export async function buildOgMetadataForRoutePath(
     };
   }
 
-  return null;
+  const normalizedPath = String(pathname || '/').split('?')[0].split('#')[0];
+  const isIndexablePublicShell = /^\/(?:properties|projects)?\/?$/i.test(normalizedPath);
+  if (isIndexablePublicShell) {
+    return null;
+  }
+
+  return {
+    title: 'The Leasing Company (TLC) | Private Workspace',
+    description: 'Commercial real estate workspace for authorized The Leasing Company (TLC) users.',
+    imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
+    canonicalUrl: `${origin}/`,
+    noIndex: true,
+    type: 'website',
+  };
 }

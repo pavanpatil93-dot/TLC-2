@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import type { DirectoryProject, PropertyItem } from '../../src/types/tlc.js';
 import type { GeminiInteractionsClient } from './client.js';
-import { type GeminiRuntimeConfig, getSafeGeminiStatus, loadGeminiConfig } from './config.js';
+import { assertUsableGeminiConfig, type GeminiRuntimeConfig, getSafeGeminiStatus, loadGeminiConfig } from './config.js';
 import { extractCommercialProjectBrochure } from './brochureExtractor.js';
 import { generateCommercialPropertyDescription } from './descriptionGenerator.js';
 import { extractClientRequirementAndLead, matchCommercialInventory } from './leadAndMatcher.js';
@@ -84,9 +84,22 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     });
   });
 
+  const requireUsableAiConfig = (_req: Request, res: Response, next: NextFunction) => {
+    if (deps.clientOverride) {
+      next();
+      return;
+    }
+    try {
+      assertUsableGeminiConfig(resolveConfig());
+      next();
+    } catch (err) {
+      handleAiRouteError(res, err);
+    }
+  };
+
   const rateLimitMw = createAiRateLimitMiddleware(limiter, deps.getRateLimitKey);
 
-  router.post('/extract-property', rateLimitMw, async (req, res) => {
+  router.post('/extract-property', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const existing = deps.getExistingInventory ? await deps.getExistingInventory(req) : [];
@@ -102,7 +115,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     }
   });
 
-  router.post('/extract-whatsapp', rateLimitMw, async (req, res) => {
+  router.post('/extract-whatsapp', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const existing = deps.getExistingInventory ? await deps.getExistingInventory(req) : [];
@@ -118,7 +131,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     }
   });
 
-  router.post('/extract-document', rateLimitMw, async (req, res) => {
+  router.post('/extract-document', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const kind = body.kind === 'pdf' ? 'pdf' : 'image';
@@ -143,7 +156,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     }
   });
 
-  router.post('/extract-brochure', rateLimitMw, async (req, res) => {
+  router.post('/extract-brochure', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const pagesText = Array.isArray(body.pagesText)
@@ -173,7 +186,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     }
   });
 
-  router.post('/classify-photo', rateLimitMw, async (req, res) => {
+  router.post('/classify-photo', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const result = await classifyCommercialPropertyPhoto({
@@ -192,7 +205,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     }
   });
 
-  router.post('/generate-description', rateLimitMw, async (req, res) => {
+  router.post('/generate-description', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const result = await generateCommercialPropertyDescription(
@@ -208,7 +221,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     }
   });
 
-  router.post('/extract-lead', rateLimitMw, async (req, res) => {
+  router.post('/extract-lead', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const result = await extractClientRequirementAndLead(String(body.text ?? ''), {
@@ -221,7 +234,7 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
     }
   });
 
-  router.post('/match-requirements', rateLimitMw, async (req, res) => {
+  router.post('/match-requirements', requireUsableAiConfig, rateLimitMw, async (req, res) => {
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const suppliedInventory = Array.isArray(body.inventory)

@@ -878,3 +878,80 @@ test('auth contract enforces staff/submitter role, 402 billing error is classifi
   assert.match(timeoutRes.fallbackReason || '', /timed out|timeout/i);
 });
 
+test('POST /api/ai/assistant/* fails closed (503 API_KEY_MISSING) when GEMINI_API_KEY is absent and blocks paid models (400)', async () => {
+  const missingKeyConfig = loadGeminiConfig({});
+  const appNoKey = express();
+  appNoKey.use('/api/ai/assistant', createAiRouter({ config: missingKeyConfig }));
+
+  const serverNoKey = await new Promise<import('node:http').Server>((resolve) => {
+    const s = appNoKey.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const port = (serverNoKey.address() as import('node:net').AddressInfo).port;
+    const base = `http://127.0.0.1:${port}/api/ai/assistant`;
+
+    const statusRes = await fetch(`${base}/status`);
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      ok: boolean;
+      status: { configured: boolean; apiKeyConfigured: boolean; freeTierOnlyEnforced: boolean };
+    };
+    assert.equal(statusJson.ok, true);
+    assert.equal(statusJson.status.configured, false);
+    assert.equal(statusJson.status.apiKeyConfigured, false);
+    assert.equal(statusJson.status.freeTierOnlyEnforced, true);
+
+    const postRoutes: Array<[string, Record<string, unknown>]> = [
+      ['/extract-property', { text: 'Office in Kharadi 1500 sq ft' }],
+      ['/extract-whatsapp', { message: 'Office in Kharadi 1500 sq ft' }],
+      ['/extract-document', { kind: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }],
+      ['/extract-brochure', { pagesText: ['Panchshil Tech Park Kharadi'] }],
+      ['/classify-photo', { data: 'aGVsbG8=', mimeType: 'image/jpeg' }],
+      ['/generate-description', { location: 'Kharadi', transactionType: 'Lease' }],
+      ['/extract-lead', { text: 'Need 2000 sq ft office in Baner' }],
+      ['/match-requirements', { queryText: 'Need 2000 sq ft office in Baner', inventory: [] }],
+    ];
+
+    for (const [route, payload] of postRoutes) {
+      const res = await fetch(`${base}${route}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(res.status, 503, `${route} must fail closed with 503 when GEMINI_API_KEY is missing`);
+      const body = (await res.json()) as { ok: boolean; code: string };
+      assert.equal(body.ok, false);
+      assert.equal(body.code, 'API_KEY_MISSING');
+    }
+  } finally {
+    await new Promise<void>((resolve) => serverNoKey.close(() => resolve()));
+  }
+
+  const paidModelConfig = loadGeminiConfig({
+    GEMINI_API_KEY: 'synthetic-key',
+    GEMINI_MODEL: 'gemini-4-carbon',
+  });
+  const appPaidModel = express();
+  appPaidModel.use('/api/ai/assistant', createAiRouter({ config: paidModelConfig }));
+  const serverPaid = await new Promise<import('node:http').Server>((resolve) => {
+    const s = appPaidModel.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const port = (serverPaid.address() as import('node:net').AddressInfo).port;
+    const res = await fetch(`http://127.0.0.1:${port}/api/ai/assistant/extract-property`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Office in Kharadi 1500 sq ft' }),
+    });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as { ok: boolean; code: string };
+    assert.equal(body.ok, false);
+    assert.equal(body.code, 'INVALID_MODEL');
+  } finally {
+    await new Promise<void>((resolve) => serverPaid.close(() => resolve()));
+  }
+});
+
+

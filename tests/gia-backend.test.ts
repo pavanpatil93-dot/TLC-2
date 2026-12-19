@@ -237,8 +237,49 @@ test('public property media strips private tower labels while retaining approved
     id:'m-fixture', url:'https://example.invalid/photo.jpg', category:'Exterior', scope:'TOWER',
     projectId:gia.projectId, towerName:'West | 999', approvedForPublic:true, approvalStatus:'Approved',
   }] } as PropertyItem;
-  const projected = projectPublicProperty(raw);
+  const projected = projectPublicProperty({ ...raw, mediaItems: [{
+    id:'m-fixture', url:'https://example.invalid/photo.jpg', category:'Exterior', scope:'TOWER',
+    projectId:gia.projectId, towerName:'West | 999', approvedForPublic:true, approvalStatus:'Approved',
+  }] } as PropertyItem);
   assert.equal(projected.mediaItems?.length, 1);
   assert.equal(projected.mediaItems?.[0].towerName, undefined);
   assert.equal(raw.mediaItems?.[0].towerName, 'West | 999');
 });
+
+import { sitemap } from '../server/searchPages.js';
+test('technical SEO meta/noindex rules distinguish public indexable pages from private/non-public routes', async () => {
+  for (const publicShell of ['/', '/properties', '/projects']) {
+    assert.equal(await buildOgMetadataForRoutePath(publicShell, req, config, db, sheet), null, publicShell);
+  }
+  const publicProjMeta = await buildOgMetadataForRoutePath('/projects/' + project.id, req, config, db, sheet);
+  assert.ok(publicProjMeta);
+  assert.ok(!publicProjMeta.noIndex);
+
+  const archivedProject = { ...project, id: 'prj-archived', officialName: 'Archived Park', publicationState: 'Archived' } as unknown as DirectoryProject;
+  const pendingProject = { ...project, id: 'prj-pending', officialName: 'Pending Park', publicationState: 'Verification Pending' } as unknown as DirectoryProject;
+  const repoWithNonPublic = {
+    ...db,
+    listProperties: async () => [listing, { ...listing, id: 'pending-prop', propertyCode: 'CP-PEND', verificationStatus: VerificationStatus.PENDING }],
+    listProjects: async () => [project, archivedProject, pendingProject],
+  } as unknown as Parameters<typeof buildOgMetadataForRoutePath>[3];
+
+  const archivedMeta = await buildOgMetadataForRoutePath('/projects/prj-archived', req, config, repoWithNonPublic, sheet);
+  assert.equal(archivedMeta?.noIndex, true);
+  const pendingMeta = await buildOgMetadataForRoutePath('/projects/prj-pending', req, config, repoWithNonPublic, sheet);
+  assert.equal(pendingMeta?.noIndex, true);
+
+  for (const privatePath of ['/admin', '/crm', '/pipeline', '/settings', '/daily-ops', '/my-listings', '/upload', '/auth/reset-callback', '/properties/a/b', '/unknown']) {
+    const meta = await buildOgMetadataForRoutePath(privatePath, req, config, repoWithNonPublic, sheet);
+    assert.equal(meta?.noIndex, true, privatePath);
+    const html = injectOgMetaIntoHtml('<html><head><title>TLC</title></head><body></body></html>', meta!);
+    assert.match(html, /name="robots" content="noindex"/, privatePath);
+  }
+
+  const xml = await sitemap(repoWithNonPublic);
+  assert.ok(xml.includes('/projects/' + project.id));
+  assert.ok(xml.includes('/properties/cp-fixture'));
+  assert.ok(!xml.includes('prj-archived'));
+  assert.ok(!xml.includes('prj-pending'));
+  assert.ok(!xml.includes('cp-pend'));
+});
+

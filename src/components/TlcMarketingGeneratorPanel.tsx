@@ -53,14 +53,16 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
           <button
             type="button"
             onClick={() => setMode('shorts')}
-            className={`px-2.5 py-1 rounded-md font-medium ${mode === 'shorts' ? 'bg-[#FF6B00] text-white' : 'text-[#646D72]'}`}
+            aria-pressed={mode === 'shorts'}
+            className={`min-h-11 px-3 py-1 rounded-md font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${mode === 'shorts' ? 'bg-[#FF6B00] text-white' : 'text-[#646D72] dark:text-[#9AA3A8]'}`}
           >
             TLC Shorts
           </button>
           <button
             type="button"
             onClick={() => setMode('flex')}
-            className={`px-2.5 py-1 rounded-md font-medium ${mode === 'flex' ? 'bg-[#FF6B00] text-white' : 'text-[#646D72]'}`}
+            aria-pressed={mode === 'flex'}
+            className={`min-h-11 px-3 py-1 rounded-md font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${mode === 'flex' ? 'bg-[#FF6B00] text-white' : 'text-[#646D72] dark:text-[#9AA3A8]'}`}
           >
             TLC Flex
           </button>
@@ -69,16 +71,16 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
 
       <p className="text-[#646D72] dark:text-[#D1D5DB]">Draft from your confirmed inputs. This is a template, not a live Gemini or inventory verification result. Leave unknown prices blank and review before sharing.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-        <input value={projectName} onChange={(e) => setProjectName(e.target.value)} aria-label="Project Name" placeholder="Project Name" className="rounded-lg border border-[#E6E3DD] px-2.5 py-1.5" />
-        <input value={location} onChange={(e) => setLocation(e.target.value)} aria-label="Location" placeholder="Location" className="rounded-lg border border-[#E6E3DD] px-2.5 py-1.5" />
-        <input value={priceLabel} onChange={(e) => setPriceLabel(e.target.value)} aria-label="Price / Rent" placeholder="Price / Rent" className="rounded-lg border border-[#E6E3DD] px-2.5 py-1.5" />
+        <input value={projectName} onChange={(e) => setProjectName(e.target.value)} aria-label="Project Name" placeholder="Project Name" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+        <input value={location} onChange={(e) => setLocation(e.target.value)} aria-label="Location" placeholder="Location" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+        <input value={priceLabel} onChange={(e) => setPriceLabel(e.target.value)} aria-label="Price / Rent" placeholder="Price / Rent" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
         {mode === 'shorts' ? (
           <>
-            <input value={assetType} onChange={(e) => setAssetType(e.target.value)} aria-label="Asset Type" placeholder="Asset Type" className="rounded-lg border border-[#E6E3DD] px-2.5 py-1.5" />
-            <input value={areaSqFt} onChange={(e) => setAreaSqFt(e.target.value)} aria-label="Area (sq.ft)" placeholder="Area (sq.ft)" className="rounded-lg border border-[#E6E3DD] px-2.5 py-1.5" />
+            <input value={assetType} onChange={(e) => setAssetType(e.target.value)} aria-label="Asset Type" placeholder="Asset Type" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+            <input value={areaSqFt} onChange={(e) => setAreaSqFt(e.target.value)} aria-label="Area (sq.ft)" placeholder="Area (sq.ft)" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
           </>
         ) : (
-          <input value={seats} onChange={(e) => setSeats(e.target.value)} aria-label="Seats" placeholder="Seats" className="rounded-lg border border-[#E6E3DD] px-2.5 py-1.5" />
+          <input value={seats} onChange={(e) => setSeats(e.target.value)} aria-label="Seats" placeholder="Seats" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
         )}
       </div>
 
@@ -88,13 +90,13 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
         <p className="font-medium text-[#FF6B00]">{generated.cta}</p>
         <p className="text-[11px] text-[#646D72]">{generated.hashtags}</p>
       </div>}
-      <label className="flex items-center gap-2 min-h-11"><input type="checkbox" disabled={!ready} checked={ready && approvedCopy === text} onChange={e => setApprovedCopy(e.target.checked ? text : '')} /> I confirmed the details and any price shown may be shared publicly.</label>
+      <label className="flex items-center gap-2 min-h-11 cursor-pointer"><input type="checkbox" disabled={!ready} checked={ready && approvedCopy === text} onChange={e => setApprovedCopy(e.target.checked ? text : '')} className="accent-[#E96932]" /> I confirmed the details and any price shown may be shared publicly.</label>
 
       <button
         type="button"
         onClick={copyAll}
         disabled={!ready || approvedCopy !== text}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-11 rounded-lg bg-[#B84514] text-white font-medium disabled:opacity-50"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-11 rounded-lg bg-[#B84514] text-white font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
       >
         <Copy className="w-3.5 h-3.5" />
         <span>Copy {mode === 'shorts' ? 'TLC Shorts' : 'TLC Flex'} Copy</span>
