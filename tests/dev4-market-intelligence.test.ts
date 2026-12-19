@@ -141,3 +141,40 @@ test('benchmarks exclude hidden prices and unapproved/closed/residential invento
   assert.equal(thin.suppressed, true);
   assert.throws(() => summarizeVerifiedAskingMarkets([], 1), RangeError);
 });
+
+test('lease-vs-buy with escalated lease occupancy and financing interest computes accurate net delta', () => {
+  const schedule = leaseEscalationSchedule(150000, 15, 36, 60);
+  assert.equal(schedule.valid, true);
+  if (!schedule.valid) return;
+  // 36 months @ 150000 + 24 months @ 172500 = 5400000 + 4140000 = 9540000
+  assert.equal(schedule.totalLeaseRentInr, 9540000);
+
+  const occ = occupancyCost({
+    monthlyRentInr: 150000,
+    monthlyMaintenanceInr: 12000,
+    monthlyParkingInr: 10000,
+    monthlyOtherChargesInr: 0,
+    refundableDepositInr: 900000,
+    oneTimeFitOutInr: 500000,
+    brokerageInr: 150000,
+    leaseMonths: 60,
+  });
+  assert.equal(occ.valid, true);
+  if (!occ.valid) return;
+  assert.equal(occ.refundableDepositExcluded, 900000);
+  assert.equal(occ.value, (150000 + 12000 + 10000) * 60 + 500000 + 150000);
+
+  const totalEscalatedLease = schedule.totalLeaseRentInr + (12000 + 10000) * 60 + 500000 + 150000;
+  const lvp = leaseVsPurchaseComparison({
+    totalLeaseOccupancyCostInr: totalEscalatedLease,
+    allInAcquisitionCostInr: 25000000,
+    totalInterestPaidInr: 5000000,
+    ownershipMaintenanceOverHorizonInr: 12000 * 60,
+    estimatedResaleValueInr: 30000000,
+  });
+  assert.equal(lvp.valid, true);
+  if (!lvp.valid) return;
+  assert.equal(lvp.netPurchaseOutflowInr, 720000);
+  assert.equal(lvp.leaseMinusPurchaseDifferenceInr, totalEscalatedLease - 720000);
+});
+
