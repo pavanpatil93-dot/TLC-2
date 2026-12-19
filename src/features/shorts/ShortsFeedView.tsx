@@ -1,4 +1,4 @@
-import {useEffect,useId,useMemo,useRef,useSyncExternalStore} from 'react';
+import {useEffect,useId,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import {type ActionLoader,type AssociationResult} from './shortsActionController.mjs';
 import {ShortsPlayerAttempt,type ShortsPlayerRenderer} from './ShortsPlayerAttempt';
 import {createCoordinatedShortsActions,documentShortsPlaybackCoordinator} from './shortsPlaybackCoordinator.mjs';
@@ -19,6 +19,23 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
  const actions=useMemo(()=>createCoordinatedShortsActions(loadAction??unavailable,documentShortsPlaybackCoordinator),[loadAction]);
  const action=useSyncExternalStore(actions.subscribe,actions.getSnapshot,actions.getSnapshot);
  const headingId=useId(),listId=useId();
+ const [saved,setSaved]=useState<ReadonlySet<string>>(()=>new Set());
+ const [hidden,setHidden]=useState<ReadonlySet<string>>(()=>new Set());
+ const [savedOnly,setSavedOnly]=useState(false);
+ const [shareNotice,setShareNotice]=useState('');
+ const visibleItems=state.items.filter(item=>!hidden.has(item.shortId)&&(!savedOnly||saved.has(item.shortId)));
+ const toggleSaved=(id:string)=>setSaved(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else if(next.size<240)next.add(id);return next});
+ const preferenceRef=useRef<HTMLButtonElement>(null);
+ const hide=(id:string)=>{actions.close();setHidden(current=>new Set([...current,id].slice(-240)));preferenceRef.current?.focus()};
+ const shareOriginal=async(url:string)=>{
+   setShareNotice('');
+   try {
+     if(navigator.share){await navigator.share({title:'Commercial video • TLC',url});setShareNotice('Share opened.');}
+     else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(url);setShareNotice('Original video link copied.');}
+     else setShareNotice('Copy the prepared original link using your browser.');
+   }catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setShareNotice('Unable to share. Copy the prepared original link using your browser.');}
+ };
+ useEffect(()=>{setShareNotice('')},[action.shortId,action.status]);
  const cards=useRef(new Map<string,HTMLElement>());
  useEffect(()=>{
    actions.close();void controller.refresh();
@@ -33,7 +50,7 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
    return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refreshOnReturn);window.removeEventListener('pagehide',pageHide);window.removeEventListener('pageshow',pageShow);actions.close();controller.cancel()};
  },[controller,actions]);
  const busy=state.status==='loading'||state.status==='loading-more';
- const move=(index:number)=>{const item=state.items[index];if(item){actions.close();cards.current.get(item.shortId)?.focus()}};
+ const move=(index:number)=>{const item=visibleItems[index];if(item){actions.close();cards.current.get(item.shortId)?.focus()}};
  useEffect(()=>{
    if(!action.shortId)return;
    const node=cards.current.get(action.shortId);
@@ -69,12 +86,18 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
   <nav className="tlc-shorts__filters" aria-label="Filter Shorts by category">
    {categories.map(c=><button key={c.value??'all'} type="button" aria-pressed={state.category===c.value} aria-controls={listId} onClick={()=>{actions.close();void controller.setCategory(c.value)}}>{c.label}</button>)}
   </nav>
+  <div className="tlc-shorts__actions" role="group" aria-label="Temporary video preferences">
+   <button ref={preferenceRef} type="button" aria-pressed={savedOnly} onClick={()=>{actions.close();setSavedOnly(v=>!v)}}>Saved this visit ({saved.size})</button>
+   {hidden.size>0&&<button type="button" onClick={()=>setHidden(new Set())}>Show hidden videos</button>}
+  </div>
+  {(savedOnly||hidden.size>0)&&<p className="tlc-shorts__notice">Preferences apply to this visit only; nothing is sent to TLC. Only currently available loaded videos can be shown.</p>}
+  {state.status==='ready'&&visibleItems.length===0&&state.items.length>0&&<p role="status">{savedOnly?'No saved videos in the currently loaded results. Turn off the saved filter to explore more.':'All loaded videos are hidden for this visit. Use Show hidden videos to restore them.'}</p>}
   <div role="status" aria-live="polite" className="tlc-shorts__status">
    {state.status==='loading'?'Loading Shorts…':state.status==='loading-more'?'Loading more Shorts…':state.status==='ready'?(state.items.length?state.items.length+' Shorts loaded':state.nextCursor?'No eligible Shorts on this page. Continue exploring.':'No Shorts available in this category.') : ''}
   </div>
   {state.status==='error'&&<div role="alert" className="tlc-shorts__notice"><p>{state.error}</p><button type="button" onClick={refresh}>Try again</button></div>}
   <div id={listId} className="tlc-shorts__list" role="region" aria-label="Commercial video feed" aria-busy={busy}>
-   {state.items.map((item,index)=><article key={item.shortId} ref={node=>{if(node)cards.current.set(item.shortId,node);else cards.current.delete(item.shortId)}} tabIndex={0} aria-label={'Short '+(index+1)+' of '+state.items.length} className="tlc-shorts__card" onKeyDown={event=>{
+   {visibleItems.map((item,index)=><article key={item.shortId} ref={node=>{if(node)cards.current.set(item.shortId,node);else cards.current.delete(item.shortId)}} tabIndex={0} aria-label={'Short '+(index+1)+' of '+visibleItems.length} className="tlc-shorts__card" onKeyDown={event=>{
      if(event.target!==event.currentTarget)return;
      if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();move(index+(event.key==='ArrowDown'?1:-1))}
    }}>
@@ -88,7 +111,10 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
       {action.shortId===item.shortId&&<div className="tlc-shorts__player" role="region" aria-label="Video playback">
        {action.status==='loading'&&<p role="status">Checking availability…</p>}
        {action.status==='error'&&<p role="alert">Video or link is unavailable. Refresh and try again.</p>}
-       {action.result&&'mode' in action.result&&action.result.mode==='external-link'&&<a className="tlc-shorts__cta" href={action.result.url} target="_blank" rel="noopener noreferrer" onClick={()=>actions.close()}>Watch on {providers[item.provider]} <span className="tlc-shorts__sr">(opens in a new tab)</span></a>}
+       {action.result&&'mode' in action.result&&action.result.mode==='external-link'&&<><a className="tlc-shorts__cta" href={action.result.url} target="_blank" rel="noopener noreferrer" onClick={()=>actions.close()}>Watch on {providers[item.provider]} <span className="tlc-shorts__sr">(opens in a new tab)</span></a>
+         <button type="button" onClick={()=>{const result=actions.getSnapshot().result;if(result&&'mode' in result&&result.mode==='external-link'&&actions.getSnapshot().shortId===item.shortId)void shareOriginal(result.url)}}>Share original link</button>
+         {shareNotice&&<p role="status">{shareNotice}</p>}
+       </>}
        {action.result&&'mode' in action.result&&action.result.mode==='consent-gated-youtube-embed'&&<>
         <ShortsPlayerAttempt descriptor={action.result} renderPlayer={renderPlayer} timeoutMs={playerTimeoutMs} onRetry={()=>void actions.run(item,{action:'playback',consent:true})} onFallback={()=>void actions.run(item,{action:'playback',consent:false})}/>
        </>}
@@ -100,7 +126,11 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
      <h2>{categories.find(c=>c.value===item.category&&c.value!==null)?.label??'Commercial video'}</h2>
      <p>Explore associated commercial listings and profiles.</p>
      {loadAction&&onNavigate&&<div className="tlc-shorts__actions">{item.associations.map((a,i)=><button key={a.type+':'+a.publicRef} type="button" onClick={()=>void explore(item,a)} aria-label={associationLabels[a.type]+' '+(i+1)}>{associationLabels[a.type]}</button>)}</div>}
-     <div className="tlc-shorts__steps"><button type="button" disabled={index===0} onClick={()=>move(index-1)}>Previous short</button><button type="button" disabled={index===state.items.length-1} onClick={()=>move(index+1)}>Next short</button></div>
+     <div className="tlc-shorts__actions">
+       <button type="button" aria-pressed={saved.has(item.shortId)} onClick={()=>toggleSaved(item.shortId)}>{saved.has(item.shortId)?'Saved for this visit':'Save for this visit'}</button>
+       <button type="button" onClick={()=>hide(item.shortId)}>Hide this video</button>
+     </div>
+     <div className="tlc-shorts__steps"><button type="button" disabled={index===0} onClick={()=>move(index-1)}>Previous short</button><button type="button" disabled={index===visibleItems.length-1} onClick={()=>move(index+1)}>Next short</button></div>
     </div>
    </article>)}
   </div>

@@ -31,7 +31,13 @@ async function run(){
  check(cards()[0].tabIndex===0,'keyboard tab entry');cards()[0].focus();cards()[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));check(document.activeElement===cards()[1],'arrow focus');
  click('Prepare original video');await wait(()=>cards()[0].querySelector('a'));
  const link=cards()[0].querySelector('a');check(link?.getAttribute('href')==='https://www.facebook.com/reel/1/'&&link.rel.includes('noopener')&&link.rel.includes('noreferrer'),'safe fallback');
+ check(button('Share original link'),'share requires a prepared original link');
  check(!document.querySelector('iframe,video'),'no autoplay/embed');click('Explore property');await wait(()=>explored==='listing-1');
+ click('Save for this visit');await wait(()=>button('Saved for this visit'));
+ click('Saved this visit (1)');await wait(()=>cards().length===1);
+ click('Saved this visit (1)');await wait(()=>cards().length===2);
+ click('Hide this video');await wait(()=>cards().length===1);
+ click('Show hidden videos');await wait(()=>cards().length===2);
  const layout=getComputedStyle(cards()[0]).gridTemplateColumns.split(' ').length;check(layout===(innerWidth<=640?1:2),'responsive columns');
  check(getComputedStyle(cards()[0]).outlineStyle!==undefined,'focus styles available');
  click('Projects');await wait(()=>cards().length===0&&document.querySelector('[role=status]')?.textContent?.includes('No Shorts available'));
