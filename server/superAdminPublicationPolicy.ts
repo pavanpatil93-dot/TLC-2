@@ -34,7 +34,7 @@ export function confirmPropertyPublication(
     // An equally eligible record can still contain the wrong transaction,
     // canonical mapping, owner authority, or commercial asking amounts.
     const confirmedFields = [
-      'projectId', 'transactionType', 'submittedById', 'sourceRef',
+      'projectId', 'transactionType', 'submittedById', 'sourceRef', 'databasePublicationApprovedAt',
       'priceMode', 'askingPriceUnit', 'priceOrRent', 'rent', 'priceSale',
       'carpetAreaSqFt', 'builtUpAreaSqFt', 'saleableAreaSqFt',
     ] as const satisfies readonly (keyof PropertyItem)[];
