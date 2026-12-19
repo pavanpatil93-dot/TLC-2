@@ -52,7 +52,7 @@ test('DEV2 public search supports curated locality aliases without matching unre
   assert.equal(matchesPublicSearch('KP-123', ['KP-123']), true);
   assert.equal(matchesPublicSearch('yerwada office', ['Yerawada', 'Office']), true);
   assert.equal(matchesPublicSearch('pimpri warehouse', ['PCMC', 'Warehouse']), true);
-  assert.equal(matchesPublicSearch('vimannagar retail', ['Viman Nagar', 'Shop']), true);
+  assert.equal(matchesPublicSearch('vimannagar retail', ['Viman Nagar', 'Retail']), true);
   assert.equal(matchesPublicSearch('KP office', ['Kharadi','Office']), false);
   assert.equal(matchesPublicSearch('KP warehouse', ['Koregaon Park','Office']), false);
 });

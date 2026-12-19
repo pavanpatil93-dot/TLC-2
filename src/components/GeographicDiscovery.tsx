@@ -23,7 +23,7 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
   const groupPage=useBoundedPage(visibleGroups,JSON.stringify([scope,selected,viewMode,pickedGroups.map(g=>g.key)]),GROUP_PAGE_SIZE);
   const focusRing='focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]';
   return <section aria-label="Geographic property discovery" className="space-y-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5">
-    <div className="space-y-1"><h2 className="text-base font-semibold">Explore by location</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Project groups from your current search. Approximate micro-market zones only — exact addresses unlock after an approved TLC enquiry.</p></div>
+    <div className="space-y-1"><h2 className="text-base font-semibold">Explore by location</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Project groups from your current search. Recorded map links are not independently verified; approximate micro-market zones only until an approved TLC enquiry.</p></div>
     {inventoryLoadError?<p role="alert" className="text-xs text-[#92400E] dark:text-[#FCD34D]">Location summaries unavailable until inventory refresh succeeds.</p>:<>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
         <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3"><strong className="block text-lg">{data.groups.length}</strong>Project groups</div>
