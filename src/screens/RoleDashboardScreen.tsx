@@ -2597,8 +2597,19 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       })()}
 
       {activeAccount.role === UserRole.BROKER && (() => {
-        const brokerProps = properties.filter((p) => p.submittedById === activeAccount.id);
+        const brokerProps = ownListingSummaries.length > 0
+          ? getListingsForAccount(ownListingSummaries, activeAccount.id, activeAccount.name)
+          : properties.filter((p) => p.submittedById === activeAccount.id);
         const brokerLive = brokerProps.filter((p) => p.approvalStatus === 'Approved' && p.verificationStatus === 'Verified').length;
+        const brokerActiveSlots = brokerProps.filter(
+          (p) =>
+            p.portfolio === 'Commercial' &&
+            p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+            p.approvalStatus !== 'Draft' &&
+            !['Sold', 'Leased', 'Not Available', 'Withdrawn'].includes(String(p.availabilityStatus)),
+        ).length;
+        const freeLimit = 10;
+        const freeRemaining = Math.max(0, freeLimit - brokerActiveSlots);
         return (
           <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2607,7 +2618,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   Broker Network — {activeAccount.status === 'Active' ? 'Verified Direct Publication' : 'Pending Admin Approval'}
                 </h2>
                 <p className="text-xs text-[#646D72]">
-                  Manage commercial inventory, client requirements, verified property matching, and WhatsApp sharing. Free access for the first 100 verified brokers.
+                  Manage commercial inventory ({brokerActiveSlots}/{freeLimit} active free listings used), client requirements, verified matching, and WhatsApp sharing.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -2616,7 +2627,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   onClick={() => setRoute('upload')}
                   className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
                 >
-                  List Property Free
+                  {freeRemaining > 0 ? 'List Property Free' : 'Save Property Draft (10/10 Used)'}
                 </button>
                 <button
                   type="button"
@@ -2644,8 +2655,9 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
-                <div className="text-[11px] text-[#646D72]">My Inventory</div>
-                <div className="text-lg font-bold text-[#202629]">{brokerProps.length}</div>
+                <div className="text-[11px] text-[#646D72]">Free Active Quota</div>
+                <div className="text-lg font-bold text-[#202629]">{brokerActiveSlots} / {freeLimit}</div>
+                <div className="text-[10px] text-[#646D72]">{freeRemaining} free slots remaining</div>
               </div>
               <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
                 <div className="text-[11px] text-[#646D72]">Published Direct</div>
@@ -2658,7 +2670,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] p-3">
                 <div className="text-[11px] text-[#646D72]">Verification Status</div>
                 <div className="text-xs font-bold text-[#B84514]">{brokerVerificationStatus}</div>
-                <div className="text-[10px] text-[#646D72]">Free until 100 verified brokers</div>
+                <div className="text-[10px] text-[#646D72]">Joint deals 50:50 net split</div>
               </div>
             </div>
 

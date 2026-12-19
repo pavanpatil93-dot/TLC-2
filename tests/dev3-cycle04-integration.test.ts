@@ -11,10 +11,10 @@ import {
 import { BROKERAGE_LEDGER_SCHEMA_SQL } from '../server/brokerageLedgerPostgres.js';
 
 test('Postgres schema defines deals, receipts with unique reference index, and immutable audit table', () => {
-  assert.match(BROKERAGE_LEDGER_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS tlc_crm_deals/);
-  assert.match(BROKERAGE_LEDGER_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS tlc_crm_deal_receipts/);
+  assert.match(BROKERAGE_LEDGER_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS (?:public\.)?tlc_crm_deals/);
+  assert.match(BROKERAGE_LEDGER_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS (?:public\.)?tlc_crm_deal_receipts/);
   assert.match(BROKERAGE_LEDGER_SCHEMA_SQL, /uq_tlc_crm_deal_receipt_ref/);
-  assert.match(BROKERAGE_LEDGER_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS tlc_crm_deal_audit/);
+  assert.match(BROKERAGE_LEDGER_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS (?:public\.)?tlc_crm_deal_audit/);
 });
 
 test('concurrent duplicate receipt requests are serialized by withDealLock (1 succeeds, 1 rejected)', async () => {

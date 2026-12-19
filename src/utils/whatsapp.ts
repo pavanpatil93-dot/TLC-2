@@ -258,6 +258,89 @@ export function formatShortlistForWhatsApp(
   ].join('\n');
 }
 
+export const OFFICIAL_TLC_WHATSAPP_DISPLAY = '+91 9766880099';
+export const OFFICIAL_TLC_FOOTER_LINE = `*Enquiries & Site Visits:* TLC Desk — ${OFFICIAL_TLC_WHATSAPP_DISPLAY}`;
+
+const GENERIC_CONTACT_LABELS = new Set([
+  'owner',
+  'direct owner',
+  'broker',
+  'tlc',
+  'tlc desk',
+  'tlc broker desk',
+  'n/a',
+  'na',
+  'nil',
+  'none',
+  'not recorded',
+  'on request',
+]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Strips confidential phone numbers, owner/POC identities, unit numbers, and internal remarks
+ * from outgoing WhatsApp share text while preserving the official TLC Desk (+91 9766880099).
+ */
+export function sanitizeWhatsAppShareText(
+  rawText: string,
+  properties: readonly PropertyItem[] = [],
+  project?: DirectoryProject | null,
+): string {
+  let text = String(rawText ?? '');
+  if (!text.trim()) return '';
+
+  const protectedTextTokens = new Set<string>();
+  for (const p of properties) {
+    if (p.projectName) protectedTextTokens.add(p.projectName.trim().toLowerCase());
+    if (p.location) protectedTextTokens.add(p.location.trim().toLowerCase());
+    if (p.propertyCode) protectedTextTokens.add(p.propertyCode.trim().toLowerCase());
+  }
+  if (project?.officialName) protectedTextTokens.add(project.officialName.trim().toLowerCase());
+  if (project?.locality) protectedTextTokens.add(project.locality.trim().toLowerCase());
+
+  const redactExactToken = (raw: string | undefined, minLength: number) => {
+    const clean = raw?.trim();
+    if (!clean || clean.length < minLength) return;
+    const lower = clean.toLowerCase();
+    if (GENERIC_CONTACT_LABELS.has(lower) || protectedTextTokens.has(lower)) return;
+    text = text.replace(new RegExp(escapeRegExp(clean), 'gi'), '[Redacted]');
+  };
+
+  for (const p of properties) {
+    redactExactToken(p.ownerPhone, 6);
+    redactExactToken(p.brokerPhone, 6);
+    redactExactToken(p.ownerName, 3);
+    redactExactToken(p.brokerName, 3);
+    redactExactToken(p.unitNumber, 2);
+    redactExactToken(p.remarks, 5);
+    if (isPricePrivate(p)) {
+      const hiddenAmt = p.priceOrRent || p.rent || p.priceSale;
+      if (hiddenAmt && hiddenAmt > 0) {
+        redactExactToken(`₹${hiddenAmt.toLocaleString('en-IN')}`, 3);
+      }
+    }
+  }
+  if (project) {
+    redactExactToken(project.builderPocPhone, 6);
+    redactExactToken(project.builderPocName, 3);
+  }
+
+  // Redact any non-TLC Indian mobile numbers (e.g., 10-digit 6-9xxxxxxxxx or +91 prefixed)
+  text = text.replace(/(?:\+?91[\s-]?)?[6-9]\d{9}\b/g, (match) => {
+    const digits = match.replace(/\D/g, '');
+    return digits.endsWith('9766880099') ? match : '[Redacted]';
+  });
+
+  if (!text.includes(OFFICIAL_TLC_WHATSAPP_DISPLAY)) {
+    text = `${text.trimEnd()}\n\n${OFFICIAL_TLC_FOOTER_LINE}`;
+  }
+
+  return text;
+}
+
 export function buildWhatsAppUrl(text: string, phone?: string): string {
   const encoded = encodeURIComponent(text);
   const digits = (phone || '').replace(/\D/g, '');

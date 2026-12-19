@@ -3,7 +3,7 @@ import { FileText, Plus, Printer, X } from 'lucide-react';
 import { CrmDealItem, CrmDealStage } from '../types/tlc';
 import { BrokerageMath, formatIndianCurrency, formatIndianCurrencyFull } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
-import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../utils/brokerageLedger';
+import { calculateJointBrokerSplit, summarizeBrokerageLedger, validateBrokerageReceipt } from '../utils/brokerageLedger';
 import { tlcApi } from '../lib/apiClient';
 
 
@@ -35,6 +35,10 @@ export const DealPipelineScreen: React.FC = () => {
   const [dealValue, setDealValue] = useState('');
   const [brokerageAmount, setBrokerageAmount] = useState('');
   const [applyGst, setApplyGst] = useState(false);
+  const [isJointDeal, setIsJointDeal] = useState(false);
+  const [coBrokerName, setCoBrokerName] = useState('');
+  const [approvedExpenses, setApprovedExpenses] = useState('');
+  const [hasExternalReferral, setHasExternalReferral] = useState(false);
   const [closeDate, setCloseDate] = useState('');
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState<CrmDealStage | 'All'>('All');
@@ -90,6 +94,11 @@ export const DealPipelineScreen: React.FC = () => {
     const brok = Number(brokerageAmount);
     if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok <= 0 || !closeDate) return;
     setLedgerError('');
+    const expensesNum = approvedExpenses.trim() ? Number(approvedExpenses) : 0;
+    if (!Number.isFinite(expensesNum) || expensesNum < 0 || expensesNum > brok) {
+      setLedgerError('Approved expenses must be between 0 and agreed brokerage.');
+      return;
+    }
     const payload = {
       clientName: clientName.trim(),
       propertyCode: propertyCode.trim().toUpperCase() || 'TLC-NEW',
@@ -99,6 +108,10 @@ export const DealPipelineScreen: React.FC = () => {
       dealValue: val,
       brokerageAmount: brok,
       gstIncluded: applyGst,
+      isJointDeal,
+      coBrokerName: isJointDeal ? coBrokerName.trim() || undefined : undefined,
+      approvedExpenses: expensesNum,
+      hasExternalReferral,
       stage: 'LOI / Token' as CrmDealStage,
       expectedCloseDate: closeDate,
       ownerName: 'Owner Desk',
@@ -122,6 +135,10 @@ export const DealPipelineScreen: React.FC = () => {
     setDealValue('');
     setBrokerageAmount('');
     setApplyGst(false);
+    setIsJointDeal(false);
+    setCoBrokerName('');
+    setApprovedExpenses('');
+    setHasExternalReferral(false);
     setCloseDate('');
     setAddOpen(false);
   };
@@ -211,6 +228,21 @@ export const DealPipelineScreen: React.FC = () => {
                     </div>
 
                     <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Recorded receipts: {formatIndianCurrency(summarizeBrokerageLedger([d]).received)} · Outstanding: {formatIndianCurrency(summarizeBrokerageLedger([d]).outstanding)}</div>
+                    {(() => {
+                      const split = d.commissionSplit ?? calculateJointBrokerSplit(d);
+                      if (!split.isJointDeal && !split.hasExternalReferral && split.approvedExpenses <= 0) return null;
+                      return (
+                        <div className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1.5 text-[11px] space-y-0.5 text-[#525A5F] dark:text-[#A5AEB4]">
+                          {split.isJointDeal && (
+                            <div>50:50 Net Split{d.coBrokerName ? ` (${d.coBrokerName})` : ''}: TLC {formatIndianCurrency(split.tlcShare)} · Co-Broker {formatIndianCurrency(split.coBrokerShare)}</div>
+                          )}
+                          {split.hasExternalReferral && (
+                            <div>External Referral (20% TLC): {formatIndianCurrency(split.externalReferralShare)} · TLC Net: {formatIndianCurrency(split.tlcNetRetained)}</div>
+                          )}
+                          <div>{split.settlementEligible ? 'Settlement eligible (7 working days)' : 'Settlement pending full collection & closure'}</div>
+                        </div>
+                      );
+                    })()}
                     <button type="button" onClick={() => { setReceiptDealId(d.id); setReceiptError(''); }} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold">Record brokerage receipt</button>
                     <select
                       value={d.stage}
@@ -353,6 +385,18 @@ export const DealPipelineScreen: React.FC = () => {
                   )}
                 </span>
               </div>
+              {(() => {
+                const split = loiDeal.commissionSplit ?? calculateJointBrokerSplit(loiDeal);
+                if (!split.isJointDeal && !split.hasExternalReferral && split.approvedExpenses <= 0) return null;
+                return (
+                  <div className="pt-2 border-t border-[#E6E3DD] dark:border-[#272E34] space-y-1 text-[11px]">
+                    <div className="flex justify-between"><span>Approved Expenses</span><span className="font-mono-num">{formatIndianCurrencyFull(split.approvedExpenses)}</span></div>
+                    <div className="flex justify-between"><span>Net Commission</span><span className="font-mono-num">{formatIndianCurrencyFull(split.netCommission)}</span></div>
+                    {split.isJointDeal && <div className="flex justify-between"><span>Joint Split (50:50 Net)</span><span className="font-mono-num">TLC {formatIndianCurrencyFull(split.tlcShare)} / Co-Broker {formatIndianCurrencyFull(split.coBrokerShare)}</span></div>}
+                    {split.hasExternalReferral && <div className="flex justify-between"><span>External Referral (20% of TLC)</span><span className="font-mono-num">{formatIndianCurrencyFull(split.externalReferralShare)}</span></div>}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="text-[#525A5F] dark:text-[#A5AEB4]">
@@ -461,6 +505,30 @@ export const DealPipelineScreen: React.FC = () => {
             </div>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Enter agreed brokerage before tax. No automatic fee or GST assumption.</p>
             <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={applyGst} onChange={(e) => setApplyGst(e.target.checked)} /> Add GST at the existing calculator rate (18%)</label>
+            <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-2.5 space-y-2">
+              <label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={isJointDeal} onChange={(e) => setIsJointDeal(e.target.checked)} /> Joint broker deal (50:50 net split)</label>
+              {isJointDeal && (
+                <input
+                  type="text"
+                  placeholder="Co-broker / Partner name"
+                  value={coBrokerName}
+                  onChange={(e) => setCoBrokerName(e.target.value)}
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5"
+                />
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="Approved expenses (INR)"
+                  value={approvedExpenses}
+                  onChange={(e) => setApprovedExpenses(e.target.value)}
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5 font-mono-num"
+                />
+                <label className="flex items-center gap-2"><input type="checkbox" checked={hasExternalReferral} onChange={(e) => setHasExternalReferral(e.target.checked)} /> External referral (20% TLC)</label>
+              </div>
+            </div>
             <label className="block font-medium">Expected close date *<input type="date" required value={closeDate} onChange={(e) => setCloseDate(e.target.value)} className="mt-1 w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3" /></label>
             <div className="flex justify-end gap-2 pt-2">
               <button
