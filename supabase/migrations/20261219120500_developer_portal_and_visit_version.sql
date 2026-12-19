@@ -23,6 +23,3 @@ CREATE TABLE IF NOT EXISTS tlc_developer_project_claims (
 
 CREATE INDEX IF NOT EXISTS idx_tlc_dev_claims_developer
   ON tlc_developer_project_claims (developer_id, created_at DESC);
-
-ALTER TABLE IF EXISTS tlc_crm_site_visits
-  ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;

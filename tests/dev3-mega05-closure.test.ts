@@ -152,36 +152,39 @@ test('Batch C: Developer Portal scoped contacts, cross-developer 403, sold-out T
 });
 
 test('Batch E: Atomic DB-level optimistic concurrency in siteVisitsPostgres + siteVisitsRoute 409', async () => {
-  assert.match(SITE_VISITS_SCHEMA_SQL, /ADD COLUMN IF NOT EXISTS version INTEGER/i);
+  assert.match(SITE_VISITS_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS public\.tlc_crm_site_visits/i);
   assert.match(DEVELOPER_PORTAL_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS tlc_developer_project_contacts/i);
 
   const mockPool = {
     async query(sql: string) {
+      if (sql.includes("COALESCE((visit->>'version')::int, 1) = $5")) {
+        return { rowCount: 0, rows: [] }; // simulate concurrent modification
+      }
       if (sql.includes('WHERE id = $1')) {
-        if (sql.includes('AND version = $8')) {
-          return { rows: [] }; // simulate concurrent modification
-        }
         return {
+          rowCount: 1,
           rows: [
             {
-              id: 'v1',
-              client_name: 'Acme Corp',
-              assigned_to: 'tlc-1',
-              property_or_project: 'Kharadi IT Park',
-              visit_date_ist: '2026-12-20',
-              visit_time_ist: '11:00 AM IST',
-              meeting_location: 'Lobby',
-              contact_person: 'Acme',
-              instructions: '',
-              status: 'Scheduled',
-              version: 2,
-              created_by: 'tlc-1',
-              updated_at: '2026-12-19T00:00:00.000Z',
+              visit: {
+                id: 'v1',
+                clientName: 'Acme Corp',
+                assignedTo: 'tlc-1',
+                propertyOrProject: 'Kharadi IT Park',
+                visitDateIst: '2026-12-20',
+                visitTimeIst: '11:00 AM IST',
+                meetingLocation: 'Lobby',
+                contactPerson: 'Acme',
+                instructions: '',
+                status: 'Scheduled',
+                version: 2,
+                createdBy: 'tlc-1',
+                updatedAt: '2026-12-19T00:00:00.000Z',
+              },
             },
           ],
         };
       }
-      return { rows: [] };
+      return { rowCount: 0, rows: [] };
     },
   } as unknown as import('pg').Pool;
 
