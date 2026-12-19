@@ -1,4 +1,4 @@
-import { positiveRange } from '../utils/projectRangeDisplay';
+import { positiveRange, projectLeaseRateDisplay } from '../utils/projectRangeDisplay';
 import { projectSpecificationFields, developerStockStates } from '../utils/operationalSpecificationFields';
 import { apiRequest, getSessionGeneration } from '../lib/apiClient';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
@@ -155,7 +155,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       verifiedCount: units.filter((u) => u.verificationStatus === VerificationStatus.VERIFIED).length,
       carpetRangeText: positiveRange(carpets,formatNumber) ? positiveRange(carpets,formatNumber)+' sq.ft. Carpet' : 'Area on Request',
       leaseRentRangeText: positiveRange(leaseRents,n=>formatIndianCurrency(n,true)),
-      leaseCarpetRateRangeText: leaseRatesBuiltUp.length ? positiveRange(leaseRatesBuiltUp,n=>'₹'+Math.round(n).toLocaleString('en-IN'))+'/sq.ft. (Built-up)' : null,
+      leaseCarpetRateRangeText: projectLeaseRateDisplay(leaseRatesBuiltUp),
       salePriceRangeText: positiveRange(salePrices,n=>formatIndianCurrency(n,false)),
     };
   };

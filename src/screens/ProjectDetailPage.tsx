@@ -1,3 +1,4 @@
+import { projectLeaseRateDisplay } from '../utils/projectRangeDisplay';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -358,9 +359,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   Lease rate (Built-up)
                 </div>
                 <div className="mt-0.5 text-sm font-bold font-mono-num text-[#15803D] dark:text-[#4ADE80]">
-                  {leaseRatesBuiltUp.length > 0
-                    ? `₹${Math.round(Math.min(...leaseRatesBuiltUp))}–₹${Math.round(Math.max(...leaseRatesBuiltUp))}/sq.ft/mo`
-                    : 'On request'}
+                  {projectLeaseRateDisplay(leaseRatesBuiltUp) ?? 'On request'}
                 </div>
               </div>
 

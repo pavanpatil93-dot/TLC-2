@@ -15,7 +15,9 @@ type ServiceCategory =
   | 'Facility Management'
   | 'IT & Networking'
   | 'MEP & HVAC'
-  | 'Relocation & Movers';
+  | 'Relocation & Movers'
+  | 'Furniture & Office Equipment'
+  | 'Commercial Property Maintenance';
 
 interface ServiceTrack {
   id: string;
@@ -68,6 +70,20 @@ const SERVICE_TRACKS: ServiceTrack[] = [
     description: 'Weekend office shifting with IT asset crating, insured transit, and desk re-assembly.',
     deliverables: ['IT Asset Crating', 'Transit Insurance', 'Weekend Execution', 'Furniture Re-assembly'],
   },
+  {
+    id: 'track-furniture',
+    category: 'Furniture & Office Equipment',
+    title: 'Commercial Furniture & Office Equipment',
+    description: 'Request proposals for office furniture, storage, and workplace equipment.',
+    deliverables: ['Workstation Requirements', 'Seating Options', 'Storage Planning', 'Equipment Quotation'],
+  },
+  {
+    id: 'track-maintenance',
+    category: 'Commercial Property Maintenance',
+    title: 'Commercial Property Maintenance',
+    description: 'Request scoped proposals for preventive and corrective maintenance of commercial premises.',
+    deliverables: ['Site Assessment', 'Preventive Maintenance', 'Repair Scope', 'AMC Quotation'],
+  },
 ];
 
 const CATEGORIES: Array<'All' | ServiceCategory> = [
@@ -78,6 +94,8 @@ const CATEGORIES: Array<'All' | ServiceCategory> = [
   'IT & Networking',
   'MEP & HVAC',
   'Relocation & Movers',
+  'Furniture & Office Equipment',
+  'Commercial Property Maintenance',
 ];
 
 export const CommercialServicesScreen: React.FC = () => {

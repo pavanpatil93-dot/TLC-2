@@ -1,3 +1,4 @@
+import { isSuspiciousBuiltUpRate } from './rateValidation.js';
 // Presentation only: do not change the source inventory.
 export function positiveRange(values: readonly number[], format: (n:number)=>string): string|null {
   const positive=values.filter(v=>Number.isFinite(v)&&v>0);
@@ -16,4 +17,12 @@ export function projectAreaDisplay(value: string|undefined):string {
   }
   if(/^0(?:\.0+)?\s*(?:sq\.?\s*ft\.?|sqft)?$/i.test(text))return 'Area on Request';
   return text;
+}
+
+// A mixed or extreme asking-rate range must never be presented as a reliable rate.
+// Keep the underlying inventory unchanged; staff must confirm the original rate/area.
+export function projectLeaseRateDisplay(values: readonly number[]): string | null {
+  if (values.some(rate=>isSuspiciousBuiltUpRate(rate,true))) return 'Rate pending verification';
+  const range=positiveRange(values,n=>'₹'+Math.round(n).toLocaleString('en-IN'));
+  return range ? range+'/sq.ft. (Built-up)' : null;
 }

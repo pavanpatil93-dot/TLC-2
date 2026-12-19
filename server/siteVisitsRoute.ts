@@ -11,6 +11,17 @@ export type SiteVisitStatus =
   | 'Cancelled'
   | 'No Show';
 
+function validDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+function validTime(value: string): boolean {
+  return /^(?:[01]\d|2[0-3]):[0-5]\d(?: IST)?$/.test(value) ||
+    /^(?:0?[1-9]|1[0-2]):[0-5]\d (?:AM|PM)(?: IST)?$/i.test(value);
+}
+
 const VALID_STATUSES = new Set<SiteVisitStatus>([
   'Scheduled',
   'Confirmed',
@@ -37,8 +48,8 @@ export interface SiteVisitRecord {
 }
 
 export interface SiteVisitStore {
-  list(): Promise<SiteVisitRecord[]>;
-  get(id: string): Promise<SiteVisitRecord | null>;
+  list(ownerId?: string): Promise<SiteVisitRecord[]>;
+  get(id: string, ownerId?: string): Promise<SiteVisitRecord | null>;
   save(visit: SiteVisitRecord): Promise<SiteVisitRecord>;
 }
 
@@ -46,12 +57,12 @@ export function createInMemorySiteVisitStore(initial: SiteVisitRecord[] = []): S
   const map = new Map<string, SiteVisitRecord>();
   for (const v of initial) map.set(v.id, structuredClone(v));
   return {
-    async list() {
-      return Array.from(map.values()).map((v) => structuredClone(v));
+    async list(ownerId) {
+      return Array.from(map.values()).filter(v => !ownerId || v.createdBy === ownerId).map(v => structuredClone(v));
     },
-    async get(id: string) {
+    async get(id: string, ownerId) {
       const found = map.get(id);
-      return found ? structuredClone(found) : null;
+      return found && (!ownerId || found.createdBy === ownerId) ? structuredClone(found) : null;
     },
     async save(visit: SiteVisitRecord) {
       const copy = structuredClone(visit);
@@ -62,10 +73,11 @@ export function createInMemorySiteVisitStore(initial: SiteVisitRecord[] = []): S
 }
 
 export function createSiteVisitsRouter(deps: {
-  store: SiteVisitStore;
+  store: SiteVisitStore | null;
   getPrincipal: (req: Request) => BrokerageLedgerPrincipal | null;
 }): Router {
   const router = Router();
+  router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 
   const requireAccess = (req: Request, res: Response): BrokerageLedgerPrincipal | null => {
     const principal = deps.getPrincipal(req);
@@ -73,21 +85,38 @@ export function createSiteVisitsRouter(deps: {
       res.status(401).json({ error: 'Authentication required.' });
       return null;
     }
-    const isBroker = principal.role === UserRole.BROKER && principal.status === 'Active' && principal.tokenVerified !== false;
+    if (principal.tokenVerified !== true || principal.status !== 'Active' || !principal.userId?.trim()) {
+      res.status(403).json({ error: 'Verified active account required.' });
+      return null;
+    }
+    const isBroker = principal.role === UserRole.BROKER;
     if (!canManageBrokerageLedger(principal) && !isBroker) {
       res.status(403).json({ error: 'Insufficient permissions for site visits.' });
+      return null;
+    }
+    if (!deps.store) {
+      res.status(503).json({ error: 'Persistent site visit storage is unavailable.' });
       return null;
     }
     return principal;
   };
 
-  router.get('/', async (req: Request, res: Response) => {
-    if (!requireAccess(req, res)) return;
-    const visits = await deps.store.list();
-    res.json({ visits });
-  });
+  const brokerScope = (p: BrokerageLedgerPrincipal) => p.role === UserRole.BROKER ? p.userId! : undefined;
+  const safe = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
+    try { await fn(req, res); } catch {
+      if (!res.headersSent) res.status(503).json({ error: 'Site visit storage is unavailable. No success was confirmed.' });
+    }
+  };
 
-  router.post('/', async (req: Request, res: Response) => {
+  router.get('/', safe(async (req, res) => {
+    const principal = requireAccess(req, res);
+    if (!principal) return;
+    const owner = brokerScope(principal);
+    const visits = (await deps.store!.list(owner)).filter(v => !owner || v.createdBy === owner);
+    res.json({ visits });
+  }));
+
+  router.post('/', safe(async (req, res) => {
     const principal = requireAccess(req, res);
     if (!principal) return;
 
@@ -99,16 +128,21 @@ export function createSiteVisitsRouter(deps: {
     const meetingLocation = typeof body.meetingLocation === 'string' ? body.meetingLocation.trim() : '';
     const contactPerson = typeof body.contactPerson === 'string' ? body.contactPerson.trim() : '';
 
-    if (!clientName || !propertyOrProject || !/^\d{4}-\d{2}-\d{2}$/.test(visitDateIst) || !visitTimeIst || !meetingLocation || !contactPerson) {
+    if (!clientName || !propertyOrProject || !validDate(visitDateIst) || !validTime(visitTimeIst) || !meetingLocation || !contactPerson) {
       res.status(400).json({ error: 'clientName, propertyOrProject, visitDateIst (YYYY-MM-DD), visitTimeIst, meetingLocation, and contactPerson are required.' });
       return;
     }
 
+    const owner = brokerScope(principal);
+    if (owner && body.assignedTo !== undefined && body.assignedTo !== owner) {
+      res.status(403).json({ error: 'Brokers may assign visits only to their own account.' });
+      return;
+    }
     const visit: SiteVisitRecord = {
       id: `visit_${crypto.randomUUID()}`,
       leadId: typeof body.leadId === 'string' ? body.leadId.trim() || undefined : undefined,
       clientName,
-      assignedTo: typeof body.assignedTo === 'string' && body.assignedTo.trim() ? body.assignedTo.trim() : (principal.userId ?? 'TLC'),
+      assignedTo: owner ?? (typeof body.assignedTo === 'string' && body.assignedTo.trim() ? body.assignedTo.trim() : principal.userId!),
       propertyOrProject,
       visitDateIst,
       visitTimeIst,
@@ -116,20 +150,21 @@ export function createSiteVisitsRouter(deps: {
       contactPerson,
       instructions: typeof body.instructions === 'string' ? body.instructions.trim() : '',
       status: 'Scheduled',
-      createdBy: principal.userId ?? principal.role,
+      createdBy: principal.userId!,
       updatedAt: new Date().toISOString(),
     };
 
-    const saved = await deps.store.save(visit);
+    const saved = await deps.store!.save(visit);
     res.status(201).json({ visit: saved });
-  });
+  }));
 
-  router.patch('/:id', async (req: Request, res: Response) => {
+  router.patch('/:id', safe(async (req, res) => {
     const principal = requireAccess(req, res);
     if (!principal) return;
 
-    const visit = await deps.store.get(String(req.params.id));
-    if (!visit) {
+    const owner = brokerScope(principal);
+    const visit = await deps.store!.get(String(req.params.id), owner);
+    if (!visit || (owner && visit.createdBy !== owner)) {
       res.status(404).json({ error: 'Site visit not found.' });
       return;
     }
@@ -142,10 +177,16 @@ export function createSiteVisitsRouter(deps: {
       }
       visit.status = body.status as SiteVisitStatus;
     }
-    if (typeof body.visitDateIst === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.visitDateIst.trim())) {
+    if (body.visitDateIst !== undefined) {
+      if (typeof body.visitDateIst !== 'string' || !validDate(body.visitDateIst.trim())) {
+        res.status(400).json({ error: 'Invalid visit date.' }); return;
+      }
       visit.visitDateIst = body.visitDateIst.trim();
     }
-    if (typeof body.visitTimeIst === 'string' && body.visitTimeIst.trim()) {
+    if (body.visitTimeIst !== undefined) {
+      if (typeof body.visitTimeIst !== 'string' || !validTime(body.visitTimeIst.trim())) {
+        res.status(400).json({ error: 'Invalid visit time.' }); return;
+      }
       visit.visitTimeIst = body.visitTimeIst.trim();
     }
     if (typeof body.meetingLocation === 'string' && body.meetingLocation.trim()) {
@@ -156,9 +197,9 @@ export function createSiteVisitsRouter(deps: {
     }
     visit.updatedAt = new Date().toISOString();
 
-    const saved = await deps.store.save(visit);
+    const saved = await deps.store!.save(visit);
     res.json({ visit: saved });
-  });
+  }));
 
   return router;
 }
