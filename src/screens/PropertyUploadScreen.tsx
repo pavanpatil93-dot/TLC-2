@@ -75,6 +75,21 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
 // Launch safety: re-enable only after multilingual intake acceptance.
 const ENABLE_WHATSAPP_INTAKE = false;
 
+const COMMERCIAL_ASSET_CATEGORIES = [
+  'Office',
+  'Retail',
+  'Coworking / Flexible Workspace',
+  'Industrial',
+  'Warehouse / Logistics',
+  'Commercial Land',
+  'Hospitality',
+  'Food & Beverage',
+  'Healthcare / Wellness',
+  'Education / Institutional',
+  'Specialized Commercial',
+  'Commercial Building / Development',
+] as const;
+
 type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
 
 interface PropertyUploadScreenProps {
@@ -624,10 +639,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     if(tx!==transaction){clearOffer();setAmountStr('');setPossession('');setDepositText('');setSavedDeposit(null);
       setSavedDepositText('');setLeaseTenureMonths('');setLockInMonths('');setRentFreeDays('');
       setEscalationText('');setTenantName('');setPreLeasedRent('');}
-    const office=kind==='Office';
+    const isRetailLike = /^(?:retail|shop|showroom)/i.test(kind);
     handleTabChange(tx==='Pre-Leased'?InventoryTab.PRE_LEASED:tx==='Lease'?
-      office?InventoryTab.OFFICE_LEASE:InventoryTab.SHOP_LEASE:
-      office?InventoryTab.OFFICE_OUTRIGHT:InventoryTab.SHOP_OUTRIGHT);
+      (!isRetailLike?InventoryTab.OFFICE_LEASE:InventoryTab.SHOP_LEASE):
+      (!isRetailLike?InventoryTab.OFFICE_OUTRIGHT:InventoryTab.SHOP_OUTRIGHT));
     setPropertyType(kind);
   };
 
@@ -1155,7 +1170,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <Choices label="Transaction type" options={['Lease','Sale','Pre-Leased']} value={picked?transaction:''}
                   choose={tx=>{selectKind(tx,propertyType);setPicked(true)}}/>
                 {picked && <><strong>Property type</strong>
-                  <Choices label="Property type" options={['Office','Shop','Showroom']} value={kindPicked?propertyType:''}
+                  <Choices label="Property type" options={COMMERCIAL_ASSET_CATEGORIES} value={kindPicked?propertyType:''}
                     choose={kind=>{selectKind(transaction,kind);setKindPicked(true)}}/></>}
               </div>}
 
