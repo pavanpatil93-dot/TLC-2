@@ -47,3 +47,17 @@ test('missing Shorts schema fails closed, rolls back and does not expose errors'
   assert.ok(calls.includes('ROLLBACK'));
   assert.ok(!JSON.stringify(response).includes('SECRET'));
 });
+
+test('configured Shorts host validates action inputs before DB reads and denies absent videos',async()=>{
+  const {pool,calls}=fakePool();
+  const host=createPostgresShortsPublicHost(pool,true,key);
+  for(const target of ['/api/public/shorts/s1/playback','/api/public/shorts/s1/playback?consent=2','/api/public/shorts/s1/association?type=project&publicRef=../admin']) {
+    assert.equal((await host.handle({method:'GET',target})).status,400);
+  }
+  assert.deepEqual(calls,[]);
+  const result=await host.handle({method:'GET',target:'/api/public/shorts/s1/playback?consent=0'});
+  assert.equal(result.status,404);
+  assert.match(result.headers['cache-control'],/no-store/);
+  assert.ok(calls.some(sql=>sql.includes('SELECT record FROM tlc_shorts_p1_video')));
+  assert.ok(!calls.some(sql=>/^(INSERT|UPDATE|DELETE) /i.test(sql)));
+});

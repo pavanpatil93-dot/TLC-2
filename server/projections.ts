@@ -115,7 +115,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   const hidden = price?.priceMode==='on-request';
   const publicMedia = (item.mediaItems ?? []).filter(m => isApprovedPropertyMedia(item,m)).map(m => ({
     id:m.id, url:m.url.startsWith('data:image/') ? '/api/public/photos/' + encodeURIComponent(item.id) + '/' + encodeURIComponent(m.id) : m.url,
-    category:m.category,caption:hidden?undefined:m.caption,displayOrder:m.displayOrder,scope:m.scope,towerName:m.towerName,
+    category:m.category,caption:hidden?undefined:m.caption,displayOrder:m.displayOrder,scope:m.scope,
     projectId:m.projectId,projectName:m.projectName,
     propertyId:m.propertyId,propertyCode:m.propertyCode,isCover:m.isCover,isProjectCover:m.isProjectCover,
     approvedForPublic:true,approvalStatus:'Approved' as const,watermarked:m.watermarked,

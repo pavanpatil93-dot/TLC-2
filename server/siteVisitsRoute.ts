@@ -77,6 +77,7 @@ export function createSiteVisitsRouter(deps: {
   getPrincipal: (req: Request) => BrokerageLedgerPrincipal | null;
 }): Router {
   const router = Router();
+  router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 
   const requireAccess = (req: Request, res: Response): BrokerageLedgerPrincipal | null => {
     const principal = deps.getPrincipal(req);

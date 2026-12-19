@@ -179,3 +179,24 @@ test('partial receipts, GST, duplicate reference prevention, and audit history w
     await srv.close();
   }
 });
+
+test('ledger database failure is sanitized and only returned to verified active staff', async()=>{
+  const app=express();
+  let principal:BrokerageLedgerPrincipal|null=null;
+  const store=createInMemoryBrokerageLedgerStore();
+  store.listDeals=async()=>{throw Object.assign(new Error('private SQL details'),{code:'42P01'});};
+  app.use('/api/crm',createBrokerageLedgerRouter({store,getPrincipal:()=>principal}));
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise<void>(resolve=>server.once('listening',resolve));
+  const url='http://127.0.0.1:'+(server.address() as {port:number}).port+'/api/crm/deals';
+  try {
+    assert.equal((await fetch(url)).status,401);
+    principal={userId:'fixture',role:UserRole.ADMIN,status:'Active'};
+    assert.equal((await fetch(url)).status,403);
+    principal={...principal,tokenVerified:true};
+    const res=await fetch(url);
+    assert.equal(res.status,503);
+    assert.equal(res.headers.get('cache-control'),'private, no-store');
+    assert.equal((await res.json()).code,'LEDGER_UNAVAILABLE');
+  } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});

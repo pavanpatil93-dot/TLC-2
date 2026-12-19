@@ -56,6 +56,29 @@ class UploadAcceptance(unittest.TestCase):
         page.get_by_role('heading',name='Property Upload & Media Studio').wait_for()
         return browser,page
 
+    def test_commercial_quick_choices_and_owner_permissions(self):
+        browser, page = self.open_browser()
+        try:
+            page.set_viewport_size({'width': 360, 'height': 800})
+            page.get_by_role('button', name='Lease', exact=True).click()
+            page.get_by_role('button', name='Office', exact=True).click()
+            for label in ['Pantry', 'Power backup', 'Water supply', 'Fire NOC',
+                          'Occupancy certificate (OC)', 'Society NOC']:
+                group = page.get_by_role('group', name=label, exact=True)
+                expect(group).to_be_visible()
+                expect(group.get_by_role('button', name='Verified by TLC')).to_have_count(0)
+                option = group.get_by_role('button', name='Not confirmed', exact=True)
+                expect(option).to_have_attribute('type', 'button')
+                option.click()
+                expect(option).to_have_attribute('aria-pressed', 'true')
+                reset = group.get_by_role('button', name='Not recorded', exact=True)
+                reset.press('Space')
+                expect(reset).to_have_attribute('aria-pressed', 'true')
+                expect(option).to_have_attribute('aria-pressed', 'false')
+            self.assertEqual(page.errors_seen, [])
+        finally:
+            browser.close()
+
     def test_mobile_multi_photo_category_cover_and_owner_review_gate(self):
         browser, page = self.open_browser()
         try:

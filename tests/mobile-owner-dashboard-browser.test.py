@@ -9,7 +9,9 @@ def read(path):
         return json.load(r)
 inventory = read('/api/properties/public')
 projects = read('/api/projects')
-assert inventory.get('ok') and len(inventory.get('items', [])) > 0
+assert inventory.get('ok') and isinstance(inventory.get('items'), list)
+# Empty production inventory is valid after an intentional reset. Use a deterministic owner fixture.
+owner_fixture = {'id':'fixture-base','propertyCode':'FIXTURE-BASE','portfolio':'Commercial','tab':'Off Lease','transactionType':'Lease','propertyType':'Office','projectName':'Fixture Building','location':'Kharadi','builtUpAreaSqFt':800,'carpetAreaSqFt':560,'priceOrRent':40000,'rent':40000,'priceSale':None,'priceMode':'public','archiveStatus':'Active','availabilityStatus':'Available','verificationStatus':'Verified','approvalStatus':'Approved','images':[]}
 assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
 for _ in range(40):
     try:
@@ -25,7 +27,7 @@ with sync_playwright() as p:
         ctx = browser.new_context(**p.devices[device], service_workers='block')
         page = ctx.new_page()
         principal = {'id':'fixture-owner','email':'owner@example.invalid','name':'Synthetic Owner','phone':'9999999999','role':'Property Owner','status':'Active','division':'Commercial','authProvider':'email','tokenVerified':True}
-        listing = dict(inventory['items'][0],id='fixture-owner-listing',propertyCode='OWNER-FIXTURE',projectName='Synthetic owned property',submittedById=principal['id'],isLive=False,approvalStatus='Pending Review',verificationStatus='Pending',availabilityStatus='Not Confirmed')
+        listing = dict(owner_fixture,id='fixture-owner-listing',propertyCode='OWNER-FIXTURE',projectName='Synthetic owned property',submittedById=principal['id'],isLive=False,approvalStatus='Pending Review',verificationStatus='Pending',availabilityStatus='Not Confirmed')
         writes = []
         def intercept(route):
             path = route.request.url.split('?')[0]

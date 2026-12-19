@@ -42,6 +42,9 @@ export function evaluateProjectArchiveEligibility(project: ProjectCleanupRecord)
   eligible: boolean;
   reason?: string;
 } {
+  if (!Number.isSafeInteger(project.linkedPropertyCount) || (project.linkedPropertyCount ?? -1) < 0) {
+    return { eligible: false, reason: 'Complete linked inventory is required.' };
+  }
   if ((project.linkedPropertyCount ?? 0) > 0) {
     return {
       eligible: false,
@@ -55,6 +58,8 @@ export function evaluateProjectArchiveEligibility(project: ProjectCleanupRecord)
       reason: `Protected: uploaded via ${project.provenance}.`,
     };
   }
+  if (!['master-sheet', 'manual', 'directory'].includes(prov)) return { eligible: false, reason: 'Upload provenance is unverified.' };
+  if (project.id.startsWith('prj-') || project.id.startsWith('TLC-PRJ-DRAFT-')) return { eligible: false, reason: 'Use stable project identity and the authorized review workflow.' };
   return { eligible: true };
 }
 
@@ -69,6 +74,9 @@ export function transitionProjectGovernanceState(
     throw new Error('actorId is required for governance transitions.');
   }
 
+  if (project.id.startsWith('TLC-PRJ-DRAFT-') || ['Draft','Under Review','Approved','Withdrawn','Verification Pending'].includes(project.publicationState ?? '')) {
+    throw new Error('Use the separate evidence-based publication workflow.');
+  }
   if (action === 'archive') {
     const check = evaluateProjectArchiveEligibility(project);
     if (!check.eligible) {
@@ -94,8 +102,10 @@ export function transitionProjectGovernanceState(
     };
   }
 
-  const nextState: ProjectGovernanceState =
-    action === 'restore' || action === 'publish' ? 'Published' : 'Published';
+  if (action !== 'restore' || project.publicationState !== 'Archived') {
+    throw new Error('Only archived projects may be restored. Use the evidence-based publication workflow for verification and publishing.');
+  }
+  const nextState: ProjectGovernanceState = 'Published';
 
   return {
     project: {

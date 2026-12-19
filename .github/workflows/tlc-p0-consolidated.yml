@@ -13,6 +13,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: node --import tsx --test tests/p0-recovery.test.mjs tests/project-cleanup-backend.test.ts tests/super-admin-project-cleanup.test.ts
+      - run: node --import tsx --test tests/p0-recovery.test.mjs tests/tlc-shorts-runtime.test.ts tests/release-http-gate.test.mjs tests/project-cleanup-backend.test.ts tests/super-admin-project-cleanup.test.ts tests/personal-staff-access.test.ts
       - run: node --import tsx --test tests/inventory-publication.test.ts tests/auth-session.test.ts tests/project-directory.test.ts tests/project-draft.test.ts tests/project-contact-directory.test.ts
+      - run: node --import tsx --test tests/dev3-server-brokerage-ledger.test.ts tests/dev3-sprint14-auth-portals.test.ts tests/dev3-sprint21-full-closure.test.ts tests/dev3-cycle04-integration.test.ts
       - run: npm run lint

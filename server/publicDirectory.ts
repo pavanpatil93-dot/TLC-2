@@ -23,11 +23,16 @@ export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
 
 export function directoryMedia(rows: PropertyMediaItem[], staff: boolean) {
   const approved = rows.filter(row => row.approvedForPublic === true && row.approvalStatus === 'Approved');
-  return staff ? approved : approved.map(row => select(row, [
+  return staff ? approved : approved.map(row => ({...select(row, [
     'id','url','category','caption','displayOrder','scope','projectId','projectName',
-    'propertyId','propertyCode','towerName','isCover','isProjectCover','approvedForPublic','approvalStatus',
+    'propertyId','propertyCode','isCover','isProjectCover','approvedForPublic','approvalStatus',
     'watermarked','sizeBytes','usageRights','addedAt','approvedAt',
-  ]));
+  ]),
+    // A tower label is public only on approved, explicitly tower-scoped project media.
+    // Legacy and unit-linked records may contain a private composite address.
+    ...(row.scope === 'TOWER' && row.projectId && !row.propertyId && !row.propertyCode && row.towerName?.trim()
+      ? { towerName: row.towerName } : {}),
+  }));
 }
 
 // Public directory responses must not expose unit photos or unrelated project media.

@@ -1,3 +1,4 @@
+import './dev1-site-visits-postgres.test.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { InventoryPostgresFixture, syntheticInventoryPool, type FixtureProperty, type FixtureSetup, FIXTURE_RECEIPT_TTL_MS } from './support/inventory-postgres-fixture.js';
