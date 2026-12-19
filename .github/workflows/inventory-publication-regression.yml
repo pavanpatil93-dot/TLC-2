@@ -48,7 +48,7 @@ jobs:
       - run: npx --no-install tsx --test tests/crm-enquiry-privacy.test.ts tests/segment01-crm-enquiry-integration.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
-      - run: node --import tsx --test tests/dev1-site-visits-postgres.test.ts
+      - run: node --import tsx --test tests/dev1-site-visits-postgres.test.ts tests/dev1-brokerage-postgres.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
       - run: npx --no-install tsx --test tests/super-admin-submission.test.ts

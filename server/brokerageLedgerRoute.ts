@@ -36,8 +36,7 @@ const ALLOWED_ROLES = new Set<UserRole>([
 ]);
 
 export function canManageBrokerageLedger(principal: BrokerageLedgerPrincipal | null | undefined): boolean {
-  if (!principal || principal.tokenVerified === false) return false;
-  if (principal.status && principal.status !== 'Active') return false;
+  if (!principal || principal.tokenVerified !== true || principal.status !== 'Active' || !principal.userId?.trim()) return false;
   return ALLOWED_ROLES.has(principal.role);
 }
 
@@ -90,19 +89,21 @@ export interface CreateBrokerageLedgerRouterDeps {
 
 export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDeps): Router {
   const router = Router();
+  router.use('/deals', (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
   const dealLocks = new Map<string, Promise<void>>();
 
   const withDealLock = async <T>(dealId: string, fn: () => Promise<T>): Promise<T> => {
     const prev = dealLocks.get(dealId) ?? Promise.resolve();
     let release!: () => void;
     const next = new Promise<void>((res) => { release = res; });
-    dealLocks.set(dealId, prev.then(() => next));
+    const queued = prev.then(() => next);
+    dealLocks.set(dealId, queued);
     await prev;
     try {
       return await fn();
     } finally {
       release();
-      if (dealLocks.get(dealId) === next) dealLocks.delete(dealId);
+      if (dealLocks.get(dealId) === queued) dealLocks.delete(dealId);
     }
   };
 
@@ -267,6 +268,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
         amount,
         reference,
         recordedBy: principal.userId ?? principal.role,
+        side: req.body?.side === 'Client' ? 'Client' : 'Owner',
       };
 
       deal.payments = [...(deal.payments ?? []), payment];
@@ -332,5 +334,13 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     res.json({ dealId: deal.id, auditHistory: deal.auditHistory });
   });
 
+  router.use('/deals', (err: unknown, _req: Request, res: Response, _next: import('express').NextFunction) => {
+    const code = (err as {code?:string})?.code;
+    if (code === 'LEDGER_CONFLICT' || code === '23505') {
+      res.status(409).json({ok:false,code:'LEDGER_CONFLICT',message:'Ledger changed. Refresh and verify receipts before retrying.'});
+      return;
+    }
+    res.status(503).json({ok:false,code:'LEDGER_UNAVAILABLE',message:'Persistent brokerage ledger unavailable.'});
+  });
   return router;
 }
