@@ -251,13 +251,13 @@ export class DatabaseUnavailableError extends Error {
  */
 function sanitizePgConnectionString(rawUrl: string): string {
   return rawUrl
-    .replace(/([?&])sslmode=[^&]*&?/i, '$1')
+    .replace(/([?&])(sslmode|channel_binding)=[^&]*&?/gi, '$1')
     .replace(/[?&]$/, '');
 }
 
 /**
- * Parameterized PostgreSQL repository connected to the TLC2-Staging Supabase Postgres database (TLC_DATABASE_POOLER_URL / TLC_DATABASE_URL).
- * Never executes destructive DDL automatically; expects the documented schema in /docs/SUPABASE_SCHEMA_REFERENCE.sql.
+ * Parameterized PostgreSQL repository connected to the Neon / Supabase Postgres database (TLC_DATABASE_POOLER_URL / TLC_DATABASE_URL).
+ * Never executes destructive DDL automatically; expects the documented schema migrations.
  */
 export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRepository {
   const pool = config.databaseUrl
@@ -266,7 +266,8 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         ssl: config.databaseUrl.includes('localhost') || config.databaseUrl.includes('127.0.0.1') ? false : { rejectUnauthorized: false },
         max: config.isVercel ? 5 : 10,
         idleTimeoutMillis: config.isVercel ? 15_000 : 30_000,
-        connectionTimeoutMillis: 8_000,
+        connectionTimeoutMillis: 10_000,
+        keepAlive: true,
         allowExitOnIdle: config.isVercel,
       })
     : null;

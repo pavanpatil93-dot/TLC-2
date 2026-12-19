@@ -3,6 +3,14 @@ import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from 
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
 import { createPostgresSiteVisitStore } from './siteVisitsPostgres.js';
 import { createPostgresBrokerageLedgerStore } from './brokerageLedgerPostgres.js';
+import { createBetaFeedbackRouter, createInMemoryBetaFeedbackStore } from './betaFeedbackRoute.js';
+import { createPostgresBetaFeedbackStore } from './betaFeedbackPostgres.js';
+import { createSourcingIntakeRouter, createInMemorySourcingIntakeStore } from './sourcingIntakeRoute.js';
+import { createPostgresSourcingIntakeStore } from './sourcingIntakePostgres.js';
+import { createDeveloperPortalRouter, createInMemoryDeveloperPortalStore } from './developerPortalRoute.js';
+import { createPostgresDeveloperPortalStore } from './developerPortalPostgres.js';
+import { createWhatsAppCommRouter, createInMemoryWhatsAppCommStore } from './whatsappCommRoute.js';
+import { createPostgresWhatsAppCommStore } from './whatsappCommPostgres.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { createAiRouter } from './ai/routes.js';
@@ -689,12 +697,76 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           resourceId: p.id,
           metadata: { company: p.company ?? null, reraNumber: p.reraNumber ?? null },
         });
+        await db.recordAuditLog({
+          actorId: p.id,
+          actorEmail: p.email,
+          actorRole: p.role,
+          action: 'NEW_USER_REGISTRATION_NOTIFICATION',
+          resourceType: 'admin_notification',
+          resourceId: p.id,
+          metadata: {
+            role: p.role,
+            status: p.status,
+            name: p.name,
+            notifyChannel: 'admin_inbox',
+          },
+        });
       }
       sendSession(res, result);
     } catch (err) {
       handleRouteError(res, err);
     }
   });
+
+  app.patch(
+    '/api/auth/profile',
+    requirePermission((p) => p.tokenVerified === true, 'Authentication required.'),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const body = (req.body ?? {}) as {
+          name?: unknown;
+          phone?: unknown;
+          company?: unknown;
+          reraNumber?: unknown;
+        };
+        const existing = await db.getUserProfileById(principal.id);
+        const cleanName = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : (existing?.name ?? principal.name);
+        const cleanPhone =
+          typeof body.phone === 'string'
+            ? body.phone.replace(/\D/g, '').slice(-10) || undefined
+            : existing?.phone ?? principal.phone;
+        const cleanCompany =
+          typeof body.company === 'string'
+            ? body.company.trim() || undefined
+            : existing?.company ?? principal.company;
+        const cleanRera =
+          typeof body.reraNumber === 'string'
+            ? body.reraNumber.trim() || undefined
+            : existing?.reraNumber ?? principal.reraNumber;
+
+        const saved = await db.upsertUserProfile({
+          userId: principal.id,
+          email: existing?.email ?? principal.email,
+          name: cleanName,
+          phone: cleanPhone ?? '',
+          role: existing?.role ?? principal.role,
+          status: existing?.status ?? principal.status,
+          company: cleanCompany,
+          reraNumber: cleanRera,
+        });
+        if (!saved) {
+          res.status(503).json({ ok: false, message: 'Could not save profile updates.' });
+          return;
+        }
+        const updated = await db.getUserProfileById(principal.id);
+        res.json({ ok: true, profile: updated });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    },
+  );
 
   app.post('/api/auth/otp/send', async (req, res) => {
     try {
@@ -3790,6 +3862,157 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           : null,
     }),
   );
+
+  const betaFeedbackStore = crmPgPool
+    ? createPostgresBetaFeedbackStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryBetaFeedbackStore();
+
+  if (betaFeedbackStore) {
+    app.use(
+      '/api/beta/feedback',
+      createBetaFeedbackRouter({
+        store: betaFeedbackStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/beta/feedback', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'BETA_FEEDBACK_DB_REQUIRED',
+        message: 'Persistent PostgreSQL feedback store is required in production.',
+      });
+    });
+  }
+
+  const sourcingIntakeStore = crmPgPool
+    ? createPostgresSourcingIntakeStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemorySourcingIntakeStore();
+
+  if (sourcingIntakeStore) {
+    app.use(
+      '/api/intake',
+      createSourcingIntakeRouter({
+        store: sourcingIntakeStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/intake', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'SOURCING_INTAKE_DB_REQUIRED',
+        message: 'Persistent PostgreSQL sourcing intake store is required in production.',
+      });
+    });
+  }
+
+  const developerPortalStore = crmPgPool
+    ? createPostgresDeveloperPortalStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryDeveloperPortalStore();
+
+  if (developerPortalStore) {
+    app.use(
+      '/api/developer',
+      createDeveloperPortalRouter({
+        store: developerPortalStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+        getProjectById: async (projectId: string) => {
+          const stored = await db.listProjects();
+          const sheetProjects =
+            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+              ? (await masterSheet.fetchActiveProjects(false)).projects
+              : [];
+          const all = [...sheetProjects, ...stored];
+          const found = all.find((p) => p.id === projectId);
+          if (!found) return null;
+          const [effective] = await db.applyProjectEdits([found]);
+          const target = (effective || found) as typeof found & {
+            submittedById?: string;
+            authorizedAccountIds?: string[];
+          };
+          return {
+            id: target.id,
+            officialName: target.officialName,
+            division: target.division,
+            developerStockStatus: target.developerStockStatus,
+            submittedById: target.submittedById,
+            authorizedAccountIds: target.authorizedAccountIds,
+          };
+        },
+      }),
+    );
+  } else {
+    app.use('/api/developer', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'DEVELOPER_DB_REQUIRED',
+        message: 'Persistent PostgreSQL developer portal store is required in production.',
+      });
+    });
+  }
+
+  const whatsappCommStore = crmPgPool
+    ? createPostgresWhatsAppCommStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryWhatsAppCommStore();
+
+  if (whatsappCommStore) {
+    app.use(
+      '/api/crm/communications',
+      createWhatsAppCommRouter({
+        store: whatsappCommStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/crm/communications', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'WHATSAPP_COMM_DB_REQUIRED',
+        message: 'Persistent PostgreSQL CRM communication store is required in production.',
+      });
+    });
+  }
 
   // Explicit JSON 404 for unknown /api/* paths so API requests never fall through to static HTML
   app.use('/api', (_req, res) => {
