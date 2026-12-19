@@ -71,6 +71,12 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [visitFormOpen, setVisitFormOpen] = useState(false);
+  const [visitDate, setVisitDate] = useState('');
+  const [visitTime, setVisitTime] = useState('');
+  const [visitLocation, setVisitLocation] = useState('');
+  const [visitContact, setVisitContact] = useState('');
+  const [visitSaving, setVisitSaving] = useState(false);
 
   // Activity form
   const [actType, setActType] = useState<CrmActivity['type']>('Call');
@@ -104,7 +110,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
 
   const filteredLeads = useMemo(() => scopedLeads.filter((lead) => followUpFilter === 'All' || followUpState(lead, today) === followUpFilter), [scopedLeads, followUpFilter, today]);
   const followUpCounts = useMemo(() => ({ All: scopedLeads.length, Due: scopedLeads.filter((l) => followUpState(l, today) === 'Due').length, Upcoming: scopedLeads.filter((l) => followUpState(l, today) === 'Upcoming').length, Unscheduled: scopedLeads.filter((l) => followUpState(l, today) === 'Unscheduled').length }), [scopedLeads, today]);
-  const openLead = (id: string) => { setActSummary(''); setActType('Call'); setSelectedLeadId(id); };
+  const openLead = (id: string) => { setActSummary(''); setActType('Call'); setSelectedLeadId(id); setVisitFormOpen(false); setVisitDate(''); setVisitTime(''); setVisitLocation(''); setVisitContact(''); };
 
   const selectedLead = useMemo(
     () => leads.find((l) => l.id === selectedLeadId) ?? null,
@@ -418,31 +424,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
-                        const todayIst = new Date().toISOString().slice(0, 10);
-                        let visitNote = '';
-                        try {
-                          const res = await tlcApi.createSiteVisit({
-                            leadId: selectedLead.id,
-                            clientName: selectedLead.name,
-                            assignedTo: currentEmployee?.name || 'TLC Staff',
-                            propertyOrProject: matchedForSelected[0]?.property.projectName || selectedLead.location || 'Commercial Site',
-                            visitDateIst: todayIst,
-                            visitTimeIst: '11:00 AM IST',
-                            meetingLocation: selectedLead.location || 'Site Reception',
-                            contactPerson: selectedLead.name,
-                            instructions: 'Scheduled from CRM Workspace',
-                          });
-                          if (!res.ok) visitNote = ` (Pending sync: ${res.message || 'server error'})`;
-                        } catch {
-                          visitNote = ' (Pending sync: offline)';
-                        }
-                        addLeadActivity(selectedLead.id, {
-                          type: 'Site Visit',
-                          summary: `Site Visit Scheduled for ${selectedLead.name} (${selectedLead.location})${visitNote}`,
-                          actor: currentEmployee?.name || 'TLC Staff',
-                        });
-                      }}
+                      onClick={() => setVisitFormOpen(open => !open)}
+                      disabled={visitSaving}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] px-2.5 py-1.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4]"
                     >
                       <Calendar className="w-3.5 h-3.5 text-[#E8622A]" />
@@ -462,6 +445,45 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                 )}
               </div>
 
+              {visitFormOpen && selectedLead && matchedForSelected.length > 0 && (
+                <form className="grid gap-2 rounded-xl border border-[#DCD8D0] p-3" onSubmit={async e => {
+                  e.preventDefault();
+                  if (visitSaving || !visitDate || !visitTime || !visitLocation.trim() || !visitContact.trim()) return;
+                  setVisitSaving(true);
+                  try {
+                    const res = await tlcApi.createSiteVisit({
+                      leadId: selectedLead.id,
+                      clientName: selectedLead.name,
+                      propertyOrProject: matchedForSelected[0].property.projectName || matchedForSelected[0].property.propertyCode,
+                      visitDateIst: visitDate,
+                      visitTimeIst: visitTime,
+                      meetingLocation: visitLocation.trim(),
+                      contactPerson: visitContact.trim(),
+                    });
+                    if (!res.ok) {
+                      notify('Site visit not confirmed. ' + (res.message || 'Please retry later.'), 'error');
+                      return;
+                    }
+                    addLeadActivity(selectedLead.id, {
+                      type: 'Site Visit',
+                      summary: `Site visit scheduled for ${visitDate} at ${visitTime} IST · ${visitLocation.trim()}`,
+                      actor: currentEmployee?.name || 'TLC Staff',
+                    });
+                    notify('Site visit scheduled.', 'success');
+                    setVisitFormOpen(false);
+                    setVisitDate(''); setVisitTime(''); setVisitLocation(''); setVisitContact('');
+                  } catch {
+                    notify('Site visit not confirmed. Please retry later.', 'error');
+                  } finally { setVisitSaving(false); }
+                }}>
+                  <p className="text-xs font-semibold">Schedule: {matchedForSelected[0].property.projectName || matchedForSelected[0].property.propertyCode} (IST)</p>
+                  <label className="grid gap-1 text-xs">Date <input required type="date" min={today} value={visitDate} onChange={e => setVisitDate(e.target.value)} className="rounded-lg border p-2" /></label>
+                  <label className="grid gap-1 text-xs">Time (IST) <input required type="time" value={visitTime} onChange={e => setVisitTime(e.target.value)} className="rounded-lg border p-2" /></label>
+                  <label className="grid gap-1 text-xs">Meeting location <input required value={visitLocation} onChange={e => setVisitLocation(e.target.value)} className="rounded-lg border p-2" /></label>
+                  <label className="grid gap-1 text-xs">Contact person <input required value={visitContact} onChange={e => setVisitContact(e.target.value)} className="rounded-lg border p-2" /></label>
+                  <button type="submit" disabled={visitSaving} className="rounded-lg bg-[#B84514] px-3 py-2 text-white disabled:opacity-50">{visitSaving ? 'Saving…' : 'Confirm site visit'}</button>
+                </form>
+              )}
               <div className="divide-y divide-[#F0EDE7] dark:divide-[#232A30] border border-[#E6E3DD] dark:border-[#272E34] rounded-xl">
                 {matchedForSelected.map(({ property: p, score }) => {
                   const amt = primaryAmountForProperty(p);

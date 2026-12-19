@@ -6,7 +6,21 @@ const PUBLIC_AVAILABILITY = new Set<AvailabilityStatus>([AvailabilityStatus.AVAI
 /** Public discovery matches only caller-supplied public fields. No private fields or external services. */
 function normalizeSearch(value: string): string { return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim(); }
 
-export function matchesPublicSearch(query: string, fields: readonly string[]): boolean { const normalized = normalizeSearch(query); if (!normalized) return !query.trim(); const haystack=normalizeSearch(fields.join(' ')); return normalized.split(/\s+/).every(token=>haystack.includes(token)); }
+// Whole-token, curated aliases only. Retain the literal path for property codes and names.
+const SEARCH_ALIASES: Readonly<Record<string,string>> = Object.freeze({
+  kp: 'koregaon park', bkc: 'bandra kurla complex', hinjawadi: 'hinjewadi',
+  viman: 'viman nagar', sb: 'senapati bapat', fc: 'fergusson college', jm: 'jangali maharaj',
+});
+function expandPublicAliases(value:string):string {
+  return value.split(' ').map(token => Object.prototype.hasOwnProperty.call(SEARCH_ALIASES,token) ? SEARCH_ALIASES[token] : token).join(' ');
+}
+export function matchesPublicSearch(query: string, fields: readonly string[]): boolean {
+  const normalized = normalizeSearch(query); if (!normalized) return !query.trim();
+  const haystack=normalizeSearch(fields.join(' '));
+  const expandedHaystack=expandPublicAliases(haystack);
+  return normalized.split(/\s+/).every(token=>haystack.includes(token)) ||
+    expandPublicAliases(normalized).split(/\s+/).every(token=>expandedHaystack.includes(token));
+}
 
 /**
  * Defensive UI boundary for a mixed public/staff workspace. The server remains
@@ -65,7 +79,7 @@ const compactSearch = (value: string) => value.replace(/\s+/g, '');
 
 export function buildPublicSearchIndex(rows: readonly PropertyItem[], canonicalLocation: SearchNormalizer, canonicalProject: SearchNormalizer): PublicSearchEntry[] {
   return rows.filter(isPublicDiscoveryRow).map(property => {
-    const identity = [...new Set([property.projectName, property.location, canonicalLocation(property.location), canonicalProject(property.projectName)].map(normalizeSearch).filter(Boolean))];
+    const identity = [...new Set([property.projectName, property.location, canonicalLocation(property.location), canonicalProject(property.projectName)].map(normalizeSearch).filter(Boolean).flatMap(value=>[value,expandPublicAliases(value)]))];
     const fields=[...identity,...[property.propertyCode,property.propertyType,property.transactionType,property.furnishing].map(value=>normalizeSearch(String(value??'')))];
     return {property,identity,fields,tokenSet:new Set(fields.flatMap(f=>f.split(' '))),identityWords:[...new Set(identity.flatMap(f=>f.split(' ')))],compactIdentity:new Set(identity.map(compactSearch)),normalizedCode:normalizeSearch(property.propertyCode),normalizedProject:normalizeSearch(property.projectName),normalizedLocation:normalizeSearch(property.location)};
   });
@@ -99,11 +113,19 @@ function scoreCompiled(entry:PublicSearchEntry,compiled:ReturnType<typeof compil
   const bonus=code===q?100:project===q?80:location===q?60:entry.identity.includes(q)?45:entry.identity.some(field=>field.startsWith(q))?25:0;
   return sum+bonus;
 }
-export function publicSearchScore(query:string,entry:PublicSearchEntry):number|null{return scoreCompiled(entry,compilePublicQuery(query));}
+function scoreWithAliases(entry:PublicSearchEntry,compiled:ReturnType<typeof compilePublicQuery>):number|null {
+  const literal=scoreCompiled(entry,compiled);
+  if (!compiled || !compiled.q) return literal;
+  const expanded=expandPublicAliases(compiled.q);
+  if (expanded===compiled.q) return literal;
+  const alternate=scoreCompiled(entry,{q:expanded,tokens:expanded.split(' ')});
+  return literal===null ? alternate : alternate===null ? literal : Math.max(literal,alternate);
+}
+export function publicSearchScore(query:string,entry:PublicSearchEntry):number|null{return scoreWithAliases(entry,compilePublicQuery(query));}
 export function scorePublicSearchIndex(query:string,index:readonly PublicSearchEntry[]):Map<string,number|null>{
   if(!query.trim())return new Map();
   const compiled=compilePublicQuery(query);
-  return new Map(index.map(entry=>[entry.property.id,scoreCompiled(entry,compiled)]));
+  return new Map(index.map(entry=>[entry.property.id,scoreWithAliases(entry,compiled)]));
 }
 
 export interface PublicSearchSuggestion { kind: 'Project' | 'Location'; label: string; }

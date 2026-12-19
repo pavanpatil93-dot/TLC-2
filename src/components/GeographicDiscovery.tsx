@@ -9,6 +9,7 @@ interface Props{scope:string;filtered:readonly PropertyItem[];inventory:readonly
 export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,projects,inventoryLoadError,onOpenProperty})=>{
   const data=useMemo(()=>buildPublicGeography(filtered,inventory,projects),[filtered,inventory,projects]);
   const [market,setMarket]=useState('All');
+  const [viewMode,setViewMode]=useState<'corridor'|'list'>('corridor');
   const selected=data.markets.some(m=>m.market===market)?market:'All';
   const groups=data.groups.filter(g=>selected==='All'||g.market===selected);
   const groupPage=useBoundedPage(groups,JSON.stringify([scope,selected]),GROUP_PAGE_SIZE);
@@ -20,11 +21,12 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
         <div className="rounded-lg border p-3"><strong className="block text-lg">{data.markets.length}</strong>Location groups</div>
         <div className="rounded-lg border p-3"><strong className="block text-lg">{data.recordedCount}</strong>Groups with recorded coordinates</div>
       </div>
-      {data.markets.length > 0 && (
+      {data.markets.length > 0 && <div role="group" aria-label="Geographic discovery view" className="flex flex-wrap gap-2">{(['corridor','list'] as const).map(mode=><button key={mode} type="button" aria-pressed={viewMode===mode} onClick={()=>setViewMode(mode)} className={`min-h-11 rounded-lg border px-3 text-xs font-semibold ${viewMode===mode?'bg-[#202629] text-white':'bg-white text-[#202629]'}`}>{mode==='corridor'?'Corridor Map':'List View'}</button>)}</div>}
+      {data.markets.length > 0 && viewMode==='corridor' && (
         <div className="rounded-xl border border-[#E6E3DD] bg-[#FCFBF9] p-3 space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-[#202629]">Interactive Micro-Market Corridor Plot</span>
-            <span className="text-[#646D72]">Click any node to filter · Free SVG / No paid map API</span>
+            <span className="font-semibold text-[#202629]">Micro-market corridor (schematic, not a geographic map)</span>
+            <span className="text-[#646D72]">Select a location to filter</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {data.markets.slice(0, 8).map((m) => (

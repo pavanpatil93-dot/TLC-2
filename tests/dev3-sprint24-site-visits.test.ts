@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import http from 'node:http';
 import { UserRole } from '../src/types/tlc.js';
+import type { BrokerageLedgerPrincipal } from '../server/brokerageLedgerRoute.js';
 import { createInMemorySiteVisitStore, createSiteVisitsRouter, type SiteVisitRecord } from '../server/siteVisitsRoute.js';
 
 test('Site Visits API enforces RBAC, creates IST-scheduled visits, and transitions all 6 statuses', async () => {
@@ -63,5 +64,46 @@ test('Site Visits API enforces RBAC, creates IST-scheduled visits, and transitio
     assert.equal(badPatch.status, 400);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('broker isolation, verified identities, invalid dates and unconfirmed storage', async () => {
+  let principal: BrokerageLedgerPrincipal | null = { userId: 'broker_a', role: UserRole.BROKER, status: 'Active', tokenVerified: true };
+  const store = createInMemorySiteVisitStore();
+  const app = express();
+  app.use(express.json());
+  app.use('/visits', createSiteVisitsRouter({ store, getPrincipal: () => principal }));
+  app.use('/unavailable', createSiteVisitsRouter({ store: null, getPrincipal: () => principal }));
+  const server = http.createServer(app);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + (server.address() as {port: number}).port;
+  const body = { clientName: 'Fixture', propertyOrProject: 'Test Office', visitDateIst: '2026-12-20', visitTimeIst: '14:30', meetingLocation: 'Lobby', contactPerson: 'Fixture Contact' };
+  const post = (data: Record<string, unknown>) => fetch(base + '/visits', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+  try {
+    assert.equal((await post({...body, assignedTo:'broker_b'})).status, 403);
+    assert.equal((await post({...body, visitDateIst:'2026-02-30'})).status, 400);
+    assert.equal((await post({...body, visitTimeIst:'99:99'})).status, 400);
+    const created = await post({...body, createdBy:'broker_b'});
+    assert.equal(created.status, 201);
+    const {visit} = await created.json() as {visit: SiteVisitRecord};
+    assert.equal(visit.createdBy, 'broker_a');
+    assert.equal(visit.assignedTo, 'broker_a');
+    assert.equal((await (await fetch(base + '/visits')).json()).visits.length, 1);
+    principal = {userId:'broker_b', role:UserRole.BROKER, status:'Active', tokenVerified:true};
+    assert.deepEqual((await (await fetch(base + '/visits')).json()).visits, []);
+    const edit = await fetch(base + '/visits/' + visit.id, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({status:'Cancelled'})});
+    assert.equal(edit.status, 404);
+    assert.equal((await store.get(visit.id))?.status, 'Scheduled');
+    principal = {userId:'broker_a', role:UserRole.BROKER, status:'Active'};
+    assert.equal((await fetch(base + '/visits')).status, 403);
+    principal = {userId:'broker_a', role:UserRole.BROKER, tokenVerified:true};
+    assert.equal((await fetch(base + '/visits')).status, 403);
+    principal = {role:UserRole.BROKER, status:'Active', tokenVerified:true};
+    assert.equal((await fetch(base + '/visits')).status, 403);
+    principal = {userId:'admin', role:UserRole.SUPER_ADMIN, status:'Active', tokenVerified:true};
+    assert.equal((await (await fetch(base + '/visits')).json()).visits.length, 1);
+    assert.equal((await fetch(base + '/unavailable')).status, 503);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
