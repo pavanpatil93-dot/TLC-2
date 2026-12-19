@@ -7,6 +7,7 @@ import {
   ProjectCleanupRecord,
   ProjectGovernanceUnavailableError,
 } from './projectCleanup.js';
+import { buildCleanupReview, type CleanupReviewRow } from './projectCleanupReview.js';
 import type { ProjectCleanupRepository } from './projectCleanupRoute.js';
 
 export function normalizeGovernanceProjectKey(name: string): string {
@@ -294,6 +295,35 @@ export function createPostgresProjectCleanupRepository(
         classifyGovernancePgError(err);
       } finally {
         client.release();
+      }
+    },
+
+    async listReview(): Promise<CleanupReviewRow[]> {
+      const pool = requirePool();
+      try {
+        const [projRes, properties] = await Promise.all([
+          pool.query<{
+            payload: DirectoryProject;
+            row_json: Record<string, unknown>;
+          }>(`SELECT payload, to_jsonb(t) AS row_json FROM public.tlc_projects t ORDER BY official_name ASC`),
+          deps.db.listProperties(),
+        ]);
+        const projects = projRes.rows.map((r) => {
+          const merged: Record<string, unknown> = { ...(r.payload as unknown as Record<string, unknown>) };
+          if (typeof r.row_json?.publication_state === 'string' && r.row_json.publication_state.trim()) {
+            merged.publicationState = r.row_json.publication_state.trim();
+          }
+          if (typeof r.row_json?.archive_reason === 'string' && r.row_json.archive_reason.trim()) {
+            merged.archiveReason = r.row_json.archive_reason.trim();
+          }
+          if (typeof r.row_json?.provenance === 'string' && r.row_json.provenance.trim()) {
+            merged.provenance = r.row_json.provenance.trim();
+          }
+          return merged as unknown as DirectoryProject & { publicationState?: string; provenance?: string };
+        });
+        return buildCleanupReview(projects, properties);
+      } catch (err) {
+        classifyGovernancePgError(err);
       }
     },
 

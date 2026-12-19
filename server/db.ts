@@ -1835,6 +1835,8 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
                COUNT(*)::text AS total,
                COUNT(*) FILTER (
                  WHERE verification_status = 'Verified'
+                   AND COALESCE(payload->>'portfolio', '') = 'Commercial'
+                   AND COALESCE(payload->>'tab', '') IN ('Off Lease', 'Off Out', 'Shop Lease', 'Shop Out', 'Pre - Leased')
                    AND COALESCE(payload->>'approvalStatus', '') = 'Approved'
                    AND availability_status IN ('Available', 'Under Negotiation', 'On Hold', 'Token Received')
                    AND COALESCE(payload->>'archiveStatus', 'Active') != 'Archived'
