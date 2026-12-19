@@ -231,3 +231,14 @@ test('private own listing summaries require an active submitter and exact accoun
     assert.doesNotMatch(JSON.stringify(body),/PRIVATE_|other-account/);
   }
 }));
+
+test('public property media strips private tower labels while retaining approved photos', () => {
+  const raw = { ...gia, towerName: 'West | 999', mediaItems: [{
+    id:'m-fixture', url:'https://example.invalid/photo.jpg', category:'Exterior', scope:'TOWER',
+    projectId:gia.projectId, towerName:'West | 999', approvedForPublic:true, approvalStatus:'Approved',
+  }] } as PropertyItem;
+  const projected = projectPublicProperty(raw);
+  assert.equal(projected.mediaItems?.length, 1);
+  assert.equal(projected.mediaItems?.[0].towerName, undefined);
+  assert.equal(raw.mediaItems?.[0].towerName, 'West | 999');
+});

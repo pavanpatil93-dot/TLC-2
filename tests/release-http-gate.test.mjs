@@ -528,6 +528,9 @@ test('legacy areas and composite addresses never become public floor labels',()=
   for(const raw of ['9','Ground','9th Floor']) assert.equal(publicFloor(raw),raw);
   assert.deepEqual(directoryProjects([{...project,towers:['private']}],false),[{id:'p',division:'Commercial'}]);
   assert.equal('towerName' in directoryMedia([{...media,towerName:'private'}],false)[0],false);
+  assert.equal('towerName' in directoryMedia([{...media,scope:'UNIT',projectId:'p',propertyId:'unit',towerName:'private'}],false)[0],false);
+  assert.equal('towerName' in directoryMedia([{...media,scope:'TOWER',projectId:'p',propertyId:'unit',towerName:'private'}],false)[0],false);
+  assert.equal(directoryMedia([{...media,scope:'TOWER',projectId:'p',towerName:'East Tower'}],false)[0].towerName,'East Tower');
 });
 
 import {confirmedCodes, cachedConfirmation} from '../server/confirmedInventory.ts';
