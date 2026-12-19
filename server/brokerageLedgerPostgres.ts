@@ -220,7 +220,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
   const loadDealDetails = async (client: Pool | PoolClient, dealId: string) => {
     const [receiptsRes, auditRes] = await Promise.all([
       client.query(
-        'SELECT id, received_at, amount, reference, recorded_by FROM public.tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
+        'SELECT id, received_at, amount, reference, recorded_by, side FROM public.tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
         [dealId],
       ),
       client.query(
@@ -234,6 +234,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
       amount: Number(r.amount),
       reference: String(r.reference),
       recordedBy: String(r.recorded_by),
+      side: r.side === 'Client' ? 'Client' : 'Owner',
     }));
     const auditHistory: BrokerageAuditEntry[] = auditRes.rows.map((a: Record<string, unknown>) => ({
       id: String(a.id),
@@ -326,9 +327,9 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           if (existingReceiptIds.has(p.id)) continue;
           try {
             await client.query(
-              `INSERT INTO public.tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy],
+              `INSERT INTO public.tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by, side)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+              [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy, p.side === 'Client' ? 'Client' : 'Owner'],
             );
           } catch (pgErr: any) {
             if (pgErr?.code === '23505') {

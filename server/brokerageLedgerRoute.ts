@@ -288,12 +288,14 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       }
 
       const now = new Date().toISOString();
+      const side: 'Owner' | 'Client' = req.body?.side === 'Client' ? 'Client' : 'Owner';
       const payment: CrmBrokeragePayment = {
         id: `rcpt_${crypto.randomUUID()}`,
         receivedAt,
         amount,
         reference,
         recordedBy: principal.userId ?? principal.role,
+        side,
       };
 
       deal.payments = [...(deal.payments ?? []), payment];
@@ -310,7 +312,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
           amount,
           receivedAt,
           reference,
-          side: req.body?.side === 'Client' ? 'Client' : 'Owner',
+          side,
         },
       });
 
