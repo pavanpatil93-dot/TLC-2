@@ -7,7 +7,11 @@ import { createAuthSessionLookup } from './authSessionRepository.js';
 import { recordTraffic, trafficReport } from './traffic.js';
 import dns from 'dns';
 import { Pool } from 'pg';
-import { createPostgresShortsPublicHost, type ShortsPublicHost } from './tlcShortsPublicHost.mjs';
+import {
+  createPostgresShortsPublicHost,
+  resolveDefaultShortsCursorKey,
+  type ShortsPublicHost,
+} from './tlcShortsPublicHost.mjs';
 import {
   AccountStatus,
   AvailabilityStatus,
@@ -259,7 +263,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
   const pool = config.databaseUrl
     ? new Pool({
         connectionString: sanitizePgConnectionString(config.databaseUrl),
-        ssl: config.databaseUrl.includes('localhost') ? false : { rejectUnauthorized: false },
+        ssl: config.databaseUrl.includes('localhost') || config.databaseUrl.includes('127.0.0.1') ? false : { rejectUnauthorized: false },
         max: config.isVercel ? 5 : 10,
         idleTimeoutMillis: config.isVercel ? 15_000 : 30_000,
         connectionTimeoutMillis: 8_000,
@@ -354,7 +358,11 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
   }
 
   return {
-    publicShorts: createPostgresShortsPublicHost(pool, process.env.TLC_SHORTS_ENABLE_PUBLIC_READ === 'true', process.env.TLC_SHORTS_CURSOR_KEY),
+    publicShorts: createPostgresShortsPublicHost(
+      pool,
+      Boolean(pool) && process.env.TLC_SHORTS_ENABLE_PUBLIC_READ !== 'false',
+      resolveDefaultShortsCursorKey(process.env)
+    ),
     recordTraffic: values => recordTraffic(requirePool(),values),
     trafficReport: days => trafficReport(requirePool(),days),
     isConfigured() {
@@ -1120,10 +1128,23 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async listProjects(): Promise<DirectoryProject[]> {
-      const rows = await safeQuery<{ payload: DirectoryProject }>(
-        `SELECT payload FROM tlc_projects ORDER BY official_name ASC`
-      );
-      return rows.map((r) => r.payload);
+      const rows = await safeQuery<{
+        payload: DirectoryProject;
+        row_json: Record<string, unknown>;
+      }>(`SELECT payload, to_jsonb(t) AS row_json FROM tlc_projects t ORDER BY official_name ASC`);
+      return rows.map((r) => {
+        const merged: Record<string, unknown> = { ...(r.payload as unknown as Record<string, unknown>) };
+        if (typeof r.row_json?.publication_state === 'string' && r.row_json.publication_state.trim()) {
+          merged.publicationState = r.row_json.publication_state.trim();
+        }
+        if (typeof r.row_json?.archive_reason === 'string' && r.row_json.archive_reason.trim()) {
+          merged.archiveReason = r.row_json.archive_reason.trim();
+        }
+        if (typeof r.row_json?.provenance === 'string' && r.row_json.provenance.trim()) {
+          merged.provenance = r.row_json.provenance.trim();
+        }
+        return merged as unknown as DirectoryProject;
+      });
     },
 
     // Atomic state and audit append for private draft records. Publication remains
@@ -1161,7 +1182,16 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
            DO UPDATE SET
              official_name = EXCLUDED.official_name,
              location = EXCLUDED.location,
-             payload = EXCLUDED.payload,
+             payload = EXCLUDED.payload
+               || CASE WHEN tlc_projects.payload ? 'publicationState'
+                       THEN jsonb_build_object('publicationState', tlc_projects.payload->'publicationState')
+                       ELSE '{}'::jsonb END
+               || CASE WHEN tlc_projects.payload ? 'archiveReason'
+                       THEN jsonb_build_object('archiveReason', tlc_projects.payload->'archiveReason')
+                       ELSE '{}'::jsonb END
+               || CASE WHEN tlc_projects.payload ? 'provenance'
+                       THEN jsonb_build_object('provenance', tlc_projects.payload->'provenance')
+                       ELSE '{}'::jsonb END,
              updated_at = NOW()`,
           [
             chunk.map((p) => p.id),
@@ -1193,7 +1223,16 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
              DO UPDATE SET
                official_name = EXCLUDED.official_name,
                location = EXCLUDED.location,
-               payload = EXCLUDED.payload,
+               payload = EXCLUDED.payload
+                 || CASE WHEN tlc_projects.payload ? 'publicationState'
+                         THEN jsonb_build_object('publicationState', tlc_projects.payload->'publicationState')
+                         ELSE '{}'::jsonb END
+                 || CASE WHEN tlc_projects.payload ? 'archiveReason'
+                         THEN jsonb_build_object('archiveReason', tlc_projects.payload->'archiveReason')
+                         ELSE '{}'::jsonb END
+                 || CASE WHEN tlc_projects.payload ? 'provenance'
+                         THEN jsonb_build_object('provenance', tlc_projects.payload->'provenance')
+                         ELSE '{}'::jsonb END,
                updated_at = NOW()`,
             [
               chunk.map((prj) => prj.id),
@@ -1204,11 +1243,12 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             ]
           );
         }
-        // Remove orphaned historical Master Sheet project rows whose index-based IDs shifted, preserving manually added TLC-PRJ-* rows
+        // Remove orphaned historical Master Sheet project rows whose index-based IDs shifted, preserving manually added TLC-PRJ-* rows and Super Admin archived records
         const activeIds = projects.map((prj) => prj.id);
         await client.query(
           `DELETE FROM tlc_projects
            WHERE id LIKE 'prj-%'
+             AND COALESCE(payload->>'publicationState', 'Published') <> 'Archived'
              AND NOT (id = ANY($1::text[]))`,
           [activeIds]
         );

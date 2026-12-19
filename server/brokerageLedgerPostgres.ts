@@ -1,10 +1,16 @@
 import type { Pool, PoolClient } from 'pg';
-import { validateBrokerageReceipt } from '../src/utils/brokerageLedger.js';
 import type { CrmBrokeragePayment, CrmDealStage } from '../src/types/tlc.js';
 import type { BrokerageAuditEntry, BrokerageLedgerStore, PersistentDealRecord } from './brokerageLedgerRoute.js';
 
+export class BrokerageReceiptConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BrokerageReceiptConflictError';
+  }
+}
+
 export const BROKERAGE_LEDGER_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS tlc_crm_deals (
+CREATE TABLE IF NOT EXISTS public.tlc_crm_deals (
   id TEXT PRIMARY KEY,
   lead_id TEXT,
   client_id TEXT,
@@ -28,9 +34,9 @@ CREATE TABLE IF NOT EXISTS tlc_crm_deals (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS tlc_crm_deal_receipts (
+CREATE TABLE IF NOT EXISTS public.tlc_crm_deal_receipts (
   id TEXT PRIMARY KEY,
-  deal_id TEXT NOT NULL REFERENCES tlc_crm_deals(id) ON DELETE CASCADE,
+  deal_id TEXT NOT NULL REFERENCES public.tlc_crm_deals(id) ON DELETE CASCADE,
   received_at TEXT NOT NULL,
   amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
   reference TEXT NOT NULL,
@@ -40,21 +46,17 @@ CREATE TABLE IF NOT EXISTS tlc_crm_deal_receipts (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_tlc_crm_deal_receipt_ref
-  ON tlc_crm_deal_receipts (deal_id, LOWER(TRIM(reference)));
+  ON public.tlc_crm_deal_receipts (deal_id, LOWER(TRIM(reference)));
 
-CREATE TABLE IF NOT EXISTS tlc_crm_deal_audit (
+CREATE TABLE IF NOT EXISTS public.tlc_crm_deal_audit (
   id TEXT PRIMARY KEY,
-  deal_id TEXT NOT NULL REFERENCES tlc_crm_deals(id) ON DELETE CASCADE,
+  deal_id TEXT NOT NULL REFERENCES public.tlc_crm_deals(id) ON DELETE CASCADE,
   action TEXT NOT NULL,
   actor_id TEXT NOT NULL,
   actor_role TEXT NOT NULL,
   timestamp TIMESTAMPTZ NOT NULL,
   details JSONB NOT NULL DEFAULT '{}'::jsonb
 );
-ALTER TABLE tlc_crm_deals ENABLE ROW LEVEL SECURITY;
-ALTER TABLE tlc_crm_deal_receipts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE tlc_crm_deal_audit ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON tlc_crm_deals, tlc_crm_deal_receipts, tlc_crm_deal_audit FROM PUBLIC, anon, authenticated;
 `;
 
 function mapDealRow(
@@ -96,11 +98,11 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
   const loadDealDetails = async (client: Pool | PoolClient, dealId: string) => {
     const [receiptsRes, auditRes] = await Promise.all([
       client.query(
-        'SELECT id, received_at, amount, reference, recorded_by, side FROM tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
+        'SELECT id, received_at, amount, reference, recorded_by FROM public.tlc_crm_deal_receipts WHERE deal_id = $1 ORDER BY created_at ASC',
         [dealId],
       ),
       client.query(
-        'SELECT id, deal_id, action, actor_id, actor_role, timestamp, details FROM tlc_crm_deal_audit WHERE deal_id = $1 ORDER BY timestamp ASC',
+        'SELECT id, deal_id, action, actor_id, actor_role, timestamp, details FROM public.tlc_crm_deal_audit WHERE deal_id = $1 ORDER BY timestamp ASC',
         [dealId],
       ),
     ]);
@@ -110,7 +112,6 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
       amount: Number(r.amount),
       reference: String(r.reference),
       recordedBy: String(r.recorded_by),
-      side: r.side === 'Client' ? 'Client' : 'Owner',
     }));
     const auditHistory: BrokerageAuditEntry[] = auditRes.rows.map((a: Record<string, unknown>) => ({
       id: String(a.id),
@@ -126,7 +127,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
 
   return {
     async listDeals(): Promise<PersistentDealRecord[]> {
-      const dealsRes = await pool.query('SELECT * FROM tlc_crm_deals ORDER BY updated_at DESC');
+      const dealsRes = await pool.query('SELECT * FROM public.tlc_crm_deals ORDER BY updated_at DESC');
       const results: PersistentDealRecord[] = [];
       for (const row of dealsRes.rows) {
         const { payments, auditHistory } = await loadDealDetails(pool, String(row.id));
@@ -136,7 +137,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
     },
 
     async getDeal(id: string): Promise<PersistentDealRecord | null> {
-      const dealsRes = await pool.query('SELECT * FROM tlc_crm_deals WHERE id = $1', [id]);
+      const dealsRes = await pool.query('SELECT * FROM public.tlc_crm_deals WHERE id = $1', [id]);
       if (dealsRes.rows.length === 0) return null;
       const { payments, auditHistory } = await loadDealDetails(pool, id);
       return mapDealRow(dealsRes.rows[0], payments, auditHistory);
@@ -147,7 +148,7 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
       try {
         await client.query('BEGIN');
         await client.query(
-          `INSERT INTO tlc_crm_deals (
+          `INSERT INTO public.tlc_crm_deals (
             id, lead_id, client_id, property_id, broker_id, client_name, property_code,
             project_name, location, transaction, deal_value, brokerage_amount, gst_included,
             brokerage_side, stage, expected_close_date, owner_name, assigned_to, notes, updated_at
@@ -180,43 +181,77 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           ],
         );
 
-        // The INSERT/UPDATE locks the deal row until commit. Read current receipts
-        // under that lock, so another process cannot write a stale balance.
-        const current = await loadDealDetails(client, deal.id);
-        const suppliedAuditIds = new Set(deal.auditHistory.map(a=>a.id));
-        const suppliedPaymentIds = new Set((deal.payments??[]).map(p=>p.id));
-        if (current.auditHistory.some(a=>!suppliedAuditIds.has(a.id)) ||
-            current.payments.some(p=>!suppliedPaymentIds.has(p.id))) {
-          throw Object.assign(new Error('Stale ledger'), {code:'LEDGER_CONFLICT'});
+        // Lock parent deal row across concurrent multi-process receipt writers
+        const lockedDeal = await client.query<{
+          brokerage_amount: string;
+          gst_included: boolean;
+        }>(
+          'SELECT brokerage_amount, gst_included FROM public.tlc_crm_deals WHERE id = $1 FOR UPDATE',
+          [deal.id],
+        );
+        const authoritativeDeal = lockedDeal.rows[0];
+        if (!authoritativeDeal) {
+          throw new Error('Deal write was not confirmed in PostgreSQL.');
         }
-        const persisted = new Set(current.payments.map(p=>p.id));
-        const snapshot = {...deal,payments:[...current.payments]};
+
+        const existingReceiptIdsRes = await client.query<{ id: string }>(
+          'SELECT id FROM public.tlc_crm_deal_receipts WHERE deal_id = $1',
+          [deal.id],
+        );
+        const existingReceiptIds = new Set(existingReceiptIdsRes.rows.map((r) => r.id));
+
         for (const p of deal.payments ?? []) {
-          if (persisted.has(p.id)) continue;
-          if (!validateBrokerageReceipt(snapshot,p).ok)
-            throw Object.assign(new Error('Receipt validation failed'),{code:'LEDGER_CONFLICT'});
-          snapshot.payments.push(p);
-          await client.query(
-            `INSERT INTO tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by, side)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (id) DO NOTHING`,
-            [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy, p.side ?? 'Owner'],
+          if (existingReceiptIds.has(p.id)) continue;
+          try {
+            await client.query(
+              `INSERT INTO public.tlc_crm_deal_receipts (id, deal_id, received_at, amount, reference, recorded_by)
+               VALUES ($1, $2, $3, $4, $5, $6)`,
+              [p.id, deal.id, p.receivedAt, p.amount, p.reference, p.recordedBy],
+            );
+          } catch (pgErr: any) {
+            if (pgErr?.code === '23505') {
+              throw new BrokerageReceiptConflictError(
+                'Duplicate receipt reference already exists for this deal.',
+              );
+            }
+            throw pgErr;
+          }
+        }
+
+        // Enforce database-level overpayment ceiling across concurrent writers
+        const sumRes = await client.query<{ total: string }>(
+          'SELECT COALESCE(SUM(amount), 0)::text AS total FROM public.tlc_crm_deal_receipts WHERE deal_id = $1',
+          [deal.id],
+        );
+        const totalReceived = Number(sumRes.rows[0]?.total ?? 0);
+        const baseBrokerage = Number(authoritativeDeal.brokerage_amount);
+        const totalPayable = authoritativeDeal.gst_included
+          ? Math.round(baseBrokerage * 1.18 * 100) / 100
+          : baseBrokerage;
+        if (totalReceived > totalPayable + 0.01) {
+          throw new BrokerageReceiptConflictError(
+            'Receipt exceeds outstanding brokerage payable.',
           );
         }
 
         for (const a of deal.auditHistory ?? []) {
           await client.query(
-            `INSERT INTO tlc_crm_deal_audit (id, deal_id, action, actor_id, actor_role, timestamp, details)
+            `INSERT INTO public.tlc_crm_deal_audit (id, deal_id, action, actor_id, actor_role, timestamp, details)
              VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
              ON CONFLICT (id) DO NOTHING`,
             [a.id, deal.id, a.action, a.actorId, a.actorRole, a.timestamp, JSON.stringify(a.details)],
           );
         }
 
+        const { payments, auditHistory } = await loadDealDetails(client, deal.id);
+        const refreshedDealRes = await client.query(
+          'SELECT * FROM public.tlc_crm_deals WHERE id = $1',
+          [deal.id],
+        );
         await client.query('COMMIT');
-        return structuredClone(deal);
+        return mapDealRow(refreshedDealRes.rows[0], payments, auditHistory);
       } catch (err) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
         throw err;
       } finally {
         client.release();

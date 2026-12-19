@@ -1,4 +1,5 @@
 import {isPrivateProjectDraft} from './projectDraft.js';
+import {isProjectPubliclyVisible} from './projectCleanup.js';
 import type { DirectoryProject, PropertyMediaItem } from '../src/types/tlc.js';
 
 // Database JSON may contain extra fields even when its declared type is narrow.
@@ -7,7 +8,11 @@ function select<T extends object>(item: T, fields: readonly (keyof T)[]) {
 }
 
 export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
-  const commercial = rows.filter(row => row.division === 'Commercial' && (staff || !isPrivateProjectDraft(row)));
+  const commercial = rows.filter(
+    row =>
+      row.division === 'Commercial' &&
+      (staff || (!isPrivateProjectDraft(row) && isProjectPubliclyVisible(row as any)))
+  );
   return staff ? commercial : commercial.map(row => ({...select(row, [
     'id','officialName','alternateName','developerId','developerName','division','category',
     'subcategory','zone','locality','sublocality','reraNumber','verificationStatus',

@@ -6,8 +6,7 @@ import { createMasterSheetService, MasterSheetService } from './masterSheet.js';
 import { createTlcApiApp } from './app.js';
 import { selectCommercialOperationalRows } from './operationalInventoryScope.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
-import type { ProjectCleanupRepository } from './projectCleanupRoute.js';
-import { buildCleanupReview } from './projectCleanupReview.js';
+import { createPostgresProjectCleanupRepository } from './projectCleanupPostgres.js';
 
 export interface TlcServerRuntime {
   config: ServerRuntimeConfig;
@@ -53,24 +52,14 @@ export function getServerRuntime(): TlcServerRuntime {
       }
     },
   };
-  const projectCleanupRepo: ProjectCleanupRepository = {
-    mutationsEnabled: false,
-    listReview: async () => {
-      if (!db.isConfigured() || !masterSheet.isConfigured() || !masterSheet.isAuthorizedSheet()) throw Error('Unavailable');
-      const [live, stored, properties] = await Promise.all([
-        masterSheet.fetchActiveProjects(false), db.listProjects(), db.listProperties(),
-      ]);
-      if (!live.projects.some(p => p.division === 'Commercial')) throw Error('Unavailable');
-      const directory = [...live.projects, ...stored.filter(p => !p.id.startsWith('prj-'))];
-      const edited = await db.applyProjectEdits(directory);
-      return buildCleanupReview(edited, properties);
-    },
-    getProjectForCleanup: async () => null,
-    saveProjectGovernance: async (_project, _audit) => {
-      throw new Error('Project governance persistence is not yet enabled on this runtime.');
-    },
-  };
+  const rawPool = db.getRawPool?.() ?? null;
+  const projectCleanupRepo = createPostgresProjectCleanupRepository({
+    pool: rawPool,
+    db,
+    masterSheet,
+  });
   const app = createTlcApiApp({
+    pgPool: rawPool ?? undefined,
     config,
     authService,
     db,

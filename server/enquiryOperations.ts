@@ -3,6 +3,7 @@ import { UserRole, type DirectoryProject, type PropertyEnquiry, type PropertyIte
 import type { AuthenticatedPrincipal } from './roles.js';
 import { findProjectBySlugOrId } from './og.js';
 import { isPrivateProjectDraft } from './projectDraft.js';
+import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
 import { isVerifiedPublicAvailable } from './projections.js';
 import { primaryAmountForProperty } from '../src/utils/calculations.js';
@@ -66,7 +67,7 @@ export function resolveEnquiryProject(sources: DirectoryProject[], effective: Di
   } catch {return null;}
   if(candidates.length!==1) return null;
   const id=candidates[0], before=sources.filter(p=>p.id===id), after=effective.filter(p=>p.id===id);
-  if(before.length!==1||after.length!==1||before[0].division!=='Commercial'||after[0].division!=='Commercial'||isPrivateProjectDraft(after[0])) return null;
+  if(before.length!==1||after.length!==1||before[0].division!=='Commercial'||after[0].division!=='Commercial'||isPrivateProjectDraft(after[0])||!isProjectPubliclyVisible(after[0] as any)) return null;
   return after[0];
 }
 

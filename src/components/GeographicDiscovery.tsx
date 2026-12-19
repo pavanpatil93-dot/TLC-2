@@ -4,23 +4,15 @@ import {buildPublicGeography,type GeographyGroup} from '../utils/publicGeography
 import {GROUP_PAGE_SIZE,GROUP_LISTING_PAGE_SIZE} from '../utils/publicPagination';
 import {useBoundedPage} from '../utils/useBoundedPage';
 import {PublicPagination} from './PublicPagination';
-import {buildRecordedPlot} from '../utils/geoMap';
 
 interface Props{scope:string;filtered:readonly PropertyItem[];inventory:readonly PropertyItem[];projects:readonly DirectoryProject[];inventoryLoadError:unknown;onOpenProperty:(p:PropertyItem)=>void;}
 export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,projects,inventoryLoadError,onOpenProperty})=>{
   const data=useMemo(()=>buildPublicGeography(filtered,inventory,projects),[filtered,inventory,projects]);
   const [market,setMarket]=useState('All');
-  const [viewMode,setViewMode]=useState<'corridor'|'recorded'|'list'>('corridor');
-  const [plotSelection,setPlotSelection]=useState<{scope:string;keys:string[]}|null>(null);
+  const [viewMode,setViewMode]=useState<'corridor'|'list'>('corridor');
   const selected=data.markets.some(m=>m.market===market)?market:'All';
-  const groups=useMemo(()=>data.groups.filter(g=>selected==='All'||g.market===selected),[data,selected]);
-  const plot=useMemo(()=>buildRecordedPlot(groups),[groups]);
-  const plotScope=JSON.stringify([scope,selected]);
-  const picked=plotSelection?.scope===plotScope?plotSelection.keys:[];
-  const plottedKeys=new Set(plot.flatMap(cell=>cell.groups.map(g=>g.key)));
-  const pickedGroups=groups.filter(g=>picked.includes(g.key)&&plottedKeys.has(g.key));
-  const visibleGroups=viewMode==='recorded'&&pickedGroups.length?pickedGroups:groups;
-  const groupPage=useBoundedPage(visibleGroups,JSON.stringify([scope,selected,viewMode,pickedGroups.map(g=>g.key)]),GROUP_PAGE_SIZE);
+  const groups=data.groups.filter(g=>selected==='All'||g.market===selected);
+  const groupPage=useBoundedPage(groups,JSON.stringify([scope,selected]),GROUP_PAGE_SIZE);
   return <section aria-label="Geographic property discovery" className="space-y-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5">
     <div className="space-y-1"><h2 className="text-base font-semibold">Explore by location</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Project groups from your current search. Recorded map links are not independently verified building locations.</p></div>
     {inventoryLoadError?<p role="alert" className="text-xs text-[#92400E] dark:text-[#FCD34D]">Location summaries unavailable until inventory refresh succeeds.</p>:<>
@@ -29,20 +21,7 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
         <div className="rounded-lg border p-3"><strong className="block text-lg">{data.markets.length}</strong>Location groups</div>
         <div className="rounded-lg border p-3"><strong className="block text-lg">{data.recordedCount}</strong>Groups with recorded coordinates</div>
       </div>
-      <div role="group" aria-label="Geographic discovery view" className="flex flex-wrap gap-2">{(['corridor','recorded','list'] as const).map(mode=><button key={mode} type="button" aria-pressed={viewMode===mode} onClick={()=>{setViewMode(mode);setPlotSelection(null)}} className={`min-h-11 rounded-lg border px-3 text-xs font-semibold ${viewMode===mode?'bg-[#202629] text-white':'bg-white text-[#202629]'}`}>{mode==='corridor'?'Corridor Map':mode==='recorded'?'Recorded locations':'List View'}</button>)}</div>
-      {viewMode==='recorded'&&<div className="space-y-3 rounded-xl border p-3">
-        <h3 className="font-semibold text-sm">Recorded coordinate plot</h3>
-        <p className="text-xs">North-up geographic positions from current public listings, not independently verified building locations. No street basemap is loaded.</p>
-        {plot.length===0?<p role="status" className="rounded-lg border p-3 text-sm">No eligible recorded coordinates. Browse the matching listings below.</p>:<>
-          <div className="relative mx-auto aspect-square w-full max-w-[28rem] rounded-xl border bg-[#F8F7F4] text-[#202629]" role="group" aria-label="Recorded geographic locations">
-            <span className="absolute left-3 top-2 text-xs font-semibold" aria-hidden="true">↑ N</span>
-            <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,#dedbd6_1px,transparent_1px),linear-gradient(to_bottom,#dedbd6_1px,transparent_1px)] bg-[size:20%_20%]" aria-hidden="true"/>
-            {plot.map(cell=><button key={cell.key} type="button" aria-label={cell.groups.map(g=>g.name).join(', ')+' — '+cell.groups.length+' recorded project groups'} aria-pressed={pickedGroups.length>0&&cell.groups.every(g=>picked.includes(g.key))} style={{left:cell.x+'%',top:cell.y+'%'}} onClick={()=>setPlotSelection({scope:plotScope,keys:cell.groups.map(g=>g.key)})} className="absolute z-10 -translate-x-1/2 -translate-y-1/2 min-h-11 min-w-11 rounded-full border-2 border-white bg-[#E96932] px-2 text-xs font-bold text-[#202629] shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#202629] aria-pressed:ring-2 aria-pressed:ring-[#202629]">{cell.groups.length}</button>)}
-          </div>
-          <p role="status" className="text-xs">{pickedGroups.length?pickedGroups.length+' project groups selected below.':plot.reduce((n,c)=>n+c.groups.length,0)+' recorded project groups. Select a marker to show its listings.'}</p>
-          {pickedGroups.length>0&&<button type="button" onClick={()=>setPlotSelection(null)} className="min-h-11 rounded-lg border px-3 text-sm font-semibold">Show all matching locations</button>}
-        </>}
-      </div>}
+      {data.markets.length > 0 && <div role="group" aria-label="Geographic discovery view" className="flex flex-wrap gap-2">{(['corridor','list'] as const).map(mode=><button key={mode} type="button" aria-pressed={viewMode===mode} onClick={()=>setViewMode(mode)} className={`min-h-11 rounded-lg border px-3 text-xs font-semibold ${viewMode===mode?'bg-[#202629] text-white':'bg-white text-[#202629]'}`}>{mode==='corridor'?'Corridor Map':'List View'}</button>)}</div>}
       {data.markets.length > 0 && viewMode==='corridor' && (
         <div className="rounded-xl border border-[#E6E3DD] bg-[#FCFBF9] p-3 space-y-2">
           <div className="flex items-center justify-between text-xs">
@@ -54,7 +33,7 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
               <button
                 key={`pin-${m.market}`}
                 type="button"
-                onClick={() => {setMarket(m.market);setPlotSelection(null)}}
+                onClick={() => setMarket(m.market)}
                 className={`flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition-colors ${
                   selected === m.market
                     ? 'bg-[#E96932] border-[#E96932] text-[#121619] font-semibold'
@@ -74,7 +53,7 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
         <div className="flex flex-wrap gap-2" role="group" aria-label="Interactive micro-market map filter">
           <button
             type="button"
-            onClick={() => {setMarket('All');setPlotSelection(null)}}
+            onClick={() => setMarket('All')}
             className={`min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
               selected === 'All'
                 ? 'bg-[#E96932] border-[#E96932] text-[#121619]'
@@ -99,7 +78,7 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
           ))}
         </div>
       )}
-      <div className="space-y-1"><label htmlFor="geo-market" className="text-xs font-semibold">Micro-market summary</label><select id="geo-market" value={selected} onChange={e=>{setMarket(e.target.value);setPlotSelection(null);}} className="w-full min-h-11 rounded-lg border bg-transparent px-3 text-sm"><option value="All">All matching locations</option>{data.markets.map(m=><option key={m.market} value={m.market}>{m.market} ({m.listingCount} listings)</option>)}</select></div>
+      <div className="space-y-1"><label htmlFor="geo-market" className="text-xs font-semibold">Micro-market summary</label><select id="geo-market" value={selected} onChange={e=>{setMarket(e.target.value);}} className="w-full min-h-11 rounded-lg border bg-transparent px-3 text-sm"><option value="All">All matching locations</option>{data.markets.map(m=><option key={m.market} value={m.market}>{m.market} ({m.listingCount} listings)</option>)}</select></div>
       {data.markets.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th scope="col" className="p-2">Micro-market</th><th scope="col" className="p-2">Listings</th><th scope="col" className="p-2">Verified &amp; available</th><th scope="col" className="p-2">Project groups</th></tr></thead><tbody>{data.markets.filter(m=>selected==='All'||m.market===selected).map(m=><tr key={m.market} className="border-t"><th scope="row" className="p-2 font-medium">{m.market}</th><td className="p-2">{m.listingCount}</td><td className="p-2">{m.verifiedAvailableCount}</td><td className="p-2">{m.projectGroupCount}</td></tr>)}</tbody></table></div>}
       {data.excludedCount>0&&<p role="status" className="text-xs">Some matching records were excluded because their public identity could not be safely resolved.</p>}
       <div className="grid gap-2 sm:grid-cols-2">{groupPage.items.map(g=><article key={g.key} className="min-w-0 rounded-lg border p-3 space-y-2">

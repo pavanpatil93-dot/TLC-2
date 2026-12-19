@@ -11,11 +11,23 @@ export interface ProjectCleanupRecord {
 }
 
 export interface ProjectCleanupAuditEntry {
+  id?: number;
   projectId: string;
   action: 'archive' | 'restore' | 'verify' | 'publish';
   actorId: string;
   reason?: string;
   timestamp: string;
+}
+
+export class ProjectGovernanceUnavailableError extends Error {
+  public readonly statusCode = 503;
+  public readonly code: string;
+
+  constructor(message: string, code = 'GOVERNANCE_UNAVAILABLE') {
+    super(message);
+    this.name = 'ProjectGovernanceUnavailableError';
+    this.code = code;
+  }
 }
 
 export function isProjectPubliclyVisible(project: ProjectCleanupRecord): boolean {

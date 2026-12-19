@@ -183,7 +183,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
           />
         );
       case 'shorts':
-        return <ShortsScreen key={JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, portalView])} />;
+        return <ShortsScreen key={`${activeAccount.id}:${activeAccount.role}:${activeAccount.status}`} />;
       case 'flex':
         return <FlexCoworkingScreen />;
       case 'services':
