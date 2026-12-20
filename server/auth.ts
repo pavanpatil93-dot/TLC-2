@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { authCallbackUrl } from './authRedirect.js';
 import { revokeCurrentSession } from './authLogout.js';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
-import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
+import { ServerRuntimeConfig } from './config.js';
 import {
   AuthenticatedPrincipal,
   isAllowedPublicRegistrationRole,
@@ -100,19 +100,15 @@ export async function buildPrincipalFromSupabaseUser(
   const userMeta = (user.user_metadata ?? {}) as Record<string, unknown>;
   const dbProfile = profileLookup ? await profileLookup(user.id, email) : null;
 
-  // Role precedence: DB authoritative profile > Supabase app_metadata (server-managed) > restricted user_metadata
-  // Personal-email staff require an allowlisted exact address AND an authoritative, matching profile.
-  const rawRoleCandidate = dbProfile?.role ?? appMeta.role ?? (isStaffRole(normalizeRole(userMeta.role)) ? UserRole.CLIENT : userMeta.role) ?? UserRole.CLIENT;
-  const resolvedRole = resolveAuthoritativeRole(rawRoleCandidate, email);
-  const personalStaff = isStaffRole(resolvedRole) && !email.endsWith(STAFF_EMAIL_DOMAIN);
-  const matchingProfile = dbProfile?.userId === user.id && dbProfile.email?.trim().toLowerCase() === email &&
-    dbProfile.status === 'Active' && dbProfile.role === rawRoleCandidate;
-  const authoritativeRole = isStaffRole(resolvedRole) &&
-    (!user.email_confirmed_at || (!dbProfile && !appMeta.role) || (personalStaff && !matchingProfile))
-      ? UserRole.CLIENT : resolvedRole;
-
-  const statusCandidate = dbProfile?.status ?? appMeta.status ?? userMeta.account_status ?? 'Active';
-  const status = normalizeAccountStatus(statusCandidate);
+  // Only a verified identity bound to the current active database row can act as staff.
+  const resolvedRole = resolveAuthoritativeRole(dbProfile?.role ?? appMeta.role, email);
+  const matchingProfile = !!user.id && dbProfile?.userId === user.id &&
+    dbProfile.email?.trim().toLowerCase() === email && dbProfile.status === 'Active' &&
+    normalizeRole(dbProfile.role) === resolvedRole;
+  const authoritativeRole = isStaffRole(resolvedRole) && (!user.email_confirmed_at || !matchingProfile)
+    ? UserRole.CLIENT : resolvedRole;
+  const status = normalizeAccountStatus(dbProfile ? dbProfile.status :
+    appMeta.status ?? (resolvedRole === UserRole.CLIENT ? 'Active' : 'Pending Approval'));
 
   const phoneRaw = dbProfile?.phone || user.phone || String(userMeta.phone || '');
   const phoneDigits = phoneRaw.replace(/\D/g, '').slice(-10);
@@ -233,7 +229,7 @@ export function createSupabaseAuthService(
         return {
           ok: false,
           statusCode: 403,
-          message: 'TLC Team & Admin sign-in requires a verified work email or explicitly approved personal account.',
+          message: 'TLC Team & Admin sign-in requires an approved account with a confirmed email address.',
         };
       }
 
@@ -337,7 +333,10 @@ export function createSupabaseAuthService(
         };
       }
 
-      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      // Registration can only persist the public role checked above.
+      const identity = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+      const principal: AuthenticatedPrincipal = { ...identity, role: payload.role,
+        status: needsApproval ? 'Pending Approval' : 'Active' };
 
       if (!data.session) {
         return {
@@ -687,7 +686,8 @@ export function createAuthMiddlewares(authService: AuthService) {
         });
         return;
       }
-      if (req.principal.status === 'Suspended' || !check(req.principal)) {
+      if (req.principal.status === 'Suspended' ||
+          (isStaffRole(req.principal.role) && (req.principal.status !== 'Active' || req.principal.tokenVerified !== true)) || !check(req.principal)) {
         res.status(403).json({
           ok: false,
           code: 'FORBIDDEN',

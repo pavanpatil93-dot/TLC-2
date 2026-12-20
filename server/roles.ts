@@ -1,5 +1,4 @@
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
-import { STAFF_EMAIL_DOMAIN } from './config.js';
 
 export type ServerRoleCategory = 'guest' | 'client' | 'owner' | 'broker' | 'admin';
 
@@ -27,22 +26,8 @@ const INTERNAL_STAFF_ROLES = new Set<UserRole>([
   UserRole.READ_ONLY,
 ]);
 
-const APPROVAL_ROLES = new Set<UserRole>([
-  UserRole.SUPER_ADMIN,
-  UserRole.ADMIN,
-  UserRole.COMMERCIAL_MANAGER,
-  UserRole.RESIDENTIAL_MANAGER,
-  UserRole.INVENTORY_MANAGER,
-]);
-
-const CONFIDENTIAL_VAULT_ROLES = new Set<UserRole>([
-  UserRole.SUPER_ADMIN,
-  UserRole.ADMIN,
-  UserRole.COMMERCIAL_MANAGER,
-  UserRole.RESIDENTIAL_MANAGER,
-  UserRole.INVENTORY_MANAGER,
-  UserRole.SALES_EXECUTIVE,
-]);
+const APPROVAL_ROLES = new Set([...INTERNAL_STAFF_ROLES].filter(role => role !== UserRole.READ_ONLY) as UserRole[]);
+const CONFIDENTIAL_VAULT_ROLES = APPROVAL_ROLES;
 
 const PUBLIC_SELF_REGISTER_ROLES = new Set<UserRole>([
   UserRole.CLIENT,
@@ -123,30 +108,16 @@ export function isAllowedPublicRegistrationRole(role: UserRole): boolean {
   return PUBLIC_SELF_REGISTER_ROLES.has(role);
 }
 
-// Explicit server-managed exceptions; Gmail users can never self-register as staff.
-function listedEmail(value: string | undefined, email: string): boolean {
-  return (value ?? '').split(',').some(item => item.trim().toLowerCase() === email && email !== '');
-}
-export function isAuthorizedPersonalStaffEmail(email: string): boolean {
-  const clean = email.trim().toLowerCase();
-  return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@gmail\.com$/.test(clean) &&
-    listedEmail(process.env.TLC_AUTHORIZED_PERSONAL_STAFF, clean);
-}
+// Syntax only. Staff authorization requires a matching approved profile in auth.ts.
 export function isAllowedTeamEmail(email: string): boolean {
-  const clean = email.trim().toLowerCase();
-  return clean.endsWith(STAFF_EMAIL_DOMAIN) ||
-    listedEmail(process.env.TLC_AUTHORIZED_PERSONAL_ADMINS, clean) || isAuthorizedPersonalStaffEmail(clean);
+  if (typeof email !== 'string') return false;
+  const value = email.trim();
+  return value.length <= 254 && /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(value);
 }
+
 export function resolveAuthoritativeRole(candidateRole: unknown, email: string): UserRole {
-  const normalized = normalizeRole(candidateRole);
-  const clean = email.trim().toLowerCase();
-  if (normalized === UserRole.ADMIN && listedEmail(process.env.TLC_AUTHORIZED_PERSONAL_ADMINS, clean)) return normalized;
-  if (INTERNAL_STAFF_ROLES.has(normalized) && !clean.endsWith(STAFF_EMAIL_DOMAIN)) {
-    if (normalized !== UserRole.SUPER_ADMIN && normalized !== UserRole.ADMIN &&
-        normalized !== UserRole.RESIDENTIAL_MANAGER && isAuthorizedPersonalStaffEmail(clean)) return normalized;
-    return UserRole.CLIENT;
-  }
-  return normalized;
+  const role = normalizeRole(candidateRole);
+  return isStaffRole(role) && !isAllowedTeamEmail(email) ? UserRole.CLIENT : role;
 }
 
 export function getRoleCategory(role: UserRole): ServerRoleCategory {

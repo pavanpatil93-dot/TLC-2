@@ -1,3 +1,4 @@
+import { reviewDue } from '../utils/reviewDue';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -109,7 +110,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
   const [submittedMessageText, setSubmittedMessageText] = useState<string | null>(null);
 
   // Access guard (belt-and-suspenders in addition to router check)
-  if (!canAccessReverificationInventory(activeAccount.role)) {
+  if (!canAccessReverificationInventory(activeAccount.role, activeAccount.status)) {
     return (
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-3">
         <AlertTriangle className="w-6 h-6 text-[#D97706] mx-auto" />
@@ -129,8 +130,8 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
   }
 
   const reverificationItems = useMemo(
-    () => properties.filter(isReverificationRequiredProperty),
-    [properties]
+    () => properties.filter(item => isReverificationRequiredProperty(item) || (canApprove && reviewDue(item))),
+    [properties, canApprove]
   );
 
   const confirmedCount = useMemo(
@@ -301,7 +302,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
             Master Sheet Snapshot ({AUTHORIZED_MASTER_SHEET_ID.slice(0, 12)}…) · Registered Brokers &amp; Admins Only
           </div>
           <h2 className="mt-1 text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-            Reverification Required Inventory
+            {isAdmin ? 'Property Verification Centre' : 'Reverification Required Inventory'}
           </h2>
           <p className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
             Historical listings whose current availability and commercials require TLC reconfirmation before client commitment. Sold, leased, and withdrawn listings are excluded.
@@ -681,7 +682,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                       <span>{item.furnishing || 'Furnishing Not Specified'}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num tabular-nums">
-                        Last Verified: {item.lastVerifiedDate?.trim() || 'Not Yet Verified'}
+                        {canApprove && reviewDue(item) && <strong>Follow-up due · </strong>}Last Verified: {item.lastVerifiedDate?.trim() || 'Not Yet Verified'}
                       </span>
                     </div>
                   </div>

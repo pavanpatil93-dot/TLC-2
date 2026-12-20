@@ -16,6 +16,7 @@ const APPROVAL_ROLES = new Set<UserRole>([
   UserRole.COMMERCIAL_MANAGER,
   UserRole.RESIDENTIAL_MANAGER,
   UserRole.INVENTORY_MANAGER,
+  UserRole.SALES_EXECUTIVE,
 ]);
 
 const UPLOAD_ROLES = new Set<UserRole>([
@@ -86,7 +87,8 @@ export function canAccessRoute(role: UserRole, route: AppRoute): boolean {
   return INTERNAL_STAFF_ROLES.has(role);
 }
 
-export function canAccessReverificationInventory(role: UserRole): boolean {
+export function canAccessReverificationInventory(role: UserRole, status?: AccountStatus): boolean {
+  if (status !== 'Active') return false;
   const category = getPrimaryRoleCategory(role);
   return category === 'broker' || category === 'admin';
 }
@@ -131,6 +133,7 @@ export function rolePermissionsList(role: UserRole): string[] {
         'Manage Users & Enquiries',
         'View Confidential Contacts',
       ];
+    case UserRole.SALES_EXECUTIVE:
     case UserRole.COMMERCIAL_MANAGER:
     case UserRole.RESIDENTIAL_MANAGER:
     case UserRole.INVENTORY_MANAGER:
@@ -139,8 +142,7 @@ export function rolePermissionsList(role: UserRole): string[] {
         'Verify & Publish Listings',
         'Manage Enquiries',
       ];
-    case UserRole.SALES_EXECUTIVE:
-      return ['Manage Inventory & Enquiries', 'Schedule Site Visits', 'View Approved Contacts'];
+    
     case UserRole.BROKER:
       return ['Explore & Share Inventory', 'Post Properties', 'TLC Connect & Enquiries'];
     case UserRole.OWNER:

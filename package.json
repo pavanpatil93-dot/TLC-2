@@ -10,7 +10,7 @@
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
     "build": "npm run test:auth && npm run test:projects && npm run test:ai && npm run test:dev-handoff && tsc --noEmit && vite build",
-    "test:auth": "tsx --test tests/auth-session.test.ts",
+    "test:auth": "tsx --test tests/auth-session.test.ts tests/personal-staff-access.test.ts",
     "lint": "tsc --noEmit",
     "preview": "NODE_ENV=production tsx server.ts",
     "test:projects": "node --import tsx --test tests/project-directory.test.ts tests/project-draft.test.ts tests/project-contact-directory.test.ts tests/database-publication.test.ts",

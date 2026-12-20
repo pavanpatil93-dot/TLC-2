@@ -1099,7 +1099,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
     const sessionGeneration = getSessionGeneration();
     const canSeeBrokerData =
-      canAccessReverificationInventory(principal.role) ||
+      canAccessReverificationInventory(principal.role, principal.status) ||
       canAccessTlcConnect(principal.role, principal.status);
     const isStaff = isInternalStaffRole(principal.role);
     const canAdminUsers = canApprovePublish(principal.role);
@@ -2062,7 +2062,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     property,
     note
   ) => {
-    if (!canAccessReverificationInventory(activeAccount.role)) {
+    if (!canAccessReverificationInventory(activeAccount.role, activeAccount.status)) {
       notify('Only registered Brokers and Admins can request property reverification.', 'warning');
       return { ok: false, message: 'Unauthorized role.' };
     }
