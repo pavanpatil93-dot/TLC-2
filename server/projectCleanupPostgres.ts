@@ -1,3 +1,4 @@
+import { buildCleanupReview } from './projectCleanupReview.js';
 import type { Pool } from 'pg';
 import type { DirectoryProject, PropertyItem } from '../src/types/tlc.js';
 import type { TlcDataRepository } from './db.js';
@@ -18,7 +19,7 @@ export function normalizeGovernanceProjectKey(name: string): string {
 
 export interface PostgresProjectCleanupDeps {
   pool: Pool | null;
-  db: Pick<TlcDataRepository, 'isConfigured' | 'listProperties'>;
+  db: Pick<TlcDataRepository, 'isConfigured' | 'listProperties'> & Partial<Pick<TlcDataRepository, 'listProjects'>>;
   masterSheet?: Pick<MasterSheetService, 'isConfigured' | 'isAuthorizedSheet' | 'fetchActiveProjects'>;
 }
 
@@ -139,6 +140,11 @@ export function createPostgresProjectCleanupRepository(
   }
 
   return {
+    async listReview() {
+      if (!deps.db.listProjects) throw new ProjectGovernanceUnavailableError('Project directory review unavailable.');
+      const [projects,properties]=await Promise.all([deps.db.listProjects(),deps.db.listProperties()]);
+      return buildCleanupReview(projects,properties);
+    },
     async getProjectForCleanup(projectId: string): Promise<ProjectCleanupRecord | null> {
       const resolved = await resolveStoredOrSheetProject(projectId);
       if (!resolved) return null;
