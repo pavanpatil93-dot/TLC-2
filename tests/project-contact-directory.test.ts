@@ -37,9 +37,13 @@ async function request(opts:{actor?:unknown;path?:string;method?:string;body?:un
  try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');const resp=await fetch('http://127.0.0.1:'+a.port+(opts.path??'/api/admin/project-contacts'),{method:opts.method??'GET',headers:{Authorization:'Bearer synthetic','Content-Type':'application/json'},...(opts.body===undefined?{}:{body:JSON.stringify(opts.body)})});return {status:resp.status,body:await resp.json(),cache:resp.headers.get('cache-control'),reads,writes};}
  finally{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
 }
-test('HTTP private directory requires verified active Super Admin and paginates without writes',async()=>{
- for(const actor of [null,principal(UserRole.ADMIN),principal(UserRole.DEVELOPER),principal(UserRole.SUPER_ADMIN,'Suspended'),principal(UserRole.SUPER_ADMIN,'Active',false)]){
+test('HTTP private directory requires verified active approval staff and paginates without writes',async()=>{
+ for(const actor of [null,principal(UserRole.READ_ONLY),principal(UserRole.ADMIN,'Pending Approval'),principal(UserRole.DEVELOPER),principal(UserRole.SUPER_ADMIN,'Suspended'),principal(UserRole.SUPER_ADMIN,'Active',false)]){
    const r=await request({actor});assert.ok([401,403].includes(r.status));assert.equal(r.reads,0);
+ }
+ for(const role of [UserRole.ADMIN,UserRole.SALES_EXECUTIVE]){
+   const allowed=await request({actor:principal(role)});
+   assert.equal(allowed.status,200);assert.equal(allowed.writes,0);
  }
  const r=await request({path:'/api/admin/project-contacts?offset=1&limit=1'});
  assert.equal(r.status,200);assert.match(r.cache||'',/no-store/);assert.equal(r.body.total,2);assert.equal(r.body.items.length,1);assert.equal(r.body.items[0].phone,sourcing.phone);assert.equal(r.writes,0);

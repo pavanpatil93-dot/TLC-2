@@ -14,7 +14,7 @@ async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'u
   let saves = 0, resolutions = 0, audits = 0, sheetCalls = 0;
   const deps = {
     config: { isProduction: false, resolvedAllowedOrigins: [] },
-    authService: { verifyAccessToken: async () => mode === 'unauthenticated' ? null : ({id:'admin-fixture', email:'admin@example.invalid', name:'Fixture Admin', role:UserRole.SUPER_ADMIN, status:'Active'}) },
+    authService: { verifyAccessToken: async () => mode === 'unauthenticated' ? null : ({id:'admin-fixture',tokenVerified:true, email:'admin@example.invalid', name:'Fixture Admin', role:UserRole.SUPER_ADMIN, status:'Active'}) },
     db: {
       getPropertyByIdOrCode: async () => existing,
       commitPropertyChange: async (_old: PropertyItem,p: PropertyItem) => { saves++; if(mode === 'stale')return null; if(mode === 'unpublished')return {...p,approvalStatus:'Pending Review'}; resolutions++;audits++;return p; },
@@ -440,7 +440,7 @@ test('public runtime refuses contradictory primary asking amount and sale mirror
 });
 test('actual runtime sync write interlock prevents all importer calls',async()=>{
   let calls=0;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',role:UserRole.SUPER_ADMIN,status:'Active'})},
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',tokenVerified:true,role:UserRole.SUPER_ADMIN,status:'Active'})},
     db:{listProperties:async()=>{calls++;throw Error('unexpected read');},bulkUpsertProperties:async()=>{calls++;throw Error('unexpected write');}},
     masterSheet:{isAuthorizedSheet:()=>true,syncAll:async()=>{calls++;throw Error('unexpected sync');}}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
@@ -467,7 +467,7 @@ test('shared commercial price helper preserves valid preleased asking amount and
 
 test('runtime recovery interlock refuses unsafe incomplete imports without accessing repository',async()=>{
   let calls=0;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',role:UserRole.SUPER_ADMIN,status:'Active'})},
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',tokenVerified:true,role:UserRole.SUPER_ADMIN,status:'Active'})},
     db:{getIncompleteInventoryState:async()=>{calls++;throw Error('unexpected read');},upsertProperty:async()=>{calls++;throw Error('unexpected write');}},masterSheet:{}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
@@ -478,7 +478,7 @@ test('runtime recovery interlock refuses unsafe incomplete imports without acces
 
 async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'|'Suspended'='Active',existing:PropertyItem=fixture,publish=false,inventory:PropertyItem[]=[]){
   let writes=0;let candidate:PropertyItem|undefined;let companion:PropertyItem|undefined;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',email:'actor@example.invalid',name:'Fixture Actor',role,status})},
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',tokenVerified:true,email:'actor@example.invalid',name:'Fixture Actor',role,status})},
     db:{listProperties:async()=>inventory,getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem,_audit:unknown,second?:PropertyItem)=>{writes++;candidate=p;companion=second;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{confirmedInventoryCodes:async()=>new Set()}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
