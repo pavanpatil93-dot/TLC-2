@@ -103,7 +103,7 @@ export function createProjectCleanupRouter(repo: ProjectCleanupRepository): expr
         if (row.duplicate) counts.duplicates++;
       }
       const rows = queue === 'all' ? all : all.filter(row => queue === 'duplicates' ? row.duplicate : row.queue === queue);
-      res.json({ok:true,items:rows.slice(offset,offset+limit),total:rows.length,counts,offset,limit,mutationsEnabled:false});
+      res.json({ok:true,items:rows.slice(offset,offset+limit),total:rows.length,counts,offset,limit,mutationsEnabled:repo.mutationsEnabled !== false});
     } catch {
       res.status(503).json({ok:false,code:'CLEANUP_REVIEW_UNAVAILABLE'});
     }
