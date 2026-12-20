@@ -77,7 +77,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               </span>
             </>
           ) : (
-            <BrandedMediaPlaceholder label="Project photos coming soon" />
+            <BrandedMediaPlaceholder label="Photos on request" />
           )}
         </button>
 

@@ -271,6 +271,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [brokerName,setBrokerName]=useState('');
   const [brokerPhone,setBrokerPhone]=useState('');
   const [originalEdit,setOriginalEdit]=useState<PropertyItem|null>(null);
+  const identityLocked = originalEdit?.approvalStatus === 'Approved' || Boolean(originalEdit?.databasePublicationApprovedAt);
   const [ownerName, setOwnerName] = useState('');
   const [ownerPhone, setOwnerPhone] = useState('');
   const [source, setSource] = useState(() =>
@@ -1264,7 +1265,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <Choices label="Transaction type" options={['Lease','Sale','Pre-Leased']} value={picked?transaction:''}
                   choose={tx=>{selectKind(tx,propertyType);setPicked(true)}}/>
                 {picked && <><strong>Property type</strong>
-                  <Choices label="Property type" options={COMMERCIAL_ASSET_CATEGORIES} value={kindPicked?propertyType:''}
+                  <Choices label="Property type" options={COMMERCIAL_ASSET_CATEGORIES.filter(kind=>kind!=='Commercial Land')} value={kindPicked?propertyType:''}
                     choose={kind=>{selectKind(transaction,kind);setKindPicked(true)}}/></>}
               </div>}
 
@@ -1300,9 +1301,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
                 <div>
                   <label className="block font-medium mb-1">Pune Micro-Market *</label>
-                  <input type="search" aria-label="Pune locality" placeholder="Type a locality" className="min-h-11 w-full rounded-lg border bg-transparent px-3 text-base"
+                  {identityLocked && <p className="mb-2">Published listing · Project, locality and transaction are locked.</p>}
+                  <input readOnly={identityLocked} type="search" aria-label="Pune locality" placeholder="Type a locality" className="min-h-11 w-full rounded-lg border bg-transparent px-3 text-base"
                     value={location} onFocus={()=>setLocalSearch(true)} onChange={e=>{setLocation(e.target.value);setSelectedProjectId('');setLocalSearch(true)}}/>
-                  {localSearch && <Choices label="Matching localities" options={CANONICAL_PUNE_LOCATIONS.filter(x=>x.toLowerCase().includes(location.trim().toLowerCase())).slice(0,6)}
+                  {!identityLocked && localSearch && <Choices label="Matching localities" options={CANONICAL_PUNE_LOCATIONS.filter(x=>x.toLowerCase().includes(location.trim().toLowerCase())).slice(0,6)}
                     value={location} choose={x=>{setLocation(x);setLocalSearch(false);setSelectedProjectId('')}}/>}
 
                 </div>
@@ -1320,7 +1322,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     </label>
                     <button
                       type="button"
-                      onClick={() => setShowNewProject((v) => !v)}
+                      disabled={identityLocked} onClick={() => setShowNewProject((v) => !v)}
                       aria-expanded={showNewProject}
                       className="min-h-11 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
                     >
@@ -1331,7 +1333,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-2.5" />
                     <input
                       type="text"
-                      aria-label="Search or enter project name"
+                      readOnly={identityLocked} aria-label="Search or enter project name"
                       placeholder="Search existing project or building"
                       value={projectName}
                       onChange={(e) => {
@@ -1342,7 +1344,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-2"
                     />
                   </div>
-                  {projectSuggestions.length > 0 && !selectedProjectId && (
+                  {!identityLocked && projectSuggestions.length > 0 && !selectedProjectId && (
                     <div className="mt-1 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
                       {projectSuggestions.map((pr) => (
                         <button
@@ -1363,7 +1365,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   )}
                 </div>
 
-                {showNewProject && (
+                {!identityLocked && showNewProject && (
                   <div className="sm:col-span-2 rounded-lg border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#211A17] p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
                     <div>
                       <label className="block font-medium mb-1">Developer Name</label>
@@ -1442,7 +1444,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 key={JSON.stringify([activeAccount.id,getSessionGeneration(),editingId,propertyCode,tab,propertyType,selectedProjectId,unitNumber,priceMode])}
                 busy={saving||mediaUploading||loadingEdit}
                 projects={projects} location={location}
-                allowPlace={!selectedProjectId&&!projectName.trim()&&!developerName.trim()&&!mediaItems.length}
+                allowPlace={!identityLocked&&!selectedProjectId&&!projectName.trim()&&!developerName.trim()&&!mediaItems.length}
                 applyPlace={(id,area)=>{if(id)handlePickProject(id);setLocation(area);setLocalSearch(false);}}
                 fields={[
                   {key:'rent',label:'Monthly rent',value:amountStr,apply:setAmountStr,visible:isRental,financial:true},
@@ -1484,6 +1486,25 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
+                {!isResi && carpetNum >= 1 && Number.isFinite(carpetNum) && (
+                  <fieldset className="col-span-full min-w-0">
+                    <legend className="mb-1 font-medium">Estimate built-up area from carpet area</legend>
+                    <div className="flex gap-2 overflow-x-auto py-1">
+                      {[35,36,37,38,39,40,41,42,43,43.3,44,45,46,47,48,49,50].map(percent => {
+                        const area = Number((carpetNum * (100 + percent) / 100).toFixed(2));
+                        return <button key={percent} type="button"
+                          aria-label={`Apply ${percent}% loading, ${area} sq ft built-up`}
+                          aria-pressed={Number(builtUpArea) === area}
+                          disabled={!Number.isFinite(area)}
+                          onClick={() => setBuiltUpArea(String(area))}
+                          className="min-h-11 shrink-0 rounded-lg border px-3 font-medium aria-pressed:bg-[#B84514] aria-pressed:text-white">
+                          {percent}%
+                        </button>;
+                      })}
+                    </div>
+                    <p className="text-xs">Selecting a percentage replaces the built-up area. Check it against the property documents before saving.</p>
+                  </fieldset>
+                )}
                 <div>
                   <label className="block font-medium mb-1">Saleable Area (Sq.Ft)</label>
                   <input

@@ -214,6 +214,11 @@ test('database-first listing lifecycle retains a canonical project, binds images
     assert.equal(noPhoto.status,422);assert.equal((await noPhoto.json()).code,'BASIC_VERIFICATION_REQUIRED');
     assert.equal(rows.get(saved.id)?.approvalStatus,'Draft');
     assert.equal((await write('/api/properties/'+saved.id,'PATCH',states,true)).status,200);
+    for (const patch of [{location:'Other locality'},{projectName:'Other building'}]) {
+      const locked=await write('/api/properties/'+saved.id,'PATCH',patch,true);
+      assert.equal(locked.status,409);
+      assert.equal((await locked.json()).code,'PUBLISHED_IDENTITY_LOCKED');
+    }
     const publicResult=await fetch(base+'/api/properties/public').then(r=>r.json());
     assert.equal(publicResult.count,1);assert.equal(publicResult.items[0].images[0],photo);
     assert.equal(publicResult.items[0].ownerPhone,'');assert.equal(publicResult.items[0].unitNumber,'');

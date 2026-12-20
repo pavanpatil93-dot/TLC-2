@@ -1207,6 +1207,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         let patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
+        if ((existing.approvalStatus === 'Approved' || existing.databasePublicationApprovedAt) &&
+            ((patch.projectName !== undefined && patch.projectName !== existing.projectName) ||
+             (patch.location !== undefined && patch.location !== existing.location))) {
+          res.status(409).json({ok:false,code:'PUBLISHED_IDENTITY_LOCKED',message:'Published project and locality require TLC review.'});
+          return;
+        }
         if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId)) {
           res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
         }

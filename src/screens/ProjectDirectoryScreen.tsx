@@ -210,6 +210,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   };
 
     const fields:Record<string,string>={officialName,developerName,locality,reraNumber,constructionStatus,areaRange,priceRange,expectedPossession,configurationsSummary,...projectSpecs};
+    const detailKeys = ['officialName','developerName','locality','constructionStatus','reraNumber','areaRange','priceRange','expectedPossession','configurationsSummary','developerStockStatus',...projectSpecificationFields.map(([key])=>key)];
+    const recordedFields = detailKeys.filter(key=>fields[key]?.trim() && fields[key].trim() !== 'Unknown').length;
     const changes=editing?Object.fromEntries(Object.entries(fields).filter(([k,v])=>v.trim()!==String(editing[k as keyof DirectoryProject]??'').trim())):fields;
     const reviewRows=Object.entries(changes).filter(([,value])=>editing||value.trim());
     const labels:Record<string,string>={
@@ -522,7 +524,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               <div>
                 <h3 className="text-base font-bold">{editing ? 'Edit project' : 'Add Directory Project'}</h3>
                 <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  Completeness: {Math.round((([name, developerName, locality, status, reraNumber, areaRange, priceRange, expectedPossession, configurationsSummary].filter((v) => Boolean(String(v || '').trim())).length + (Object.values(projectSpecs).some((v) => Boolean(String(v || '').trim())) ? 1 : 0)) / 10) * 100)}%
+                  Completeness: {Math.round(100 * recordedFields / detailKeys.length)}% · {recordedFields} of {detailKeys.length} details recorded
                 </p>
               </div>
               <button type="button" onClick={()=>{if(!saving)closeEditor();}}>
@@ -551,13 +553,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               </div>
               <div>
                 <label className="block font-medium mb-1">Division</label>
-                <select
-                  value={division}
-                  onChange={(e) => setDivision(e.target.value as 'Commercial' | 'Residential')}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                >
-                  <option value="Commercial">Commercial</option>
-                </select>
+                <p className="py-2">{division}</p>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -584,19 +580,12 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block font-medium mb-1">Construction Status</label>
-                <select
-                  required value={constructionStatus}
-                  onChange={(e) =>
-                    setConstructionStatus(e.target.value as DirectoryProject['constructionStatus'])
-                  }
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-                >
-                  <option value="" disabled>Select confirmed status</option>
-                  <option value="Ready to Move">Ready to Move</option>
-                  <option value="Completed">Completed</option>
-                  <option value="Under Construction">Under Construction</option>
-                  <option value="New Launch">New Launch</option>
-                </select>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Construction Status">
+                  {(['Ready to Move','Completed','Under Construction','New Launch'] as const).map(option=>
+                    <button type="button" key={option} aria-pressed={constructionStatus===option}
+                      onClick={()=>setConstructionStatus(option)}
+                      className="min-h-11 rounded-lg border px-3 aria-pressed:bg-[#B84514] aria-pressed:text-white">{option}</button>)}
+                </div>
               </div>
               <div>
                 <label className="block font-medium mb-1">Area Range</label>
@@ -619,7 +608,12 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             </div>
             <label className="block font-medium">Expected possession<input className="mt-1 w-full min-h-11 rounded-lg border px-3 text-base bg-transparent" value={expectedPossession} onChange={e=>setExpectedPossession(e.target.value)}/></label>
             <label className="block font-medium">Configurations / specifications<textarea className="mt-1 w-full min-h-20 rounded-lg border p-3 text-base bg-transparent" value={configurationsSummary} onChange={e=>setConfigurationsSummary(e.target.value)}/></label>
-            <fieldset className="space-y-3 border-t pt-3"><legend className="font-semibold text-sm">Building specifications &amp; developer stock</legend><label className="block font-medium">Developer stock<select className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs.developerStockStatus||''} onChange={e=>{const value=e.currentTarget.value;setProjectSpecs(v=>({...v,developerStockStatus:value}));}}>{developerStockStates.map(x=><option key={x} value={x}>{x||'Not recorded'}</option>)}</select></label><p className="text-xs text-slate-500">Sold out affects developer stock only, not leasing or resale listings.</p>{projectSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<input maxLength={240} className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs[key]||''} onChange={e=>{const value=e.currentTarget.value;setProjectSpecs(v=>({...v,[key]:value}));}}/></label>)}</fieldset>
+            <fieldset className="space-y-3 border-t pt-3"><legend className="font-semibold text-sm">Building specifications &amp; developer stock</legend><fieldset><legend>Developer stock</legend><div className="mt-1 flex flex-wrap gap-2">
+              {developerStockStates.map(value=><button key={value} type="button"
+                aria-pressed={(projectSpecs.developerStockStatus||'')===value}
+                onClick={()=>setProjectSpecs(prev=>({...prev,developerStockStatus:value}))}
+                className="min-h-11 rounded-lg border px-3 aria-pressed:bg-[#B84514] aria-pressed:text-white">{value||'Not recorded'}</button>)}
+            </div></fieldset><p className="text-xs text-slate-500">Sold out affects developer stock only, not leasing or resale listings.</p>{projectSpecificationFields.map(([key,label])=><label key={key} className="block font-medium">{label}<input maxLength={240} className="mt-1 min-h-11 w-full rounded-lg border px-3 text-base bg-transparent" value={projectSpecs[key]||''} onChange={e=>{const value=e.currentTarget.value;setProjectSpecs(v=>({...v,[key]:value}));}}/></label>)}</fieldset>
             {lockIdentity && <p className="text-xs text-slate-600">Project name and locality identify this private draft and cannot be edited here.</p>}
               {!editing && <p className="text-xs text-slate-600">New projects are saved privately for review. They are not published automatically.</p>}
             <details className="rounded-lg border p-3">
@@ -646,8 +640,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={saving}
-                className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+                disabled={saving || !constructionStatus || !officialName.trim() || !locality.trim()}
+                className="disabled:opacity-50 px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
               >
                 {saving ? 'Saving…' : editing?'Save Project':'Save private draft'}
               </button>
