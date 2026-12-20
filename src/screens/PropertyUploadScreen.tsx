@@ -1484,6 +1484,25 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
+                {!isResi && carpetNum >= 1 && Number.isFinite(carpetNum) && (
+                  <fieldset className="col-span-full min-w-0">
+                    <legend className="mb-1 font-medium">Estimate built-up area from carpet area</legend>
+                    <div className="flex gap-2 overflow-x-auto py-1">
+                      {[35,36,37,38,39,40,41,42,43,43.3,44,45,46,47,48,49,50].map(percent => {
+                        const area = Number((carpetNum * (100 + percent) / 100).toFixed(2));
+                        return <button key={percent} type="button"
+                          aria-label={`Apply ${percent}% loading, ${area} sq ft built-up`}
+                          aria-pressed={Number(builtUpArea) === area}
+                          disabled={!Number.isFinite(area)}
+                          onClick={() => setBuiltUpArea(String(area))}
+                          className="min-h-11 shrink-0 rounded-lg border px-3 font-medium aria-pressed:bg-[#B84514] aria-pressed:text-white">
+                          {percent}%
+                        </button>;
+                      })}
+                    </div>
+                    <p className="text-xs">Selecting a percentage replaces the built-up area. Check it against the property documents before saving.</p>
+                  </fieldset>
+                )}
                 <div>
                   <label className="block font-medium mb-1">Saleable Area (Sq.Ft)</label>
                   <input
