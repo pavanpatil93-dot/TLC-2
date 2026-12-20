@@ -1589,7 +1589,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   : <label>Possession terms<input className="w-full min-h-11 rounded border bg-transparent px-3" value={possession} onChange={e=>setPossession(e.target.value)}/></label>}
 
                 <div>
-                  <label className="block font-medium mb-1">Car parking</label><Choices label="Car parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking} choose={setParking}/>
+                  <label className="block font-medium mb-1">Car parking</label><Choices label="Car parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking.match(/^(\d+)(?:;|$)/)?.[1]||''} choose={v=>setParking(p=>[v,...p.split(';').slice(1)].join(';'))}/><p className="mt-2 font-medium">Two-wheeler parking</p><Choices label="Two-wheeler parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking.match(/(?:^|; )Two-wheelers: (\d+)(?:;|$)/)?.[1]||''} choose={v=>setParking(p=>[...p.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('Two-wheelers:')), 'Two-wheelers: '+v].join('; '))}/><p className="mt-2 font-medium">Parking charges</p><Choices label="Parking charges" options={['Included','Chargeable','Not available']} value={parking.match(/(?:^|; )Charges: ([^;]+)/)?.[1]||''} choose={v=>setParking(p=>[...p.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('Charges:')), 'Charges: '+v].join('; '))}/>
                   <input
                     type="text"
                     placeholder="e.g. 2 Covered Car Parks"
@@ -1600,7 +1600,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-medium mb-1">Maintenance Charges</label>
+                  <label className="block font-medium mb-1">Maintenance Charges</label><Choices label="Maintenance basis" options={['Included','Excluded','Per sq.ft.','Fixed monthly amount']} value={maintenanceText.split(':')[0]} choose={v=>setMaintenanceText(v)}/>
                   <input
                     type="text"
                     placeholder="e.g. ₹8/sq.ft. CAM"
@@ -1671,8 +1671,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     const states = legalSpecificationField(key) ? legalEvidenceStates : specificationStates;
                     const options = states.filter(v=>v!=='Verified by TLC'||canApprove);
                     return (
-                      <div key={key} className="min-w-0">
-                        <p className="mb-2 text-sm font-medium">{label}</p>
+                      <div key={key} className="min-w-0 border-b border-[#E6E3DD] dark:border-[#272E34] py-2">
+                        <p className="mb-1 text-sm font-medium">{label}</p>
                         <Choices label={label} options={options.map(v=>v || 'Not recorded')}
                           value={unitSpecs[key] || 'Not recorded'}
                           choose={choice=>setUnitSpecs(v=>({...v,[key]:choice==='Not recorded'?'':choice}))}/>
