@@ -206,11 +206,11 @@ class MountedTests(unittest.TestCase):
             dialog.wait_for(state='detached')
 
     def test_mobile_navigation_role_matrix(self):
-        for role, expected in [('GUEST',['Home','Explore','Projects','Saved','Account']),
-                               ('CLIENT',['Home','Explore','Saved','Enquiries']),
-                               ('BROKER',['Home','Explore','Inventory','Enquiries']),
-                               ('OWNER',['Home','Explore','My Properties','Enquiries']),
-                               ('DEVELOPER',['Home','Projects','Listings','Enquiries']),
+        for role, expected in [('GUEST',['Home','Explore','Shorts','Saved','Account']),
+                               ('CLIENT',['Home','Explore','Shorts','Saved','Enquiries']),
+                               ('BROKER',['Home','Explore','Shorts','Inventory','Enquiries']),
+                               ('OWNER',['Home','Explore','Shorts','My Properties','Enquiries']),
+                               ('DEVELOPER',['Home','Projects','Shorts','Listings','Enquiries']),
                                ('SUPER_ADMIN',['Home','Inventory','Enquiries','Review','Dashboard'])]:
             self.account('synthetic-'+role,role)
             for width in (320,360,390,430,768,1024,1440):

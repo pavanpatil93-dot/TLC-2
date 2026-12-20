@@ -22,8 +22,9 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
  const [saved,setSaved]=useState<ReadonlySet<string>>(()=>new Set());
  const [hidden,setHidden]=useState<ReadonlySet<string>>(()=>new Set());
  const [savedOnly,setSavedOnly]=useState(false);
+ const [providerFilter,setProviderFilter]=useState<'all'|'youtube'|'instagram'|'facebook'>('all');
  const [shareNotice,setShareNotice]=useState('');
- const visibleItems=state.items.filter(item=>!hidden.has(item.shortId)&&(!savedOnly||saved.has(item.shortId)));
+ const visibleItems=state.items.filter(item=>!hidden.has(item.shortId)&&(!savedOnly||saved.has(item.shortId))&&(providerFilter==='all'||item.provider===providerFilter));
  const toggleSaved=(id:string)=>setSaved(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else if(next.size<240)next.add(id);return next});
  const preferenceRef=useRef<HTMLButtonElement>(null);
  const hide=(id:string)=>{actions.close();setHidden(current=>new Set([...current,id].slice(-240)));preferenceRef.current?.focus()};
@@ -86,12 +87,15 @@ export function ShortsFeedView({loadPage,loadAction,onNavigate,renderPlayer,play
   <nav className="tlc-shorts__filters" aria-label="Filter Shorts by category">
    {categories.map(c=><button key={c.value??'all'} type="button" aria-pressed={state.category===c.value} aria-controls={listId} onClick={()=>{actions.close();void controller.setCategory(c.value)}}>{c.label}</button>)}
   </nav>
+  <div className="tlc-shorts__source-filters" role="group" aria-label="Filter Shorts by source">
+   {(['all','instagram','youtube','facebook'] as const).map(source=><button key={source} type="button" aria-pressed={providerFilter===source} onClick={()=>{actions.close();setProviderFilter(source)}}>{source==='all'?'All sources':source==='instagram'?'Instagram':source==='youtube'?'YouTube':'Facebook'}</button>)}
+  </div>
   <div className="tlc-shorts__actions" role="group" aria-label="Temporary video preferences">
    <button ref={preferenceRef} type="button" aria-pressed={savedOnly} onClick={()=>{actions.close();setSavedOnly(v=>!v)}}>Saved this visit ({saved.size})</button>
    {hidden.size>0&&<button type="button" onClick={()=>setHidden(new Set())}>Show hidden videos</button>}
   </div>
   {(savedOnly||hidden.size>0)&&<p className="tlc-shorts__notice">Preferences apply to this visit only; nothing is sent to TLC. Only currently available loaded videos can be shown.</p>}
-  {state.status==='ready'&&visibleItems.length===0&&state.items.length>0&&<p role="status">{savedOnly?'No saved videos in the currently loaded results. Turn off the saved filter to explore more.':'All loaded videos are hidden for this visit. Use Show hidden videos to restore them.'}</p>}
+  {state.status==='ready'&&visibleItems.length===0&&state.items.length>0&&<p role="status">{savedOnly?'No saved videos in the currently loaded results. Turn off the saved filter to explore more.':providerFilter!=='all'?'No visible videos from this source in the loaded results. Choose All sources or load more Shorts.':'All loaded videos are hidden for this visit. Use Show hidden videos to restore them.'}</p>}
   <div role="status" aria-live="polite" className="tlc-shorts__status">
    {state.status==='loading'?'Loading Shorts…':state.status==='loading-more'?'Loading more Shorts…':state.status==='ready'?(state.items.length?state.items.length+' Shorts loaded':state.nextCursor?'No eligible Shorts on this page. Continue exploring.':'No Shorts available in this category.') : ''}
   </div>

@@ -104,11 +104,12 @@ with sync_playwright() as p:
         assert page.locator('#home-property-results').evaluate('(e) => e.compareDocumentPosition(document.querySelector("[aria-label=\\\"Property assistance\\\"]")) & Node.DOCUMENT_POSITION_FOLLOWING'), 'Assistance precedes results'
         print(device, 'mobile homepage: empty and populated synthetic UI passed; live count:', len(live_inventory['items']))
         nav = page.get_by_role('navigation', name='Mobile navigation')
-        for label in ['Home','Explore','Projects','Saved','Account']:
+        for label in ['Home','Explore','Shorts','Saved','Account']:
             expect(nav.get_by_role('button', name=label, exact=True)).to_be_visible()
         expect(nav.get_by_role('button', name='Home', exact=True)).to_have_attribute('aria-current','page')
         nav.get_by_role('button', name='Account', exact=True).click()
         expect(page.get_by_role('dialog', name='Navigation menu')).to_be_visible()
+        expect(page.get_by_role('dialog', name='Navigation menu').get_by_role('button', name='Projects', exact=True)).to_be_visible()
         page.get_by_role('button', name='Close navigation menu').click()
         expect(page.get_by_role('dialog', name='Navigation menu')).not_to_be_visible()
         nav.get_by_role('button', name='Explore', exact=True).click()

@@ -53,7 +53,11 @@ with sync_playwright() as p:
                 else:
                     route.abort()
             page.route('**/*',intercept)
-            page.goto(LOCAL+'/shorts',wait_until='domcontentloaded')
+            page.goto(LOCAL,wait_until='domcontentloaded')
+            mobile_nav=page.get_by_role('navigation',name='Mobile navigation')
+            mobile_nav.get_by_role('button',name='Shorts',exact=True).click()
+            expect(page).to_have_url(LOCAL+'/shorts')
+            expect(mobile_nav.get_by_role('button',name='Shorts',exact=True)).to_have_attribute('aria-current','page')
             expect(page.get_by_text('Video publication is not available yet.',exact=False)).to_be_visible(timeout=20000)
             assert state['feed']==0
             expect(page.locator('iframe')).to_have_count(0)
@@ -62,6 +66,14 @@ with sync_playwright() as p:
             expect(page.get_by_role('button',name='Prepare original video')).to_be_visible(timeout=20000)
             assert state['playback']==0
             expect(page.locator('iframe')).to_have_count(0)
+            sources=page.get_by_role('group',name='Filter Shorts by source')
+            sources.get_by_role('button',name='Instagram',exact=True).click()
+            expect(page.get_by_text('No visible videos from this source',exact=False)).to_be_visible()
+            expect(page.get_by_role('button',name='Prepare original video')).to_have_count(0)
+            sources.get_by_role('button',name='YouTube',exact=True).click()
+            expect(page.get_by_role('button',name='Prepare original video')).to_be_visible()
+            sources.get_by_role('button',name='All sources',exact=True).click()
+            assert state['playback']==0
             page.get_by_role('button',name='Prepare original video').click()
             expect(page.get_by_role('link',name='Watch on YouTube',exact=False)).to_have_attribute('href',item['sourceUrl'])
             assert state['playback']==1
@@ -79,3 +91,4 @@ with sync_playwright() as p:
             print(device,'Shorts unavailable, approved playback, filters, canonical links, login gate and browser history: PASS')
         finally:
             browser.close()
+
