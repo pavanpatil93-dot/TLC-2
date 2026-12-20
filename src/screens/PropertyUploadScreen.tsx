@@ -411,7 +411,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setPowerLoadKw(item.powerLoadKw ? String(item.powerLoadKw) : '');
     setCeilingHeightFt(item.ceilingHeightFt ? String(item.ceilingHeightFt) : '');
     setBhk(item.bhk || '');
-    setBathrooms(item.bathrooms ? String(item.bathrooms) : '');
+    setBathrooms(item.bathrooms != null ? String(item.bathrooms) : '');
     setBalconies(item.balconies ? String(item.balconies) : '');
     setFacing(item.facing || 'East');
     setFamilyOrBachelor(item.familyOrBachelor || 'Family');
@@ -634,7 +634,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       escalationText: escalationText.trim() || undefined,
       stampDutyPercent: !isRental && stampDutyPct ? Number(stampDutyPct) || null : null,
       gstApplicable,
-      bathrooms: bathrooms ? Number(bathrooms) || null : null,
+      bathrooms: bathrooms.trim() !== '' && Number.isInteger(Number(bathrooms)) && Number(bathrooms) >= 0 ? Number(bathrooms) : null,
       balconies: balconies ? Number(balconies) || null : null,
       facing: isResi ? facing : undefined,
       familyOrBachelor: isResi ? familyOrBachelor : undefined,
@@ -1659,7 +1659,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
               {isRental && <label className="block font-medium">Rent escalation terms<Choices label="Annual escalation presets" options={['0% annually',...Array.from({length:8},(_,i)=>String(i+3)+'% annually')]} value={escalationText} choose={setEscalationText}/><input type="text" value={escalationText} onChange={e=>setEscalationText(e.target.value)} placeholder="e.g. 5% annually" className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"/></label>}
               {!isResi && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 border-t border-[#ECE9E3] dark:border-[#232A30] pt-3">
-                <label className="block font-medium">Washrooms<input type="number" min="0" value={bathrooms} onChange={e=>setBathrooms(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
+                <label className="block font-medium">Washrooms<Choices label="Washroom availability" options={['Yes','No','Unknown']} value={bathrooms===''?'Unknown':Number(bathrooms)>0?'Yes':'No'} choose={v=>setBathrooms(v==='Unknown'?'':v==='No'?'0':Number(bathrooms)>0?bathrooms:'1')}/><input aria-label="Washroom count" type="number" min="0" value={bathrooms} onChange={e=>setBathrooms(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
                 {!isShop && <><label className="block font-medium">Ceiling height (ft)<input type="number" min="0" step="any" value={ceilingHeightFt} onChange={e=>setCeilingHeightFt(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
                 <label className="block font-medium">Power load (kW)<input type="number" min="0" step="any" value={powerLoadKw} onChange={e=>setPowerLoadKw(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label></>}
               </div>}
