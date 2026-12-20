@@ -14,7 +14,7 @@ interface CardMediaProps {
 export const CardMedia: React.FC<CardMediaProps> = ({
   src,
   alt,
-  placeholderLabel = 'Photos on request',
+  placeholderLabel = 'Project photos coming soon',
   isBuildingFallback = false,
   topLeft,
   topRight,

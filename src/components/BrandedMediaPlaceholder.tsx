@@ -7,7 +7,7 @@ interface BrandedMediaPlaceholderProps {
 }
 
 export const BrandedMediaPlaceholder: React.FC<BrandedMediaPlaceholderProps> = ({
-  label = 'Photos on request',
+  label = 'Project photos coming soon',
   className = '',
 }) => {
   return (
