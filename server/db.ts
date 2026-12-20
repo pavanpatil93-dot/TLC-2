@@ -1,3 +1,4 @@
+import { databasePublicationEnabled } from './databasePublication.js';
 import { canManageFollowUps, parseFollowUp, followUpHistory, appendFollowUp, type FollowUp, type FollowUpInput } from './enquiryOperations.js';
 import type { ProjectContactRow } from './projectContactDirectory.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
@@ -833,6 +834,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async bulkUpsertProperties(items: PropertyItem[]): Promise<number> {
+      if (databasePublicationEnabled()) throw new DatabaseUnavailableError('Legacy property import is disabled while the database is authoritative.', 'INVENTORY_SYNC_WRITE_DISABLED');
       if (items.length === 0) return 0;
       const chunkSize = 200;
       let total = 0;
@@ -916,6 +918,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       syncedItems: PropertyItem[],
       closedRecords: ClosedInventoryRecord[]
     ) {
+      if (databasePublicationEnabled()) throw new DatabaseUnavailableError('Legacy property reconciliation is disabled while the database is authoritative.', 'INVENTORY_SYNC_WRITE_DISABLED');
       const existingAll = await this.listProperties();
       const syncedIds = new Set(syncedItems.map((i) => i.id));
       const syncedCodes = new Set(

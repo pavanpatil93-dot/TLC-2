@@ -1,3 +1,4 @@
+import { basicPropertyVerificationMissing } from '../utils/basicPropertyVerification';
 import { eligibleForIntake, listingCopy, matchPlace, type ListingProject } from '../utils/listingMatch';
 import { extractOfferTerms, extractUnitSpecs } from '../utils/extractUnitSpecs';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../utils/operationalSpecificationFields';
@@ -630,7 +631,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   ]);
 
   
-  const missingForLive = minimumRequiredMissingFields(draftCandidate);
+  const missingForLive = basicPropertyVerificationMissing(draftCandidate);
   const transaction=tab===InventoryTab.PRE_LEASED?'Pre-Leased':isRental?'Lease':'Sale';
   const progress=!picked?0:Math.round([picked,kindPicked,!!location.trim(),!!projectName.trim(),carpetNum>0,
     amountNum>0,!!ownerName.trim(),/^\d{10}$/.test(ownerPhone.trim()),mediaItems.length>0,
@@ -893,9 +894,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     if (!location.trim() || !projectName.trim() || !propertyCode.trim() || exactCodeConflict) {
       notify('Check the location, project and possible duplicates.', 'warning');
       return;
-    }
-    if(!editingId && intent!=='draft' && (progress<70||amountNum<=0||carpetNum<=0)){
-      notify('Complete 70% of the form, including carpet area and asking amount.','warning');return;
     }
     if (intent === 'publish') {
       if (!canApprove) {
@@ -2066,7 +2064,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                                 }
                                 className="accent-[#16A34A]"
                               />
-                              <span>Approve</span>
+                              <span>Sharing permitted — approve photo</span>
                             </label>
                           ) : (
                             <span className="text-[10px] text-[#B45309] dark:text-[#FCD34D] shrink-0">

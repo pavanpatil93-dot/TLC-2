@@ -18,6 +18,7 @@ import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
+import { databasePublicationEnabled, databaseProjectAuthorityEnabled, databasePublicEligible, databasePublicationReady, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
 import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
 import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
@@ -72,6 +73,7 @@ import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
+import { bindPropertyMedia } from './propertyMediaBinding.js';
 import { sanitizeNonAdminPropertyPayload } from './superAdminSubmissionPolicy.js';
 import {
   buildOgMetadataForRoutePath,
@@ -200,6 +202,8 @@ function isAllowedOrigin(origin: string | undefined, config: ServerRuntimeConfig
 
 export function createTlcApiApp(deps: TlcServerDeps): Express {
   const { config, authService, db, masterSheet } = deps;
+  const databaseAuthority = databasePublicationEnabled();
+  const databaseProjectAuthority = databaseProjectAuthorityEnabled();
   // Apply the same authoritative read to listings, direct links, media, SEO and enquiries.
   async function confirmation() {
     try {
@@ -209,7 +213,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       throw new DatabaseUnavailableError('Inventory verification temporarily unavailable.', 'INVENTORY_VERIFICATION_UNAVAILABLE');
     }
   }
-  async function sheetAllowsPublication(item:PropertyItem, res:Response) {
+  async function allowsPublication(item:PropertyItem, res:Response) {
+    if (databaseAuthority) {
+      if (databasePublicEligible(item)) return true;
+      res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'An authenticated TLC approval and confirmed listing details are required before publication.'});
+      return false;
+    }
     if ((await confirmation()).has(codeKey(item.propertyCode))) return true;
     res.status(409).json({ok:false,code:'SHEET_CONFIRMATION_REQUIRED',
       message:'Publication blocked. Confirm this property code as verified and available in the TLC Master Sheet, then retry after two minutes.'});
@@ -218,11 +227,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const publicDb: TlcDataRepository = {
     ...db,
     async listProperties() {
+      if (databaseAuthority) return databasePublicRows(await db.listProperties());
       const [rows, codes] = await Promise.all([db.listProperties(), confirmation()]);
       return uniqueInventoryIdentities(rows).filter(item=>codes.has(codeKey(item.propertyCode)));
     },
     async getPropertyByIdOrCode(id) {
       const key=String(id).trim().toLowerCase();
+      if (databaseAuthority) {
+        const rows = await (db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties());
+        const matches = databasePublicRows(rows).filter(item=>item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key);
+        return matches.length===1 ? matches[0] : null;
+      }
       const [rows, codes] = await Promise.all([db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties(), confirmation()]);
       const matches=uniqueInventoryIdentities(rows).filter(item =>
         (item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key) && codes.has(codeKey(item.propertyCode)));
@@ -918,11 +933,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         p.archiveStatus === ArchiveStatus.ACTIVE && p.submittedById === principal.id);
       // Read-only account summary: retain ownership identifier, not the confidential vault.
       // Public eligibility is independently checked against the authorized Master Sheet.
-      const codes = await confirmation().catch(() => null);
-      const publicIds = new Set(codes ? uniqueInventoryIdentities(allRows).filter(p =>
+      const codes = databaseAuthority ? null : await confirmation().catch(() => null);
+      const publicIds = new Set(databaseAuthority ? databasePublicRows(allRows).map(p=>p.id) : codes ? uniqueInventoryIdentities(allRows).filter(p =>
         codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
       const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
-        isLive: codes === null ? null : publicIds.has(p.id)}));
+        isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
       res.json({ok:true,items});
     } catch (err) { handleRouteError(res, err); }
   });
@@ -1050,12 +1065,27 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         delete form.secondListing;
         const requestedApproval=payload.approvalStatus;
         // Do not import source provenance or client-owned identity/INR flags.
-        delete payload.sourceRef;delete payload.sourceMissingFromMasterSheet;delete payload.sourceMissingDetectedAt;
+        delete payload.sourceRef;delete payload.sourceMissingFromMasterSheet;delete payload.sourceMissingDetectedAt;delete payload.databasePublicationApprovedAt;
+        const requestedProjectId = payload.projectId;
         delete payload.askingPriceUnit;delete payload.projectId;
         if (!isAdmin) {
           const clean=sanitizeNonAdminPropertyPayload(payload,{mode:'create',propertyId:generatedId,propertyCode:generatedCode,actorName:principal.name,actorRole:principal.role,today});
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid submission field.',field:clean.field});return;}
           payload=clean.patch;
+        }
+        // Database-first intake must retain an explicitly selected, verified directory
+        // identity. Never infer a canonical ID from a fuzzy name or accept a foreign ID.
+        if (databaseAuthority && requestedProjectId !== undefined && requestedProjectId !== '') {
+          if (typeof requestedProjectId !== 'string') {res.status(400).json({ok:false,code:'INVALID_PROJECT_ID'});return;}
+          const matches = (await db.listProjects()).filter(p => p.id === requestedProjectId &&
+            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const project = matches.length === 1 ? matches[0] : null;
+          const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+          if (!project || norm(project.officialName) !== norm(payload.projectName) ||
+              !norm(project.locality) || norm(project.locality) !== norm(payload.location)) {
+            res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'The selected project and building/location do not match the active commercial directory. Review your selection.'});return;
+          }
+          payload.projectId = project.id;
         }
         const pricing=commercialFormPrice(payload);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
@@ -1082,8 +1112,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           submittedByRole: principal.role,
         };
 
+        if (databaseAuthority && sanitizedItem.mediaItems !== undefined) {
+          const mapped = bindPropertyMedia(sanitizedItem.mediaItems, sanitizedItem, principal, undefined, req.body?.propertyCode);
+          if (!mapped) {res.status(422).json({ok:false,code:'MEDIA_IDENTITY_REVIEW_REQUIRED',message:'Review photo ownership, scope and sharing approval.'});return;}
+          sanitizedItem.mediaItems = mapped;
+        }
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(sanitizedItem))) {
-          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
+          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
         }
         let companion:PropertyItem|undefined;
@@ -1099,7 +1134,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             res.status(422).json({ok:false,message:'Check both asking amounts and terms.'});return;
           }
         }
-        if (isVerifiedPublicAvailable(sanitizedItem) && !await sheetAllowsPublication(sanitizedItem,res)) return;
+        if (databaseAuthority && isVerifiedPublicAvailable(sanitizedItem)) {
+          if (req.get('X-TLC-Publish') !== '1' || !isAdmin || principal.tokenVerified !== true) {
+            res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Use explicit authenticated TLC publication approval.'});return;
+          }
+          if (!stampDatabaseApproval(sanitizedItem,principal.name)) {
+            res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details, confirmed source contact and at least one approved property photo before publishing.'});return;
+          }
+        }
+        if (isVerifiedPublicAvailable(sanitizedItem) && !await allowsPublication(sanitizedItem,res)) return;
         const saved = await db.createPropertyWithAudit(sanitizedItem,{
           actorId: principal.id,
           actorEmail: principal.email,
@@ -1156,7 +1199,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(400).json({ok:false,message:'Invalid price visibility.'}); return;
         }
         // These fields are never assigned by the general edit body.
-        delete patch.sourceRef; delete patch.sourceMissingFromMasterSheet; delete patch.sourceMissingDetectedAt;
+        delete patch.sourceRef; delete patch.sourceMissingFromMasterSheet; delete patch.sourceMissingDetectedAt; delete patch.databasePublicationApprovedAt;
         delete patch.askingPriceUnit; delete patch.submittedById; delete patch.submittedByName; delete patch.submittedByRole;
         res.set('Cache-Control', 'private, no-store');
         if (patch.adminFollowUpAt !== undefined) {
@@ -1257,15 +1300,49 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           };
         }
 
+        if (databaseAuthority && existing.projectId &&
+            (updated.projectName !== existing.projectName || updated.location !== existing.location)) {
+          const matches = (await db.listProjects()).filter(p => p.id === existing.projectId &&
+            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+          if (matches.length !== 1 || norm(matches[0].officialName) !== norm(updated.projectName) ||
+              norm(matches[0].locality) !== norm(updated.location)) {
+            res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'Changing a linked building or locality requires canonical project review.'});return;
+          }
+        }
+        if (databaseAuthority && patch.mediaItems !== undefined) {
+          const mapped = bindPropertyMedia(updated.mediaItems, updated, principal, existing.id, existing.propertyCode);
+          if (!mapped) {res.status(422).json({ok:false,code:'MEDIA_IDENTITY_REVIEW_REQUIRED',message:'Review photo ownership, scope and sharing approval.'});return;}
+          updated.mediaItems = mapped;
+        }
         if (!isAdmin && !isVerifiedPublicAvailable(existing) && isVerifiedPublicAvailable(updated)) {
           updated.verificationStatus=VerificationStatus.PENDING;updated.approvalStatus='Pending Review';
         }
+        if (databaseAuthority) {
+          if (!databasePublicationReady(updated)) {
+            clearDatabaseApproval(updated);
+            if (req.get('X-TLC-Publish') !== '1' && databasePublicEligible(existing) && isVerifiedPublicAvailable(updated)) {
+              updated.verificationStatus=VerificationStatus.PENDING;
+              updated.approvalStatus='Pending Review';
+            }
+          }
+          if (isVerifiedPublicAvailable(updated) && req.get('X-TLC-Publish') === '1') {
+            if (!isAdmin || principal.tokenVerified !== true) {
+              res.status(403).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Authenticated TLC approval required.'});return;
+            }
+            if (!stampDatabaseApproval(updated,principal.name)) {
+              res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details, confirmed source contact and at least one approved property photo before publishing.'});return;
+            }
+          } else if (isVerifiedPublicAvailable(updated) && !databasePublicEligible(existing)) {
+            res.status(409).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Restoring or activating a listing requires explicit TLC publication approval.'});return;
+          }
+        }
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(updated))) {
-          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, Master Sheet source, price and area.'});
+          res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
         }
         if (isVerifiedPublicAvailable(updated) && (req.get('X-TLC-Publish') === '1' || !isVerifiedPublicAvailable(existing)) &&
-            !await sheetAllowsPublication(updated,res)) return;
+            !await allowsPublication(updated,res)) return;
         const saved = await db.commitPropertyChange(existing, updated, {
           actorId: principal.id,
           actorEmail: principal.email,
@@ -1442,7 +1519,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(422).json({ ok: false, message: 'Cannot publish: review confirmed availability, source, archive status, area and asking price.' });
           return;
         }
-        if (!await sheetAllowsPublication(candidate,res)) return;
+        if (databaseAuthority) {
+          if (principal.tokenVerified !== true) {
+            res.status(403).json({ok:false,code:'DATABASE_APPROVAL_REQUIRED',message:'Authenticated TLC approval required.'});return;
+          }
+          if (!stampDatabaseApproval(candidate,principal.name)) {
+            res.status(422).json({ok:false,code:'BASIC_VERIFICATION_REQUIRED',message:'Complete essential property details, confirmed source contact and at least one approved property photo before publishing.'});return;
+          }
+        }
+        if (!await allowsPublication(candidate,res)) return;
         const updated = await db.commitPropertyChange(existing, candidate, {
           actorId: principal.id, actorEmail: principal.email, actorRole: principal.role,
           action: 'APPROVE_REVERIFICATION_AND_PUBLISH', resourceType: 'property', resourceId: existing.id,
@@ -1456,7 +1541,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
         // External sheet writeback cannot share the database transaction.
         // Keep it disabled until DEV1 approves a durable reconciliation path.
-        const sheetWrite = { ok: false, message: 'Master Sheet writeback deferred pending authorized reconciliation.' };
+        const sheetWrite = databaseAuthority ? {ok:false,message:'Database authority: no Master Sheet writeback required.'} : { ok: false, message: 'Master Sheet writeback deferred pending authorized reconciliation.' };
 
         res.json({
           ok: true,
@@ -1719,6 +1804,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           );
           mediaAvailable = true;
         }
+      }
+
+      if (databaseProjectAuthority) {
+        if (!dbAvailable) {
+          res.status(503).json({
+            ok: false,
+            code: 'PROJECT_DIRECTORY_UNAVAILABLE',
+            message: 'The project directory database is temporarily unavailable.',
+            projects: [],
+            centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, []),
+          });
+          return;
+        }
+        dbProjects = dbProjects.filter((p) => p.division === 'Commercial');
+        const storedProjects = directoryProjects(await db.applyProjectEdits(dbProjects), staffViewer);
+        const commercialCount = storedProjects.length;
+        res.json({
+          ok: true,
+          source: 'supabase-postgres',
+          mediaAvailable,
+          directoryFreshness: 'stored',
+          count: storedProjects.length,
+          commercialCount,
+          residentialCount: 0,
+          projects: storedProjects,
+          centralMediaLibrary: projectDirectoryMedia(approvedMedia, staffViewer, storedProjects),
+        });
+        return;
       }
 
       // Always prefer authoritative Master Sheet dataset (with 5-min memory TTL cache) so DB never gets stuck on stale partial counts (e.g. 356 / 942 vs 943)
@@ -2141,7 +2254,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const idOrSlug = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
       const dbStored = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
       let projects = dbStored;
-      if (!findProjectBySlugOrId(projects, idOrSlug) && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+      if (!databaseProjectAuthority && !findProjectBySlugOrId(projects, idOrSlug) && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) {
           const dbById = new Map(dbStored.map((p) => [p.id, p]));
@@ -2871,6 +2984,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   async function currentEnquiryProject(id: string) {
     try {
+      if (databaseProjectAuthority) {
+        const stored = (await db.listProjects()).filter(p => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+        return resolveEnquiryProject(stored,await db.applyProjectEdits(stored),id);
+      }
       if (!masterSheet.isConfigured() || !masterSheet.isAuthorizedSheet()) throw Error();
       const [live,stored]=await Promise.all([masterSheet.fetchActiveProjects(false),db.listProjects()]);
       if (!live.projects.some(p=>p.division==='Commercial')) throw Error();
@@ -3785,6 +3902,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           };
         }
 
+        if (databaseAuthority) clearDatabaseApproval(updated);
         const saved = await db.commitPropertyChange(existing,updated,{
           actorId: principal.id,
           actorEmail: principal.email,
