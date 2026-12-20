@@ -83,7 +83,7 @@ export function normalizeAccountStatus(raw: unknown): AccountStatus {
   if (raw === 'Pending Approval' || raw === 'Suspended' || raw === 'Active') {
     return raw;
   }
-  return 'Active';
+  return 'Pending Approval';
 }
 
 export function isStaffRole(role: UserRole): boolean {
@@ -105,7 +105,7 @@ export function canAccessBrokerNetworks(role: UserRole, status: AccountStatus): 
 }
 
 export function canAccessReverification(role: UserRole, status: AccountStatus): boolean {
-  if (status === 'Suspended') return false;
+  if (status !== 'Active') return false;
   return role === UserRole.BROKER || INTERNAL_STAFF_ROLES.has(role);
 }
 
