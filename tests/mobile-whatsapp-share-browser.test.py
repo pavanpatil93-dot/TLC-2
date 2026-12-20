@@ -1,19 +1,9 @@
-"""Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
+"""Mounted candidate bundle; isolated synthetic fixtures, no production requests."""
 import json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
-LIVE = 'https://tlc-pune.onrender.com'
-def read(path):
-    with urllib.request.urlopen(LIVE + path, timeout=90) as r:
-        return json.load(r)
-inventory = read('/api/properties/public')
-projects = read('/api/projects')
-detail = read('/api/public/properties/cli-0068')
-gia = read('/api/public/projects/prj-cp-0197')
-assert detail.get('ok') and gia.get('ok')
-assert inventory.get('ok') and len(inventory.get('items', [])) > 0
-assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
+from mobile_browser_fixtures import inventory, projects, detail, gia
 for _ in range(40):
     try:
         urllib.request.urlopen(LOCAL, timeout=2).close()
@@ -27,15 +17,21 @@ with sync_playwright() as p:
         browser = engine.launch()
         ctx = browser.new_context(**p.devices[device], service_workers='block')
         page = ctx.new_page()
+        principal = {'id':'synthetic-client','email':'client@example.invalid','name':'Synthetic Client','phone':'9999999999','role':'Registered Client','status':'Active','division':'Commercial','authProvider':'email','tokenVerified':True}
         def intercept(route):
             path = route.request.url.split('?')[0]
             if '/api/' in path:
-                if route.request.method == 'GET' and path.endswith('/api/properties/public'):
+                if path.endswith('/api/auth/login') and route.request.method == 'POST':
+                    route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':principal}})
+                elif route.request.method == 'GET' and path.endswith('/api/properties/public'):
                     route.fulfill(json=inventory)
                 elif route.request.method == 'GET' and path.endswith('/api/projects'):
                     route.fulfill(json=projects)
                 elif route.request.method == 'GET' and path.endswith('/api/public/properties/cli-0068'):
-                    route.fulfill(json=detail)
+                    if route.request.headers.get('authorization') == 'Bearer synthetic-only':
+                        route.fulfill(json=detail)
+                    else:
+                        route.fulfill(status=401,json={'ok':False})
                 elif route.request.method == 'GET' and path.endswith('/api/public/projects/prj-cp-0197'):
                     route.fulfill(json=gia)
                 else:
@@ -47,6 +43,14 @@ with sync_playwright() as p:
         page.route('**/*', intercept)
         for kind, slug, title in [('properties','cli-0068','Executive WhatsApp Share'),('projects','prj-cp-0197','Executive Project WhatsApp Share')]:
             page.goto(LOCAL+'/'+kind+'/'+slug, wait_until='domcontentloaded')
+            if kind == 'properties':
+                expect(page.get_by_role('heading', name='Sign in to view property details')).to_be_visible(timeout=20000)
+                expect(page.get_by_role('button', name='Share on WhatsApp', exact=True)).to_have_count(0)
+                page.get_by_role('button', name='Sign in to view details').click()
+                page.get_by_label('Email Address', exact=True).fill('client@example.invalid')
+                page.get_by_label('Password', exact=True).fill('synthetic-only')
+                page.locator('dialog').get_by_role('button', name='Sign In', exact=True).last.click()
+                expect(page.get_by_role('heading', name='Sign in to view property details')).to_have_count(0,timeout=20000)
             page.get_by_role('button', name='Share on WhatsApp', exact=True).first.click(timeout=20000)
             modal = page.get_by_role('dialog', name=title)
             expect(modal).to_be_visible()
