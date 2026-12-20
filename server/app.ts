@@ -1501,6 +1501,38 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  // Reconfirm unchanged terms without setting approval, publication or availability.
+  app.patch('/api/admin/reverification/:propertyId/confirm',
+    requirePermission(p => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role)),
+    async (req,res) => {
+      try {
+        const actor = req.principal!;
+        const item = await db.getPropertyByIdOrCode(String(req.params.propertyId));
+        const body = req.body;
+        if (!item || item.id !== req.params.propertyId || !reviewDue(item) ||
+            !item.lastVerifiedDate?.trim() || !item.verifiedBy?.trim() ||
+            body?.confirmed !== true || body.propertyCode !== item.propertyCode ||
+            body.availabilityStatus !== item.availabilityStatus ||
+            body.lastVerifiedDate !== item.lastVerifiedDate ||
+            body.priceOrRent !== item.priceOrRent) {
+          res.status(409).json({ok:false,message:'Review current terms and verification history before confirming.'});
+          return;
+        }
+        const today = new Date(Date.now()+19800000).toISOString().slice(0,10);
+        const next = {...item,lastVerifiedDate:today,lastUpdated:today,verifiedBy:actor.name};
+        if (databasePublicEligible(item) !== databasePublicEligible(next)) {
+          res.status(409).json({ok:false,message:'Use the publication review workflow.'});return;
+        }
+        const saved = await db.commitPropertyChange(item,next,{
+          actorId:actor.id,actorEmail:actor.email,actorRole:actor.role,
+          resourceId:item.id,resourceType:'property',action:'CONFIRM_UNCHANGED_TERMS',
+          metadata:{previousDate:item.lastVerifiedDate,previousVerifier:item.verifiedBy,availability:item.availabilityStatus}
+        },actor.name);
+        if (!saved) {res.status(409).json({ok:false,message:'Listing changed. Reload before confirming.'});return;}
+        res.json({ok:true,lastVerifiedDate:today});
+      } catch(err) {handleRouteError(res,err);}
+    });
+
   app.patch(
     '/api/admin/reverification/:propertyId/approve',
     requirePermission(

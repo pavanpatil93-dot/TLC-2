@@ -82,7 +82,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('heading', name='Commercial properties in Pune', exact=True)).to_be_visible(timeout=20000)
         expect(page.get_by_role('button', name='Private contacts for '+code)).to_have_count(0)
         page.get_by_role('button', name='Team Portal', exact=True).last.click()
-        page.get_by_label('TLC Work Email').fill('fixture@theleasingcompany.in')
+        page.get_by_label('Staff email (any provider)').fill('fixture@theleasingcompany.in')
         page.get_by_label('Team Password').fill('synthetic-only')
         page.get_by_role('button', name='Enter Admin Portal').click()
         expect(page.locator('dialog[open]')).to_have_count(0,timeout=20000)

@@ -732,3 +732,23 @@ test('broker quota denies eleventh active listing and paired posting with one sl
   const allowed=await inventoryMutationHttp('POST','/api/properties',input,UserRole.BROKER,'Active',fixture,false,active.slice(0,9));
   assert.equal(allowed.status,201);assert.equal(allowed.writes,1);
 });
+
+test('unchanged review preserves publication and rejects unauthorized or stale confirmations',async()=>{
+  const item:PropertyItem={...fixture,verificationStatus:VerificationStatus.VERIFIED,
+    lastVerifiedDate:'2001-01-01',verifiedBy:'Previous reviewer',availabilityStatus:AvailabilityStatus.UNDER_NEGOTIATION};
+  const route='/api/admin/reverification/'+item.id+'/confirm';
+  const {propertyCode,availabilityStatus,lastVerifiedDate,priceOrRent}=item;
+  const body={confirmed:true,propertyCode,availabilityStatus,lastVerifiedDate,priceOrRent};
+  for(const role of [UserRole.BROKER,UserRole.READ_ONLY,UserRole.CLIENT]){
+    const r=await inventoryMutationHttp('PATCH',route,body,role,'Active',item);
+    assert.equal(r.status,403);assert.equal(r.writes,0);
+  }
+  const stale=await inventoryMutationHttp('PATCH',route,{...body,priceOrRent:50000},UserRole.ADMIN,'Active',item);
+  assert.equal(stale.status,409);assert.equal(stale.writes,0);
+  const ok=await inventoryMutationHttp('PATCH',route,body,UserRole.SALES_EXECUTIVE,'Active',item);
+  assert.equal(ok.status,200);assert.equal(ok.writes,1);
+  assert.equal(ok.candidate?.availabilityStatus,availabilityStatus);
+  assert.equal(ok.candidate?.approvalStatus,item.approvalStatus);
+  assert.equal(ok.candidate?.databasePublicationApprovedAt,item.databasePublicationApprovedAt);
+  assert.notEqual(ok.candidate?.lastVerifiedDate,lastVerifiedDate);
+});
