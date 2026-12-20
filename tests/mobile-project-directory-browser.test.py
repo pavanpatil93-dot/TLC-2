@@ -5,13 +5,16 @@ from playwright.sync_api import sync_playwright, expect
 LOCAL = 'http://127.0.0.1:4173'
 project = dict(id='prj-cp-0197', officialName='Gera Imperium Alpha', locality='Kharadi',
                division='Commercial', developerName='Fixture developer', constructionStatus='Ready to Move',
-               verificationStatus='Verified', category='Commercial', subcategory='Office Space', zone='Pune',
+               verificationStatus='Developer Verified', expectedPossession='', category='Commercial', subcategory='Office Space', zone='Pune',
                reraNumber='', developerId='fixture-dev', areaRange='', priceRange='', configurationsSummary='')
 unit = dict(id='unit-1', propertyCode='CP-FIXTURE', projectId=project['id'], projectName=project['officialName'],
             location='Kharadi', portfolio='Commercial', propertyType='Office', transactionType='Lease',
             tab='Off Lease', approvalStatus='Approved', verificationStatus='Verified', availabilityStatus='Available',
             archiveStatus='Active', carpetAreaSqFt=600, builtUpAreaSqFt=850, priceOrRent=42500, rent=42500,
-            images=[], mediaItems=[], furnishing='Furnished', dateAdded='2026-12-01')
+            images=[], mediaItems=[], furnishing='Furnished', dateAdded='2026-12-01',
+            unitNumber='', floor='', subType='', priceSale=None, deposit=None, roiPercent=None,
+            possession='', lastVerifiedDate='2026-12-01', verifiedBy='', ownerName='', ownerPhone='',
+            source='Direct Owner', remarks='', lastUpdated='2026-12-01')
 media = dict(id='cover-1', projectId=project['id'], projectName=project['officialName'], scope='PROJECT',
              category='Building Exterior', isProjectCover=True, approvalStatus='Approved', approvedForPublic=True,
              url=LOCAL+'/fixture-cover.png', displayOrder=1)
@@ -54,9 +57,14 @@ with sync_playwright() as p:
             else:
                 route.abort()
         page.route('**/*', intercept)
+        page_errors = []
+        page.on('pageerror', lambda error: page_errors.append(str(error)))
         page.goto(LOCAL, wait_until='domcontentloaded')
         nav = page.get_by_role('navigation', name='Mobile navigation')
-        nav.get_by_role('button', name='Projects', exact=True).click()
+        try:
+            nav.get_by_role('button', name='Projects', exact=True).click()
+        except Exception as error:
+            raise AssertionError(f'Mobile navigation failed; browser errors: {page_errors}; URL: {page.url}') from error
         expect(page.get_by_role('heading', name='Commercial projects', exact=True)).to_be_visible(timeout=20000)
         # Verify equal row heights and bottom-aligned actions at a desktop breakpoint.
         original_viewport = page.viewport_size
