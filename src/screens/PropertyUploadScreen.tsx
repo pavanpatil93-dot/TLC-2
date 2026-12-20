@@ -1583,14 +1583,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
 
                 {editingId && <div><p>Availability</p><Choices label="Availability" options={Object.values(AvailabilityStatus)} value={availability} choose={x=>setAvailability(x as AvailabilityStatus)}/></div>}
-                {isRental ? <div><p>Available from</p>
-                  <Choices label="Available from" options={['Immediately','Choose date']} value={possession==='Immediately'?'Immediately':possession?'Choose date':''}
-                    choose={x=>setPossession(x==='Immediately'?x:new Date().toISOString().slice(0,10))}/>
-                  {possession && possession!=='Immediately' && <input aria-label="Available from date" type="date" value={possession} className="min-h-11 rounded border bg-transparent" onChange={e=>setPossession(e.target.value)}/>}</div>
+                {isRental ? <div><label className="block font-medium mb-1">Available from</label><input aria-label="Available from date" type="date" value={possession==='Immediately'||!possession?new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'}):possession} min={editingId?undefined:new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})} className="w-full min-h-11 rounded-full border bg-transparent px-3" onChange={e=>setPossession(e.target.value)}/></div>
                   : <label>Possession terms<input className="w-full min-h-11 rounded border bg-transparent px-3" value={possession} onChange={e=>setPossession(e.target.value)}/></label>}
 
                 <div>
-                  <label className="block font-medium mb-1">Parking</label>
+                  <label className="block font-medium mb-1">Car parking</label><Choices label="Car parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking} choose={setParking}/>
                   <input
                     type="text"
                     placeholder="e.g. 2 Covered Car Parks"
@@ -1658,7 +1655,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
               )}
 
-              {isRental && <label className="block font-medium">Rent escalation terms<input type="text" value={escalationText} onChange={e=>setEscalationText(e.target.value)} placeholder="e.g. 5% annually" className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"/></label>}
+              {isRental && <label className="block font-medium">Rent escalation terms<Choices label="Annual escalation presets" options={['0% annually',...Array.from({length:8},(_,i)=>String(i+3)+'% annually')]} value={escalationText} choose={setEscalationText}/><input type="text" value={escalationText} onChange={e=>setEscalationText(e.target.value)} placeholder="e.g. 5% annually" className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"/></label>}
               {!isResi && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 border-t border-[#ECE9E3] dark:border-[#232A30] pt-3">
                 <label className="block font-medium">Washrooms<input type="number" min="0" value={bathrooms} onChange={e=>setBathrooms(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
                 {!isShop && <><label className="block font-medium">Ceiling height (ft)<input type="number" min="0" step="any" value={ceilingHeightFt} onChange={e=>setCeilingHeightFt(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
