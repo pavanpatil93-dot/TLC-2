@@ -1,3 +1,4 @@
+import { basicPropertyVerificationMissing } from '../utils/basicPropertyVerification';
 import { eligibleForIntake, listingCopy, matchPlace, type ListingProject } from '../utils/listingMatch';
 import { extractOfferTerms, extractUnitSpecs } from '../utils/extractUnitSpecs';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../utils/operationalSpecificationFields';
@@ -75,7 +76,7 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
 // Launch safety: re-enable only after multilingual intake acceptance.
 const ENABLE_WHATSAPP_INTAKE = false;
 
-const COMMERCIAL_ASSET_CATEGORIES = [
+export const COMMERCIAL_ASSET_CATEGORIES = [
   'Office',
   'Retail',
   'Coworking / Flexible Workspace',
@@ -89,6 +90,92 @@ const COMMERCIAL_ASSET_CATEGORIES = [
   'Specialized Commercial',
   'Commercial Building / Development',
 ] as const;
+
+export type CommercialAssetCategory = (typeof COMMERCIAL_ASSET_CATEGORIES)[number];
+
+const COMMERCIAL_CATEGORY_ALIASES: Record<string, CommercialAssetCategory> = {
+  'office': 'Office',
+  'office space': 'Office',
+  'pre-leased office': 'Office',
+  'it park office': 'Office',
+  'corporate office': 'Office',
+  'retail': 'Retail',
+  'shop': 'Retail',
+  'showroom': 'Retail',
+  'showroom / retail shop': 'Retail',
+  'retail shop': 'Retail',
+  'coworking': 'Coworking / Flexible Workspace',
+  'co-working': 'Coworking / Flexible Workspace',
+  'flexible workspace': 'Coworking / Flexible Workspace',
+  'coworking / flexible workspace': 'Coworking / Flexible Workspace',
+  'industrial': 'Industrial',
+  'factory': 'Industrial',
+  'manufacturing': 'Industrial',
+  'warehouse': 'Warehouse / Logistics',
+  'logistics': 'Warehouse / Logistics',
+  'godown': 'Warehouse / Logistics',
+  'warehouse / logistics': 'Warehouse / Logistics',
+  'commercial land': 'Commercial Land',
+  'commercial plot': 'Commercial Land',
+  'land': 'Commercial Land',
+  'plot': 'Commercial Land',
+  'hospitality': 'Hospitality',
+  'hotel': 'Hospitality',
+  'resort': 'Hospitality',
+  'food & beverage': 'Food & Beverage',
+  'f&b': 'Food & Beverage',
+  'restaurant': 'Food & Beverage',
+  'cafe': 'Food & Beverage',
+  'healthcare': 'Healthcare / Wellness',
+  'healthcare / wellness': 'Healthcare / Wellness',
+  'clinic': 'Healthcare / Wellness',
+  'hospital': 'Healthcare / Wellness',
+  'education': 'Education / Institutional',
+  'education / institutional': 'Education / Institutional',
+  'institutional': 'Education / Institutional',
+  'school': 'Education / Institutional',
+  'college': 'Education / Institutional',
+  'specialized commercial': 'Specialized Commercial',
+  'commercial building / development': 'Commercial Building / Development',
+  'commercial building': 'Commercial Building / Development',
+  'development': 'Commercial Building / Development',
+};
+
+export function resolveCommercialAssetCategory(raw: string): CommercialAssetCategory | null {
+  const clean = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!clean) return null;
+  const exact = COMMERCIAL_ASSET_CATEGORIES.find((c) => c.toLowerCase() === clean);
+  if (exact) return exact;
+  return COMMERCIAL_CATEGORY_ALIASES[clean] ?? null;
+}
+
+export function validateCommercialSubtypeSelection(input: {
+  portfolio: 'Commercial' | 'Residential';
+  propertyType: string;
+  tab: InventoryTab;
+}): { valid: boolean; normalizedCategory?: CommercialAssetCategory; error?: string } {
+  if (input.portfolio !== 'Commercial') {
+    return { valid: false, error: 'Only Commercial properties are supported in this upload studio.' };
+  }
+  const commercialTabs = new Set<InventoryTab>([
+    InventoryTab.OFFICE_LEASE,
+    InventoryTab.OFFICE_OUTRIGHT,
+    InventoryTab.SHOP_LEASE,
+    InventoryTab.SHOP_OUTRIGHT,
+    InventoryTab.PRE_LEASED,
+  ]);
+  if (!commercialTabs.has(input.tab)) {
+    return { valid: false, error: 'Select a Commercial transaction category (Lease, Sale, or Pre-Leased).' };
+  }
+  const normalized = resolveCommercialAssetCategory(input.propertyType);
+  if (!normalized) {
+    return {
+      valid: false,
+      error: 'Select one of the 12 approved commercial asset categories before saving.',
+    };
+  }
+  return { valid: true, normalizedCategory: normalized };
+}
 
 type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
 
@@ -387,7 +474,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setPossession('');
     setAvailability(AvailabilityStatus.NOT_CONFIRMED);
     setFurnishing(FurnishingType.BARE_SHELL);
-    setPropertyType(nextTab === InventoryTab.SHOP_LEASE || nextTab === InventoryTab.SHOP_OUTRIGHT ? 'Showroom / Retail Shop' : TAB_METADATA[nextTab].portfolio === 'Residential' ? 'Apartment' : 'Office');
+    setPropertyType(nextTab === InventoryTab.SHOP_LEASE || nextTab === InventoryTab.SHOP_OUTRIGHT ? 'Retail' : TAB_METADATA[nextTab].portfolio === 'Residential' ? 'Apartment' : 'Office');
     setDeveloperName('');
     setUnitNumber('');
     setFloor('');
@@ -428,7 +515,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const isRental = isRentalTab(tab);
   const meta = TAB_METADATA[tab];
-  const isShop = tab === InventoryTab.SHOP_LEASE || tab === InventoryTab.SHOP_OUTRIGHT || (tab===InventoryTab.PRE_LEASED && /shop|showroom/i.test(propertyType));
+  const isShop = tab === InventoryTab.SHOP_LEASE || tab === InventoryTab.SHOP_OUTRIGHT || (tab===InventoryTab.PRE_LEASED && /retail|shop|showroom|food/i.test(propertyType));
   const isResi = meta.portfolio === 'Residential';
   const canApprove = canApprovePublish(activeAccount.role);
 
@@ -630,7 +717,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   ]);
 
   
-  const missingForLive = minimumRequiredMissingFields(draftCandidate);
+  const missingForLive = basicPropertyVerificationMissing(draftCandidate);
   const transaction=tab===InventoryTab.PRE_LEASED?'Pre-Leased':isRental?'Lease':'Sale';
   const progress=!picked?0:Math.round([picked,kindPicked,!!location.trim(),!!projectName.trim(),carpetNum>0,
     amountNum>0,!!ownerName.trim(),/^\d{10}$/.test(ownerPhone.trim()),mediaItems.length>0,
@@ -639,7 +726,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     if(tx!==transaction){clearOffer();setAmountStr('');setPossession('');setDepositText('');setSavedDeposit(null);
       setSavedDepositText('');setLeaseTenureMonths('');setLockInMonths('');setRentFreeDays('');
       setEscalationText('');setTenantName('');setPreLeasedRent('');}
-    const isRetailLike = /^(?:retail|shop|showroom)/i.test(kind);
+    const isRetailLike = /^(?:retail|shop|showroom|food)/i.test(kind);
     handleTabChange(tx==='Pre-Leased'?InventoryTab.PRE_LEASED:tx==='Lease'?
       (!isRetailLike?InventoryTab.OFFICE_LEASE:InventoryTab.SHOP_LEASE):
       (!isRetailLike?InventoryTab.OFFICE_OUTRIGHT:InventoryTab.SHOP_OUTRIGHT));
@@ -652,7 +739,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       setPropertyCode('TLC-'+crypto.randomUUID());
     }
     if (nextTab === InventoryTab.SHOP_LEASE || nextTab === InventoryTab.SHOP_OUTRIGHT) {
-      setPropertyType('Showroom / Retail Shop');
+      setPropertyType('Retail');
     } else if (TAB_METADATA[nextTab].portfolio === 'Residential') {
       setPropertyType('Apartment');
     } else {
@@ -887,15 +974,21 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     const formVersion = requestId.current;
     const isCurrent = () => session === getSessionGeneration() && formVersion === requestId.current;
     if(!editingId && (!picked||!kindPicked)){notify('Choose transaction and property type first.','warning');return;}
+    const categoryCheck = validateCommercialSubtypeSelection({
+      portfolio: meta.portfolio,
+      propertyType,
+      tab,
+    });
+    if (!categoryCheck.valid || !categoryCheck.normalizedCategory) {
+      notify(categoryCheck.error || 'Select a valid commercial asset category.', 'warning');
+      return;
+    }
     if(paired && (intent!=='review'||!Number.isSafeInteger(secondAmount)||secondAmount<=(isRental?500:0)||amountNum<=0)){
       notify('Enter both asking amounts in full rupees before submitting for review.','warning');return;
     }
     if (!location.trim() || !projectName.trim() || !propertyCode.trim() || exactCodeConflict) {
       notify('Check the location, project and possible duplicates.', 'warning');
       return;
-    }
-    if(!editingId && intent!=='draft' && (progress<70||amountNum<=0||carpetNum<=0)){
-      notify('Complete 70% of the form, including carpet area and asking amount.','warning');return;
     }
     if (intent === 'publish') {
       if (!canApprove) {
@@ -913,6 +1006,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     const today = new Date().toISOString().slice(0, 10);
     const finalItem: PropertyItem = {
       ...draftCandidate,
+      propertyType: categoryCheck.normalizedCategory,
       id: editingId ?? `prop-${Date.now()}`,
       approvalStatus:
         intent === 'publish'
@@ -2066,7 +2160,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                                 }
                                 className="accent-[#16A34A]"
                               />
-                              <span>Approve</span>
+                              <span>Sharing permitted — approve photo</span>
                             </label>
                           ) : (
                             <span className="text-[10px] text-[#B45309] dark:text-[#FCD34D] shrink-0">
