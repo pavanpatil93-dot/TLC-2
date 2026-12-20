@@ -315,6 +315,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   }
   if (property.escalationText) specRows.push({ label: 'Rent Escalation', value: property.escalationText });
   if (property.maintenanceText) specRows.push({ label: 'Maintenance', value: property.maintenanceText });
+  if (typeof property.gstApplicable==='boolean') specRows.push({ label:'GST', value:!property.gstApplicable?'Recorded as not applicable':property.gstIncluded===true?'Applicable · included in asking amount':property.gstIncluded===false?'Applicable · excluded from asking amount':'Applicable · inclusion not recorded' });
   if (property.tenantName) specRows.push({ label: 'Sitting Tenant', value: property.tenantName });
 
   const handleCopyCanonicalUrl = async () => {

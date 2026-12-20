@@ -30,7 +30,7 @@ test('real PostgreSQL repository: one property draft, photo approval, publicatio
       payload jsonb not null,created_at timestamptz default now(),updated_at timestamptz default now());
       CREATE TABLE ${schema}.tlc_audit_logs(id bigserial primary key,actor_id text,actor_email text,actor_role text,
       action text,resource_type text,resource_id text,metadata jsonb,created_at timestamptz default now());`);
-    const project={id:'project-fixture',officialName:'Fixture office building',locality:'Kharadi',division:'Commercial'};
+    const project={id:'project-fixture',officialName:'Fixture office building',locality:'Kharadi',division:'Commercial',developerName:'Canonical Developer'};
     await pool.query('INSERT INTO '+schema+'.tlc_projects(id,official_name,location,payload) VALUES ($1,$2,$3,$4)',
       [project.id,project.officialName,project.locality,JSON.stringify(project)]);
     const app=createTlcApiApp({config,db,authService:{verifyAccessToken:async(token:string)=>token==='fixture-staff'?
@@ -46,18 +46,27 @@ test('real PostgreSQL repository: one property draft, photo approval, publicatio
     const input={propertyCode:'CORE-FIXTURE',projectId:project.id,projectName:project.officialName,location:project.locality,
       portfolio:'Commercial',tab:'Off Lease',transactionType:'Lease',propertyType:'Office',furnishing:'Furnished',
       builtUpAreaSqFt:800,priceOrRent:40000,priceMode:'public',ownerName:'Private fixture',ownerPhone:'9999900000',
-      unitNumber:'PRIVATE-UNIT',approvalStatus:'Draft',mediaItems:[media]};
+      unitNumber:'PRIVATE-UNIT',approvalStatus:'Draft',mediaItems:[media],developerName:'Untrusted Developer',
+      gstApplicable:true,gstIncluded:false,maintenanceBasis:'Per sq.ft.',maintenanceAmount:8.5,
+      carParkingCount:2,twoWheelerParkingCount:3,parkingCharges:'Included'};
     const create=await write('/api/properties','POST',input);assert.equal(create.status,201);
     const {item}=await create.json();const path='/api/properties/'+item.id;
     const stored=await db.getPropertyByIdOrCode(item.id);assert.equal(stored?.projectId,project.id);
     assert.equal(stored?.mediaItems?.[0].propertyId,item.id);
+    assert.equal(stored?.developerName,'Canonical Developer');
+    assert.equal(stored?.gstApplicable,true);assert.equal(stored?.gstIncluded,false);
+    assert.equal(stored?.maintenanceAmount,8.5);assert.equal(stored?.twoWheelerParkingCount,3);
+    assert.equal((await write('/api/properties','POST',{...input,propertyCode:'DUPLICATE-UNIT'})).status,409);
+    assert.equal((await write(path,'PATCH',{maintenanceAmount:-1})).status,422);
+    assert.equal((await write(path,'PATCH',{carParkingCount:51})).status,422);
     const states={verificationStatus:'Verified',availabilityStatus:'Available',approvalStatus:'Approved'};
     assert.equal((await write(path,'PATCH',{...states,mediaItems:[]},true)).status,422);
     assert.equal((await write(path,'PATCH',states,true)).status,200);
     const publicData=await fetch(base+'/api/properties/public').then(r=>r.json());
     assert.equal(publicData.count,1);assert.equal(publicData.items[0].ownerPhone,'');assert.equal(publicData.items[0].unitNumber,'');
     const firstPhoto=publicData.items[0].images[0];assert.equal((await fetch(base+firstPhoto)).status,200);
-    assert.equal((await write(path,'PATCH',{priceOrRent:48000})).status,200);
+    assert.equal((await write(path,'PATCH',{priceOrRent:48000,gstIncluded:true,maintenanceBasis:'Fixed monthly amount',maintenanceAmount:2000,twoWheelerParkingCount:4})).status,200);
+    const edited=await db.getPropertyByIdOrCode(item.id);assert.equal(edited?.gstIncluded,true);assert.equal(edited?.maintenanceAmount,2000);assert.equal(edited?.twoWheelerParkingCount,4);
     assert.equal((await db.getPropertyByIdOrCode(item.id))?.rent,48000);
     assert.equal((await write(path,'PATCH',{mediaItems:[{...media,id:'second-photo'}]})).status,200);
     assert.equal((await fetch(base+firstPhoto)).status,404);

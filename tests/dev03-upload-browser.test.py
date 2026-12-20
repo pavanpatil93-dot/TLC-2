@@ -53,7 +53,7 @@ class UploadAcceptance(unittest.TestCase):
         page.errors_seen=[]
         page.on('pageerror',lambda error:page.errors_seen.append(str(error)))
         page.goto(BASE+'/fixture')
-        page.get_by_role('heading',name='Property Upload & Media Studio').wait_for()
+        page.get_by_role('heading',name='Property Management').wait_for()
         return browser,page
 
     def test_commercial_quick_choices_and_owner_permissions(self):
@@ -87,8 +87,8 @@ class UploadAcceptance(unittest.TestCase):
             page.get_by_role('button', name='Office', exact=True).click()
             page.get_by_label('Pune locality').fill('Kharadi')
             page.get_by_label('Search or enter project name').fill('DEV03 Mobile Photo Fixture')
-            page.get_by_label('Rent escalation terms').fill('5% annually')
-            page.get_by_label('Washrooms', exact=True).fill('2')
+            page.get_by_placeholder('e.g. 5% annually').fill('5% annually')
+            page.get_by_label('Washroom count', exact=True).fill('2')
             page.get_by_label('Ceiling height (ft)').fill('10')
             page.get_by_label('Power load (kW)').fill('15')
             upload = page.get_by_label('Choose multiple property photos')
@@ -121,6 +121,13 @@ class UploadAcceptance(unittest.TestCase):
             page.get_by_label('Search or enter project name').fill('DEV03 Disposable Building')
             price=page.get_by_text('Monthly Rent (INR) *',exact=True).locator('..').locator('input')
             price.fill('40000')
+            page.get_by_role('group',name='GST applicability').get_by_role('button',name='Applicable',exact=True).click()
+            page.get_by_role('group',name='GST inclusion').get_by_role('button',name='Excluded',exact=True).click()
+            page.get_by_role('group',name='Maintenance basis').get_by_role('button',name='Per sq.ft.',exact=True).click()
+            page.get_by_label('Maintenance amount or details').fill('8.50')
+            page.get_by_role('group',name='Car parking count').get_by_role('button',name='2',exact=True).click()
+            page.get_by_role('group',name='Two-wheeler parking count').get_by_role('button',name='3',exact=True).click()
+            page.get_by_role('group',name='Parking charges').get_by_role('button',name='Included',exact=True).click()
             upload=page.locator('[aria-label="Photo gallery upload"] input[type=file]')
             upload.set_input_files({'name':'broken.png','mimeType':'image/png','buffer':b'not an image'})
             page.get_by_text('Corrupted or unreadable image file.',exact=True).wait_for()
@@ -130,6 +137,10 @@ class UploadAcceptance(unittest.TestCase):
                 page.get_by_role('button',name='Save as Draft',exact=True).click()
             response=saved.value
             self.assertEqual(response.status,201,response.text())
+            stored=page.request.get(BASE+'/fixture/properties').json()
+            row=next(p for p in stored if p['projectName']=='DEV03 Disposable Building')
+            self.assertEqual((row['gstApplicable'],row['gstIncluded'],row['maintenanceBasis'],row['maintenanceAmount'],
+                row['carParkingCount'],row['twoWheelerParkingCount'],row['parkingCharges']),(True,False,'Per sq.ft.',8.5,2,3,'Included'))
             page.get_by_test_id('fixture-notice').filter(has_text='saved as draft').wait_for()
             self.assertEqual(page.errors_seen,[])
         finally:
@@ -141,6 +152,9 @@ class UploadAcceptance(unittest.TestCase):
             page.get_by_text('DEV03 Disposable Building',exact=True).wait_for()
             page.get_by_role('button',name='Resume draft',exact=True).click()
             self.assertEqual(page.get_by_label('Search or enter project name').input_value(),'DEV03 Disposable Building')
+            expect(page.get_by_role('group',name='GST inclusion').get_by_role('button',name='Excluded',exact=True)).to_have_attribute('aria-pressed','true')
+            self.assertEqual(float(page.get_by_label('Maintenance amount or details').input_value()),8.5)
+            expect(page.get_by_role('group',name='Two-wheeler parking count').get_by_role('button',name='3',exact=True)).to_have_attribute('aria-pressed','true')
             self.assertEqual(page.get_by_text('Monthly Rent (INR) *',exact=True).locator('..').locator('input').input_value(),'40000')
             page.locator('img[alt="DEV03 Disposable Building Actual Office Interiors"]').wait_for()
             self.assertEqual(page.get_by_role('button',name='WhatsApp / Smart Intake').count(),0)

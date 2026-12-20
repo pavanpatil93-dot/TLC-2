@@ -203,8 +203,12 @@ test('database-first listing lifecycle retains a canonical project, binds images
       projectId:project.id,approvedForPublic:true,approvalStatus:'Approved',watermarked:false,addedAt:'2026-12-19'}]};
     assert.equal((await write('/api/properties','POST',{...create,projectId:'unknown'})).status,409);
     assert.equal((await write('/api/properties','POST',{...create,mediaItems:[{...create.mediaItems[0],propertyId:'other-listing'}]})).status,422);
-    const created=await write('/api/properties','POST',create);
-    assert.equal(created.status,201); const saved=(await created.json()).item;
+    const created=await write('/api/properties','POST',{...create,projectId:undefined,mediaItems:[{...create.mediaItems[0],projectId:undefined}]});
+    assert.equal(created.status,201); const unlinked=(await created.json()).item;
+    assert.equal(unlinked.projectId,undefined);
+    assert.equal((await write('/api/properties/'+unlinked.id,'PATCH',{projectId:'unknown'})).status,409);
+    const linked=await write('/api/properties/'+unlinked.id,'PATCH',{projectId:project.id,projectName:project.officialName,location:project.locality});
+    assert.equal(linked.status,200);const saved=(await linked.json()).item;
     assert.equal(saved.projectId,project.id);assert.equal(saved.mediaItems[0].propertyId,saved.id);
     assert.equal((await fetch(base+'/api/properties/public').then(r=>r.json())).count,0);
     const photo='/api/public/photos/'+saved.id+'/photo-1';
@@ -240,7 +244,7 @@ test('database-first listing lifecycle retains a canonical project, binds images
     assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,404);
     assert.equal(rows.get(saved.id)?.databasePublicationApprovedAt,undefined);
     assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.AVAILABLE})).status,409);
-    assert.equal(rows.size,1);assert.equal(auditActions.length,7);assert.equal(sheetCalls,0);
+    assert.equal(rows.size,1);assert.equal(auditActions.length,8);assert.equal(sheetCalls,0);
   } finally {
     if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
