@@ -68,9 +68,9 @@ import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminP
 import { useTlcStore } from '../store/useTlcStore';
 
 function Choices({label,options,value,choose}:{label:string;options:readonly string[];value:string;choose:(choice:string)=>void}){
-  return <div role="group" aria-label={label} className="flex flex-wrap gap-2">{options.map(o=>
+  return <div role="group" aria-label={label} className="flex min-w-0 max-w-full gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{options.map(o=>
     <button type="button" key={o} aria-pressed={value===o} onClick={()=>choose(o)}
-      className={'min-h-11 rounded-lg border px-3 text-sm font-medium '+(value===o?'border-orange-600 bg-orange-50 text-orange-900':'border-stone-300')}>{o}</button>
+      className={'min-h-11 shrink-0 whitespace-nowrap rounded-full border px-3.5 text-sm font-medium transition-colors '+(value===o?'border-[#C64B17] bg-[#C64B17] text-white':'border-stone-300 dark:border-[#424A50]')}>{o}</button>
   )}</div>;
 }
 // Launch safety: re-enable only after multilingual intake acceptance.
@@ -1254,12 +1254,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       {/* MODE 1: SINGLE PROPERTY FORM + MEDIA STUDIO */}
       {mode === 'single' && (
         <div className="space-y-4 max-w-4xl mx-auto">
-          <div className="sticky top-14 z-20 rounded-xl border bg-white dark:bg-[#171C20] p-2.5 sm:p-3 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <strong>Listing completeness</strong>
-              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{progress}% details completed</span>
+          <div className="sticky top-14 z-20 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-3 py-1.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <strong className="text-sm">Add property</strong>
+              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{progress}% complete</span>
             </div>
-            <progress aria-label="Listing completeness" className="w-full h-2 accent-orange-600" max="100" value={progress}/><nav aria-label="Listing form sections" className="mt-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{[["Property","identity"],["Price & specs","pricing"],["Photos","media"],["Contacts","source"],["Review","review"]].map(([label,id])=><a key={id} href={"#tlc-upload-"+id} className="inline-flex min-h-11 shrink-0 items-center rounded-lg border px-2.5 text-xs font-semibold">{label}</a>)}</nav></div>
+            <progress aria-label="Listing completeness" className="block w-full h-1 accent-orange-600" max="100" value={progress}/><nav aria-label="Listing form sections" className="mt-1 flex gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{[["Property","identity"],["Price & specs","pricing"],["Photos","media"],["Contacts","source"],["Review","review"]].map(([label,id])=><a key={id} href={"#tlc-upload-"+id} className="inline-flex min-h-8 shrink-0 items-center text-xs font-medium">{label}</a>)}</nav></div>
 
           {/* Left 2 Columns: Dynamic Form */}
           <div className="min-w-0 xl:col-span-2 space-y-3 sm:space-y-5">
