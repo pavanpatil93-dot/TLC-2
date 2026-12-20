@@ -11,6 +11,7 @@ import { createDeveloperPortalRouter, createInMemoryDeveloperPortalStore } from 
 import { createPostgresDeveloperPortalStore } from './developerPortalPostgres.js';
 import { createWhatsAppCommRouter, createInMemoryWhatsAppCommStore } from './whatsappCommRoute.js';
 import { createPostgresWhatsAppCommStore } from './whatsappCommPostgres.js';
+import { evaluateBrokerListingQuota, isCountableActiveBrokerListing } from './brokerQuota.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { createAiRouter } from './ai/routes.js';
@@ -938,7 +939,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
       const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
         isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
-      res.json({ok:true,items});
+      const quota = principal.role === UserRole.BROKER ? evaluateBrokerListingQuota(allRows, principal.id, 0) : undefined;
+      res.json({ok:true,items,...(quota ? {quota} : {})});
     } catch (err) { handleRouteError(res, err); }
   });
 
@@ -1132,6 +1134,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           companion=pairedListing(sanitizedItem,terms)??undefined;
           if(!companion||!commercialFormPrice(companion)){
             res.status(422).json({ok:false,message:'Check both asking amounts and terms.'});return;
+          }
+        }
+        if (principal.role === UserRole.BROKER && sanitizedItem.approvalStatus !== 'Draft') {
+          const requestedSlots = companion ? 2 : 1;
+          const quota = evaluateBrokerListingQuota(await db.listProperties(), principal.id, requestedSlots);
+          if (!quota.allowed) {
+            res.status(403).json({
+              ok: false,
+              code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
+              message: `Free beta brokers are limited to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing, or save as Draft.`,
+              quota,
+            });
+            return;
           }
         }
         if (databaseAuthority && isVerifiedPublicAvailable(sanitizedItem)) {
@@ -1340,6 +1355,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(updated))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
+        }
+        if (
+          principal.role === UserRole.BROKER &&
+          !isCountableActiveBrokerListing(existing) &&
+          isCountableActiveBrokerListing(updated)
+        ) {
+          const quota = evaluateBrokerListingQuota(await db.listProperties(), principal.id, 1);
+          if (!quota.allowed) {
+            res.status(403).json({
+              ok: false,
+              code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
+              message: `Free beta brokers are limited to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing before activating another.`,
+              quota,
+            });
+            return;
+          }
         }
         if (isVerifiedPublicAvailable(updated) && (req.get('X-TLC-Publish') === '1' || !isVerifiedPublicAvailable(existing)) &&
             !await allowsPublication(updated,res)) return;
