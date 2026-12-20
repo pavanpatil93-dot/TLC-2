@@ -1,4 +1,5 @@
 import express from 'express';
+import type { CleanupReviewRow } from './projectCleanupReview.js';
 import { UserRole } from '../src/types/tlc.js';
 import {
   ProjectCleanupAuditEntry,
@@ -8,6 +9,8 @@ import {
 } from './projectCleanup.js';
 
 export interface ProjectCleanupRepository {
+  listReview?: () => Promise<CleanupReviewRow[]>;
+  mutationsEnabled?: boolean;
   getProjectForCleanup: (projectId: string) => Promise<ProjectCleanupRecord | null>;
   saveProjectGovernance: (
     project: ProjectCleanupRecord,
@@ -78,6 +81,34 @@ export function createProjectCleanupRouter(repo: ProjectCleanupRepository): expr
     }
   };
 
+  router.get('/cleanup-review', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = req.principal;
+    if (!principal?.tokenVerified) { res.status(401).json({ok:false,code:'AUTH_REQUIRED'}); return; }
+    if (principal.role !== UserRole.SUPER_ADMIN || principal.status !== 'Active') {
+      res.status(403).json({ok:false,code:'FORBIDDEN'}); return;
+    }
+    const offset = Number(req.query.offset ?? 0), limit = Number(req.query.limit ?? 50);
+    const queue = req.query.queue ?? 'all';
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) ||
+        limit < 1 || limit > 100 || !['all','active','pending','archived','duplicates'].includes(String(queue))) {
+      res.status(400).json({ok:false,code:'INVALID_PAGE'}); return;
+    }
+    try {
+      if (!repo.listReview) throw Error('Unavailable');
+      const all = await repo.listReview();
+      const counts = {active:0,pending:0,archived:0,duplicates:0};
+      for (const row of all) {
+        if (row.queue !== 'duplicates') counts[row.queue]++;
+        if (row.duplicate) counts.duplicates++;
+      }
+      const rows = queue === 'all' ? all : all.filter(row => queue === 'duplicates' ? row.duplicate : row.queue === queue);
+      res.json({ok:true,items:rows.slice(offset,offset+limit),total:rows.length,counts,offset,limit,mutationsEnabled:repo.mutationsEnabled !== false});
+    } catch {
+      res.status(503).json({ok:false,code:'CLEANUP_REVIEW_UNAVAILABLE'});
+    }
+  });
+
   router.get('/governance/audit', handleAuditList);
   router.get('/:id/governance/audit', handleAuditList);
 
@@ -85,6 +116,9 @@ export function createProjectCleanupRouter(repo: ProjectCleanupRepository): expr
     res.set('Cache-Control', 'private, no-store');
     const principal = requireActiveSuperAdmin(req, res);
     if (!principal) return;
+    if (repo.mutationsEnabled === false) {
+      res.status(503).json({ok:false,code:'GOVERNANCE_UNAVAILABLE',message:'Archive and restore are locked until identity and upload provenance are verified.'});return;
+    }
 
     const projectId = String(req.params.id || '').trim();
     const action = req.body?.action;

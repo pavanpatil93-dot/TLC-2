@@ -171,20 +171,24 @@ export function createSourcingIntakeRouter(deps: {
       createdAt: now.toISOString(),
     };
 
-    const saved = await deps.store.createInvitation(record);
-    res.status(201).json({
-      ok: true,
-      data: {
-        invitation: {
-          id: saved.id,
-          intakeScope: saved.intakeScope,
-          label: saved.label,
-          expiresAt: saved.expiresAt,
-          createdAt: saved.createdAt,
+    try {
+      const saved = await deps.store.createInvitation(record);
+      res.status(201).json({
+        ok: true,
+        data: {
+          invitation: {
+            id: saved.id,
+            intakeScope: saved.intakeScope,
+            label: saved.label,
+            expiresAt: saved.expiresAt,
+            createdAt: saved.createdAt,
+          },
+          inviteToken: rawToken,
         },
-        inviteToken: rawToken,
-      },
-    });
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Sourcing intake storage unavailable.' });
+    }
   });
 
   router.get('/invitations', async (req, res) => {
@@ -194,13 +198,21 @@ export function createSourcingIntakeRouter(deps: {
       res.status(401).json({ ok: false, message: 'Authentication required.' });
       return;
     }
-    const list = await deps.store.listInvitations(p.userId, isAdminRole(p.role) && p.status === 'Active');
-    res.json({
-      ok: true,
-      data: {
-        items: list.map(({ tokenHash: _omit, ...rest }) => rest),
-      },
-    });
+    if (p.status !== 'Active' || !p.userId?.trim()) {
+      res.status(403).json({ ok: false, message: 'Active account required.' });
+      return;
+    }
+    try {
+      const list = await deps.store.listInvitations(p.userId, isAdminRole(p.role));
+      res.json({
+        ok: true,
+        data: {
+          items: list.map(({ tokenHash: _omit, ...rest }) => rest),
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Sourcing intake storage unavailable.' });
+    }
   });
 
   router.post('/invitations/:id/revoke', async (req, res) => {
@@ -210,16 +222,24 @@ export function createSourcingIntakeRouter(deps: {
       res.status(401).json({ ok: false, message: 'Authentication required.' });
       return;
     }
-    const updated = await deps.store.revokeInvitation(
-      String(req.params.id),
-      p.userId,
-      isAdminRole(p.role) && p.status === 'Active',
-    );
-    if (!updated) {
-      res.status(404).json({ ok: false, message: 'Invitation not found or not authorized.' });
+    if (p.status !== 'Active' || !p.userId?.trim()) {
+      res.status(403).json({ ok: false, message: 'Active account required.' });
       return;
     }
-    res.json({ ok: true, data: { id: updated.id, revokedAt: updated.revokedAt } });
+    try {
+      const updated = await deps.store.revokeInvitation(
+        String(req.params.id),
+        p.userId,
+        isAdminRole(p.role),
+      );
+      if (!updated) {
+        res.status(404).json({ ok: false, message: 'Invitation not found or not authorized.' });
+        return;
+      }
+      res.json({ ok: true, data: { id: updated.id, revokedAt: updated.revokedAt } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Sourcing intake storage unavailable.' });
+    }
   });
 
   router.get('/validate', async (req, res) => {
@@ -229,23 +249,27 @@ export function createSourcingIntakeRouter(deps: {
       res.status(400).json({ ok: false, message: 'Invitation token is required.' });
       return;
     }
-    const inv = await deps.store.findInvitationByHash(hashIntakeToken(rawToken));
-    if (!inv) {
-      res.status(401).json({ ok: false, code: 'INVALID_TOKEN', message: 'Invalid intake invitation token.' });
-      return;
+    try {
+      const inv = await deps.store.findInvitationByHash(hashIntakeToken(rawToken));
+      if (!inv) {
+        res.status(401).json({ ok: false, code: 'INVALID_TOKEN', message: 'Invalid intake invitation token.' });
+        return;
+      }
+      if (inv.revokedAt || Date.parse(inv.expiresAt) <= Date.now()) {
+        res.status(410).json({ ok: false, code: 'EXPIRED_OR_REVOKED', message: 'This intake invitation has expired or been revoked.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        data: {
+          intakeScope: inv.intakeScope,
+          label: inv.label,
+          expiresAt: inv.expiresAt,
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Sourcing intake storage unavailable.' });
     }
-    if (inv.revokedAt || Date.parse(inv.expiresAt) <= Date.now()) {
-      res.status(410).json({ ok: false, code: 'EXPIRED_OR_REVOKED', message: 'This intake invitation has expired or been revoked.' });
-      return;
-    }
-    res.json({
-      ok: true,
-      data: {
-        intakeScope: inv.intakeScope,
-        label: inv.label,
-        expiresAt: inv.expiresAt,
-      },
-    });
   });
 
   router.post('/submissions', async (req, res) => {
@@ -266,99 +290,103 @@ export function createSourcingIntakeRouter(deps: {
     let actorRole = '';
     let invitationId: string | undefined;
 
-    if (p && p.tokenVerified && p.status === 'Active') {
-      actorId = p.userId;
-      actorRole = p.role;
-    } else if (rawToken) {
-      const inv = await deps.store.findInvitationByHash(hashIntakeToken(rawToken));
-      if (!inv) {
-        res.status(401).json({ ok: false, code: 'INVALID_TOKEN', message: 'Invalid intake invitation token.' });
+    try {
+      if (p && p.tokenVerified && p.status === 'Active' && p.userId?.trim()) {
+        actorId = p.userId;
+        actorRole = p.role;
+      } else if (rawToken) {
+        const inv = await deps.store.findInvitationByHash(hashIntakeToken(rawToken));
+        if (!inv) {
+          res.status(401).json({ ok: false, code: 'INVALID_TOKEN', message: 'Invalid intake invitation token.' });
+          return;
+        }
+        if (inv.revokedAt || Date.parse(inv.expiresAt) <= Date.now()) {
+          res.status(410).json({ ok: false, code: 'EXPIRED_OR_REVOKED', message: 'Intake invitation expired or revoked.' });
+          return;
+        }
+        if (inv.intakeScope !== 'All' && inv.intakeScope !== body.intakeType) {
+          res.status(403).json({ ok: false, message: `Invitation is scoped to ${inv.intakeScope} only.` });
+          return;
+        }
+        actorId = `invite:${inv.id}`;
+        actorRole = 'External Intake Invitee';
+        invitationId = inv.id;
+      } else {
+        res.status(401).json({ ok: false, message: 'Authentication or valid intake invitation token is required.' });
         return;
       }
-      if (inv.revokedAt || Date.parse(inv.expiresAt) <= Date.now()) {
-        res.status(410).json({ ok: false, code: 'EXPIRED_OR_REVOKED', message: 'Intake invitation expired or revoked.' });
+
+      const intakeType = body.intakeType as IntakeType;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const locality = typeof body.locality === 'string' ? body.locality.trim() : '';
+      const payload = (body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload))
+        ? (body.payload as Record<string, unknown>)
+        : {};
+
+      if (!VALID_TYPES.has(intakeType) || !title || !locality) {
+        res.status(400).json({ ok: false, message: 'intakeType, title, and locality are required.' });
         return;
       }
-      if (inv.intakeScope !== 'All' && inv.intakeScope !== body.intakeType) {
-        res.status(403).json({ ok: false, message: `Invitation is scoped to ${inv.intakeScope} only.` });
-        return;
+
+      // Per-type domain validations
+      if (intakeType === 'Commercial Project') {
+        const isSoldOut = payload.saleOrLeaseStatus === 'Sold Out';
+        const pocs = Array.isArray(payload.pocs) ? (payload.pocs as Array<{ role?: string }>) : [];
+        if (isSoldOut && pocs.some((c) => c?.role === 'Sourcing manager')) {
+          res.status(409).json({
+            ok: false,
+            message: 'Sold-out projects route leasing/resale enquiries to TLC and cannot assign a Sourcing manager.',
+          });
+          return;
+        }
+      } else if (intakeType === 'Land') {
+        if (!payload.areaValue || !payload.areaUnit) {
+          res.status(400).json({ ok: false, message: 'Land submissions require areaValue and areaUnit.' });
+          return;
+        }
       }
-      actorId = `invite:${inv.id}`;
-      actorRole = 'External Intake Invitee';
-      invitationId = inv.id;
-    } else {
-      res.status(401).json({ ok: false, message: 'Authentication or valid intake invitation token is required.' });
-      return;
+
+      const now = new Date().toISOString();
+      const refCode = `TLC-INT-${Date.now().toString().slice(-6)}`;
+      const submission: IntakeSubmissionRecord = {
+        id: `int_${crypto.randomUUID()}`,
+        intakeType,
+        referenceCode: refCode,
+        submittedById: actorId,
+        submittedByRole: actorRole,
+        ...(invitationId ? { invitationId } : {}),
+        ...(typeof body.canonicalProjectId === 'string' && body.canonicalProjectId.trim()
+          ? { canonicalProjectId: body.canonicalProjectId.trim() }
+          : {}),
+        title,
+        locality,
+        payload,
+        status: 'Submitted',
+        auditTimeline: [
+          createAuditTimelineEvent({
+            action: 'Created',
+            actorId,
+            actorRole,
+            status: 'Draft',
+            timestampUtc: now,
+          }),
+          createAuditTimelineEvent({
+            action: 'Submitted',
+            actorId,
+            actorRole,
+            status: 'Submitted',
+            timestampUtc: now,
+          }),
+        ],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const saved = await deps.store.createSubmission(submission);
+      res.status(201).json({ ok: true, data: { submission: saved } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Sourcing intake storage unavailable.' });
     }
-
-    const intakeType = body.intakeType as IntakeType;
-    const title = typeof body.title === 'string' ? body.title.trim() : '';
-    const locality = typeof body.locality === 'string' ? body.locality.trim() : '';
-    const payload = (body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload))
-      ? (body.payload as Record<string, unknown>)
-      : {};
-
-    if (!VALID_TYPES.has(intakeType) || !title || !locality) {
-      res.status(400).json({ ok: false, message: 'intakeType, title, and locality are required.' });
-      return;
-    }
-
-    // Per-type domain validations
-    if (intakeType === 'Commercial Project') {
-      const isSoldOut = payload.saleOrLeaseStatus === 'Sold Out';
-      const pocs = Array.isArray(payload.pocs) ? (payload.pocs as Array<{ role?: string }>) : [];
-      if (isSoldOut && pocs.some((c) => c?.role === 'Sourcing manager')) {
-        res.status(409).json({
-          ok: false,
-          message: 'Sold-out projects route leasing/resale enquiries to TLC and cannot assign a Sourcing manager.',
-        });
-        return;
-      }
-    } else if (intakeType === 'Land') {
-      if (!payload.areaValue || !payload.areaUnit) {
-        res.status(400).json({ ok: false, message: 'Land submissions require areaValue and areaUnit.' });
-        return;
-      }
-    }
-
-    const now = new Date().toISOString();
-    const refCode = `TLC-INT-${Date.now().toString().slice(-6)}`;
-    const submission: IntakeSubmissionRecord = {
-      id: `int_${crypto.randomUUID()}`,
-      intakeType,
-      referenceCode: refCode,
-      submittedById: actorId,
-      submittedByRole: actorRole,
-      ...(invitationId ? { invitationId } : {}),
-      ...(typeof body.canonicalProjectId === 'string' && body.canonicalProjectId.trim()
-        ? { canonicalProjectId: body.canonicalProjectId.trim() }
-        : {}),
-      title,
-      locality,
-      payload,
-      status: 'Submitted',
-      auditTimeline: [
-        createAuditTimelineEvent({
-          action: 'Created',
-          actorId,
-          actorRole,
-          status: 'Draft',
-          timestampUtc: now,
-        }),
-        createAuditTimelineEvent({
-          action: 'Submitted',
-          actorId,
-          actorRole,
-          status: 'Submitted',
-          timestampUtc: now,
-        }),
-      ],
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const saved = await deps.store.createSubmission(submission);
-    res.status(201).json({ ok: true, data: { submission: saved } });
   });
 
   router.get('/submissions', async (req, res) => {
@@ -368,8 +396,16 @@ export function createSourcingIntakeRouter(deps: {
       res.status(401).json({ ok: false, message: 'Authentication required.' });
       return;
     }
-    const items = await deps.store.listSubmissions(p.userId, isAdminRole(p.role) && p.status === 'Active');
-    res.json({ ok: true, data: { items } });
+    if (p.status !== 'Active' || !p.userId?.trim()) {
+      res.status(403).json({ ok: false, message: 'Active account required.' });
+      return;
+    }
+    try {
+      const items = await deps.store.listSubmissions(p.userId, isAdminRole(p.role));
+      res.json({ ok: true, data: { items } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Sourcing intake storage unavailable.' });
+    }
   });
 
   router.patch('/submissions/:id/review', async (req, res) => {
@@ -379,7 +415,7 @@ export function createSourcingIntakeRouter(deps: {
       res.status(401).json({ ok: false, message: 'Authentication required.' });
       return;
     }
-    if (!isAdminRole(p.role) || p.status !== 'Active') {
+    if (!isAdminRole(p.role) || p.status !== 'Active' || !p.userId?.trim()) {
       res.status(403).json({ ok: false, message: 'Only active TLC admins/managers can review intake submissions.' });
       return;
     }
@@ -399,19 +435,23 @@ export function createSourcingIntakeRouter(deps: {
       status,
       reason,
     });
-    const updated = await deps.store.reviewSubmission({
-      id: String(req.params.id),
-      status,
-      reason,
-      reviewerId: p.userId,
-      canonicalProjectId: typeof body.canonicalProjectId === 'string' ? body.canonicalProjectId.trim() || undefined : undefined,
-      event,
-    });
-    if (!updated) {
-      res.status(404).json({ ok: false, message: 'Intake submission not found.' });
-      return;
+    try {
+      const updated = await deps.store.reviewSubmission({
+        id: String(req.params.id),
+        status,
+        reason,
+        reviewerId: p.userId,
+        canonicalProjectId: typeof body.canonicalProjectId === 'string' ? body.canonicalProjectId.trim() || undefined : undefined,
+        event,
+      });
+      if (!updated) {
+        res.status(404).json({ ok: false, message: 'Intake submission not found.' });
+        return;
+      }
+      res.json({ ok: true, data: { submission: updated } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Sourcing intake storage unavailable.' });
     }
-    res.json({ ok: true, data: { submission: updated } });
   });
 
   return router;

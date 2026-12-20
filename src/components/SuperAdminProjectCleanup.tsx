@@ -131,21 +131,6 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
     }
   };
 
-  const linkedCounts = useMemo(() => {
-    const countsByName: Record<string, number> = {};
-    const countsById: Record<string, number> = {};
-    for (const prop of properties) {
-      if (prop.projectId) {
-        countsById[prop.projectId] = (countsById[prop.projectId] || 0) + 1;
-      }
-      const key = prop.projectName ? normalizeProjectNameKey(prop.projectName) : '';
-      if (key) {
-        countsByName[key] = (countsByName[key] || 0) + 1;
-      }
-    }
-    return { countsByName, countsById };
-  }, [properties]);
-
   const projectNamesById = useMemo(() => {
     const map: Record<string, string> = {};
     for (const p of projects) {
@@ -161,10 +146,21 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
     const nameBuckets: Record<string, DirectoryProject[]> = {};
 
     for (const p of projects) {
+      if (p.division && p.division.toLowerCase() === 'residential') {
+        continue;
+      }
       const state = String((p as any).publicationState || 'Published').toLowerCase();
       if (state.includes('archiv')) {
         archived.push(p);
-      } else if (state.includes('pending') || state.includes('draft') || state.includes('review')) {
+      } else if (
+        state.includes('pending') ||
+        state.includes('draft') ||
+        state.includes('review') ||
+        state === 'approved' ||
+        state === 'withdrawn' ||
+        p.id.startsWith('TLC-PRJ-DRAFT-') ||
+        p.verificationStatus === 'Needs Review'
+      ) {
         pending.push(p);
       } else {
         active.push(p);
@@ -193,13 +189,27 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
   };
 
   const getLinkedCount = (p: DirectoryProject) => {
-    const byId = linkedCounts.countsById[p.id] || 0;
-    const byName = linkedCounts.countsByName[normalizeProjectNameKey(p.officialName || '')] || 0;
-    return Math.max(byId, byName);
+    const aliases = new Set(
+      [
+        normalizeProjectNameKey(p.officialName || ''),
+        normalizeProjectNameKey(p.alternateName || ''),
+      ].filter(Boolean)
+    );
+    return properties.filter(
+      (prop) =>
+        prop.projectId === p.id ||
+        (prop.projectName ? aliases.has(normalizeProjectNameKey(prop.projectName)) : false)
+    ).length;
   };
 
-  const isEligibleForArchive = (p: DirectoryProject) =>
-    getLinkedCount(p) === 0 && !isProtectedProjectProvenance((p as any).provenance);
+  const isEligibleForArchive = (p: DirectoryProject) => {
+    if (getLinkedCount(p) > 0) return false;
+    const prov = String((p as any).provenance || '').trim().toLowerCase();
+    if (isProtectedProjectProvenance(prov)) return false;
+    if (!['master-sheet', 'manual', 'directory'].includes(prov)) return false;
+    if (p.id.startsWith('prj-') || p.id.startsWith('TLC-PRJ-DRAFT-')) return false;
+    return true;
+  };
 
   const eligibleSelected = selectedList.filter(isEligibleForArchive);
 
@@ -467,16 +477,28 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
                     <RotateCcw className="w-3 h-3" /> Restore
                   </button>
                 )}
-                {activeTab === 'pending' && (
-                  <button
-                    type="button"
-                    disabled={busyId === p.id}
-                    onClick={() => void runGovernanceAction(p, 'publish', 'Verified & published by Super Admin')}
-                    className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619] disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="w-3 h-3" /> Verify &amp; Publish
-                  </button>
-                )}
+                {activeTab === 'pending' &&
+                  (p.id.startsWith('TLC-PRJ-DRAFT-') ||
+                  ['Draft', 'Under Review', 'Approved', 'Withdrawn', 'Verification Pending'].includes(
+                    String((p as any).publicationState ?? '')
+                  ) ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenProject(p)}
+                      className="min-h-11 inline-flex items-center gap-1 rounded-lg border border-[#E96932] px-2.5 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]"
+                    >
+                      <CheckCircle2 className="w-3 h-3" /> Review Draft
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === p.id}
+                      onClick={() => void runGovernanceAction(p, 'publish', 'Verified & published by Super Admin')}
+                      className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619] disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3 h-3" /> Verify &amp; Publish
+                    </button>
+                  ))}
                 {activeTab === 'duplicates' && (
                   <button
                     type="button"
@@ -564,16 +586,28 @@ export const SuperAdminProjectCleanup: React.FC<SuperAdminProjectCleanupProps> =
                       <RotateCcw className="w-3 h-3" /> Restore
                     </button>
                   )}
-                  {activeTab === 'pending' && (
-                    <button
-                      type="button"
-                      disabled={busyId === p.id}
-                      onClick={() => void runGovernanceAction(p, 'publish', 'Verified & published by Super Admin')}
-                      className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619] disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="w-3 h-3" /> Verify &amp; Publish
-                    </button>
-                  )}
+                  {activeTab === 'pending' &&
+                    (p.id.startsWith('TLC-PRJ-DRAFT-') ||
+                    ['Draft', 'Under Review', 'Approved', 'Withdrawn', 'Verification Pending'].includes(
+                      String((p as any).publicationState ?? '')
+                    ) ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenProject(p)}
+                        className="min-h-11 inline-flex items-center gap-1 rounded-lg border border-[#E96932] px-2.5 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Review Draft
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === p.id}
+                        onClick={() => void runGovernanceAction(p, 'publish', 'Verified & published by Super Admin')}
+                        className="min-h-11 inline-flex items-center gap-1 rounded-lg bg-[#E96932] px-2.5 text-[11px] font-semibold text-[#121619] disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Verify &amp; Publish
+                      </button>
+                    ))}
                   <button
                     type="button"
                     onClick={() => onOpenProject(p)}

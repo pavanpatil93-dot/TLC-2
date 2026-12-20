@@ -266,7 +266,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       const aVer = a.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       const bVer = b.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       if (aVer !== bVer) return bVer - aVer;
-      return b.lastUpdated.localeCompare(a.lastUpdated) || (!isStaff && q ? a.id.localeCompare(b.id, 'en') : 0);
+      return String(b.lastUpdated ?? '').localeCompare(String(a.lastUpdated ?? '')) || (!isStaff && q ? a.id.localeCompare(b.id, 'en') : 0);
     });
 
     return sorted;
@@ -811,28 +811,30 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
               Try increasing tolerance flexibility, enabling nearby location belts, or clearing active filters.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setTxMode('All');
-                setPublicType('All');
-                setStaffType('All');
-                resetFilter();
-              }}
-              className="px-3.5 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
-            >
-              Reset All Filters
-            </button>
-            {!isStaff && (
-              <a
-                href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, please help me find a commercial property in Pune.\nTransaction: \nLocation: \nArea: \nBudget: ')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ml-2 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold"
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setTxMode('All');
+                  setPublicType('All');
+                  setStaffType('All');
+                  resetFilter();
+                }}
+                className="min-h-11 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
               >
-                <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
-              </a>
-            )}
+                Reset All Filters
+              </button>
+              {!isStaff && (
+                <a
+                  href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, please help me find a commercial property in Pune.\nTransaction: \nLocation: \nArea: \nBudget: ')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#166534] hover:bg-[#14532D] text-white text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+                >
+                  <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
+                </a>
+              )}
+            </div>
           </div>
         )
       ) : viewMode === 'grid' ? (
@@ -933,7 +935,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
-                        className="hover:text-[#E96932]"
+                        className="min-h-11 inline-flex items-center hover:text-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded"
                       >
                         {p.propertyCode}
                       </button>
@@ -942,7 +944,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => isStaff ? onOpenProperty(p) : openPropertyPage(p)}
-                        className="text-left hover:underline"
+                        className="min-h-11 text-left hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded"
                       >
                         {p.projectName}
                         {isStaff && p.unitNumber ? ` (${p.unitNumber})` : ''}
@@ -973,7 +975,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                         <button
                           type="button"
                           onClick={() => toggleShortlist(p.id)}
-                          className="text-[#B84514] dark:text-[#F48A5D] font-medium hover:underline"
+                          className="min-h-11 px-2.5 rounded-lg text-[#B84514] dark:text-[#F48A5D] font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
                         >
                           {shortlistIds.includes(p.id) ? 'Shortlisted' : 'Shortlist'}
                         </button>
@@ -982,9 +984,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                           onClick={() => onShareProperties([p])}
                           aria-label="WhatsApp"
                           title="Share on WhatsApp"
-                          className="inline-flex items-center justify-center w-6 h-6 rounded bg-[#25D366] hover:bg-[#1EBE5B] text-white"
+                          className="inline-flex items-center justify-center min-h-11 min-w-11 rounded-lg bg-[#25D366] hover:bg-[#1EBE5B] text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
                         >
-                          <WhatsAppIcon className="w-3.5 h-3.5" />
+                          <WhatsAppIcon className="w-4 h-4" />
                         </button>
                       </div>
                     </td>

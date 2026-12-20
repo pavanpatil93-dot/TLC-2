@@ -3,7 +3,11 @@ import crypto from 'node:crypto';
 import { UserRole } from '../src/types/tlc.js';
 import type { CrmBrokeragePayment, CrmDealItem, CrmDealStage } from '../src/types/tlc.js';
 import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../src/utils/brokerageLedger.js';
-import { BrokerageReceiptConflictError } from './brokerageLedgerPostgres.js';
+import {
+  BrokerageReceiptConflictError,
+  computeDealCommissionSplit,
+  type JointDealSplitResult,
+} from './brokerageLedgerPostgres.js';
 
 export interface BrokerageAuditEntry {
   id: string;
@@ -19,6 +23,12 @@ export interface PersistentDealRecord extends CrmDealItem {
   brokerId?: string;
   clientId?: string;
   brokerageSide?: 'Owner' | 'Client' | 'Split';
+  isJointDeal?: boolean;
+  coBrokerId?: string;
+  coBrokerName?: string;
+  approvedExpenses?: number;
+  hasExternalReferral?: boolean;
+  commissionSplit?: JointDealSplitResult;
   auditHistory: BrokerageAuditEntry[];
 }
 
@@ -38,8 +48,15 @@ const ALLOWED_ROLES = new Set<UserRole>([
 
 export function canManageBrokerageLedger(principal: BrokerageLedgerPrincipal | null | undefined): boolean {
   if (!principal || principal.tokenVerified !== true) return false;
-  if (principal.status !== 'Active') return false;
+  if (principal.status !== 'Active' || !principal.userId?.trim()) return false;
   return ALLOWED_ROLES.has(principal.role);
+}
+
+function withCommissionSplit(deal: PersistentDealRecord): PersistentDealRecord {
+  return {
+    ...deal,
+    commissionSplit: computeDealCommissionSplit(deal),
+  };
 }
 
 const VALID_DEAL_STAGES = new Set<string>([
@@ -138,6 +155,15 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
         res.status(400).json({ error: err.message });
         return;
       }
+      const code = typeof err?.code === 'string' ? err.code : '';
+      if (code === 'LEDGER_CONFLICT' || code === '23505') {
+        res.status(409).json({
+          ok: false,
+          code: 'LEDGER_CONFLICT',
+          error: 'Ledger changed. Refresh and verify receipts before retrying.',
+        });
+        return;
+      }
       res.status(503).json({
         ok: false,
         code: 'LEDGER_STORAGE_UNAVAILABLE',
@@ -148,7 +174,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
 
   router.get('/deals', safe(async (req: Request, res: Response) => {
     if (!requireLedgerAccess(req, res)) return;
-    const deals = await deps.store!.listDeals();
+    const deals = (await deps.store!.listDeals()).map(withCommissionSplit);
     const summary = summarizeBrokerageLedger(deals);
     res.json({ deals, summary });
   }));
@@ -184,6 +210,21 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       return;
     }
 
+    const brokerageSide: 'Owner' | 'Client' | 'Split' =
+      body.brokerageSide === 'Owner' || body.brokerageSide === 'Client' || body.brokerageSide === 'Split'
+        ? body.brokerageSide
+        : 'Owner';
+    const isJointDeal = Boolean(body.isJointDeal) || brokerageSide === 'Split';
+    const hasExternalReferral = Boolean(body.hasExternalReferral);
+    const rawExpenses =
+      body.approvedExpenses === undefined || body.approvedExpenses === '' ? 0 : Number(body.approvedExpenses);
+    if (!Number.isFinite(rawExpenses) || rawExpenses < 0 || rawExpenses > brokerageAmount) {
+      res.status(400).json({ error: 'approvedExpenses must be between 0 and brokerageAmount.' });
+      return;
+    }
+    const coBrokerId = typeof body.coBrokerId === 'string' ? body.coBrokerId.trim() || undefined : undefined;
+    const coBrokerName = typeof body.coBrokerName === 'string' ? body.coBrokerName.trim() || undefined : undefined;
+
     const now = new Date().toISOString();
     const id = `deal_${crypto.randomUUID()}`;
     const stageRaw = typeof body.stage === 'string' ? body.stage : 'LOI / Token';
@@ -203,10 +244,12 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       dealValue,
       brokerageAmount,
       gstIncluded: Boolean(body.gstIncluded),
-      brokerageSide:
-        body.brokerageSide === 'Owner' || body.brokerageSide === 'Client' || body.brokerageSide === 'Split'
-          ? body.brokerageSide
-          : 'Owner',
+      brokerageSide,
+      isJointDeal,
+      coBrokerId,
+      coBrokerName,
+      approvedExpenses: rawExpenses,
+      hasExternalReferral,
       payments: [],
       stage,
       expectedCloseDate,
@@ -222,12 +265,22 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
           actorId: principal.userId ?? 'unknown',
           actorRole: principal.role,
           timestamp: now,
-          details: { leadId: body.leadId ?? null, propertyId: body.propertyId ?? null, dealValue, brokerageAmount },
+          details: {
+            leadId: body.leadId ?? null,
+            propertyId: body.propertyId ?? null,
+            dealValue,
+            brokerageAmount,
+            isJointDeal,
+            coBrokerId: coBrokerId ?? null,
+            coBrokerName: coBrokerName ?? null,
+            approvedExpenses: rawExpenses,
+            hasExternalReferral,
+          },
         },
       ],
     };
 
-    const saved = await deps.store!.saveDeal(deal);
+    const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
     res.status(201).json({ deal: saved });
   }));
 
@@ -261,7 +314,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       details: { previousStage, nextStage: stage },
     });
 
-    const saved = await deps.store!.saveDeal(deal);
+    const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
     res.json({ deal: saved });
   }));
 
@@ -274,6 +327,10 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       const deal = await deps.store!.getDeal(dealId);
       if (!deal) {
         res.status(404).json({ error: 'Deal not found.' });
+        return;
+      }
+      if (String(deal.stage) === 'Closed Lost') {
+        res.status(400).json({ error: 'Cannot record brokerage receipt on an unsuccessful (Closed Lost) deal.' });
         return;
       }
 
@@ -316,7 +373,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
         },
       });
 
-      const saved = await deps.store!.saveDeal(deal);
+      const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
       const summary = summarizeBrokerageLedger([saved]);
       res.status(201).json({ deal: saved, payment, summary });
     });
@@ -347,7 +404,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       details: { note: typeof req.body?.note === 'string' ? req.body.note.trim() : 'Reconciled without assumed receipts' },
     });
 
-    const saved = await deps.store!.saveDeal(deal);
+    const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
     res.json({ deal: saved, summary: summarizeBrokerageLedger([saved]) });
   }));
 

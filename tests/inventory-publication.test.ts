@@ -476,10 +476,10 @@ test('runtime recovery interlock refuses unsafe incomplete imports without acces
   }finally{await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));}
 });
 
-async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'|'Suspended'='Active',existing:PropertyItem=fixture,publish=false){
+async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'|'Suspended'='Active',existing:PropertyItem=fixture,publish=false,inventory:PropertyItem[]=[]){
   let writes=0;let candidate:PropertyItem|undefined;let companion:PropertyItem|undefined;
   const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',email:'actor@example.invalid',name:'Fixture Actor',role,status})},
-    db:{getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem,_audit:unknown,second?:PropertyItem)=>{writes++;candidate=p;companion=second;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{confirmedInventoryCodes:async()=>new Set()}} as unknown as TlcServerDeps;
+    db:{listProperties:async()=>inventory,getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem,_audit:unknown,second?:PropertyItem)=>{writes++;candidate=p;companion=second;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{confirmedInventoryCodes:async()=>new Set()}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
     const r=await fetch('http://127.0.0.1:'+a.port+route,{method,headers:{Authorization:'Bearer synthetic','Content-Type':'application/json',...(publish?{'X-TLC-Publish':'1'}:{})},body:JSON.stringify(body)});
@@ -719,4 +719,16 @@ test('price visibility is controlled by approval staff and defaults to private o
   assert.equal(forged.candidate?.priceMode,'on-request');
   const invalid=await inventoryMutationHttp('PATCH','/api/properties/'+fixture.id,{priceMode:'invalid'},UserRole.ADMIN);
   assert.equal(invalid.status,400);assert.equal(invalid.writes,0);
+});
+
+
+test('broker quota denies eleventh active listing and paired posting with one slot left',async()=>{
+  const active=Array.from({length:10},(_,i)=>({...fixture,id:'quota-'+i,propertyCode:'QUOTA-'+i,submittedById:'actor-fixture'}));
+  const input={...fixture,rent:40000,priceSale:null};
+  const denied=await inventoryMutationHttp('POST','/api/properties',input,UserRole.BROKER,'Active',fixture,false,active);
+  assert.equal(denied.status,403);assert.equal(denied.body.code,'BROKER_FREE_LISTING_LIMIT_REACHED');assert.equal(denied.writes,0);
+  const paired=await inventoryMutationHttp('POST','/api/properties',{...input,secondListing:{amount:8500000,negotiable:'Yes'}},UserRole.BROKER,'Active',fixture,false,active.slice(0,9));
+  assert.equal(paired.status,403);assert.equal(paired.writes,0);
+  const allowed=await inventoryMutationHttp('POST','/api/properties',input,UserRole.BROKER,'Active',fixture,false,active.slice(0,9));
+  assert.equal(allowed.status,201);assert.equal(allowed.writes,1);
 });

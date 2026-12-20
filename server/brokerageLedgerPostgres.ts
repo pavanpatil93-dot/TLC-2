@@ -131,6 +131,85 @@ export function calculateJointDealSplit(input: JointDealSplitInput): JointDealSp
   };
 }
 
+export function computeDealCommissionSplit(deal: {
+  brokerageAmount: number;
+  approvedExpenses?: number;
+  gstIncluded?: boolean;
+  isJointDeal?: boolean;
+  brokerageSide?: 'Owner' | 'Client' | 'Split';
+  hasExternalReferral?: boolean;
+  stage?: string;
+  payments?: CrmBrokeragePayment[];
+}): JointDealSplitResult {
+  const grossPaise = toPaise(Math.max(0, Number.isFinite(deal.brokerageAmount) ? deal.brokerageAmount : 0));
+  const rawExpensePaise = toPaise(
+    Math.max(0, Number.isFinite(deal.approvedExpenses) ? Number(deal.approvedExpenses) : 0),
+  );
+  const expensesPaise = Math.min(grossPaise, rawExpensePaise);
+  const isClosedWon = deal.stage !== 'Closed Lost';
+  const isSuccessfulClosure =
+    deal.stage === 'Commission Collected' || deal.stage === 'Closed Won';
+  const totalPayablePaise = deal.gstIncluded
+    ? grossPaise + Math.round(grossPaise * 0.18)
+    : grossPaise;
+  const receivedPaise = Array.isArray(deal.payments)
+    ? deal.payments.reduce(
+        (sum, p) => sum + (Number.isFinite(p.amount) && p.amount > 0 ? toPaise(p.amount) : 0),
+        0,
+      )
+    : 0;
+  const isFullyCollected =
+    Array.isArray(deal.payments) && totalPayablePaise > 0 && receivedPaise >= totalPayablePaise;
+
+  const isJoint = Boolean(deal.isJointDeal) || deal.brokerageSide === 'Split';
+  if (isJoint) {
+    const split = calculateJointDealSplit({
+      grossBrokerageInr: toRupees(grossPaise),
+      approvedExpensesInr: toRupees(expensesPaise),
+      gstIncluded: Boolean(deal.gstIncluded),
+      externalReferralApplied: Boolean(deal.hasExternalReferral),
+      isClosedWon,
+      isFullyCollected: isSuccessfulClosure && isFullyCollected,
+    });
+    return split;
+  }
+
+  if (!isClosedWon) {
+    return {
+      grossBrokerageInr: 0,
+      approvedExpensesInr: 0,
+      netDistributableInr: 0,
+      tlcShareInr: 0,
+      partnerBrokerShareInr: 0,
+      externalReferralInr: 0,
+      tlcNetAfterReferralInr: 0,
+      gstAmountInr: 0,
+      totalPayableInr: 0,
+      settlementWindowWorkingDays: 7,
+      eligibleForSettlement: false,
+    };
+  }
+
+  const netPaise = grossPaise - expensesPaise;
+  const externalReferralPaise = deal.hasExternalReferral ? Math.round(netPaise * 0.2) : 0;
+  const tlcNetAfterReferralPaise = netPaise - externalReferralPaise;
+  const gstPaise = deal.gstIncluded ? Math.round(grossPaise * 0.18) : 0;
+
+  return {
+    grossBrokerageInr: toRupees(grossPaise),
+    approvedExpensesInr: toRupees(expensesPaise),
+    netDistributableInr: toRupees(netPaise),
+    tlcShareInr: toRupees(netPaise),
+    partnerBrokerShareInr: 0,
+    externalReferralInr: toRupees(externalReferralPaise),
+    tlcNetAfterReferralInr: toRupees(tlcNetAfterReferralPaise),
+    gstAmountInr: toRupees(gstPaise),
+    totalPayableInr: toRupees(grossPaise + gstPaise),
+    settlementWindowWorkingDays: 7,
+    eligibleForSettlement: Boolean(isSuccessfulClosure && isFullyCollected),
+  };
+}
+
 export const BROKERAGE_LEDGER_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS public.tlc_crm_deals (
   id TEXT PRIMARY KEY,
@@ -186,7 +265,41 @@ function mapDealRow(
   payments: CrmBrokeragePayment[],
   auditHistory: BrokerageAuditEntry[],
 ): PersistentDealRecord {
-  return {
+  const createdDetails = (auditHistory.find((a) => a.action === 'deal.created')?.details ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const brokerageSide = (row.brokerage_side as 'Owner' | 'Client' | 'Split') ?? 'Owner';
+  const isJointDeal =
+    typeof row.is_joint_deal === 'boolean'
+      ? row.is_joint_deal
+      : createdDetails.isJointDeal !== undefined
+        ? Boolean(createdDetails.isJointDeal)
+        : brokerageSide === 'Split';
+  const coBrokerId =
+    typeof row.co_broker_id === 'string' && row.co_broker_id.trim()
+      ? row.co_broker_id
+      : typeof createdDetails.coBrokerId === 'string' && createdDetails.coBrokerId.trim()
+        ? createdDetails.coBrokerId
+        : undefined;
+  const coBrokerName =
+    typeof row.co_broker_name === 'string' && row.co_broker_name.trim()
+      ? row.co_broker_name
+      : typeof createdDetails.coBrokerName === 'string' && createdDetails.coBrokerName.trim()
+        ? createdDetails.coBrokerName
+        : undefined;
+  const approvedExpensesRaw =
+    row.approved_expenses !== undefined
+      ? Number(row.approved_expenses)
+      : Number(createdDetails.approvedExpenses ?? 0);
+  const approvedExpenses =
+    Number.isFinite(approvedExpensesRaw) && approvedExpensesRaw >= 0 ? approvedExpensesRaw : 0;
+  const hasExternalReferral =
+    typeof row.has_external_referral === 'boolean'
+      ? row.has_external_referral
+      : Boolean(createdDetails.hasExternalReferral);
+
+  const mapped: PersistentDealRecord = {
     id: String(row.id),
     leadId: row.lead_id ? String(row.lead_id) : undefined,
     clientId: row.client_id ? String(row.client_id) : undefined,
@@ -200,7 +313,12 @@ function mapDealRow(
     dealValue: Number(row.deal_value),
     brokerageAmount: Number(row.brokerage_amount),
     gstIncluded: Boolean(row.gst_included),
-    brokerageSide: (row.brokerage_side as 'Owner' | 'Client' | 'Split') ?? 'Owner',
+    brokerageSide,
+    isJointDeal,
+    coBrokerId,
+    coBrokerName,
+    approvedExpenses,
+    hasExternalReferral,
     payments,
     stage: String(row.stage) as CrmDealStage,
     expectedCloseDate: String(row.expected_close_date),
@@ -210,6 +328,8 @@ function mapDealRow(
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
     auditHistory,
   };
+  mapped.commissionSplit = computeDealCommissionSplit(mapped);
+  return mapped;
 }
 
 export async function ensureBrokerageLedgerSchema(pool: Pool): Promise<void> {
@@ -346,14 +466,19 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           'SELECT COALESCE(SUM(amount), 0)::text AS total FROM public.tlc_crm_deal_receipts WHERE deal_id = $1',
           [deal.id],
         );
-        const totalReceived = Number(sumRes.rows[0]?.total ?? 0);
+        const dbTotalReceived = Number(sumRes.rows[0]?.total ?? 0);
+        const declaredTotalReceived = (deal.payments ?? []).reduce(
+          (acc, p) => acc + (Number.isFinite(p.amount) && p.amount > 0 ? Number(p.amount) : 0),
+          0,
+        );
+        const totalReceived = Math.max(dbTotalReceived, declaredTotalReceived);
         const baseBrokerage = Number(authoritativeDeal.brokerage_amount);
         const totalPayable = authoritativeDeal.gst_included
           ? Math.round(baseBrokerage * 1.18 * 100) / 100
           : baseBrokerage;
         if (totalReceived > totalPayable + 0.01) {
           throw new BrokerageReceiptConflictError(
-            'Receipt exceeds outstanding brokerage payable.',
+            'OVERPAYMENT_NOT_ALLOWED: Receipt exceeds outstanding brokerage payable.',
           );
         }
 
@@ -372,6 +497,16 @@ export function createPostgresBrokerageLedgerStore(pool: Pool): BrokerageLedgerS
           [deal.id],
         );
         await client.query('COMMIT');
+        if (!refreshedDealRes.rows[0]) {
+          const fallbackPayments = payments.length > 0 ? payments : (deal.payments ?? []);
+          const fallbackAudit = auditHistory.length > 0 ? auditHistory : (deal.auditHistory ?? []);
+          return {
+            ...deal,
+            payments: fallbackPayments,
+            auditHistory: fallbackAudit,
+            commissionSplit: computeDealCommissionSplit({ ...deal, payments: fallbackPayments }),
+          };
+        }
         return mapDealRow(refreshedDealRes.rows[0], payments, auditHistory);
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});

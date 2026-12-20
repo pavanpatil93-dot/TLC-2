@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import { databasePublicEligible, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from '../server/databasePublication.js';
 import { confirmPropertyPublication } from '../server/superAdminPublicationPolicy.js';
-import { ArchiveStatus, AvailabilityStatus, InventoryTab, VerificationStatus, type PropertyItem } from '../src/types/tlc.js';
+import { ArchiveStatus, AvailabilityStatus, FurnishingType, InventoryTab, VerificationStatus, type PropertyItem } from '../src/types/tlc.js';
 
 const row = {id:'p1',propertyCode:'CP-1',portfolio:'Commercial',tab:InventoryTab.OFFICE_LEASE,
   transactionType:'Lease',projectId:'project-1',projectName:'Fixture Building',location:'Kharadi',
   archiveStatus:ArchiveStatus.ACTIVE,availabilityStatus:AvailabilityStatus.AVAILABLE,
   verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',builtUpAreaSqFt:800,
   priceOrRent:40000,rent:40000,priceSale:null,askingPriceUnit:'INR',priceMode:'public',
+  propertyType:'Office',furnishing:FurnishingType.FURNISHED,ownerName:'Fixture source',ownerPhone:'9999900000',
+  mediaItems:[{id:'approved-photo',url:'https://fixture.invalid/photo.png',scope:'UNIT',
+    propertyId:'p1',propertyCode:'CP-1',category:'Cover',approvedForPublic:true,approvalStatus:'Approved'}],
   verifiedBy:'Legacy verifier',lastVerifiedDate:'2026-12-01'} as PropertyItem;
 const approved = () => {const r={...row}; assert.equal(stampDatabaseApproval(r,'Authorized staff',new Date('2026-12-19T12:00:00Z')),true);return r;};
 test('legacy verified records need a new database approval; explicit approval stamps server values',()=>{
@@ -22,7 +25,7 @@ test('legacy verified records need a new database approval; explicit approval st
 test('archived, incomplete, unverified, withdrawn and source-missing listings cannot be approved',()=>{
   for(const patch of [{archiveStatus:ArchiveStatus.ARCHIVED},{verificationStatus:VerificationStatus.PENDING},
     {approvalStatus:'Pending Review' as const},{availabilityStatus:AvailabilityStatus.WITHDRAWN},
-    {sourceMissingFromMasterSheet:true},{builtUpAreaSqFt:0},{priceOrRent:0}]){
+    {sourceMissingFromMasterSheet:true},{builtUpAreaSqFt:0},{priceOrRent:0},{mediaItems:[]},{ownerPhone:''}]){
     const r={...approved(),...patch};
     assert.equal(databasePublicEligible(r),false);assert.equal(stampDatabaseApproval(r,'Staff'),false);
   }
@@ -80,7 +83,10 @@ test('authenticated API creates drafts, requires explicit publish, rejects forge
     const write=(path:string,method:string,data:unknown,publish=false,authenticated=true)=>fetch(base+path,{method,
       headers:{'Content-Type':'application/json',...(authenticated?{Authorization:'Bearer staff'}:{}),...(publish?{'X-TLC-Publish':'1'}:{})},body:JSON.stringify(data)});
     const create={portfolio:'Commercial',tab:InventoryTab.OFFICE_LEASE,transactionType:'Lease',
-      projectName:'Fixture Building',location:'Kharadi',builtUpAreaSqFt:800,priceOrRent:40000,priceMode:'public'};
+      projectName:'Fixture Building',location:'Kharadi',builtUpAreaSqFt:800,priceOrRent:40000,priceMode:'public',
+      propertyType:'Office',furnishing:FurnishingType.FURNISHED,ownerName:'Fixture source',ownerPhone:'9999900000',
+      mediaItems:[{id:'approved-photo',url:'https://fixture.invalid/photo.png',scope:'UNIT',category:'Cover',
+        approvedForPublic:true,approvalStatus:'Approved'}]};
     const states={verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',availabilityStatus:AvailabilityStatus.AVAILABLE};
     assert.equal((await write('/api/properties','POST',create,false,false)).status,401);
     assert.equal((await write('/api/properties','POST',{...create,...states,databasePublicationApprovedAt:'2026-12-19T12:00:00Z'})).status,409);
@@ -157,5 +163,81 @@ test('database project authority serves commercial projects from DB without call
     else process.env.TLC_DATABASE_PROJECT_AUTHORITY = original;
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('database-first listing lifecycle retains a canonical project, binds images, updates price and hides withdrawn or replaced photos', async () => {
+  const original = process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
+  process.env.TLC_DATABASE_PROPERTY_AUTHORITY = '1';
+  const rows = new Map<string,PropertyItem>();
+  const project = {id:'project-1',officialName:'Fixture Building',locality:'Kharadi',division:'Commercial',developerName:'Fixture Developer'};
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8+eXLfwAJqwP1P6W4nAAAAABJRU5ErkJggg==';
+  let sheetCalls=0;
+  const auditActions:string[]=[];
+  const app=createTlcApiApp({
+    config:{isProduction:true,resolvedAllowedOrigins:[]},
+    authService:{verifyAccessToken:async(token:string)=>token==='staff'?
+      {id:'staff-id',name:'Authorized staff',email:'staff@example.invalid',role:'Super Administrator',status:'Active',tokenVerified:true}:null},
+    db:{isConfigured:()=>true,listProperties:async()=>[...rows.values()],listProjects:async()=>[project],
+      listCentralMedia:async()=>[], getPropertyByIdOrCode:async(id:string)=>rows.get(id)??null,
+      createPropertyWithAudit:async(item:PropertyItem,audit:{action:string})=>{
+        if ([...rows.values()].some(p=>p.propertyCode===item.propertyCode)) return null;
+        auditActions.push(audit.action); rows.set(item.id,structuredClone(item)); return rows.get(item.id);
+      },
+      commitPropertyChange:async(_old:PropertyItem,item:PropertyItem,audit:{action:string})=>{
+        auditActions.push(audit.action);rows.set(item.id,structuredClone(item));return rows.get(item.id);
+      }},
+    masterSheet:{confirmedInventoryCodes:async()=>{sheetCalls++;throw Error('unexpected Sheets call');}}
+  } as unknown as TlcServerDeps);
+  const server=app.listen(0,'127.0.0.1');
+  try {
+    await new Promise<void>((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+    const address=server.address();if(!address||typeof address==='string')throw Error('No listener');
+    const base='http://127.0.0.1:'+address.port;
+    const write=(path:string,method:string,data:unknown,publish=false)=>fetch(base+path,{method,
+      headers:{'Content-Type':'application/json',Authorization:'Bearer staff',...(publish?{'X-TLC-Publish':'1'}:{})},body:JSON.stringify(data)});
+    const create={...row,projectId:project.id,projectName:project.officialName,location:project.locality,
+      propertyCode:'FIXTURE-CORE-ONE',ownerName:'Private source',ownerPhone:'9999900000',unitNumber:'PRIVATE-UNIT',
+      verificationStatus:VerificationStatus.PENDING,approvalStatus:'Draft',availabilityStatus:AvailabilityStatus.NOT_CONFIRMED,
+      mediaItems:[{id:'photo-1',url:png,scope:'UNIT',category:'Actual Office Interiors',propertyCode:'FIXTURE-CORE-ONE',
+      projectId:project.id,approvedForPublic:true,approvalStatus:'Approved',watermarked:false,addedAt:'2026-12-19'}]};
+    assert.equal((await write('/api/properties','POST',{...create,projectId:'unknown'})).status,409);
+    assert.equal((await write('/api/properties','POST',{...create,mediaItems:[{...create.mediaItems[0],propertyId:'other-listing'}]})).status,422);
+    const created=await write('/api/properties','POST',create);
+    assert.equal(created.status,201); const saved=(await created.json()).item;
+    assert.equal(saved.projectId,project.id);assert.equal(saved.mediaItems[0].propertyId,saved.id);
+    assert.equal((await fetch(base+'/api/properties/public').then(r=>r.json())).count,0);
+    const photo='/api/public/photos/'+saved.id+'/photo-1';
+    assert.equal((await fetch(base+photo)).status,404);
+    const states={verificationStatus:VerificationStatus.VERIFIED,approvalStatus:'Approved',availabilityStatus:AvailabilityStatus.AVAILABLE};
+    const noPhoto=await write('/api/properties/'+saved.id,'PATCH',{...states,mediaItems:[]},true);
+    assert.equal(noPhoto.status,422);assert.equal((await noPhoto.json()).code,'BASIC_VERIFICATION_REQUIRED');
+    assert.equal(rows.get(saved.id)?.approvalStatus,'Draft');
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',states,true)).status,200);
+    const publicResult=await fetch(base+'/api/properties/public').then(r=>r.json());
+    assert.equal(publicResult.count,1);assert.equal(publicResult.items[0].images[0],photo);
+    assert.equal(publicResult.items[0].ownerPhone,'');assert.equal(publicResult.items[0].unitNumber,'');
+    assert.equal((await fetch(base+photo)).headers.get('content-type'),'image/png');
+    const detail=await fetch(base+'/api/public/properties/'+saved.id,{headers:{Authorization:'Bearer staff'}});
+    assert.equal(detail.status,200);assert.equal((await detail.json()).project.id,project.id);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{location:'Wrong locality'})).status,409);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{priceOrRent:45000})).status,200);
+    assert.equal(rows.get(saved.id)?.rent,45000);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{mediaItems:[{...create.mediaItems[0],id:'photo-2',propertyId:saved.id}]})).status,200);
+    assert.equal((await fetch(base+photo)).status,404);
+    assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,200);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{mediaItems:[]})).status,200);
+    assert.equal(rows.get(saved.id)?.approvalStatus,'Pending Review');
+    assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,404);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{...states,mediaItems:[{...create.mediaItems[0],id:'photo-2',propertyId:saved.id}]},true)).status,200);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.WITHDRAWN})).status,200);
+    assert.equal((await fetch(base+'/api/properties/public').then(r=>r.json())).count,0);
+    assert.equal((await fetch(base+'/api/public/photos/'+saved.id+'/photo-2')).status,404);
+    assert.equal(rows.get(saved.id)?.databasePublicationApprovedAt,undefined);
+    assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.AVAILABLE})).status,409);
+    assert.equal(rows.size,1);assert.equal(auditActions.length,7);assert.equal(sheetCalls,0);
+  } finally {
+    if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
+    server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
   }
 });

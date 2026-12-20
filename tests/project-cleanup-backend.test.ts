@@ -190,3 +190,60 @@ test('cleanup HTTP review is private, paginated and refuses mutations without to
     assert.equal(writes,0);
   }finally{server.close();}
 });
+
+test('cleanup HTTP review filters queues, computes counts, paginates cleanly, and rejects invalid queues', async () => {
+  const app = express();
+  app.use((req, _res, next) => {
+    if (req.headers['x-test-role']) {
+      (req as any).principal = {
+        id: 'super-1',
+        role: req.headers['x-test-role'],
+        status: 'Active',
+        tokenVerified: true,
+      };
+    }
+    next();
+  });
+  const items = buildCleanupReview(
+    [
+      { id: 'prj-a', officialName: 'Alpha Tower', division: 'Commercial', locality: 'Kharadi' } as DirectoryProject,
+      { id: 'prj-b', officialName: 'Alpha-Tower', division: 'Commercial', locality: 'Kharadi' } as DirectoryProject,
+      { id: 'TLC-PRJ-DRAFT-1', officialName: 'Beta Park', division: 'Commercial', locality: 'Baner' } as DirectoryProject,
+      { id: 'TLC-PRJ-ARCH-1', officialName: 'Old Hub', division: 'Commercial', locality: 'Hinjewadi', publicationState: 'Archived' } as DirectoryProject & { publicationState?: string },
+    ],
+    []
+  );
+  app.use(
+    '/api/admin/projects',
+    createProjectCleanupRouter({
+      mutationsEnabled: true,
+      listReview: async () => items,
+      getProjectForCleanup: async () => null,
+      saveProjectGovernance: async () => {},
+    })
+  );
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const base = `http://127.0.0.1:${addr.port}/api/admin/projects`;
+  const headers = { 'x-test-role': UserRole.SUPER_ADMIN };
+  try {
+    assert.equal((await fetch(base + '/cleanup-review?queue=bogus', { headers })).status, 400);
+    const dupRes = await fetch(base + '/cleanup-review?queue=duplicates&offset=1&limit=1', { headers });
+    assert.equal(dupRes.status, 200);
+    const dupJson = await dupRes.json();
+    assert.equal(dupJson.total, 2);
+    assert.equal(dupJson.items.length, 1);
+    assert.deepEqual(dupJson.counts, { active: 2, pending: 1, archived: 1, duplicates: 2 });
+    assert.equal(dupJson.mutationsEnabled, true);
+
+    const archRes = await fetch(base + '/cleanup-review?queue=archived', { headers });
+    assert.equal(archRes.status, 200);
+    const archJson = await archRes.json();
+    assert.equal(archJson.total, 1);
+    assert.equal(archJson.items[0].id, 'TLC-PRJ-ARCH-1');
+  } finally {
+    server.close();
+  }
+});

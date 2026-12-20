@@ -7,6 +7,7 @@ import {
   formatPropertyForWhatsApp,
   formatShortlistForWhatsApp,
 } from '../utils/whatsapp';
+import { isPricePrivate } from '../utils/publicPrice';
 import { resolveProjectPageMedia, resolvePropertyMedia } from '../utils/projectMedia';
 import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi } from '../lib/apiClient';
@@ -33,11 +34,11 @@ export function redactWhatsAppShareText(
   rawText: string,
   confidentialValues: Array<string | undefined | null> = [],
 ): string {
-  if (!rawText) return '';
+  if (!rawText || !rawText.trim()) return '';
   let out = rawText
-    .replace(/\+91[\s-]?9766880099/g, TLC_DESK_TOKEN)
-    .replace(/\b919766880099\b/g, TLC_DESK_TOKEN)
-    .replace(/\b9766880099\b/g, TLC_DESK_TOKEN);
+    .replace(/\+91[\s.-]?97668[\s.-]?80099/g, TLC_DESK_TOKEN)
+    .replace(/\b91[\s.-]?97668[\s.-]?80099\b/g, TLC_DESK_TOKEN)
+    .replace(/\b97668[\s.-]?80099\b/g, TLC_DESK_TOKEN);
 
   for (const raw of confidentialValues) {
     const cleaned = (raw ?? '').trim();
@@ -51,9 +52,17 @@ export function redactWhatsAppShareText(
     .replace(
       /(?<![A-Za-z0-9])(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}(?![A-Za-z0-9])/g,
       `[contact protected — enquire via ${OFFICIAL_TLC_WHATSAPP_DISPLAY}]`,
+    )
+    .replace(
+      /(?<![A-Za-z0-9])(?:\+?91[\s.-]?)?[6-9](?:[\s.-]?\d){9}(?![A-Za-z0-9])/g,
+      `[contact protected — enquire via ${OFFICIAL_TLC_WHATSAPP_DISPLAY}]`,
     );
 
-  return out.split(TLC_DESK_TOKEN).join(OFFICIAL_TLC_WHATSAPP_DISPLAY);
+  out = out.split(TLC_DESK_TOKEN).join(OFFICIAL_TLC_WHATSAPP_DISPLAY);
+  if (!out.includes(OFFICIAL_TLC_WHATSAPP_DISPLAY)) {
+    out = `${out.trimEnd()}\n\n*Enquiries & Site Visits:* TLC Desk — ${OFFICIAL_TLC_WHATSAPP_DISPLAY}`;
+  }
+  return out;
 }
 
 function validShareRecipient(value: string): boolean {
@@ -124,12 +133,18 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
 
   const confidentialValues = useMemo(() => {
     const out: string[] = [];
+    const safeContext = new Set(
+      [
+        ...(project ? [project.officialName, project.locality, project.developerName] : []),
+        ...properties.flatMap((p) => [p.propertyCode, p.projectName, p.location]),
+        'TLC Owner Desk',
+        'TLC Desk',
+        'The Leasing Company',
+      ]
+        .map((s) => (s ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    );
     for (const p of properties) {
-      const safeContext = new Set(
-        [p.propertyCode, p.projectName, p.location, 'TLC Owner Desk', 'The Leasing Company']
-          .map((s) => (s ?? '').trim().toLowerCase())
-          .filter(Boolean),
-      );
       for (const phone of [p.ownerPhone, p.brokerPhone]) {
         const cleaned = (phone ?? '').trim();
         if (cleaned.replace(/\D/g, '').length >= 6) out.push(cleaned);
@@ -144,9 +159,25 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           out.push(cleaned);
         }
       }
+      const remarks = (p.remarks ?? '').trim();
+      if (remarks.length >= 5 && !safeContext.has(remarks.toLowerCase())) {
+        out.push(remarks);
+      }
+      if (isPricePrivate(p)) {
+        const hiddenAmt = p.priceOrRent || p.rent || p.priceSale;
+        if (hiddenAmt && hiddenAmt > 0) {
+          out.push(`₹${hiddenAmt.toLocaleString('en-IN')}`);
+        }
+      }
+    }
+    if (project) {
+      const pocPhone = (project.builderPocPhone ?? '').trim();
+      if (pocPhone.replace(/\D/g, '').length >= 6) out.push(pocPhone);
+      const pocName = (project.builderPocName ?? '').trim();
+      if (pocName.length >= 4 && !safeContext.has(pocName.toLowerCase())) out.push(pocName);
     }
     return out;
-  }, [properties]);
+  }, [properties, project]);
 
   useEffect(() => {
     if (!open || (!properties.length && !project)) return;
@@ -203,11 +234,30 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
 
   const safeText = redactWhatsAppShareText(text, confidentialValues);
 
+  const logShareInitiated = () => {
+    if (!isAuthenticated) return;
+    const canLog =
+      activeAccount.role === UserRole.BROKER ||
+      [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMMERCIAL_MANAGER, UserRole.SALES_EXECUTIVE].includes(
+        activeAccount.role,
+      );
+    if (!canLog) return;
+    const targetType = project ? 'Project' : properties.length > 1 ? 'Shortlist' : 'Property';
+    const targetId = project?.id ?? primaryProperty?.id;
+    const summary = project
+      ? `Share Initiated: Project ${project.officialName}`
+      : properties.length > 1
+        ? `Share Initiated: ${properties.length} properties shortlist`
+        : `Share Initiated: Property ${primaryProperty?.propertyCode ?? ''}`.trim();
+    void tlcApi.logWhatsAppCommunication({ targetType, targetId, summary }).catch(() => {});
+  };
+
   const handleCopy = async () => {
     if (blocked || !safeText.trim()) return;
     try {
       await navigator.clipboard.writeText(safeText);
       setCopied(true);
+      logShareInitiated();
       notify('Privacy-safe WhatsApp message copied to clipboard', 'success');
     } catch {
       notify('Copy blocked by browser — select text manually.', 'warning');
@@ -338,7 +388,13 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           <a
             href={blocked || !recipientValid || !safeText.trim() ? undefined : buildWhatsAppUrl(safeText, recipientPhone)}
             aria-disabled={blocked || !recipientValid || !safeText.trim()}
-            onClick={e => { if (blocked || !recipientValid || !safeText.trim()) e.preventDefault(); }}
+            onClick={e => {
+              if (blocked || !recipientValid || !safeText.trim()) {
+                e.preventDefault();
+              } else {
+                logShareInitiated();
+              }
+            }}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Send via WhatsApp"
