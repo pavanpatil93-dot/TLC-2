@@ -1,3 +1,5 @@
+import { apiRequest } from '../lib/apiClient';
+import { reviewDue } from '../utils/reviewDue';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -81,6 +83,21 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
   const [publishingIds, setPublishingIds] = useState<Set<string>>(new Set());
   const handlePublish = async (item: PropertyItem) => {
     if (!canApprove || publishLocks.current.has(item.id)) return;
+    if (reviewDue(item) && item.lastVerifiedDate) {
+      if (!window.confirm('Confirm unchanged terms and status (' + item.availabilityStatus + ') for ' + item.propertyCode + '? This keeps publication unchanged.')) return;
+      publishLocks.current.add(item.id);
+      setPublishingIds(new Set(publishLocks.current));
+      try {
+        const {propertyCode,availabilityStatus,lastVerifiedDate,priceOrRent} = item;
+        const result = await apiRequest('/api/admin/reverification/'+encodeURIComponent(item.id)+'/confirm',{
+          method:'PATCH',body:JSON.stringify({confirmed:true,propertyCode,availabilityStatus,lastVerifiedDate,priceOrRent})
+        });
+        if (result.ok) window.location.reload();
+        else notify(result.message || 'Review could not be confirmed.', 'warning');
+      } catch { notify('Refresh to check the review result.', 'warning'); }
+      finally { publishLocks.current.delete(item.id); setPublishingIds(new Set(publishLocks.current)); }
+      return;
+    }
     if (!window.confirm('Confirm current availability and verified details for ' + item.propertyCode + ' before publishing?')) return;
     publishLocks.current.add(item.id);
     setPublishingIds(new Set(publishLocks.current));
@@ -108,29 +125,9 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
   const [submittedWhatsAppUrl, setSubmittedWhatsAppUrl] = useState<string | null>(null);
   const [submittedMessageText, setSubmittedMessageText] = useState<string | null>(null);
 
-  // Access guard (belt-and-suspenders in addition to router check)
-  if (!canAccessReverificationInventory(activeAccount.role)) {
-    return (
-      <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-3">
-        <AlertTriangle className="w-6 h-6 text-[#D97706] mx-auto" />
-        <h2 className="text-base font-bold">Restricted to Registered Brokers &amp; TLC Admins</h2>
-        <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
-          Reverification Required inventory is accessible only to registered Brokers and authorized TLC Admins.
-        </p>
-        <button
-          type="button"
-          onClick={() => setRoute('explore')}
-          className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
-        >
-          Browse Confirmed Inventory
-        </button>
-      </div>
-    );
-  }
-
   const reverificationItems = useMemo(
-    () => properties.filter(isReverificationRequiredProperty),
-    [properties]
+    () => properties.filter(item => isReverificationRequiredProperty(item) || (canApprove && reviewDue(item))),
+    [properties, canApprove]
   );
 
   const confirmedCount = useMemo(
@@ -292,6 +289,26 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
     e.target.value = '';
   };
 
+  // Access guard (belt-and-suspenders in addition to router check)
+  if (!canAccessReverificationInventory(activeAccount.role, activeAccount.status)) {
+    return (
+      <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-3">
+        <AlertTriangle className="w-6 h-6 text-[#D97706] mx-auto" />
+        <h2 className="text-base font-bold">Restricted to Registered Brokers &amp; TLC Admins</h2>
+        <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
+          Reverification Required inventory is accessible only to registered Brokers and authorized TLC Admins.
+        </p>
+        <button
+          type="button"
+          onClick={() => setRoute('explore')}
+          className="px-4 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+        >
+          Browse Confirmed Inventory
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Header & Clear Inventory Separation Summary */}
@@ -301,7 +318,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
             Master Sheet Snapshot ({AUTHORIZED_MASTER_SHEET_ID.slice(0, 12)}…) · Registered Brokers &amp; Admins Only
           </div>
           <h2 className="mt-1 text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-            Reverification Required Inventory
+            {isAdmin ? 'Property Verification Centre' : 'Reverification Required Inventory'}
           </h2>
           <p className="mt-0.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
             Historical listings whose current availability and commercials require TLC reconfirmation before client commitment. Sold, leased, and withdrawn listings are excluded.
@@ -453,7 +470,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{publishingIds.has(targetProp.id) ? 'Publishing…' : 'Verify & Publish'}</span>
+                        <span>{publishingIds.has(targetProp.id) ? 'Saving…' : reviewDue(targetProp) && targetProp.lastVerifiedDate ? 'Confirm unchanged' : 'Verify & Publish'}</span>
                       </button>
                     </div>
                   )}
@@ -681,7 +698,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                       <span>{item.furnishing || 'Furnishing Not Specified'}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num tabular-nums">
-                        Last Verified: {item.lastVerifiedDate?.trim() || 'Not Yet Verified'}
+                        {canApprove && reviewDue(item) && <strong>Follow-up due · </strong>}Last Verified: {item.lastVerifiedDate?.trim() || 'Not Yet Verified'}
                       </span>
                     </div>
                   </div>
@@ -748,7 +765,7 @@ export const ReverificationRequiredScreen: React.FC<ReverificationRequiredScreen
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold whitespace-nowrap shrink-0"
                             >
                               <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>{publishingIds.has(item.id) ? 'Publishing…' : 'Verify & Publish'}</span>
+                              <span>{publishingIds.has(item.id) ? 'Saving…' : reviewDue(item) && item.lastVerifiedDate ? 'Confirm unchanged' : 'Verify & Publish'}</span>
                             </button>
                           )}
                         </>

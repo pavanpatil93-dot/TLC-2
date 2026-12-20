@@ -14,7 +14,7 @@ async function attempt(existing: PropertyItem, body: object, mode: 'normal' | 'u
   let saves = 0, resolutions = 0, audits = 0, sheetCalls = 0;
   const deps = {
     config: { isProduction: false, resolvedAllowedOrigins: [] },
-    authService: { verifyAccessToken: async () => mode === 'unauthenticated' ? null : ({id:'admin-fixture', email:'admin@example.invalid', name:'Fixture Admin', role:UserRole.SUPER_ADMIN, status:'Active'}) },
+    authService: { verifyAccessToken: async () => mode === 'unauthenticated' ? null : ({id:'admin-fixture',tokenVerified:true, email:'admin@example.invalid', name:'Fixture Admin', role:UserRole.SUPER_ADMIN, status:'Active'}) },
     db: {
       getPropertyByIdOrCode: async () => existing,
       commitPropertyChange: async (_old: PropertyItem,p: PropertyItem) => { saves++; if(mode === 'stale')return null; if(mode === 'unpublished')return {...p,approvalStatus:'Pending Review'}; resolutions++;audits++;return p; },
@@ -440,7 +440,7 @@ test('public runtime refuses contradictory primary asking amount and sale mirror
 });
 test('actual runtime sync write interlock prevents all importer calls',async()=>{
   let calls=0;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',role:UserRole.SUPER_ADMIN,status:'Active'})},
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',tokenVerified:true,role:UserRole.SUPER_ADMIN,status:'Active'})},
     db:{listProperties:async()=>{calls++;throw Error('unexpected read');},bulkUpsertProperties:async()=>{calls++;throw Error('unexpected write');}},
     masterSheet:{isAuthorizedSheet:()=>true,syncAll:async()=>{calls++;throw Error('unexpected sync');}}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
@@ -467,7 +467,7 @@ test('shared commercial price helper preserves valid preleased asking amount and
 
 test('runtime recovery interlock refuses unsafe incomplete imports without accessing repository',async()=>{
   let calls=0;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',role:UserRole.SUPER_ADMIN,status:'Active'})},
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'admin-fixture',tokenVerified:true,role:UserRole.SUPER_ADMIN,status:'Active'})},
     db:{getIncompleteInventoryState:async()=>{calls++;throw Error('unexpected read');},upsertProperty:async()=>{calls++;throw Error('unexpected write');}},masterSheet:{}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
@@ -478,7 +478,7 @@ test('runtime recovery interlock refuses unsafe incomplete imports without acces
 
 async function inventoryMutationHttp(method:string,route:string,body:unknown,role:UserRole,status:'Active'|'Pending Approval'|'Suspended'='Active',existing:PropertyItem=fixture,publish=false,inventory:PropertyItem[]=[]){
   let writes=0;let candidate:PropertyItem|undefined;let companion:PropertyItem|undefined;
-  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',email:'actor@example.invalid',name:'Fixture Actor',role,status})},
+  const deps={config:{isProduction:false,resolvedAllowedOrigins:[]},authService:{verifyAccessToken:async()=>({id:'actor-fixture',tokenVerified:true,email:'actor@example.invalid',name:'Fixture Actor',role,status})},
     db:{listProperties:async()=>inventory,getPropertyByIdOrCode:async()=>existing,createPropertyWithAudit:async(p:PropertyItem,_audit:unknown,second?:PropertyItem)=>{writes++;candidate=p;companion=second;return p;},commitPropertyChange:async(_old:PropertyItem,p:PropertyItem)=>{writes++;candidate=p;return p;}},masterSheet:{confirmedInventoryCodes:async()=>new Set()}} as unknown as TlcServerDeps;
   const server=createTlcApiApp(deps).listen(0,'127.0.0.1');
   try{await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
@@ -731,4 +731,24 @@ test('broker quota denies eleventh active listing and paired posting with one sl
   assert.equal(paired.status,403);assert.equal(paired.writes,0);
   const allowed=await inventoryMutationHttp('POST','/api/properties',input,UserRole.BROKER,'Active',fixture,false,active.slice(0,9));
   assert.equal(allowed.status,201);assert.equal(allowed.writes,1);
+});
+
+test('unchanged review preserves publication and rejects unauthorized or stale confirmations',async()=>{
+  const item:PropertyItem={...fixture,verificationStatus:VerificationStatus.VERIFIED,
+    lastVerifiedDate:'2001-01-01',verifiedBy:'Previous reviewer',availabilityStatus:AvailabilityStatus.UNDER_NEGOTIATION};
+  const route='/api/admin/reverification/'+item.id+'/confirm';
+  const {propertyCode,availabilityStatus,lastVerifiedDate,priceOrRent}=item;
+  const body={confirmed:true,propertyCode,availabilityStatus,lastVerifiedDate,priceOrRent};
+  for(const role of [UserRole.BROKER,UserRole.READ_ONLY,UserRole.CLIENT]){
+    const r=await inventoryMutationHttp('PATCH',route,body,role,'Active',item);
+    assert.equal(r.status,403);assert.equal(r.writes,0);
+  }
+  const stale=await inventoryMutationHttp('PATCH',route,{...body,priceOrRent:50000},UserRole.ADMIN,'Active',item);
+  assert.equal(stale.status,409);assert.equal(stale.writes,0);
+  const ok=await inventoryMutationHttp('PATCH',route,body,UserRole.SALES_EXECUTIVE,'Active',item);
+  assert.equal(ok.status,200);assert.equal(ok.writes,1);
+  assert.equal(ok.candidate?.availabilityStatus,availabilityStatus);
+  assert.equal(ok.candidate?.approvalStatus,item.approvalStatus);
+  assert.equal(ok.candidate?.databasePublicationApprovedAt,item.databasePublicationApprovedAt);
+  assert.notEqual(ok.candidate?.lastVerifiedDate,lastVerifiedDate);
 });

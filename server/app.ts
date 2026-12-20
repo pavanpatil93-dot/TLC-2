@@ -1,3 +1,4 @@
+import { reviewDue } from '../src/utils/reviewDue.js';
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
@@ -540,6 +541,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
         const body = (req.body ?? {}) as { role?: string; status?: AccountStatus };
+        if ((body.status !== undefined && !['Active','Pending Approval','Suspended'].includes(body.status)) ||
+            (body.role !== undefined && !Object.values(UserRole).includes(body.role as UserRole))) {
+          res.status(400).json({ok:false,message:'Choose a valid account role and status.'});
+          return;
+        }
         const users = await db.listUserProfiles();
         const existing = users.find((u) => u.userId === targetUserId);
         if (!existing) {
@@ -555,6 +561,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
+        if (body.role !== undefined && normalizeRole(body.role) === UserRole.SUPER_ADMIN &&
+            normalizeRole(existing.role) !== UserRole.SUPER_ADMIN) {
+          res.status(403).json({ok:false,message:'Assign an operational role instead.'});
+          return;
+        }
         const nextRole =
           body.role !== undefined
             ? resolveAuthoritativeRole(body.role, existing.email)
@@ -562,7 +573,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (body.role !== undefined && normalizeRole(body.role) !== nextRole) {
           res.status(403).json({
             ok: false,
-            message: 'Internal staff/admin roles require a verified @theleasingcompany.in email.',
+            message: 'A valid email is required. Staff must confirm it before signing in.',
           });
           return;
         }
@@ -957,7 +968,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const all = await db.listProperties();
         const items = all
           .filter(p => p.portfolio === 'Commercial')
-          .filter(isReverificationCandidate)
+          .filter(item => isReverificationCandidate(item) ||
+            (isApprovalRole(principal.role) && reviewDue(item)))
           .map((item) => projectReverificationProperty(item, principal));
         res.json({
           ok: true,
@@ -972,7 +984,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   // Keep the card shortcuts separate from the existing staff workflows.
   app.post('/api/admin/property-search', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => isApprovalRole(p.role) && p.status === 'Active'
   ), async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
@@ -989,7 +1001,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.use('/api/admin/cards', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => isApprovalRole(p.role) && p.status === 'Active'
   ));
 
   // Tier 3: Confidential Owner / Unit / Source Vault (Active TLC Staff/Admins Only, Audit Logged)
@@ -1436,7 +1448,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const principal = req.principal!;
         const { propertyId, note } = (req.body ?? {}) as { propertyId?: string; note?: string };
-        if (!propertyId?.trim()) {
+        if (typeof propertyId !== 'string' || !propertyId.trim() || (note !== undefined && typeof note !== 'string')) {
           res.status(400).json({ ok: false, message: 'propertyId is required.' });
           return;
         }
@@ -1446,6 +1458,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
+        if (property.portfolio !== 'Commercial' || !(isReverificationCandidate(property) ||
+            (isApprovalRole(principal.role) && reviewDue(property)))) {
+          res.status(409).json({ok:false,message:'Listing is outside the current review queue.'});
+          return;
+        }
         const requestRecord: ReverificationRequest = {
           id: `REV-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
           propertyId: property.id,
@@ -1483,6 +1500,38 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
     }
   );
+
+  // Reconfirm unchanged terms without setting approval, publication or availability.
+  app.patch('/api/admin/reverification/:propertyId/confirm',
+    requirePermission(p => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role)),
+    async (req,res) => {
+      try {
+        const actor = req.principal!;
+        const item = await db.getPropertyByIdOrCode(String(req.params.propertyId));
+        const body = req.body;
+        if (!item || item.id !== req.params.propertyId || !reviewDue(item) ||
+            !item.lastVerifiedDate?.trim() || !item.verifiedBy?.trim() ||
+            body?.confirmed !== true || body.propertyCode !== item.propertyCode ||
+            body.availabilityStatus !== item.availabilityStatus ||
+            body.lastVerifiedDate !== item.lastVerifiedDate ||
+            body.priceOrRent !== item.priceOrRent) {
+          res.status(409).json({ok:false,message:'Review current terms and verification history before confirming.'});
+          return;
+        }
+        const today = new Date(Date.now()+19800000).toISOString().slice(0,10);
+        const next = {...item,lastVerifiedDate:today,lastUpdated:today,verifiedBy:actor.name};
+        if (databasePublicEligible(item) !== databasePublicEligible(next)) {
+          res.status(409).json({ok:false,message:'Use the publication review workflow.'});return;
+        }
+        const saved = await db.commitPropertyChange(item,next,{
+          actorId:actor.id,actorEmail:actor.email,actorRole:actor.role,
+          resourceId:item.id,resourceType:'property',action:'CONFIRM_UNCHANGED_TERMS',
+          metadata:{previousDate:item.lastVerifiedDate,previousVerifier:item.verifiedBy,availability:item.availabilityStatus}
+        },actor.name);
+        if (!saved) {res.status(409).json({ok:false,message:'Listing changed. Reload before confirming.'});return;}
+        res.json({ok:true,lastVerifiedDate:today});
+      } catch(err) {handleRouteError(res,err);}
+    });
 
   app.patch(
     '/api/admin/reverification/:propertyId/approve',
@@ -1594,7 +1643,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // Central read-only POC directory: private, live-identity-bound, no schema
   // duplication and no provider calls with phone numbers or contact names.
   app.get('/api/admin/project-contacts', requirePermission(p=>p.tokenVerified===true &&
-    p.role===UserRole.SUPER_ADMIN && p.status==='Active'),async(req,res)=>{
+    isApprovalRole(p.role) && p.status==='Active'),async(req,res)=>{
     res.set('Cache-Control','private, no-store');
     const page=contactDirectoryPage(req.query);
     if(!page){res.status(400).json({ok:false,code:'INVALID_DIRECTORY_PAGE'});return;}
@@ -1617,7 +1666,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   for (const method of ['get','post'] as const) {
     app[method]('/api/admin/projects/:id/contacts', requirePermission(
-      p => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+      p => p.tokenVerified === true && isApprovalRole(p.role) && p.status === 'Active'
     ), async (req,res) => {
       res.set('Cache-Control','private, no-store');
       try {
@@ -1689,7 +1738,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }catch{res.status(503).json({ok:false,message:'Could not confirm manager access. Reload before retrying.'});}
   });
 
-  app.post('/api/admin/projects', requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'), async (req,res) => {
+  app.post('/api/admin/projects', requirePermission(p => isApprovalRole(p.role) && p.status === 'Active'), async (req,res) => {
     res.set('Cache-Control','private, no-store');
     try {
       const draft=parseProjectDraft(req.body);
@@ -1747,7 +1796,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch(err){handleRouteError(res,err);}
   });
   app.patch('/api/admin/projects/:id', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => isApprovalRole(p.role) && p.status === 'Active'
   ), async (req, res) => {
     try {
       const fields = ['officialName', 'developerName', 'locality', 'reraNumber',

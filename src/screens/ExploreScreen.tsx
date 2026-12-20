@@ -127,7 +127,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     try { if (mode !== 'requirements') window.localStorage.setItem(viewPreferenceKey, mode); } catch { /* Keep in-memory preference. */ }
   };
   useEffect(() => { if (!isStaff && filter.tab === InventoryTab.PRE_LEASED) setTxMode('All'); }, [isStaff, filter.tab]);
-  const canSeeReverification = canAccessReverificationInventory(activeAccount.role);
+  const canSeeReverification = canAccessReverificationInventory(activeAccount.role, activeAccount.status);
 
   const canSearchPrivate = isStaff && activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
   const showOwner = canSearchPrivate && canRevealPhones;

@@ -731,7 +731,7 @@ const AuthDialog: React.FC<{
             <div className="rounded-lg border border-[#E96932]/30 bg-[#FFF1EB]/60 dark:bg-[#2B201B]/60 p-3 flex items-start gap-2.5 text-xs">
               <ShieldCheck className="w-4 h-4 text-[#E96932] shrink-0 mt-0.5" />
               <div className="text-[#444D52] dark:text-[#D5DADC]">
-                Sign in with your <strong>TLC work email or approved Gmail address</strong> and password to open
+                Sign in with your <strong>approved staff email</strong> and password to open
                 the Admin Portal (Inventory Approval, CRM Leads, Calls, Pipeline, Tenants &amp; User Management).
               </div>
             </div>
@@ -739,11 +739,11 @@ const AuthDialog: React.FC<{
             <form onSubmit={handleTeamLoginSubmit} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor={titleId + '-teamEmail'} className="block font-medium mb-1">TLC Work Email</label>
+                  <label htmlFor={titleId + '-teamEmail'} className="block font-medium mb-1">Staff email (any provider)</label>
                   <input id={titleId + '-teamEmail'} autoComplete="username" name="teamEmail"
                     type="email"
                     required
-                    placeholder="pavan@theleasingcompany.in"
+                    placeholder="name@example.com"
                     value={teamEmail}
                     onChange={(e) => setTeamEmail(e.target.value)}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"
