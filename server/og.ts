@@ -9,6 +9,7 @@ import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
 import { MasterSheetService } from './masterSheet.js';
 import { isVerifiedPublicAvailable, isApprovedPropertyMedia, projectPublicProperty } from './projections.js';
+import { databaseProjectAuthorityEnabled } from './databasePublication.js';
 import { isProjectPubliclyVisible } from './projectCleanup.js';
 
 export interface OgPageMetadata {
@@ -236,7 +237,7 @@ export async function resolveBinaryCoverImage(
     ]);
 
     let projects = projectsFromDb;
-    if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+    if (!databaseProjectAuthorityEnabled() && projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
       const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
       if (live) projects = live.projects;
     }
@@ -375,7 +376,7 @@ export async function buildOgMetadataForRoutePath(
 
     try {
       let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
-      if (projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+      if (!databaseProjectAuthorityEnabled() && projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) projects = live.projects;
       }
