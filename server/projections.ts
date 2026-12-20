@@ -87,7 +87,7 @@ const publicPropertyFields = [
   'parking','workstations','cabins','conferenceRooms','lockInMonths','escalationText','maintenanceText',
   'googleMapsUrl','brochureName','videoUrl','projectId','developerName','buildingGrade',
   'frontageFt','roadWidthFt','powerLoadKw','ceilingHeightFt','leaseTenureMonths','noticePeriodMonths',
-  'rentFreeDays','agreementValue','stampDutyPercent','gstApplicable','bathrooms','balconies','facing',
+  'rentFreeDays','agreementValue','stampDutyPercent','gstApplicable','gstIncluded','bathrooms','balconies','facing',
   'landAreaGuntha','landAreaAcres','fsiPotential','zoningType','approvalStatus','lastUpdated','isBuilderStock'
 ] as const satisfies readonly (keyof PropertyItem)[];
 
@@ -128,7 +128,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
       priceMode:'on-request',priceOrRent:null,rent:null,priceSale:null,
       deposit:null,depositText:undefined,roiPercent:null,agreementValue:null,
       escalationText:undefined,maintenanceText:undefined,stampDutyPercent:null,
-      askingPriceUnit:undefined,brochureName:undefined
+      gstIncluded:undefined,askingPriceUnit:undefined,brochureName:undefined
   });
   return {
     ...fields,

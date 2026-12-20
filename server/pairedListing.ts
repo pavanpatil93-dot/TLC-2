@@ -39,7 +39,7 @@ export function pairedListing(first:PropertyItem, input:unknown):PropertyItem|nu
     escalationText:terms.escalationText as string|undefined,leaseTenureMonths:null,
     rentFreeDays:null,noticePeriodMonths:undefined,stampDutyPercent:null,
     agreementValue:undefined,tenantName:undefined,roiPercent:null,maintenanceText:undefined,
-    gstApplicable:undefined,remarks:notes.join(' · '),possession:String(terms.possession??''),
+    gstApplicable:undefined,gstIncluded:undefined,remarks:notes.join(' · '),possession:String(terms.possession??''),
     images:[],mediaItems:first.mediaItems?.map(m=>({...m,id:'media-'+randomUUID(),
       propertyId:id,propertyCode,approvedForPublic:false,approvalStatus:'Pending Review' as const}))};
 }

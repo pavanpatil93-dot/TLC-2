@@ -315,6 +315,18 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   }
   if (property.escalationText) specRows.push({ label: 'Rent Escalation', value: property.escalationText });
   if (property.maintenanceText) specRows.push({ label: 'Maintenance', value: property.maintenanceText });
+  if (!isPricePrivate(property) && property.gstApplicable != null) {
+    specRows.push({
+      label: 'GST',
+      value: !property.gstApplicable
+        ? 'Not Applicable'
+        : property.gstIncluded === true
+          ? 'Included in Asking Amount'
+          : property.gstIncluded === false
+            ? 'Extra (Plus GST)'
+            : 'Applicable (Inclusion Not Confirmed)',
+    });
+  }
   if (property.tenantName) specRows.push({ label: 'Sitting Tenant', value: property.tenantName });
 
   const handleCopyCanonicalUrl = async () => {

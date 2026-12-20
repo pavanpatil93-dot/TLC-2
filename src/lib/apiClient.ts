@@ -614,9 +614,17 @@ export const tlcApi = {
     return apiRequest<{item: PropertyItem}>(`/api/admin/listing-editor/${encodeURIComponent(id)}`);
   },
 
-  async createProperty(payload: Partial<PropertyItem>, publish = false) {
+  async createProperty(
+    payload: Partial<PropertyItem>,
+    publish = false,
+    options?: { confirmDistinctUnit?: boolean; enforceDuplicateCheck?: boolean }
+  ) {
+    const headers: Record<string, string> = {};
+    if (publish) headers['X-TLC-Publish'] = '1';
+    if (options?.enforceDuplicateCheck !== false) headers['X-TLC-Enforce-Duplicate-Check'] = '1';
+    if (options?.confirmDistinctUnit) headers['X-TLC-Confirm-Distinct-Unit'] = '1';
     return apiRequest<{ ok: boolean; item: PropertyItem; companion?:PropertyItem }>('/api/properties', {
-      headers: publish ? {'X-TLC-Publish':'1'} : {},
+      headers,
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -631,6 +639,36 @@ export const tlcApi = {
         body: JSON.stringify(patch),
       }
     );
+  },
+
+  async checkPropertyDuplicates(candidate: {
+    id?: string;
+    propertyCode?: string;
+    projectId?: string;
+    projectName?: string;
+    location?: string;
+    towerName?: string;
+    unitNumber?: string;
+    floor?: string;
+    carpetAreaSqFt?: number;
+    tab?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      hasBlocking: boolean;
+      matches: Array<{
+        matchedPropertyId: string;
+        matchedPropertyCode: string;
+        projectName: string;
+        location: string;
+        tab: string;
+        reason: string;
+        severity: 'blocking' | 'warning';
+      }>;
+    }>('/api/properties/check-duplicates', {
+      method: 'POST',
+      body: JSON.stringify(candidate),
+    });
   },
 
   async getReverificationRequests() {

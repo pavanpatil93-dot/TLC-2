@@ -262,6 +262,8 @@ export interface PropertyItem {
   agreementValue?: number | null;
   stampDutyPercent?: number | null;
   gstApplicable?: boolean;
+  /** When GST applies, whether asking rent/price includes GST (true) or is plus GST (false). Undefined when unconfirmed or N/A. */
+  gstIncluded?: boolean;
   bathrooms?: number | null;
   balconies?: number | null;
   facing?: string;

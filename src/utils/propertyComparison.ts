@@ -85,7 +85,14 @@ export function comparisonRows(items:readonly PropertyItem[]):ComparisonRow[]{
     row('Building grade',p=>textCell(p.buildingGrade)),
     row('Power load',p=>numberCell(p.powerLoadKw,' kW')),
     row('Maintenance / CAM',p=>isPricePrivate(p)?missing():textCell(p.maintenanceText)),
-    row('GST applicability',p=>typeof p.gstApplicable==='boolean'?recorded(p.gstApplicable?'Applicable; inclusion not confirmed':'Recorded as not applicable'):missing()),
+    row('GST applicability',p=>{
+      if(typeof p.gstApplicable!=='boolean')return missing();
+      if(!p.gstApplicable)return recorded('Recorded as not applicable');
+      if(isPricePrivate(p))return recorded('Applicable; inclusion on request');
+      if(p.gstIncluded===true)return recorded('Applicable (Included in asking amount)');
+      if(p.gstIncluded===false)return recorded('Applicable (Extra / Plus GST)');
+      return recorded('Applicable; inclusion not confirmed');
+    }),
     row('Security deposit',(p,e)=>isPricePrivate(p)?missing():lease(e)||investment(e)?positive(p.deposit)?moneyCell(p.deposit):textCell(p.depositText):na()),
     row('Lease tenure',(p,e)=>lease(e)||investment(e)?numberCell(p.leaseTenureMonths,' months'):na()),
     row('Lock-in',(p,e)=>lease(e)||investment(e)?numberCell(p.lockInMonths,' months'):na()),

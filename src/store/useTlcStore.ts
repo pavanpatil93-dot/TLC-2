@@ -63,8 +63,8 @@ import {
 import { minimumRequiredMissingFields } from '../utils/calculations';
 import {
   deduplicateIncomingProperties,
-  findDuplicateProperty,
 } from '../utils/masterSheetSync';
+import { findPotentialDuplicates } from '../utils/propertyIntake';
 import {
   buildActualSeedBrokerProfiles,
   deduplicateIncomingBrokers,
@@ -532,7 +532,11 @@ interface TlcContextValue {
   toggleShortlist: (id: string) => void;
   clearShortlist: () => void;
   toggleFavorite: (id: string) => void;
-  upsertProperty: (item: PropertyItem, editing?: boolean) => Promise<PropertyItem | null>;
+  upsertProperty: (
+    item: PropertyItem,
+    editing?: boolean,
+    options?: { confirmDistinctUnit?: boolean }
+  ) => Promise<PropertyItem | null>;
   bulkUpsertProperties: (items: PropertyItem[], control?:{signal:AbortSignal;progress:(processed:number)=>void}) => Promise<{ results: { code: string; status: 'saved' | 'skipped' | 'failed'; message: string }[] }>;
   verifyProperty: (id: string) => Promise<{ ok: boolean; missing: string[] }>;
   reviewPropertySubmission: (
@@ -1618,7 +1622,11 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearShortlist = () => setState((s) => ({ ...s, shortlistIds: [] }));
 
-  const upsertProperty = async (item: PropertyItem, editing = false) => {
+  const upsertProperty = async (
+    item: PropertyItem,
+    editing = false,
+    options?: { confirmDistinctUnit?: boolean }
+  ) => {
     const nowDate = new Date().toISOString().slice(0, 10);
     if (!isAuthenticated) {
       notify('Sign in again to save. Your form is still open.', 'warning');
@@ -1628,17 +1636,27 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const listingSessionCurrent = () => isSessionContextCurrent(enquiryGeneration, enquiryPrincipal);
     if (!listingSessionCurrent()) return null;
     const exists = editing || state.properties.some(p => p.id === item.id);
-    if (!exists) {
-      const dup = findDuplicateProperty(item, state.properties);
-      if (dup) {
-        notify(`Duplicate blocked: ${dup.propertyCode} (${dup.projectName}).`, 'warning');
+    const adminConfirmedDistinct = Boolean(options?.confirmDistinctUnit && canApprovePublish(activeAccount.role));
+    if (!exists && item.approvalStatus !== 'Draft') {
+      const localDuplicates = findPotentialDuplicates(item, state.properties);
+      const exactCode = localDuplicates.find((d) => d.reason === 'Exact Property Code');
+      if (exactCode) {
+        notify(`Duplicate property code blocked: ${exactCode.property.propertyCode} (${exactCode.property.projectName}).`, 'warning');
+        return null;
+      }
+      const blockingUnit = localDuplicates.find((d) => d.reason === 'Same Project, Unit & Category');
+      if (blockingUnit && !adminConfirmedDistinct) {
+        notify(`Duplicate unit blocked: ${blockingUnit.property.propertyCode} (${blockingUnit.property.projectName}).`, 'warning');
         return null;
       }
     }
     const publish = item.approvalStatus === 'Approved' && item.verificationStatus === VerificationStatus.VERIFIED;
     const res = exists
       ? await tlcApi.updateProperty(item.id, item, publish)
-      : await tlcApi.createProperty(item, publish);
+      : await tlcApi.createProperty(item, publish, {
+          confirmDistinctUnit: adminConfirmedDistinct,
+          enforceDuplicateCheck: true,
+        });
     if (!listingSessionCurrent()) return null;
     const persisted = res.data?.item;
     const companion = !exists && 'secondListing' in item ? (res.data as {companion?:PropertyItem}|undefined)?.companion : undefined;

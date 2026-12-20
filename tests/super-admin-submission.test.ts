@@ -39,10 +39,19 @@ test('availability-only patch remains distinguishable from ignored authority fie
 test('invalid scalar fields, enums, body and residential classification fail closed',()=>{
   for(const raw of [null,[],{priceOrRent:NaN},{priceOrRent:-1},{priceOrRent:'40000'},{projectName:{}},
     {availabilityStatus:'made-up'},{portfolio:'Residential'},{tab:InventoryTab.RESIDENTIAL_RENT},
-    {gstApplicable:'true'},{googleMapsUrl:'javascript:alert(1)'},{videoUrl:'http://example.invalid'}])
+    {gstApplicable:'true'},{gstIncluded:'yes'},{gstApplicable:false,gstIncluded:true},
+    {googleMapsUrl:'javascript:alert(1)'},{videoUrl:'http://example.invalid'}])
     assert.equal(sanitizeNonAdminPropertyPayload(raw,context).ok,false);
   assert.equal(sanitizeNonAdminPropertyPayload({tab:InventoryTab.SHOP_LEASE},patchContext).ok,false);
   assert.equal(sanitizeNonAdminPropertyPayload({}, {...patchContext,propertyId:'wrong'}).ok,false);
+});
+test('gstIncluded, maintenanceText, and parking validate and clear cleanly on edit',()=>{
+  const created=success({gstApplicable:true,gstIncluded:true,maintenanceText:' ₹10/sq.ft. ',parking:' 2 Covered '});
+  assert.equal(created.patch.gstApplicable,true);assert.equal(created.patch.gstIncluded,true);
+  assert.equal(created.patch.maintenanceText,'₹10/sq.ft.');assert.equal(created.patch.parking,'2 Covered');
+  const cleared=success({gstApplicable:false,maintenanceText:'   ',parking:null},{...patchContext,existing:{...existing,gstApplicable:true,gstIncluded:true,maintenanceText:'₹10/sq.ft.',parking:'2 Covered'}});
+  assert.equal(cleared.patch.gstApplicable,false);assert.equal(cleared.patch.gstIncluded,undefined);
+  assert.equal(cleared.patch.maintenanceText,undefined);assert.equal(cleared.patch.parking,undefined);
 });
 test('prototype-shaped unknown keys are not copied',()=>{
   const r=success(JSON.parse('{"projectName":"Tower","__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}}}'));

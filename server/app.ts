@@ -50,6 +50,7 @@ import {
   BrokerRequirement,
   DirectoryProject,
   EnquiryStatus,
+  InventoryTab,
   MediaCategory,
   MediaScope,
   PropertyEnquiry,
@@ -76,6 +77,9 @@ import { validateCommercialAskingPrice, type CommercialPriceKind } from './inven
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
 import { bindPropertyMedia } from './propertyMediaBinding.js';
 import { sanitizeNonAdminPropertyPayload } from './superAdminSubmissionPolicy.js';
+import { validateCommercialTerms } from './propertyTermsPolicy.js';
+import { detectDuplicatePropertyListing } from './propertyDuplicatePolicy.js';
+import { applyServerProjectInheritance } from '../src/utils/projectInheritance.js';
 import {
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
@@ -1028,6 +1032,44 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  // Check potential commercial listing duplicates without exposing private PII
+  app.post(
+    '/api/properties/check-duplicates',
+    requirePermission(
+      (p) => canSubmitProperty(p.role, p.status),
+      'Only authenticated Owners, Brokers, Developers, and TLC Admins can check listing duplicates.'
+    ),
+    async (req, res) => {
+      try {
+        res.set('Cache-Control', 'private, no-store');
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const existing = typeof db.listProperties === 'function' ? await db.listProperties() : [];
+        const matches = detectDuplicatePropertyListing(
+          {
+            id: typeof body.id === 'string' ? body.id.trim() || undefined : undefined,
+            propertyCode: typeof body.propertyCode === 'string' ? body.propertyCode : undefined,
+            projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
+            projectName: typeof body.projectName === 'string' ? body.projectName : undefined,
+            location: typeof body.location === 'string' ? body.location : undefined,
+            towerName: typeof body.towerName === 'string' ? body.towerName : undefined,
+            unitNumber: typeof body.unitNumber === 'string' ? body.unitNumber : undefined,
+            floor: typeof body.floor === 'string' ? body.floor : undefined,
+            carpetAreaSqFt: typeof body.carpetAreaSqFt === 'number' ? body.carpetAreaSqFt : undefined,
+            tab: typeof body.tab === 'string' ? (body.tab as InventoryTab) : undefined,
+          },
+          existing
+        );
+        res.json({
+          ok: true,
+          hasBlocking: matches.some((m) => m.severity === 'blocking'),
+          matches,
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
   // Submit / Upsert Property Listing (Server Enforces Pending Approval for Non-Admins)
   app.post(
     '/api/properties',
@@ -1075,6 +1117,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid submission field.',field:clean.field});return;}
           payload=clean.patch;
         }
+        const termsCheck = validateCommercialTerms(payload as Record<string, unknown>);
+        if (!termsCheck.ok) {
+          res.status(400).json({ ok: false, message: termsCheck.message, field: termsCheck.field });
+          return;
+        }
+        payload = { ...payload, ...termsCheck.patch };
         // Database-first intake must retain an explicitly selected, verified directory
         // identity. Never infer a canonical ID from a fuzzy name or accept a foreign ID.
         if (databaseAuthority && requestedProjectId !== undefined && requestedProjectId !== '') {
@@ -1087,7 +1135,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
               !norm(project.locality) || norm(project.locality) !== norm(payload.location)) {
             res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'The selected project and building/location do not match the active commercial directory. Review your selection.'});return;
           }
+          payload = applyServerProjectInheritance(payload, project);
           payload.projectId = project.id;
+        } else if (!databaseAuthority && typeof requestedProjectId === 'string' && requestedProjectId.trim() && typeof db.listProjects === 'function') {
+          const matches = (await db.listProjects()).filter(p => p.id === requestedProjectId.trim() &&
+            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+          if (matches.length === 1 && norm(matches[0].officialName) === norm(payload.projectName) &&
+              norm(matches[0].locality) === norm(payload.location)) {
+            payload = applyServerProjectInheritance(payload, matches[0]);
+            payload.projectId = matches[0].id;
+          }
         }
         const pricing=commercialFormPrice(payload);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
@@ -1145,6 +1203,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
               code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
               message: `Free beta brokers are limited to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing, or save as Draft.`,
               quota,
+            });
+            return;
+          }
+        }
+        if (
+          (databaseAuthority || req.get('X-TLC-Enforce-Duplicate-Check') === '1') &&
+          sanitizedItem.approvalStatus !== 'Draft' &&
+          typeof db.listProperties === 'function'
+        ) {
+          const duplicateMatches = detectDuplicatePropertyListing(sanitizedItem, await db.listProperties());
+          const codeDup = duplicateMatches.find((m) => m.reason === 'Exact Property Code');
+          if (codeDup) {
+            res.status(409).json({
+              ok: false,
+              code: 'DUPLICATE_PROPERTY_CODE',
+              message: 'A listing with this property code already exists.',
+              matches: [codeDup],
+            });
+            return;
+          }
+          const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
+          const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
+          if (unitDup && !adminConfirmedDistinct) {
+            res.status(409).json({
+              ok: false,
+              code: 'DUPLICATE_UNIT_LISTING',
+              message: 'An active commercial listing already exists for this project, unit, and transaction type.',
+              matches: duplicateMatches.filter((m) => m.severity === 'blocking'),
             });
             return;
           }
@@ -1238,6 +1324,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid edit field.',field:clean.field});return;}
           patch=clean.patch;
         }
+        const patchTerms = validateCommercialTerms(patch as Record<string, unknown>, existing);
+        if (!patchTerms.ok) {
+          res.status(400).json({ ok: false, message: patchTerms.message, field: patchTerms.field });
+          return;
+        }
+        patch = { ...patch, ...patchTerms.patch };
         for(const [field] of unitSpecificationFields){if(!Object.hasOwn(patch,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof patch[field]!=='string'||!allowed.includes(patch[field]!)||(!isAdmin&&patch[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
         const pricing=commercialFormPrice(patch,existing);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}

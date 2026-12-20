@@ -109,7 +109,13 @@ export const FinancialYieldBreakdown: React.FC<FinancialYieldBreakdownProps> = (
   if (property.gstApplicable != null) {
     commercialBreakdownRows.push({
       label: 'GST',
-      value: property.gstApplicable ? 'Applicable' : 'Not Applicable',
+      value: !property.gstApplicable
+        ? 'Not Applicable'
+        : property.gstIncluded === true
+          ? 'Applicable (Included in Asking Amount)'
+          : property.gstIncluded === false
+            ? 'Applicable (Extra / Plus GST)'
+            : 'Applicable (Inclusion Not Confirmed)',
     });
   }
 

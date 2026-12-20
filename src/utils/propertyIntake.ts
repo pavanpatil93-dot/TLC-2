@@ -16,16 +16,66 @@ import {
 } from './calculations';
 import { CANONICAL_PUNE_LOCATIONS } from './matching';
 
+import { normalizeProjectNameKey } from './projectNameKey';
+
 export interface DuplicateMatch {
   property: PropertyItem;
   reason: 'Exact Property Code' | 'Same Project, Unit & Category' | 'Similar Floor & Carpet Area';
+  severity: 'blocking' | 'warning';
+}
+
+const CLOSED_DUPLICATE_STATUSES = new Set<AvailabilityStatus>([
+  AvailabilityStatus.LEASED,
+  AvailabilityStatus.SOLD,
+  AvailabilityStatus.NOT_AVAILABLE,
+  AvailabilityStatus.WITHDRAWN,
+]);
+
+function normUnit(raw: string | undefined): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\b(?:unit|office|shop|showroom|flat|suite|no\.?|number)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+  return cleaned && cleaned !== 'na' && cleaned !== 'tbd' ? cleaned : '';
+}
+
+function normTower(raw: string | undefined): string {
+  if (!raw) return '';
+  return raw
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\b(?:tower|wing|block|building|bldg|phase)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+}
+
+function normFloor(raw: string | undefined): string {
+  if (!raw) return '';
+  const clean = raw
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\b(?:floor|flr|level|lvl)\b/g, ' ')
+    .trim();
+  if (!clean || clean === '-') return '';
+  if (/^(?:g|gf|ground|0)$/.test(clean)) return 'ground';
+  if (/^(?:lg|lgf|lower\s*ground)$/.test(clean)) return 'lower-ground';
+  if (/^(?:ug|ugf|upper\s*ground)$/.test(clean)) return 'upper-ground';
+  if (/^(?:m|mezz|mezzanine)$/.test(clean)) return 'mezzanine';
+  const ordinal = clean.match(/^(\d{1,3})(?:st|nd|rd|th)?$/);
+  return ordinal ? ordinal[1] : clean.replace(/[^a-z0-9]+/g, '');
 }
 
 export function findPotentialDuplicates(
   candidate: {
     id?: string;
     propertyCode: string;
+    projectId?: string;
     projectName: string;
+    location?: string;
+    towerName?: string;
     unitNumber: string;
     floor: string;
     carpetAreaSqFt: number;
@@ -34,47 +84,68 @@ export function findPotentialDuplicates(
   existing: PropertyItem[]
 ): DuplicateMatch[] {
   const codeLower = candidate.propertyCode.trim().toLowerCase();
-  const projectLower = candidate.projectName.trim().toLowerCase();
-  const unitLower = candidate.unitNumber.trim().toLowerCase();
-  const floorLower = candidate.floor.trim().toLowerCase();
+  const projectKey = normalizeProjectNameKey(candidate.projectName);
+  const locKey = normalizeProjectNameKey(candidate.location || '');
+  const unitToken = normUnit(candidate.unitNumber);
+  const towerToken = normTower(candidate.towerName);
+  const floorToken = normFloor(candidate.floor);
   const matches: DuplicateMatch[] = [];
 
   for (const item of existing) {
     if (candidate.id && item.id === candidate.id) continue;
 
     if (codeLower && item.propertyCode.trim().toLowerCase() === codeLower) {
-      matches.push({ property: item, reason: 'Exact Property Code' });
+      matches.push({ property: item, reason: 'Exact Property Code', severity: 'blocking' });
       continue;
     }
 
-    if (!projectLower) continue;
-    const itemProj = item.projectName.trim().toLowerCase();
-    const sameProject =
-      itemProj === projectLower ||
-      (projectLower.length >= 5 &&
-        (itemProj.includes(projectLower) || projectLower.includes(itemProj)));
-
-    if (!sameProject || item.tab !== candidate.tab) continue;
-
-    if (
-      unitLower &&
-      unitLower !== '-' &&
-      item.unitNumber.trim().toLowerCase() === unitLower
-    ) {
-      matches.push({ property: item, reason: 'Same Project, Unit & Category' });
+    if (item.archiveStatus === ArchiveStatus.ARCHIVED || CLOSED_DUPLICATE_STATUSES.has(item.availabilityStatus)) {
       continue;
     }
 
+    if (item.tab !== candidate.tab) continue;
+
+    const candPid = candidate.projectId?.trim();
+    const itemPid = item.projectId?.trim();
+    let sameProject = false;
+    if (candPid && itemPid) {
+      sameProject = candPid === itemPid;
+    } else if (projectKey) {
+      const itemProjKey = normalizeProjectNameKey(item.projectName);
+      const itemLocKey = normalizeProjectNameKey(item.location || '');
+      const locCompatible = !locKey || !itemLocKey || locKey === itemLocKey;
+      sameProject =
+        locCompatible &&
+        Boolean(itemProjKey) &&
+        (itemProjKey === projectKey ||
+          (projectKey.length >= 6 &&
+            itemProjKey.length >= 6 &&
+            (itemProjKey.includes(projectKey) || projectKey.includes(itemProjKey))));
+    }
+
+    if (!sameProject) continue;
+
+    const itemTower = normTower(item.towerName);
+    if (towerToken && itemTower && towerToken !== itemTower) continue;
+
+    const itemUnit = normUnit(item.unitNumber);
+    if (unitToken && itemUnit && itemUnit === unitToken) {
+      matches.push({ property: item, reason: 'Same Project, Unit & Category', severity: 'blocking' });
+      continue;
+    }
+
+    const itemFloor = normFloor(item.floor);
     if (
       candidate.carpetAreaSqFt > 0 &&
       item.carpetAreaSqFt > 0 &&
       Math.abs(item.carpetAreaSqFt - candidate.carpetAreaSqFt) / candidate.carpetAreaSqFt <= 0.05 &&
-      (!floorLower || !item.floor.trim() || item.floor.trim().toLowerCase() === floorLower)
+      (!floorToken || !itemFloor || itemFloor === floorToken)
     ) {
-      matches.push({ property: item, reason: 'Similar Floor & Carpet Area' });
+      matches.push({ property: item, reason: 'Similar Floor & Carpet Area', severity: 'warning' });
     }
   }
 
+  matches.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'blocking' ? -1 : 1));
   return matches.slice(0, 5);
 }
 

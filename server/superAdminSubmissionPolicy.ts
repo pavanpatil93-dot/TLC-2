@@ -69,9 +69,12 @@ export function sanitizeNonAdminPropertyPayload(raw:unknown,ctx:Context):Result 
   const used=new Set<string>();
   const accept=(key:string,value:unknown)=>{out[key]=value;used.add(key);};
   for(const key of textFields) if(own(raw,key)) {
-    const v=raw[key];if(!cleanText(v,key==='remarks'?4000:500)) return {ok:false,field:key};
+    const v=raw[key];
+    if((key==='maintenanceText'||key==='parking') && (v===null || v===undefined)){accept(key,undefined);continue;}
+    if(!cleanText(v,key==='remarks'?4000:500)) return {ok:false,field:key};
     if (['fireNocStatus','occupancyCertificateStatus','societyNocStatus'].includes(key) && v.trim()==='Verified by TLC') return {ok:false,field:key};
-    accept(key,v.trim());
+    const trimmed=v.trim();
+    accept(key,(key==='maintenanceText'||key==='parking') && !trimmed ? undefined : trimmed);
   }
   for(const key of numberFields) if(own(raw,key)) {
     const v=raw[key];
@@ -105,8 +108,25 @@ export function sanitizeNonAdminPropertyPayload(raw:unknown,ctx:Context):Result 
     accept('buildingGrade',raw.buildingGrade);
   }
   if(own(raw,'gstApplicable')) {
-    if(typeof raw.gstApplicable!=='boolean') return {ok:false,field:'gstApplicable'};
-    accept('gstApplicable',raw.gstApplicable);
+    if(raw.gstApplicable===null) accept('gstApplicable',undefined);
+    else if(typeof raw.gstApplicable==='boolean') accept('gstApplicable',raw.gstApplicable);
+    else return {ok:false,field:'gstApplicable'};
+  }
+  const effectiveGstApplicable = own(raw,'gstApplicable')
+    ? (typeof raw.gstApplicable==='boolean' ? raw.gstApplicable : undefined)
+    : ctx.existing?.gstApplicable;
+  if(own(raw,'gstIncluded')) {
+    if(raw.gstIncluded===null || raw.gstIncluded===undefined) {
+      accept('gstIncluded',undefined);
+    } else if(typeof raw.gstIncluded==='boolean') {
+      if(effectiveGstApplicable===false) return {ok:false,field:'gstIncluded'};
+      accept('gstIncluded',raw.gstIncluded);
+      if(effectiveGstApplicable===undefined) accept('gstApplicable',true);
+    } else {
+      return {ok:false,field:'gstIncluded'};
+    }
+  } else if(own(raw,'gstApplicable') && effectiveGstApplicable!==true) {
+    accept('gstIncluded',undefined);
   }
   for(const key of ['googleMapsUrl','videoUrl']) if(own(raw,key)) {
     if(raw[key]!=='' && !webUrl(raw[key])) return {ok:false,field:key};

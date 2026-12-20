@@ -55,6 +55,7 @@ import {
   parseBulkPropertyCsv,
   parseWhatsAppPropertyText,
 } from '../utils/propertyIntake';
+import { deriveProjectInheritance } from '../utils/projectInheritance';
 import {
   ALL_CANONICAL_MEDIA_CATEGORIES,
   PROJECT_MEDIA_CATEGORIES,
@@ -266,6 +267,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [petFriendly, setPetFriendly] = useState(true);
   const [stampDutyPct, setStampDutyPct] = useState('7');
   const [gstApplicable, setGstApplicable] = useState(false);
+  const [gstIncluded, setGstIncluded] = useState<'included' | 'extra' | ''>('');
+  const [duplicateAcknowledged, setDuplicateAcknowledged] = useState(false);
+  const [serverDuplicateMatches, setServerDuplicateMatches] = useState<
+    Array<{
+      matchedPropertyId: string;
+      matchedPropertyCode: string;
+      projectName: string;
+      location: string;
+      tab: string;
+      reason: string;
+      severity: 'blocking' | 'warning';
+    }>
+  >([]);
 
   const [unitSpecs,setUnitSpecs]=useState<Record<string,string>>({});
   const [brokerName,setBrokerName]=useState('');
@@ -417,6 +431,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setPetFriendly(item.petFriendly ?? true);
     setStampDutyPct(item.stampDutyPercent ? String(item.stampDutyPercent) : '7');
     setGstApplicable(item.gstApplicable ?? false);
+    setGstIncluded(
+      item.gstApplicable
+        ? item.gstIncluded === true
+          ? 'included'
+          : item.gstIncluded === false
+            ? 'extra'
+            : ''
+        : ''
+    );
+    setDuplicateAcknowledged(false);
     setOwnerName(item.ownerName || '');
     setOwnerPhone(item.ownerPhone || '');
     setSource(item.source || 'Direct Owner');
@@ -496,6 +520,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setBhk('');
     setBathrooms('');
     setBalconies('');
+    setStampDutyPct('7');
+    setGstApplicable(false);
+    setGstIncluded('');
+    setDuplicateAcknowledged(false);
+    setServerDuplicateMatches([]);
     setOwnerName(
       activeAccount.role === UserRole.OWNER || activeAccount.role === UserRole.BROKER
         ? activeAccount.name || ''
@@ -542,13 +571,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       .slice(0, 6);
   }, [projects, projectSearch]);
 
-  const duplicateMatches = useMemo(
+  const localDuplicateMatches = useMemo(
     () =>
       findPotentialDuplicates(
         {
           id: editingId ?? undefined,
           propertyCode,
+          projectId: selectedProjectId || undefined,
           projectName,
+          location,
+          towerName,
           unitNumber,
           floor,
           carpetAreaSqFt: carpetNum,
@@ -556,12 +588,109 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         },
         properties
       ),
-    [editingId, propertyCode, projectName, unitNumber, floor, carpetNum, tab, properties]
+    [editingId, propertyCode, selectedProjectId, projectName, location, towerName, unitNumber, floor, carpetNum, tab, properties]
   );
+
+  useEffect(() => {
+    const hasIdentitySignal = Boolean(
+      propertyCode.trim() || (projectName.trim() && (unitNumber.trim() || (floor.trim() && carpetNum > 0)))
+    );
+    if (!hasIdentitySignal || activeAccount.role === UserRole.GUEST) {
+      setServerDuplicateMatches([]);
+      return;
+    }
+    const session = getSessionGeneration();
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await tlcApi.checkPropertyDuplicates({
+          id: editingId ?? undefined,
+          propertyCode: propertyCode.trim() || undefined,
+          projectId: selectedProjectId || undefined,
+          projectName: projectName.trim() || undefined,
+          location: location.trim() || undefined,
+          towerName: towerName.trim() || undefined,
+          unitNumber: unitNumber.trim() || undefined,
+          floor: floor.trim() || undefined,
+          carpetAreaSqFt: carpetNum > 0 ? carpetNum : undefined,
+          tab,
+        });
+        if (cancelled || session !== getSessionGeneration()) return;
+        if (res.ok && res.data?.matches) {
+          setServerDuplicateMatches(res.data.matches);
+        } else {
+          setServerDuplicateMatches([]);
+        }
+      } catch {
+        if (!cancelled && session === getSessionGeneration()) setServerDuplicateMatches([]);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeAccount.role, editingId, propertyCode, selectedProjectId, projectName, location, towerName, unitNumber, floor, carpetNum, tab]);
+
+  const duplicateMatches = useMemo(() => {
+    const merged: Array<{
+      id: string;
+      propertyCode: string;
+      projectName: string;
+      towerName?: string;
+      unitNumber?: string;
+      reason: string;
+      severity: 'blocking' | 'warning';
+      property?: PropertyItem;
+    }> = [];
+    const seen = new Set<string>();
+    for (const d of localDuplicateMatches) {
+      const key = `${d.property.id}|${d.reason}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({
+        id: d.property.id,
+        propertyCode: d.property.propertyCode,
+        projectName: d.property.projectName,
+        towerName: d.property.towerName,
+        unitNumber: d.property.unitNumber,
+        reason: d.reason,
+        severity: d.severity,
+        property: d.property,
+      });
+    }
+    for (const s of serverDuplicateMatches) {
+      const key = `${s.matchedPropertyId}|${s.reason}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const localMatch = properties.find((p) => p.id === s.matchedPropertyId);
+      merged.push({
+        id: s.matchedPropertyId,
+        propertyCode: s.matchedPropertyCode,
+        projectName: s.projectName,
+        towerName: localMatch?.towerName,
+        unitNumber: localMatch?.unitNumber,
+        reason: s.reason,
+        severity: s.severity,
+        property: localMatch,
+      });
+    }
+    return merged;
+  }, [localDuplicateMatches, serverDuplicateMatches, properties]);
 
   const exactCodeConflict = duplicateMatches.some(
     (d) => d.reason === 'Exact Property Code'
   );
+  const blockingUnitConflict = duplicateMatches.some(
+    (d) => d.reason === 'Same Project, Unit & Category'
+  );
+  const duplicateFingerprint = duplicateMatches
+    .map((d) => `${d.id}:${d.reason}`)
+    .join('|');
+  useEffect(() => {
+    setDuplicateAcknowledged(false);
+  }, [duplicateFingerprint]);
+  const hasUnacknowledgedDuplicate =
+    exactCodeConflict || (blockingUnitConflict && (!canApprove || !duplicateAcknowledged));
 
   const draftCandidate = useMemo<PropertyItem>(() => {
     const today = new Date().toISOString().slice(0, 10);
@@ -602,7 +731,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         return null;
       })(),
       depositText: (isRental||tab===InventoryTab.PRE_LEASED) && depositText.trim() || undefined,
-      maintenanceText: maintenanceText.trim() || undefined,
+      maintenanceText: editingId ? maintenanceText.trim() : maintenanceText.trim() || undefined,
       roiPercent: autoYield,
       tenantName: tenantName.trim() || undefined,
       possession: possession.trim(),
@@ -617,7 +746,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ...(canApprove?{brokerName:brokerName.trim(),brokerPhone:brokerPhone.trim()}:{}),
       ...unitSpecs,
       source: source.trim(),
-      parking: parking.trim() || undefined,
+      parking: editingId ? parking.trim() : parking.trim() || undefined,
       workstations: !isShop && furnishing!==FurnishingType.BARE_SHELL && workstations ? Number(workstations) || undefined : undefined,
       cabins: !isShop && furnishing!==FurnishingType.BARE_SHELL && cabins ? Number(cabins) || undefined : undefined,
       conferenceRooms: !isShop && furnishing!==FurnishingType.BARE_SHELL && conferenceRooms ? Number(conferenceRooms) || undefined : undefined,
@@ -631,6 +760,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       escalationText: escalationText.trim() || undefined,
       stampDutyPercent: !isRental && stampDutyPct ? Number(stampDutyPct) || null : null,
       gstApplicable,
+      gstIncluded: gstApplicable
+        ? gstIncluded === 'included'
+          ? true
+          : gstIncluded === 'extra'
+            ? false
+            : undefined
+        : undefined,
       bathrooms: bathrooms ? Number(bathrooms) || null : null,
       balconies: balconies ? Number(balconies) || null : null,
       facing: isResi ? facing : undefined,
@@ -701,6 +837,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     escalationText,
     stampDutyPct,
     gstApplicable,
+    gstIncluded,
     bathrooms,
     balconies,
     facing,
@@ -747,17 +884,69 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     }
   };
 
+  const linkedProject = useMemo(
+    () => (selectedProjectId ? projects.find((p) => p.id === selectedProjectId) ?? null : null),
+    [projects, selectedProjectId]
+  );
+
+  const linkedProjectInheritance = useMemo(
+    () =>
+      linkedProject
+        ? deriveProjectInheritance(linkedProject, {
+            location,
+            developerName,
+            possession,
+            powerBackupStatus: unitSpecs.powerBackupStatus,
+            waterSupplyStatus: unitSpecs.waterSupplyStatus,
+            isRental,
+            canonicalLocations: CANONICAL_PUNE_LOCATIONS,
+          })
+        : null,
+    [linkedProject, location, developerName, possession, unitSpecs.powerBackupStatus, unitSpecs.waterSupplyStatus, isRental]
+  );
+
   const handlePickProject = (prId: string) => {
     const found = projects.find((p) => p.id === prId);
     if (!found) return;
-    setSelectedProjectId(found.id);
-    setProjectName(found.officialName);
-    setProjectSearch(found.officialName);
-    setDeveloperName(found.developerName);
-    if ((CANONICAL_PUNE_LOCATIONS as readonly string[]).includes(found.locality)) {
-      setLocation(found.locality);setLocalSearch(false);
+    const inherited = deriveProjectInheritance(found, {
+      location,
+      developerName,
+      possession,
+      powerBackupStatus: unitSpecs.powerBackupStatus,
+      waterSupplyStatus: unitSpecs.waterSupplyStatus,
+      isRental,
+      canonicalLocations: CANONICAL_PUNE_LOCATIONS,
+    });
+    setSelectedProjectId(inherited.projectId);
+    setProjectName(inherited.projectName);
+    setProjectSearch(inherited.projectName);
+    setDeveloperName(inherited.developerName);
+    if (inherited.location) {
+      setLocation(inherited.location);
+      setLocalSearch(false);
     }
-    notify(`Linked project ${found.officialName} (${found.reraNumber || 'Directory'})`, 'info');
+    if (inherited.inheritedFields.possession) {
+      setPossession(inherited.inheritedFields.possession);
+    }
+    if (inherited.inheritedFields.powerBackupStatus || inherited.inheritedFields.waterSupplyStatus) {
+      setUnitSpecs((prev) => ({
+        ...prev,
+        ...(inherited.inheritedFields.powerBackupStatus && !prev.powerBackupStatus
+          ? { powerBackupStatus: inherited.inheritedFields.powerBackupStatus }
+          : {}),
+        ...(inherited.inheritedFields.waterSupplyStatus && !prev.waterSupplyStatus
+          ? { waterSupplyStatus: inherited.inheritedFields.waterSupplyStatus }
+          : {}),
+      }));
+    }
+    const inheritedSuffix =
+      inherited.inheritedFieldLabels.length > 0
+        ? ` · Inherited: ${inherited.inheritedFieldLabels.join(', ')}`
+        : '';
+    notify(
+      `Linked project ${found.officialName} (${found.reraNumber || 'Directory'})${inheritedSuffix}`,
+      'info'
+    );
   };
 
   const handleCreateInlineProject = () => {
@@ -990,6 +1179,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       notify('Check the location, project and possible duplicates.', 'warning');
       return;
     }
+    if (intent !== 'draft' && blockingUnitConflict && (!canApprove || !duplicateAcknowledged)) {
+      notify(
+        canApprove
+          ? 'A matching active unit already exists in this project. Inspect the duplicate or confirm this is a distinct unit.'
+          : 'An active commercial listing already exists for this project, unit, and transaction type.',
+        'warning'
+      );
+      return;
+    }
     if (intent === 'publish') {
       if (!canApprove) {
         notify('Only Managers or Admins can publish directly. Submitting for review instead.', 'warning');
@@ -1025,8 +1223,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setSaving(true);
     setResult('');
     try {
-      const request=paired?{...finalItem,secondListing:{...Object.fromEntries(Object.entries(terms).filter(([,v])=>v.trim())),amount:secondAmount}}:finalItem;
-      const saved = await upsertProperty(request, !!editingId);
+      const editAwareItem = editingId
+        ? ({
+            ...finalItem,
+            gstIncluded: finalItem.gstApplicable ? (finalItem.gstIncluded ?? null) : null,
+          } as unknown as PropertyItem)
+        : finalItem;
+      const request=paired?{...finalItem,secondListing:{...Object.fromEntries(Object.entries(terms).filter(([,v])=>v.trim())),amount:secondAmount}}:editAwareItem;
+      const saved = await upsertProperty(request, !!editingId, {
+        confirmDistinctUnit: Boolean(canApprove && blockingUnitConflict && duplicateAcknowledged),
+      });
       if (!isCurrent()) return;
       if (!saved) {
         setResult('Save not confirmed. Your entries are still here.');
@@ -1270,29 +1476,62 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
               {/* Duplicate Warning Banner */}
               {duplicateMatches.length > 0 && (
-                <div className="rounded-lg border border-[#F59E0B]/50 bg-[#FFFBEB] dark:bg-[#282112] p-3 space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-semibold text-[#B45309] dark:text-[#FCD34D]">
+                <div className={`rounded-lg border p-3 space-y-2 ${
+                  exactCodeConflict || blockingUnitConflict
+                    ? 'border-[#DC2626]/50 bg-[#FEF2F2] dark:bg-[#2A1515]'
+                    : 'border-[#F59E0B]/50 bg-[#FFFBEB] dark:bg-[#282112]'
+                }`}>
+                  <div className={`flex items-center gap-1.5 font-semibold ${
+                    exactCodeConflict || blockingUnitConflict
+                      ? 'text-[#B91C1C] dark:text-[#FCA5A5]'
+                      : 'text-[#B45309] dark:text-[#FCD34D]'
+                  }`}>
                     <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>Potential Duplicate Detected ({duplicateMatches.length})</span>
+                    <span>
+                      {exactCodeConflict || blockingUnitConflict
+                        ? `Blocking Duplicate Detected (${duplicateMatches.length})`
+                        : `Potential Duplicate Detected (${duplicateMatches.length})`}
+                    </span>
                   </div>
                   {duplicateMatches.map((d) => (
                     <div
-                      key={d.property.id}
+                      key={`${d.id}-${d.reason}`}
                       className="flex items-center justify-between gap-2 text-[11px]"
                     >
                       <span>
-                        <strong>{d.property.propertyCode}</strong> · {d.property.projectName}{' '}
-                        {d.property.unitNumber ? `Unit ${d.property.unitNumber}` : ''} ({d.reason})
+                        <strong>{d.propertyCode}</strong> · {d.projectName}{' '}
+                        {d.towerName ? `(${d.towerName}) ` : ''}
+                        {d.unitNumber ? `Unit ${d.unitNumber}` : ''} ({d.reason})
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onOpenProperty(d.property)}
-                        className="text-[#E96932] font-semibold hover:underline shrink-0"
-                      >
-                        Inspect
-                      </button>
+                      {d.property && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenProperty(d.property!)}
+                          className="text-[#E96932] font-semibold hover:underline shrink-0"
+                        >
+                          Inspect
+                        </button>
+                      )}
                     </div>
                   ))}
+                  {blockingUnitConflict && !exactCodeConflict && canApprove && (
+                    <label className="flex items-start gap-2 pt-1.5 border-t border-[#DC2626]/20 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={duplicateAcknowledged}
+                        onChange={(e) => setDuplicateAcknowledged(e.target.checked)}
+                        className="mt-0.5 accent-[#E96932]"
+                      />
+                      <span>
+                        Admin override: confirm this is a legitimate distinct unit or separate commercial mandate.
+                      </span>
+                    </label>
+                  )}
+                  {blockingUnitConflict && !exactCodeConflict && !canApprove && (
+                    <p className="pt-1.5 border-t border-[#DC2626]/20 text-[11px] text-[#991B1B] dark:text-[#FCA5A5]">
+                      An active listing already exists for this project, tower, unit, and transaction type. Contact TLC Admin if this is a distinct split unit.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1359,6 +1598,47 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                           </span>
                         </button>
                       ))}
+                    </div>
+                  )}
+                  {linkedProject && linkedProjectInheritance && (
+                    <div className="mt-2 rounded-lg border border-[#16A34A]/35 bg-[#F0FDF4] dark:bg-[#12241A] p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#166534] dark:text-[#86EFAC]">
+                          Linked Directory Project: {linkedProject.officialName} ({linkedProject.locality})
+                          {reusableProjectPhotos.length > 0 && ` · ${reusableProjectPhotos.length} approved project photo(s) inheritable`}
+                        </span>
+                        {!editingId && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedProjectId('')}
+                            className="text-[11px] font-semibold text-[#B45309] dark:text-[#FCD34D] hover:underline"
+                          >
+                            Unlink project
+                          </button>
+                        )}
+                      </div>
+                      {linkedProjectInheritance.buildingSummary.length > 0 && (
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#374151] dark:text-[#CBD5E1]">
+                          {linkedProjectInheritance.buildingSummary.slice(0, 6).map((item) => (
+                            <span key={item.label}>
+                              <strong>{item.label}:</strong> {item.value}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {linkedProjectInheritance.towers.length > 0 && (
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-medium text-[#166534] dark:text-[#86EFAC]">
+                            Quick-select tower / wing from project:
+                          </span>
+                          <Choices
+                            label="Project towers"
+                            options={linkedProjectInheritance.towers}
+                            value={towerName}
+                            choose={(tw) => setTowerName(tw)}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1807,28 +2087,63 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
               )}
 
-              {/* Sale Stamp Duty & GST */}
-              {!isRental && (
-                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center gap-4">
-                  <div>
-                    <label className="block font-medium mb-1">Est. Stamp Duty %</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={stampDutyPct}
-                      onChange={(e) => setStampDutyPct(e.target.value)}
-                      className="w-28 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5 font-mono-num"
-                    />
+              {/* Stamp Duty & Commercial GST Applicability / Inclusion */}
+              {!isResi && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-3">
+                  <div className="flex flex-wrap items-center gap-4">
+                    {!isRental && (
+                      <div>
+                        <label className="block font-medium mb-1">Est. Stamp Duty %</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={stampDutyPct}
+                          onChange={(e) => setStampDutyPct(e.target.value)}
+                          className="w-28 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5 font-mono-num"
+                        />
+                      </div>
+                    )}
+                    <label className={`inline-flex items-center gap-2 cursor-pointer ${!isRental ? 'pt-4' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={gstApplicable}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setGstApplicable(next);
+                          if (!next) setGstIncluded('');
+                        }}
+                        className="accent-[#E96932]"
+                      />
+                      <span className="font-medium">
+                        {isRental ? 'GST Applicable on Commercial Rent' : 'GST Applicable (Under-Construction / Commercial)'}
+                      </span>
+                    </label>
                   </div>
-                  <label className="inline-flex items-center gap-2 pt-4 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gstApplicable}
-                      onChange={(e) => setGstApplicable(e.target.checked)}
-                      className="accent-[#E96932]"
-                    />
-                    <span className="font-medium">GST Applicable (Under-Construction / Commercial)</span>
-                  </label>
+                  {gstApplicable && (
+                    <div>
+                      <p className="block font-medium mb-1">GST Inclusion in Asking Amount</p>
+                      <Choices
+                        label="GST inclusion"
+                        options={['Included', 'Extra (Plus GST)', 'Not confirmed']}
+                        value={
+                          gstIncluded === 'included'
+                            ? 'Included'
+                            : gstIncluded === 'extra'
+                              ? 'Extra (Plus GST)'
+                              : 'Not confirmed'
+                        }
+                        choose={(choice) =>
+                          setGstIncluded(
+                            choice === 'Included'
+                              ? 'included'
+                              : choice === 'Extra (Plus GST)'
+                                ? 'extra'
+                                : ''
+                          )
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </details>
@@ -2355,10 +2670,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-[#646D72]">Est. Total Acquisition:</span>
+                      <span className="text-[#646D72]">
+                        Est. Total Acquisition
+                        {gstApplicable && gstIncluded === 'included' ? ' (GST included):' : ':'}
+                      </span>
                       <span className="font-mono-num font-semibold">
                         {formatIndianCurrency(
-                          amountNum * (1 + (Number(stampDutyPct) || 0) / 100 + (gstApplicable ? 0.05 : 0))
+                          amountNum *
+                            (1 +
+                              (Number(stampDutyPct) || 0) / 100 +
+                              (gstApplicable && gstIncluded !== 'included' ? 0.05 : 0))
                         )}
                       </span>
                     </div>
@@ -2438,7 +2759,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   {canApprove && !paired && (
                     <button
                       type="button"
-                      disabled={saving || loadingEdit || mediaUploading || exactCodeConflict || missingForLive.length > 0}
+                      disabled={saving || loadingEdit || mediaUploading || hasUnacknowledgedDuplicate || missingForLive.length > 0}
                       onClick={() => saveListing('publish')}
                       className="w-full min-h-11 py-2.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
                     >
@@ -2447,7 +2768,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   )}
                   <button
                     type="button"
-                    disabled={saving || loadingEdit || mediaUploading || exactCodeConflict}
+                    disabled={saving || loadingEdit || mediaUploading || hasUnacknowledgedDuplicate}
                     onClick={() => saveListing('review')}
                     className={`w-full min-h-11 py-2.5 rounded-lg font-semibold disabled:opacity-50 ${
                       canApprove
