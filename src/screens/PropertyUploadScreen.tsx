@@ -1018,6 +1018,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       notify('Check the location, project and possible duplicates.', 'warning');
       return;
     }
+    if (intent !== 'draft') {
+      const maintenance = maintenanceText.match(/^(Per sq\.ft\.|Fixed monthly amount)(?::\s*(.*))?$/);
+      if (maintenance && (!maintenance[2] || !/^\d+(?:\.\d{1,2})?$/.test(maintenance[2].replace(/[,₹\s]/g,'')) || !Number.isFinite(Number(maintenance[2].replace(/[,₹\s]/g,''))))) {
+        notify('Enter a valid maintenance amount in rupees for the selected basis.', 'warning');
+        return;
+      }
+    }
     if (intent === 'publish') {
       if (!canApprove) {
         notify('Only Managers or Admins can publish directly. Submitting for review instead.', 'warning');
