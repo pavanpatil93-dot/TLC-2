@@ -152,11 +152,19 @@ export function matchProjectForProperty(
   property: Pick<PropertyItem, 'projectId' | 'projectName'> & Partial<Pick<PropertyItem, 'portfolio'>>,
   projects: DirectoryProject[]
 ): DirectoryProject | null {
+  // A validated canonical link outranks legacy name matching. A stale or foreign
+  // link must not inherit another building's approved photos or specifications.
+  if (property.projectId) {
+    const linked=projects.find(p=>p.id===property.projectId);
+    if (!linked || (property.portfolio && linked.division!==property.portfolio)) return null;
+    const key=normalizeProjectKey(property.projectName);
+    return !key || normalizeProjectKey(linked.officialName)===key || normalizeProjectKey(linked.alternateName)===key ? linked : null;
+  }
   // Prefer literal building and tower names before legacy alias normalization.
   const literal = property.projectName?.trim().toLowerCase();
   const literalMatches = literal ? projects.filter(p => p.officialName?.trim().toLowerCase() === literal) : [];
   if (literalMatches.length) {
-    if (literalMatches.length === 1) return literalMatches[0];
+    if (literalMatches.length === 1) return !property.portfolio || literalMatches[0].division===property.portfolio ? literalMatches[0] : null;
     const eligible = property.portfolio
       ? literalMatches.filter(p => p.division === property.portfolio)
       : literalMatches;
@@ -164,13 +172,10 @@ export function matchProjectForProperty(
       (eligible.length === 1 ? eligible[0] : null);
   }
   const key = normalizeProjectKey(property.projectName);
-  const byId = property.projectId && projects.find(p => p.id === property.projectId);
-  if (byId && (!key || normalizeProjectKey(byId.officialName) === key ||
-      normalizeProjectKey(byId.alternateName) === key)) return byId;
   if (!key) return null;
-  const exact = projects.filter(p => normalizeProjectKey(p.officialName) === key);
+  const exact = projects.filter(p => (!property.portfolio||p.division===property.portfolio) && normalizeProjectKey(p.officialName) === key);
   if (exact.length) return exact.length === 1 ? exact[0] : null;
-  const aliases = projects.filter(p => normalizeProjectKey(p.alternateName) === key);
+  const aliases = projects.filter(p => (!property.portfolio||p.division===property.portfolio) && normalizeProjectKey(p.alternateName) === key);
   return aliases.length === 1 ? aliases[0] : null;
 }
 

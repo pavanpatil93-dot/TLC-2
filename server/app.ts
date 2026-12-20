@@ -1,3 +1,4 @@
+import { validateIntakeTerms } from '../src/utils/propertyIntakeTerms.js';
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
@@ -1088,7 +1089,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'The selected project and building/location do not match the active commercial directory. Review your selection.'});return;
           }
           payload.projectId = project.id;
+          payload.projectName = project.officialName;
+          payload.location = project.locality;
+          payload.developerName = project.developerName;
         }
+        const termsValidation = validateIntakeTerms(payload,undefined,requestedApproval === 'Draft');
+        if(!termsValidation.ok){res.status(422).json({ok:false,message:'Invalid commercial terms.',field:termsValidation.field});return;}
+        payload = termsValidation.patch;
         const pricing=commercialFormPrice(payload);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         const sanitizedItem: PropertyItem = {
@@ -1239,12 +1246,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             (patch.tab!==undefined && patch.tab!==existing.tab) || (patch.transactionType!==undefined && patch.transactionType!==existing.transactionType)) {
           res.status(409).json({ok:false,message:'Commercial portfolio and transaction identity require dedicated review.'});return;
         }
+        const saveAsDraft = patch.approvalStatus === 'Draft' && existing.approvalStatus === 'Draft';
         if (!isAdmin) {
           const clean=sanitizeNonAdminPropertyPayload(patch,{mode:'patch',existing,propertyId:existing.id,propertyCode:existing.propertyCode,actorName:principal.name,actorRole:principal.role,today});
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid edit field.',field:clean.field});return;}
           patch=clean.patch;
         }
         for(const [field] of unitSpecificationFields){if(!Object.hasOwn(patch,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof patch[field]!=='string'||!allowed.includes(patch[field]!)||(!isAdmin&&patch[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
+        const termsValidation = validateIntakeTerms(patch,existing,isAdmin ? (patch.approvalStatus ?? existing.approvalStatus) === 'Draft' : saveAsDraft);
+        if(!termsValidation.ok){res.status(422).json({ok:false,message:'Invalid commercial terms.',field:termsValidation.field});return;}
+        patch=termsValidation.patch;
         const pricing=commercialFormPrice(patch,existing);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         patch={...patch,...pricing};
@@ -1316,13 +1327,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             submittedByName: existing.submittedByName,
             submittedByRole: existing.submittedByRole,
             verificationStatus: availabilityOnly ? existing.verificationStatus : VerificationStatus.PENDING,
-            approvalStatus: availabilityOnly ? existing.approvalStatus : 'Pending Review',
+            approvalStatus: availabilityOnly ? existing.approvalStatus : saveAsDraft ? 'Draft' : 'Pending Review',
             lastUpdated: today,
           };
         }
 
         if (databaseAuthority && existing.projectId &&
-            (updated.projectName !== existing.projectName || updated.location !== existing.location)) {
+            (updated.projectName !== existing.projectName || updated.location !== existing.location || updated.developerName !== existing.developerName)) {
           const matches = (await db.listProjects()).filter(p => p.id === existing.projectId &&
             p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
           const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -1330,6 +1341,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
               norm(matches[0].locality) !== norm(updated.location)) {
             res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'Changing a linked building or locality requires canonical project review.'});return;
           }
+          updated.developerName=matches[0].developerName;
         }
         if (databaseAuthority && patch.mediaItems !== undefined) {
           const mapped = bindPropertyMedia(updated.mediaItems, updated, principal, existing.id, existing.propertyCode);

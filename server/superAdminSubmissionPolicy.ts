@@ -22,7 +22,7 @@ const textFields = [
 ] as const satisfies readonly (keyof PropertyItem)[];
 const numberFields = [
   'carpetAreaSqFt','builtUpAreaSqFt','saleableAreaSqFt','priceOrRent','priceSale','rent','deposit',
-  'roiPercent','workstations','cabins','conferenceRooms','lockInMonths','frontageFt','roadWidthFt',
+  'maintenanceAmount','carParkingCount','twoWheelerParkingCount','roiPercent','workstations','cabins','conferenceRooms','lockInMonths','frontageFt','roadWidthFt',
   'powerLoadKw','ceilingHeightFt','leaseTenureMonths','noticePeriodMonths','rentFreeDays',
   'agreementValue','stampDutyPercent','bathrooms','balconies','landAreaGuntha','landAreaAcres',
 ] as const satisfies readonly (keyof PropertyItem)[];
@@ -104,9 +104,13 @@ export function sanitizeNonAdminPropertyPayload(raw:unknown,ctx:Context):Result 
     if(!['Grade A+','Grade A','Grade B','Boutique'].some(v=>v===raw.buildingGrade)) return {ok:false,field:'buildingGrade'};
     accept('buildingGrade',raw.buildingGrade);
   }
-  if(own(raw,'gstApplicable')) {
-    if(typeof raw.gstApplicable!=='boolean') return {ok:false,field:'gstApplicable'};
-    accept('gstApplicable',raw.gstApplicable);
+  for (const key of ['gstApplicable','gstIncluded']) if(own(raw,key)) {
+    if(raw[key]!==null && typeof raw[key]!=='boolean') return {ok:false,field:key};
+    accept(key,raw[key]);
+  }
+  for (const [key,options] of [['maintenanceBasis',['Included','Excluded','Per sq.ft.','Fixed monthly amount']],['parkingCharges',['Included','Chargeable','Not available']]] as const) if(own(raw,key)) {
+    if(raw[key]!==null && !(options as readonly unknown[]).includes(raw[key])) return {ok:false,field:key};
+    accept(key,raw[key]);
   }
   for(const key of ['googleMapsUrl','videoUrl']) if(own(raw,key)) {
     if(raw[key]!=='' && !webUrl(raw[key])) return {ok:false,field:key};

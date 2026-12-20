@@ -1,7 +1,7 @@
 export type ListingProject={id:string;division:string;officialName:string;locality:string;developerName:string;publicationState?:string};
 const norm=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu,' ').trim();
 export function eligibleForIntake(p:ListingProject){
-  return p.division==='Commercial'&&(!p.id.startsWith('TLC-PRJ-DRAFT-')||p.publicationState==='Published');
+  return p.division==='Commercial'&&(!p.publicationState||['Published','Active'].includes(p.publicationState))&&(!p.id.startsWith('TLC-PRJ-DRAFT-')||p.publicationState==='Published');
 }
 export function matchPlace(text:string,projects:readonly ListingProject[],locations:readonly string[],existing:string){
   if(!text.trim()||text.length>6000)return null;

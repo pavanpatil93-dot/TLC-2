@@ -1,3 +1,4 @@
+import { parseMaintenance, parseParking, formatMaintenance, formatParking, validateIntakeTerms, activeUnitConflict } from '../utils/propertyIntakeTerms';
 import { basicPropertyVerificationMissing } from '../utils/basicPropertyVerification';
 import { eligibleForIntake, listingCopy, matchPlace, type ListingProject } from '../utils/listingMatch';
 import { extractOfferTerms, extractUnitSpecs } from '../utils/extractUnitSpecs';
@@ -265,7 +266,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [familyOrBachelor, setFamilyOrBachelor] = useState('Family');
   const [petFriendly, setPetFriendly] = useState(true);
   const [stampDutyPct, setStampDutyPct] = useState('7');
-  const [gstApplicable, setGstApplicable] = useState(false);
+  const [gstApplicable, setGstApplicable] = useState<boolean|null>(null);
+  const [gstIncluded, setGstIncluded] = useState<boolean|null>(null);
 
   const [unitSpecs,setUnitSpecs]=useState<Record<string,string>>({});
   const [brokerName,setBrokerName]=useState('');
@@ -392,7 +394,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setSavedDeposit(item.deposit ?? null);
     setSavedDepositText(item.depositText || '');
     setPreLeasedRent(item.tab === InventoryTab.PRE_LEASED && item.rent ? String(item.rent) : '');
-    setMaintenanceText(item.maintenanceText || '');
+    setMaintenanceText(item.maintenanceBasis ? formatMaintenance(item.maintenanceBasis,item.maintenanceAmount??null) + (item.maintenanceText?.startsWith(item.maintenanceBasis+':') && ['Included','Excluded'].includes(item.maintenanceBasis) ? item.maintenanceText.slice(item.maintenanceBasis.length) : '') : item.maintenanceText || '');
     setLeaseTenureMonths(item.leaseTenureMonths != null ? String(item.leaseTenureMonths) : '');
     setLockInMonths(item.lockInMonths != null ? String(item.lockInMonths) : '');
     setRentFreeDays(item.rentFreeDays != null ? String(item.rentFreeDays) : '');
@@ -402,10 +404,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setPossession(item.possession || '');
     setFurnishing(item.furnishing);
     setAvailability(item.availabilityStatus);
-    setWorkstations(item.workstations ? String(item.workstations) : '');
-    setCabins(item.cabins ? String(item.cabins) : '');
-    setConferenceRooms(item.conferenceRooms ? String(item.conferenceRooms) : '');
-    setParking(item.parking || '');
+    setWorkstations(item.workstations != null ? String(item.workstations) : '');
+    setCabins(item.cabins != null ? String(item.cabins) : '');
+    setConferenceRooms(item.conferenceRooms != null ? String(item.conferenceRooms) : '');
+    setParking(item.parking || formatParking(item.carParkingCount??null,item.twoWheelerParkingCount??null,item.parkingCharges??null));
     setFrontageFt(item.frontageFt ? String(item.frontageFt) : '');
     setRoadWidthFt(item.roadWidthFt ? String(item.roadWidthFt) : '');
     setPowerLoadKw(item.powerLoadKw ? String(item.powerLoadKw) : '');
@@ -417,7 +419,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setFamilyOrBachelor(item.familyOrBachelor || 'Family');
     setPetFriendly(item.petFriendly ?? true);
     setStampDutyPct(item.stampDutyPercent ? String(item.stampDutyPercent) : '7');
-    setGstApplicable(item.gstApplicable ?? false);
+    setGstApplicable(item.gstApplicable ?? null);setGstIncluded(item.gstApplicable===true?item.gstIncluded??null:null);
     setOwnerName(item.ownerName || '');
     setOwnerPhone(item.ownerPhone || '');
     setSource(item.source || 'Direct Owner');
@@ -467,7 +469,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setSavedDeposit(null);
     setSavedDepositText('');
     setPreLeasedRent('');
-    setMaintenanceText('');
+    setMaintenanceText('');setGstApplicable(null);setGstIncluded(null);
     setLeaseTenureMonths('');
     setLockInMonths('');
     setRentFreeDays('');
@@ -536,13 +538,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     return projects
       .filter(
         (pr) =>
-          pr.division==='Commercial' && (!pr.id.startsWith('TLC-PRJ-DRAFT-') || (pr as typeof pr & {publicationState?:string}).publicationState==='Published') && (pr.officialName.toLowerCase().includes(q) ||
+          eligibleForIntake(pr) && (pr.officialName.toLowerCase().includes(q) ||
           pr.locality.toLowerCase().includes(q) ||
-          pr.developerName.toLowerCase().includes(q))
+          (pr.developerName||'').toLowerCase().includes(q))
       )
       .slice(0, 6);
   }, [projects, projectSearch]);
 
+  const linkedProject = projects.find(p=>p.id===selectedProjectId&&eligibleForIntake(p));
   const duplicateMatches = useMemo(
     () =>
       findPotentialDuplicates(
@@ -605,7 +608,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         return null;
       })(),
       depositText: (isRental||tab===InventoryTab.PRE_LEASED) && depositText.trim() || undefined,
-      maintenanceText: maintenanceText.trim() || undefined,
+      maintenanceText: maintenanceText.trim(),
+      maintenanceBasis: parseMaintenance(maintenanceText).maintenanceBasis,
+      maintenanceAmount: parseMaintenance(maintenanceText).maintenanceAmount,
       roiPercent: autoYield,
       tenantName: tenantName.trim() || undefined,
       possession: possession.trim() || (isRental ? 'Immediately' : ''),
@@ -620,10 +625,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ...(canApprove?{brokerName:brokerName.trim(),brokerPhone:brokerPhone.trim()}:{}),
       ...unitSpecs,
       source: source.trim(),
-      parking: parking.trim() || undefined,
-      workstations: !isShop && furnishing!==FurnishingType.BARE_SHELL && workstations ? Number(workstations) || undefined : undefined,
-      cabins: !isShop && furnishing!==FurnishingType.BARE_SHELL && cabins ? Number(cabins) || undefined : undefined,
-      conferenceRooms: !isShop && furnishing!==FurnishingType.BARE_SHELL && conferenceRooms ? Number(conferenceRooms) || undefined : undefined,
+      parking: parking.trim(),
+      ...parseParking(parking),
+      workstations: !isShop && furnishing!==FurnishingType.BARE_SHELL && workstations !== '' ? Number(workstations) : null,
+      cabins: !isShop && furnishing!==FurnishingType.BARE_SHELL && cabins !== '' ? Number(cabins) : null,
+      conferenceRooms: !isShop && furnishing!==FurnishingType.BARE_SHELL && conferenceRooms !== '' ? Number(conferenceRooms) : null,
       frontageFt: frontageFt ? Number(frontageFt) || null : null,
       roadWidthFt: roadWidthFt ? Number(roadWidthFt) || null : null,
       powerLoadKw: powerLoadKw ? Number(powerLoadKw) || null : null,
@@ -634,6 +640,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       escalationText: escalationText.trim() || undefined,
       stampDutyPercent: !isRental && stampDutyPct ? Number(stampDutyPct) || null : null,
       gstApplicable,
+      gstIncluded:gstApplicable===true?gstIncluded:null,
       bathrooms: bathrooms.trim() !== '' && Number.isInteger(Number(bathrooms)) && Number(bathrooms) >= 0 ? Number(bathrooms) : null,
       balconies: balconies ? Number(balconies) || null : null,
       facing: isResi ? facing : undefined,
@@ -704,6 +711,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     escalationText,
     stampDutyPct,
     gstApplicable,
+    gstIncluded,
     bathrooms,
     balconies,
     facing,
@@ -752,14 +760,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const handlePickProject = (prId: string) => {
     const found = projects.find((p) => p.id === prId);
-    if (!found) return;
+    if (!found || !eligibleForIntake(found)) return;
     setSelectedProjectId(found.id);
     setProjectName(found.officialName);
     setProjectSearch(found.officialName);
     setDeveloperName(found.developerName);setNewProjRera('');setShowNewProject(false);
-    if ((CANONICAL_PUNE_LOCATIONS as readonly string[]).includes(found.locality)) {
-      setLocation(found.locality);setLocalSearch(false);
-    }
+    setLocation(found.locality);setLocalSearch(false);
     notify(`Linked project ${found.officialName} (${found.reraNumber || 'Directory'})`, 'info');
   };
 
@@ -1018,12 +1024,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       notify('Check the location, project and possible duplicates.', 'warning');
       return;
     }
-    if (intent !== 'draft') {
-      const maintenance = maintenanceText.match(/^(Per sq\.ft\.|Fixed monthly amount)(?::\s*(.*))?$/);
-      if (maintenance && (!maintenance[2] || !/^\d+(?:\.\d{1,2})?$/.test(maintenance[2].replace(/[,₹\s]/g,'')) || !Number.isFinite(Number(maintenance[2].replace(/[,₹\s]/g,''))))) {
-        notify('Enter a valid maintenance amount in rupees for the selected basis.', 'warning');
-        return;
-      }
+    const termValidation=validateIntakeTerms(draftCandidate,undefined,intent==='draft');
+    if(!termValidation.ok) {
+      notify('Review '+termValidation.field+' before saving.','warning');return;
+    }
+    if(properties.some(p=>activeUnitConflict(draftCandidate,p))){
+      notify('A listing already exists for this unit and transaction. Review the existing listing.','warning');return;
     }
     if (intent === 'publish') {
       if (!canApprove) {
@@ -1241,7 +1247,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               ['bulk', 'Bulk CSV / Excel', FileSpreadsheet],
               ['queue', `Review & Photo Audit (${submissionQueue.length})`, ShieldCheck],
             ] as [UploadStudioMode, string, React.ComponentType<{ className?: string }>][]
-          ).filter(([id]) => id === 'single').map(([id, label, Icon]) => (
+          ).filter(([id]) => id === 'single' || id === 'queue').map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
@@ -1337,9 +1343,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <label className="block font-medium mb-1">Pune Micro-Market *</label>
                   {identityLocked && <p className="mb-2">Published listing · Project, locality and transaction are locked.</p>}
                   <input readOnly={identityLocked} type="search" aria-label="Pune locality" placeholder="Type a locality" className="min-h-11 w-full rounded-lg border bg-transparent px-3 text-base"
-                    value={location} onFocus={()=>setLocalSearch(true)} onChange={e=>{setLocation(e.target.value);setSelectedProjectId('');setLocalSearch(true)}}/>
+                    value={location} onFocus={()=>setLocalSearch(true)} onChange={e=>{setLocation(e.target.value);setSelectedProjectId('');setDeveloperName('');setLocalSearch(true)}}/>
                   {!identityLocked && localSearch && <Choices label="Matching localities" options={CANONICAL_PUNE_LOCATIONS.filter(x=>x.toLowerCase().includes(location.trim().toLowerCase())).slice(0,6)}
-                    value={location} choose={x=>{setLocation(x);setLocalSearch(false);setSelectedProjectId('')}}/>}
+                    value={location} choose={x=>{setLocation(x);setLocalSearch(false);setSelectedProjectId('');setDeveloperName('')}}/>}
 
                 </div>
 
@@ -1373,11 +1379,22 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       onChange={(e) => {
                         setProjectName(e.target.value);
                         setProjectSearch(e.target.value);
-                        setSelectedProjectId('');
+                        setSelectedProjectId('');setDeveloperName('');
                       }}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-2"
                     />
                   </div>
+                  {linkedProject && <div className="mt-2 rounded-lg border p-3 space-y-1" aria-label="Inherited project details">
+                    <p className="font-semibold">Linked project · maintained in project directory</p>
+                    <p>{[linkedProject.developerName,linkedProject.locality,linkedProject.constructionStatus].filter(Boolean).join(' · ')}</p>
+                    {linkedProject.reraNumber && <p>RERA: {linkedProject.reraNumber}</p>}
+                    {([
+                      ['Floor plate',linkedProject.floorPlateDetails],['Parking ratio',linkedProject.parkingRatioDetails],
+                      ['Power backup',linkedProject.powerBackupDetails],['Lifts',linkedProject.liftDetails],
+                      ['HVAC',linkedProject.hvacDetails],['Water / STP',linkedProject.waterStpDetails]
+                    ] as const).filter(([,v])=>v).map(([label,value])=><p key={label}>{label}: {value}</p>)}
+                    <p className="text-slate-500">Unit rent, availability, fittings and photos are managed separately.</p>
+                  </div>}
                   {!identityLocked && projectSuggestions.length > 0 && !selectedProjectId && (
                     <div className="mt-1 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
                       {projectSuggestions.map((pr) => (
@@ -1596,7 +1613,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   : <label>Possession terms<input className="w-full min-h-11 rounded border bg-transparent px-3" value={possession} onChange={e=>setPossession(e.target.value)}/></label>}
 
                 <div>
-                  <label className="block font-medium mb-1">Car parking</label><Choices label="Car parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking.match(/^(\d+)(?:;|$)/)?.[1]||''} choose={v=>setParking(p=>[v,...p.split(';').map(x=>x.trim()).filter(x=>x&&!/^\d+$/.test(x))].join('; '))}/><p className="mt-2 font-medium">Two-wheeler parking</p><Choices label="Two-wheeler parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking.match(/(?:^|; )Two-wheelers: (\d+)(?:;|$)/)?.[1]||''} choose={v=>setParking(p=>[...p.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('Two-wheelers:')), 'Two-wheelers: '+v].join('; '))}/><p className="mt-2 font-medium">Parking charges</p><Choices label="Parking charges" options={['Included','Chargeable','Not available']} value={parking.match(/(?:^|; )Charges: ([^;]+)/)?.[1]||''} choose={v=>setParking(p=>[...p.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('Charges:')), 'Charges: '+v].join('; '))}/>
+                  <label className="block font-medium mb-1">Car parking</label><Choices label="Car parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking.match(/^(\d+)(?:;|$)/)?.[1]||''} choose={v=>setParking(p=>[v,...p.split(';').map(x=>x.trim()).filter(x=>x&&!/^\d+$/.test(x))].join('; '))}/><p className="mt-2 font-medium">Two-wheeler parking</p><Choices label="Two-wheeler parking count" options={Array.from({length:51},(_,i)=>String(i))} value={parking.match(/(?:^|; )Two-wheelers: (\d+)(?:;|$)/)?.[1]||''} choose={v=>setParking(p=>[...p.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('Two-wheelers:')), 'Two-wheelers: '+v].join('; '))}/><p className="mt-2 font-medium">Parking charges</p><Choices label="Parking charges" options={['Included','Chargeable','Not available']} value={parking.match(/(?:^|; )Charges: ([^;]+)/)?.[1]||''} choose={v=>setParking(p=>v==='Not available'?formatParking(0,0,'Not available'):[...p.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('Charges:')), 'Charges: '+v].join('; '))}/>
                   <input
                     type="text"
                     placeholder="e.g. 2 Covered Car Parks"
@@ -1607,9 +1624,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-medium mb-1">Maintenance Charges</label><Choices label="Maintenance basis" options={['Included','Excluded','Per sq.ft.','Fixed monthly amount']} value={maintenanceText.split(':')[0]} choose={v=>setMaintenanceText(p=>{const bases=['Included','Excluded','Per sq.ft.','Fixed monthly amount'];const first=p.split(':')[0];const detail=bases.includes(first)?p.slice(first.length).replace(/^:\s*/,''):p;return detail?v+': '+detail:v})}/>
+                  <label className="block font-medium mb-1">Maintenance Charges</label><Choices label="Maintenance basis" options={['Included','Excluded','Per sq.ft.','Fixed monthly amount']} value={maintenanceText.split(':')[0]} choose={v=>setMaintenanceText(p=>{const bases=['Included','Excluded','Per sq.ft.','Fixed monthly amount'];const first=p.split(':')[0];return first===v?p:v})}/>
                   <input
                     type="text"
+                    aria-label="Maintenance amount or details"
+                    inputMode={parseMaintenance(maintenanceText).maintenanceBasis==='Per sq.ft.'||parseMaintenance(maintenanceText).maintenanceBasis==='Fixed monthly amount'?'decimal':'text'}
                     placeholder="Enter maintenance amount or details"
                     value={maintenanceText.match(/^(Included|Excluded|Per sq\.ft\.|Fixed monthly amount)(?::\s*(.*))?$/)?.[2] ?? (/^(Included|Excluded|Per sq\.ft\.|Fixed monthly amount)$/.test(maintenanceText)?'':maintenanceText)}
                     onChange={(e) => setMaintenanceText(p=>{const basis=p.match(/^(Included|Excluded|Per sq\.ft\.|Fixed monthly amount)(?::|$)/)?.[1];return basis?basis+(e.target.value?': '+e.target.value:''):e.target.value})}
@@ -1870,7 +1889,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 </div>
               )}
 
-              {/* Sale Stamp Duty & GST */}
+              {!isResi && <div className="pt-3 border-t grid gap-3 sm:grid-cols-2">
+                <div><p className="font-medium mb-1">GST applicability</p><Choices label="GST applicability" options={['Applicable','Not applicable','Not recorded']} value={gstApplicable===null?'Not recorded':gstApplicable?'Applicable':'Not applicable'} choose={v=>{setGstApplicable(v==='Not recorded'?null:v==='Applicable');if(v!=='Applicable')setGstIncluded(null);}}/></div>
+                {gstApplicable===true&&<div><p className="font-medium mb-1">GST included in asking amount?</p><Choices label="GST inclusion" options={['Included','Excluded','Not recorded']} value={gstIncluded===null?'Not recorded':gstIncluded?'Included':'Excluded'} choose={v=>setGstIncluded(v==='Not recorded'?null:v==='Included')}/></div>}
+              </div>}
+              {/* Sale stamp duty */}
               {!isRental && (
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] flex flex-wrap items-center gap-4">
                   <div>
@@ -1883,15 +1906,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       className="w-28 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5 font-mono-num"
                     />
                   </div>
-                  <label className="inline-flex items-center gap-2 pt-4 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gstApplicable}
-                      onChange={(e) => setGstApplicable(e.target.checked)}
-                      className="accent-[#E96932]"
-                    />
-                    <span className="font-medium">GST Applicable (Under-Construction / Commercial)</span>
-                  </label>
                 </div>
               )}
             </details>
@@ -2401,10 +2415,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-[#646D72]">Est. Total Acquisition:</span>
+                      <span className="text-[#646D72]">Asking price + estimated stamp duty:</span>
                       <span className="font-mono-num font-semibold">
                         {formatIndianCurrency(
-                          amountNum * (1 + (Number(stampDutyPct) || 0) / 100 + (gstApplicable ? 0.05 : 0))
+                          amountNum * (1 + (Number(stampDutyPct) || 0) / 100)
                         )}
                       </span>
                     </div>
