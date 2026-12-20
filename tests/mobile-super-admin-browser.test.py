@@ -1,16 +1,9 @@
-"""Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
+"""Mounted candidate bundle; isolated synthetic fixtures, no production requests."""
 import json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
-LIVE = 'https://tlc-pune.onrender.com'
-def read(path):
-    with urllib.request.urlopen(LIVE + path, timeout=90) as r:
-        return json.load(r)
-inventory = read('/api/properties/public')
-projects = read('/api/projects')
-assert inventory.get('ok') and len(inventory.get('items', [])) > 0
-assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
+from mobile_browser_fixtures import inventory, projects, detail, gia
 for _ in range(40):
     try:
         urllib.request.urlopen(LOCAL, timeout=2).close()
@@ -37,6 +30,7 @@ with sync_playwright() as p:
                 if path.endswith('/api/auth/login'):
                     route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':principal}})
                 elif path.endswith('/api/admin/cards/'+pid):
+                    assert route.request.headers.get('authorization') == 'Bearer synthetic-only', 'Private lookup requires authenticated request'
                     vault_reads.append(route.request.method)
                     assert route.request.method == 'GET'
                     route.fulfill(json={'ok':True,'vault':{'propertyId':pid,'unitNumber':'SYN-01','ownerName':'Synthetic Owner','ownerPhone':'9999999999','source':'Fixture only'}})
