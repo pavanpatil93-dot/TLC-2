@@ -1194,26 +1194,26 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setMode('single');
   };
 
-  // Queue Data
+  // Queue Data: never expose another submitter's draft through this workspace.
   const submissionQueue = useMemo(
     () =>
       properties.filter(
         (p) =>
-          p.archiveStatus === ArchiveStatus.ACTIVE &&
+          (canApprove || p.submittedById === activeAccount.id) && p.archiveStatus === ArchiveStatus.ACTIVE &&
           (p.verificationStatus === VerificationStatus.PENDING ||
             p.approvalStatus === 'Pending Review' ||
             p.approvalStatus === 'Draft' ||
             p.approvalStatus === 'Returned for Correction')
       ),
-    [properties]
+    [properties,canApprove,activeAccount.id]
   );
 
   const missingPhotosList = useMemo(
     () =>
       properties.filter(
-        (p) => p.archiveStatus === ArchiveStatus.ACTIVE && !p.images?.length && !p.mediaItems?.length
+        (p) => (canApprove || p.submittedById === activeAccount.id) && p.archiveStatus === ArchiveStatus.ACTIVE && !p.images?.length && !p.mediaItems?.length
       ),
-    [properties]
+    [properties,canApprove,activeAccount.id]
   );
 
   const queueRows=useMemo(()=>{

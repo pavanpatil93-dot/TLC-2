@@ -1220,7 +1220,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(409).json({ok:false,code:'PUBLISHED_IDENTITY_LOCKED',message:'Published project and locality require TLC review.'});
           return;
         }
-        if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId)) {
+        // A never-published, unlinked draft may select its first canonical project.
+        // Linked or published identities remain immutable through ordinary edits.
+        const firstDraftProject = databaseAuthority && !existing.projectId && existing.archiveStatus !== ArchiveStatus.ARCHIVED && !existing.databasePublicationApprovedAt &&
+          existing.approvalStatus === 'Draft' && typeof patch.projectId === 'string' && patch.projectId.trim() ? patch.projectId : undefined;
+        if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId && !firstDraftProject)) {
           res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
         }
         if (isAdmin && patch.priceMode !== undefined && !['public','on-request'].includes(patch.priceMode)) {
@@ -1253,6 +1257,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           patch=clean.patch;
         }
         for(const [field] of unitSpecificationFields){if(!Object.hasOwn(patch,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof patch[field]!=='string'||!allowed.includes(patch[field]!)||(!isAdmin&&patch[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
+        if(firstDraftProject){
+          const matches=(await db.listProjects()).filter(p=>p.id===firstDraftProject&&p.division==='Commercial'&&!isPrivateProjectDraft(p)&&isProjectPubliclyVisible(p as any));
+          const project=matches.length===1?matches[0]:null;
+          const norm=(value:unknown)=>typeof value==='string'?value.trim().toLowerCase():'';
+          if(!project||norm(project.officialName)!==norm(patch.projectName??existing.projectName)||!norm(project.locality)||norm(project.locality)!==norm(patch.location??existing.location)){
+            res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'Select the correct project and locality before saving.'});return;
+          }
+          patch={...patch,projectId:project.id,projectName:project.officialName,location:project.locality,developerName:project.developerName};
+        }
         const termsValidation = validateIntakeTerms(patch,existing,isAdmin ? (patch.approvalStatus ?? existing.approvalStatus) === 'Draft' : saveAsDraft);
         if(!termsValidation.ok){res.status(422).json({ok:false,message:'Invalid commercial terms.',field:termsValidation.field});return;}
         patch=termsValidation.patch;
