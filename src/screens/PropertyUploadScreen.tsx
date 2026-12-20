@@ -1603,9 +1603,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <label className="block font-medium mb-1">Maintenance Charges</label><Choices label="Maintenance basis" options={['Included','Excluded','Per sq.ft.','Fixed monthly amount']} value={maintenanceText.split(':')[0]} choose={v=>setMaintenanceText(p=>{const bases=['Included','Excluded','Per sq.ft.','Fixed monthly amount'];const first=p.split(':')[0];const detail=bases.includes(first)?p.slice(first.length).replace(/^:\s*/,''):p;return detail?v+': '+detail:v})}/>
                   <input
                     type="text"
-                    placeholder="e.g. ₹8/sq.ft. CAM"
-                    value={maintenanceText}
-                    onChange={(e) => setMaintenanceText(e.target.value)}
+                    placeholder="Enter maintenance amount or details"
+                    value={maintenanceText.match(/^(Included|Excluded|Per sq\.ft\.|Fixed monthly amount)(?::\s*(.*))?$/)?.[2] ?? (/^(Included|Excluded|Per sq\.ft\.|Fixed monthly amount)$/.test(maintenanceText)?'':maintenanceText)}
+                    onChange={(e) => setMaintenanceText(p=>{const basis=p.match(/^(Included|Excluded|Per sq\.ft\.|Fixed monthly amount)(?::|$)/)?.[1];return basis?basis+(e.target.value?': '+e.target.value:''):e.target.value})}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                   />
                 </div>
