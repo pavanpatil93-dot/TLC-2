@@ -364,7 +364,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       item = response.data.item;
     }
     setMode('single');
-    setEditingId(item.id);setOriginalEdit(item);
+    setNewProjRera('');setShowNewProject(false);setEditingId(item.id);setOriginalEdit(item);
     setUnitSpecs(Object.fromEntries(unitSpecificationFields.map(([k])=>[k,item[k]||''])));
     setBrokerName(item.brokerName||'');setBrokerPhone(item.brokerPhone||'');
     setTab(item.tab);
@@ -476,7 +476,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setAvailability(AvailabilityStatus.NOT_CONFIRMED);
     setFurnishing(FurnishingType.BARE_SHELL);
     setPropertyType(nextTab === InventoryTab.SHOP_LEASE || nextTab === InventoryTab.SHOP_OUTRIGHT ? 'Retail' : TAB_METADATA[nextTab].portfolio === 'Residential' ? 'Apartment' : 'Office');
-    setDeveloperName('');
+    setDeveloperName('');setNewProjRera('');setShowNewProject(false);
     setUnitNumber('');
     setFloor('');
     setCarpetArea('');
@@ -754,14 +754,39 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setSelectedProjectId(found.id);
     setProjectName(found.officialName);
     setProjectSearch(found.officialName);
-    setDeveloperName(found.developerName);
+    setDeveloperName(found.developerName);setNewProjRera('');setShowNewProject(false);
     if ((CANONICAL_PUNE_LOCATIONS as readonly string[]).includes(found.locality)) {
       setLocation(found.locality);setLocalSearch(false);
     }
     notify(`Linked project ${found.officialName} (${found.reraNumber || 'Directory'})`, 'info');
   };
 
-  const handleCreateInlineProject = () => {
+  const projectRequestLock = useRef(false);
+  const [requestBusy,setRequestBusy] = useState(false);
+  const [projectReceipt,setProjectReceipt] = useState<{key:string;code:string}|null>(null);
+  const projectKey = JSON.stringify([activeAccount.id,getSessionGeneration(),projectName.trim().toLowerCase(),location.trim().toLowerCase()]);
+  const requested = projectReceipt?.key === projectKey;
+  const handleCreateInlineProject = async () => {
+    if(projectRequestLock.current || requested || selectedProjectId || identityLocked) return;
+    const title=projectName.trim(), locality=location.trim();
+    if(!title || !locality){notify('Enter a project name and locality first.','warning');return;}
+    const session=getSessionGeneration();
+    projectRequestLock.current=true;
+    setRequestBusy(true);
+    try {
+      const response=await apiRequest<{data?:{submission?:{referenceCode?:string}}}>('/api/intake/submissions',{
+        method:'POST',body:JSON.stringify({intakeType:'Commercial Project',title,locality,
+          payload:{developerName:developerName.trim(),reraNumber:newProjRera.trim()}})
+      });
+      if(session!==getSessionGeneration())return;
+      const code=response.data?.data?.submission?.referenceCode;
+      if(!response.ok || !code){notify('Project submission unconfirmed. Check with TLC before retrying.','warning');return;}
+      setProjectReceipt({key:projectKey,code});
+    } catch {
+      if(session===getSessionGeneration())notify('Could not confirm the project submission. Check with TLC before retrying.','warning');
+    } finally {projectRequestLock.current=false;setRequestBusy(false);}
+  };
+  const continueWithoutLink = () => {
     notify('Enter the building name without a directory ID. TLC can register the project separately from Add Project in the project directory.','info');
     setShowNewProject(false);
   };
@@ -1322,11 +1347,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     </label>
                     <button
                       type="button"
-                      disabled={identityLocked} onClick={() => setShowNewProject((v) => !v)}
+                      disabled={identityLocked || !!selectedProjectId} onClick={() => setShowNewProject((v) => !v)}
                       aria-expanded={showNewProject}
                       className="min-h-11 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
                     >
-                      {showNewProject ? 'Hide New Project Form' : '+ Submit New Project to Directory'}
+                      {showNewProject ? 'Hide New Project Form' : '+ Propose a new project'}
                     </button>
                   </div>
                   <div className="relative">
@@ -1387,9 +1412,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 py-1.5 font-mono-num"
                       />
                     </div>
+                    {requested ? <p role="status" className="sm:col-span-2">Submitted for TLC review · {projectReceipt?.code}. Your listing remains unlinked until approval and selection.</p> :
+                      <button type="button" disabled={requestBusy || !!selectedProjectId}
+                        onClick={()=>void handleCreateInlineProject()}
+                        className="min-h-11 rounded-lg bg-[#B84514] text-white font-semibold disabled:opacity-50">
+                        {requestBusy?'Submitting…':'Submit project for TLC review'}
+                      </button>}
                     <button
                       type="button"
-                      onClick={handleCreateInlineProject}
+                      onClick={continueWithoutLink}
                       className="px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
                     >
                       Continue without directory link

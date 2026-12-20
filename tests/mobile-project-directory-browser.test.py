@@ -1,15 +1,24 @@
-"""Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
+"""Mounted candidate with deterministic public-shaped data, independent of archived production inventory."""
 import json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
-LIVE = 'https://tlc-pune.onrender.com'
-def read(path):
-    with urllib.request.urlopen(LIVE + path, timeout=90) as r:
-        return json.load(r)
-inventory = read('/api/properties/public')
-projects = read('/api/projects')
-gia = read('/api/public/projects/prj-cp-0197')
+project = dict(id='prj-cp-0197', officialName='Gera Imperium Alpha', locality='Kharadi',
+               division='Commercial', developerName='Fixture developer', constructionStatus='Ready to Move',
+               verificationStatus='Verified', category='Commercial', subcategory='Office Space', zone='Pune',
+               reraNumber='', developerId='fixture-dev', areaRange='', priceRange='', configurationsSummary='')
+unit = dict(id='unit-1', propertyCode='CP-FIXTURE', projectId=project['id'], projectName=project['officialName'],
+            location='Kharadi', portfolio='Commercial', propertyType='Office', transactionType='Lease',
+            tab='Off Lease', approvalStatus='Approved', verificationStatus='Verified', availabilityStatus='Available',
+            archiveStatus='Active', carpetAreaSqFt=600, builtUpAreaSqFt=850, priceOrRent=42500, rent=42500,
+            images=[], mediaItems=[], furnishing='Furnished', dateAdded='2026-12-01')
+media = dict(id='cover-1', projectId=project['id'], projectName=project['officialName'], scope='PROJECT',
+             category='Building Exterior', isProjectCover=True, approvalStatus='Approved', approvedForPublic=True,
+             url=LOCAL+'/fixture-cover.png', displayOrder=1)
+inventory = dict(ok=True, items=[unit], count=1)
+projects = dict(ok=True, projects=[project,dict(project,id='prj-fixture-2',officialName='Second Fixture Park')],
+                centralMediaLibrary=[media], count=2)
+gia = dict(ok=True, project=project, properties=[unit], centralMedia=[media])
 assert gia.get('ok') and gia.get('project', {}).get('id') == 'prj-cp-0197' and gia.get('properties') and gia.get('centralMedia')
 assert inventory.get('ok') and len(inventory.get('items', [])) > 0
 assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
@@ -28,7 +37,10 @@ with sync_playwright() as p:
         page = ctx.new_page()
         def intercept(route):
             path = route.request.url.split('?')[0]
-            if '/api/' in path:
+            if path == LOCAL + '/fixture-cover.png':
+                import base64
+                route.fulfill(content_type='image/png', body=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
+            elif '/api/' in path:
                 if route.request.method == 'GET' and path.endswith('/api/properties/public'):
                     route.fulfill(json=inventory)
                 elif route.request.method == 'GET' and path.endswith('/api/projects'):
