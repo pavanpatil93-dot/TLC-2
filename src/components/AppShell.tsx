@@ -23,6 +23,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sun,
+  Video,
   Upload,
   UserCheck,
   UserPlus,
@@ -469,19 +470,20 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     });
     const home = item('dashboard', 'Home', Home);
     const explore = item('explore', 'Explore', Compass);
+    const shorts = item('shorts', 'Shorts', Video);
     const account: MobileNavSlot = { id: 'auth', label: 'Account', icon: UserRound, onClick: () => setMobileOpen(true), active: mobileOpen };
     const enquiries = item('enquiries', 'Enquiries', MessageSquare);
     let slots: MobileNavSlot[];
     switch (effectiveRole) {
-      case 'client': slots = [home, explore, item('saved', 'Saved', Bookmark), enquiries]; break;
-      case 'broker': slots = [home, explore, item('my-listings', 'Inventory', ListChecks), enquiries]; break;
+      case 'client': slots = [home, explore, shorts, item('saved', 'Saved', Bookmark), enquiries]; break;
+      case 'broker': slots = [home, explore, shorts, item('my-listings', 'Inventory', ListChecks), enquiries]; break;
       case 'owner': slots = activeAccount.role === UserRole.DEVELOPER
-        ? [home, item('projects', 'Projects', Building2), item('my-listings', 'Listings', ListChecks), enquiries]
-        : [home, explore, item('my-listings', 'My Properties', ListChecks), enquiries]; break;
+        ? [home, item('projects', 'Projects', Building2), shorts, item('my-listings', 'Listings', ListChecks), enquiries]
+        : [home, explore, shorts, item('my-listings', 'My Properties', ListChecks), enquiries]; break;
       case 'admin': slots = [home, item('explore', 'Inventory', Compass), enquiries,
         ...(canApprovePublish(activeAccount.role) ? [item('reverification', 'Review', ShieldCheck)] : []),
         item('role-dashboard', 'Dashboard', LayoutDashboard)]; break;
-      default: slots = [home, explore, item('projects', 'Projects', Building2), item('saved', 'Saved', Bookmark), account];
+      default: slots = [home, explore, shorts, item('saved', 'Saved', Bookmark), account];
     }
     return slots.filter(slot => slot.id === 'auth' || canAccessRoute(activeAccount.role, slot.id));
   })();
