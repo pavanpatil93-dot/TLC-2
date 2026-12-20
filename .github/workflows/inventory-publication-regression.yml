@@ -31,6 +31,9 @@ jobs:
       - run: npx --no-install tsx --test tests/dev04-runtime-integration.test.ts
       - run: npx --no-install tsx --test tests/inventory-publication.test.ts
       - run: npx --no-install tsx --test tests/crm-preleased-matching.test.ts
+      - run: node --import tsx --test tests/property-core-postgres.test.ts
+        env:
+          TLC_SYNTHETIC_INVENTORY_DB: '1'
       - run: npx --no-install tsx --test tests/inventory-postgres.test.ts
         env:
           TLC_SYNTHETIC_INVENTORY_DB: '1'
