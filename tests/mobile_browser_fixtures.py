@@ -10,7 +10,7 @@ def property_fixture(id, code, name, location, tab='Off Lease', kind='Office'):
                 possession='Ready to Move', furnishing='Unfurnished', availabilityStatus='Available',
                 verificationStatus='Verified', approvalStatus='Approved', archiveStatus='Active',
                 lastVerifiedDate='2026-12-01', images=[], mediaItems=[], floor='', unitNumber='',
-                ownerName='', ownerPhone='', source='', remarks='', verifiedBy='')
+                ownerName='TLC Protected Owner', ownerPhone='', source='TLC Verified Inventory', remarks='', verifiedBy='')
 
 sample = property_fixture('cli-0068','CL-FIXTURE-01','Gera Imperium Alpha','Kharadi')
 sample['projectId'] = 'prj-cp-0197'
