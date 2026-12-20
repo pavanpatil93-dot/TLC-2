@@ -56,7 +56,8 @@ with sync_playwright() as p:
             page.goto(LOCAL,wait_until='domcontentloaded')
             mobile_nav=page.get_by_role('navigation',name='Mobile navigation')
             mobile_nav.get_by_role('button',name='Shorts',exact=True).click()
-            expect(page).to_have_url(re.compile(r'/shorts
+            expect(page).to_have_url(LOCAL+'/shorts')
+            expect(mobile_nav.get_by_role('button',name='Shorts',exact=True)).to_have_attribute('aria-current','page')
             expect(page.get_by_text('Video publication is not available yet.',exact=False)).to_be_visible(timeout=20000)
             assert state['feed']==0
             expect(page.locator('iframe')).to_have_count(0)
@@ -90,30 +91,4 @@ with sync_playwright() as p:
             print(device,'Shorts unavailable, approved playback, filters, canonical links, login gate and browser history: PASS')
         finally:
             browser.close()
-))
-            expect(mobile_nav.get_by_role('button',name='Shorts',exact=True)).to_have_attribute('aria-current','page')
-            expect(page.get_by_text('Video publication is not available yet.',exact=False)).to_be_visible(timeout=20000)
-            assert state['feed']==0
-            expect(page.locator('iframe')).to_have_count(0)
-            state['available']=True
-            page.get_by_role('button',name='Retry video availability').click()
-            expect(page.get_by_role('button',name='Prepare original video')).to_be_visible(timeout=20000)
-            assert state['playback']==0
-            expect(page.locator('iframe')).to_have_count(0)
-            page.get_by_role('button',name='Prepare original video').click()
-            expect(page.get_by_role('link',name='Watch on YouTube',exact=False)).to_have_attribute('href',item['sourceUrl'])
-            assert state['playback']==1
-            filters=page.get_by_role('navigation',name='Filter Shorts by category')
-            filters.get_by_role('button',name='Projects',exact=True).click()
-            expect(page.get_by_text('No Shorts available',exact=False)).to_be_visible(timeout=20000)
-            assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
-            filters.get_by_role('button',name='All',exact=True).click()
-            page.get_by_role('button',name='Explore property 1').click()
-            expect(page).to_have_url(re.compile(r'/properties/cli-0068$'))
-            expect(page.get_by_role('heading',name='Sign in to view property details')).to_be_visible()
-            assert state['association']==1
-            page.go_back(wait_until='domcontentloaded')
-            expect(page.get_by_role('heading',name='TLC Shorts',exact=True)).to_be_visible(timeout=20000)
-            print(device,'Shorts unavailable, approved playback, filters, canonical links, login gate and browser history: PASS')
-        finally:
-            browser.close()
+
