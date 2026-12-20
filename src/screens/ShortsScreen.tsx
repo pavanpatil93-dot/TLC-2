@@ -11,6 +11,8 @@ import { UserRole } from '../types/tlc';
 const loadPage = createShortsHttpLoader();
 const loadAction = createShortsActionLoader();
 const validId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id);
+const FOCUS_RING =
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]';
 
 interface AdminShortItem {
   id: string;
@@ -59,6 +61,7 @@ export const ShortsScreen: React.FC = () => {
   } = useTlcStore();
 
   const [available, setAvailable] = useState<boolean | null>(null);
+  const [statusAttempt, setStatusAttempt] = useState(0);
   const [feedKey, setFeedKey] = useState(0);
   const [notice, setNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -97,14 +100,21 @@ export const ShortsScreen: React.FC = () => {
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
+    const signal =
+      typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
+        : controller.signal;
     void fetch('/api/public/shorts/status', {
-      signal: controller.signal,
+      signal,
       credentials: 'omit',
       cache: 'no-store',
       redirect: 'error',
+      headers: { Accept: 'application/json' },
     })
       .then(async (r) =>
-        r.ok && r.headers.get('content-type')?.includes('application/json')
+        r.ok &&
+        !r.redirected &&
+        /^application\/json(?:;|$)/i.test(r.headers.get('content-type') ?? '')
           ? (await r.json()).available === true
           : false
       )
@@ -118,7 +128,7 @@ export const ShortsScreen: React.FC = () => {
       current = false;
       controller.abort();
     };
-  }, []);
+  }, [statusAttempt]);
 
   const loadAdminQueue = useCallback(async () => {
     if (!isStaffModerator || available !== true) return;
@@ -143,7 +153,7 @@ export const ShortsScreen: React.FC = () => {
 
   const navigateAssociation = (result: AssociationResult) => {
     if (result.kind !== 'canonical-path') {
-      setNotice('Partner profile directory view is handled via TLC Connect.');
+      setNotice('This associated listing or partner is not available in the public directory.');
       return;
     }
     const slug = result.path.split('/').pop() || '';
@@ -152,12 +162,12 @@ export const ShortsScreen: React.FC = () => {
       const found = properties.find(
         (p) => p.propertyCode.trim().toLowerCase() === slug.toLowerCase() || p.id === slug
       );
-      if (found) openPropertyPage(found);
+      openPropertyPage(found ?? slug);
     } else if (result.type === 'project') {
       const found = projects.find(
         (p) => p.id === slug || p.id.toLowerCase() === slug.toLowerCase()
       );
-      if (found) openProjectPage(found);
+      openProjectPage(found ?? slug);
     }
   };
 
@@ -231,13 +241,13 @@ export const ShortsScreen: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold"
+            className={`min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold ${FOCUS_RING}`}
             onClick={() => setRoute('explore')}
           >
             Explore Commercial Properties
           </button>
           <a
-            className="min-h-11 inline-flex items-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold"
+            className={`min-h-11 inline-flex items-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold ${FOCUS_RING}`}
             href={
               'https://wa.me/919766880099?text=' +
               encodeURIComponent('Hi TLC, I would like help finding a commercial property in Pune.')
@@ -251,11 +261,12 @@ export const ShortsScreen: React.FC = () => {
         {canSubmit && available === true && (
           <button
             type="button"
+            aria-expanded={showSubmit}
             onClick={() => setShowSubmit((v) => !v)}
-            className="min-h-11 inline-flex items-center gap-1.5 rounded-lg bg-[#E96932] px-3.5 text-xs font-semibold text-[#121619]"
+            className={`min-h-11 inline-flex items-center gap-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3.5 text-xs font-semibold text-[#121619] ${FOCUS_RING}`}
           >
             <Upload className="w-3.5 h-3.5" />
-            Submit Commercial Short / Reel
+            <span>Submit Commercial Short / Reel</span>
           </button>
         )}
       </div>
@@ -292,7 +303,7 @@ export const ShortsScreen: React.FC = () => {
                 placeholder="https://www.youtube.com/shorts/..."
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value)}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm"
+                className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm ${FOCUS_RING}`}
               />
             </label>
             <label className="block font-medium">
@@ -300,7 +311,7 @@ export const ShortsScreen: React.FC = () => {
               <select
                 value={assocType}
                 onChange={(e) => setAssocType(e.target.value as 'property' | 'project')}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm"
+                className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-sm ${FOCUS_RING}`}
               >
                 <option value="project">Commercial Project</option>
                 <option value="property">Commercial Property</option>
@@ -314,22 +325,22 @@ export const ShortsScreen: React.FC = () => {
                 value={assocId}
                 onChange={(e) => setAssocId(e.target.value)}
                 placeholder={assocType === 'project' ? 'prj-cp-0197' : 'CRI-0043'}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm"
+                className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm ${FOCUS_RING}`}
               />
             </label>
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowSubmit(false)}
-              className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-medium"
+              className={`min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-medium ${FOCUS_RING}`}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting || !videoUrl.trim() || !assocId.trim()}
-              className="min-h-11 rounded-lg bg-[#E96932] px-4 font-semibold text-[#121619] disabled:opacity-50"
+              className={`min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 font-semibold text-[#121619] disabled:opacity-50 ${FOCUS_RING}`}
             >
               {submitting ? 'Submitting…' : 'Submit for Review'}
             </button>
@@ -337,12 +348,53 @@ export const ShortsScreen: React.FC = () => {
         </form>
       )}
 
-      <ShortsFeed
-        key={feedKey}
-        loadPage={loadPage}
-        loadAction={loadAction}
-        onNavigate={navigateAssociation}
-      />
+      {available === true ? (
+        <ShortsFeed
+          key={feedKey}
+          loadPage={loadPage}
+          loadAction={loadAction}
+          onNavigate={navigateAssociation}
+        />
+      ) : (
+        <section
+          className="rounded-2xl border border-[#E6E3DD] bg-white p-5 sm:p-6 dark:border-[#272E34] dark:bg-[#171C20] space-y-3"
+          aria-labelledby="shorts-heading"
+        >
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]">
+            <Video className="w-3.5 h-3.5" />
+            <span>Rights-Verified Commercial Video Feed</span>
+          </div>
+          <h1 id="shorts-heading" className="text-xl sm:text-2xl font-bold text-[#202629] dark:text-[#F5F5F2]">
+            TLC Shorts
+          </h1>
+          <p role="status" className="text-sm text-[#525A5F] dark:text-[#A5AEB4]">
+            {available === null
+              ? 'Checking video availability…'
+              : 'Video publication is not available yet. Explore verified commercial properties instead.'}
+          </p>
+          {available === false && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                className={`min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-sm font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932] ${FOCUS_RING}`}
+                onClick={() => {
+                  setAvailable(null);
+                  setStatusAttempt((value) => value + 1);
+                }}
+              >
+                Retry video availability
+              </button>
+              <button
+                type="button"
+                className={`min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-sm font-semibold text-[#121619] ${FOCUS_RING}`}
+                onClick={() => setRoute('projects')}
+              >
+                Browse Commercial Projects
+              </button>
+            </div>
+          )}
+        </section>
+      )}
 
       {isStaffModerator && (
         <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3 text-xs">
@@ -356,10 +408,10 @@ export const ShortsScreen: React.FC = () => {
                 type="button"
                 disabled={adminLoading}
                 onClick={() => void loadAdminQueue()}
-                className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-2.5 font-medium"
+                className={`min-h-11 inline-flex items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-medium ${FOCUS_RING}`}
               >
-                <RefreshCw className={`w-3 h-3 ${adminLoading ? 'animate-spin' : ''}`} />
-                Refresh Queue
+                <RefreshCw className={`w-3.5 h-3.5 ${adminLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh Queue</span>
               </button>
             )}
           </div>
@@ -379,7 +431,7 @@ export const ShortsScreen: React.FC = () => {
                   <select
                     value={rightsBasis}
                     onChange={(e) => setRightsBasis(e.target.value as typeof rightsBasis)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2.5 text-xs"
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 text-xs ${FOCUS_RING}`}
                   >
                     {RIGHTS_BASES.map((b) => (
                       <option key={b} value={b}>
@@ -393,7 +445,7 @@ export const ShortsScreen: React.FC = () => {
                   <select
                     value={modCategory}
                     onChange={(e) => setModCategory(e.target.value)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2.5 text-xs"
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 text-xs ${FOCUS_RING}`}
                   >
                     {VIDEO_CATEGORIES.map((c) => (
                       <option key={c.value} value={c.value}>
@@ -446,7 +498,7 @@ export const ShortsScreen: React.FC = () => {
                                 disabled={busyVideoId === item.id || isSelf}
                                 title={isSelf ? 'Second admin required (no self-approval)' : 'Approve rights & eligibility'}
                                 onClick={() => void runModeration(item, 'approve')}
-                                className="min-h-10 rounded-lg bg-[#E96932] px-2.5 font-semibold text-[#121619] disabled:opacity-50"
+                                className={`min-h-11 rounded-lg bg-[#E96932] px-3 font-semibold text-[#121619] disabled:opacity-50 ${FOCUS_RING}`}
                               >
                                 Approve
                               </button>
@@ -454,7 +506,7 @@ export const ShortsScreen: React.FC = () => {
                                 type="button"
                                 disabled={busyVideoId === item.id || isSelf}
                                 onClick={() => void runModeration(item, 'reject')}
-                                className="min-h-10 rounded-lg border border-red-400 px-2.5 font-semibold text-red-700 dark:text-red-300 disabled:opacity-50"
+                                className={`min-h-11 rounded-lg border border-red-400 px-3 font-semibold text-red-700 dark:text-red-300 disabled:opacity-50 ${FOCUS_RING}`}
                               >
                                 Reject
                               </button>
@@ -465,7 +517,7 @@ export const ShortsScreen: React.FC = () => {
                               type="button"
                               disabled={busyVideoId === item.id || isSelf}
                               onClick={() => void runModeration(item, 'publish')}
-                              className="min-h-10 rounded-lg bg-[#16A34A] px-3 font-semibold text-white disabled:opacity-50"
+                              className={`min-h-11 rounded-lg bg-[#16A34A] px-3 font-semibold text-white disabled:opacity-50 ${FOCUS_RING}`}
                             >
                               Publish Live
                             </button>
@@ -475,7 +527,7 @@ export const ShortsScreen: React.FC = () => {
                               type="button"
                               disabled={busyVideoId === item.id}
                               onClick={() => void runModeration(item, 'withdraw')}
-                              className="min-h-10 rounded-lg border border-amber-500 px-2.5 font-semibold text-[#92400E] dark:text-[#FCD34D] disabled:opacity-50"
+                              className={`min-h-11 rounded-lg border border-amber-500 px-3 font-semibold text-[#92400E] dark:text-[#FCD34D] disabled:opacity-50 ${FOCUS_RING}`}
                             >
                               Withdraw
                             </button>
