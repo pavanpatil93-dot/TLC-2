@@ -600,13 +600,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         const monthly = isRental ? amountNum : Number(preLeasedRent);
         if (months && monthly > 0) return Number(months[1]) * monthly;
         if (text === savedDepositText) return savedDeposit;
+        const custom = text.replace(/[,₹\s]/g, '');
+        if (/^\d+(?:\.\d+)?$/.test(custom) && Number.isFinite(Number(custom))) return Number(custom);
         return null;
       })(),
       depositText: (isRental||tab===InventoryTab.PRE_LEASED) && depositText.trim() || undefined,
       maintenanceText: maintenanceText.trim() || undefined,
       roiPercent: autoYield,
       tenantName: tenantName.trim() || undefined,
-      possession: possession.trim(),
+      possession: possession.trim() || (isRental ? 'Immediately' : ''),
       furnishing,
       availabilityStatus: availability,
       verificationStatus: VerificationStatus.PENDING,
@@ -1232,7 +1234,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               ['bulk', 'Bulk CSV / Excel', FileSpreadsheet],
               ['queue', `Review & Photo Audit (${submissionQueue.length})`, ShieldCheck],
             ] as [UploadStudioMode, string, React.ComponentType<{ className?: string }>][]
-          ).filter(([id]) => ENABLE_WHATSAPP_INTAKE || id !== 'whatsapp').map(([id, label, Icon]) => (
+          ).filter(([id]) => id === 'single').map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
@@ -1453,7 +1455,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
                   <div>
                     <label className="block font-medium mb-1">Floor</label>
-                    <Choices label="Floor presets" options={['Basement','Lower Ground','Ground','Upper Ground',...Array.from({length:45},(_,i)=>String(i+1))]} value={floor} choose={setFloor}/>
+                    <Choices label="Floor presets" options={['Basement','Lower Ground','Ground','Upper Ground',...Array.from({length:45},(_,i)=>String(i+1)),'Multiple floors','Entire building']} value={floor} choose={setFloor}/>
 <input
                       type="text"
                       placeholder="e.g. 4th"
@@ -1976,13 +1978,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <div className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80]">
                       Existing Approved Centralized Photographs for {projectName} ({reusableProjectPhotos.length} available for automatic inheritance)
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setMode('central-media')}
-                      className="text-[11px] font-semibold text-[#E96932] hover:underline"
-                    >
-                      Open Centralized Project Library &rarr;
-                    </button>
                   </div>
                   <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {reusableProjectPhotos.map((rp) => (
@@ -2026,7 +2021,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   }`}
                 >
                   <Camera className="w-6 h-6 mx-auto text-[#E96932] mb-1.5" aria-hidden="true" />
-                  <button type="button" disabled={mediaUploading} onClick={() => filePhotoRef.current?.click()} className="min-h-12 w-full sm:w-auto px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#E96932]">Choose photos</button>
+                  <button type="button" disabled={mediaUploading} onClick={() => filePhotoRef.current?.click()} className="min-h-12 w-full sm:w-auto px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#E96932]">Upload</button>
                   <p role="status" className="mt-2 font-medium">{mediaUploading ? 'Optimizing & compressing images…' : 'Or drop photos here'}</p>
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
                     Multi-photo selection · Matching image content or URL skipped · Staged locally until saved
@@ -2053,7 +2048,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   className="w-full min-h-11 rounded-xl border-2 border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] hover:border-[#E96932] disabled:opacity-50 p-4 flex flex-col items-center justify-center text-center transition-colors"
                 >
                   <ImagePlus className="w-6 h-6 text-[#E96932] mb-1.5" />
-                  <span className="font-semibold">Mobile Camera Capture</span>
+                  <span className="font-semibold">Camera</span>
                   <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
                     Take live site visit photo directly from phone camera
                   </span>
@@ -2275,16 +2270,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                <div>
-                  <label className="block font-medium mb-1">Google Maps Link</label>
-                  <input
-                    type="url"
-                    placeholder="https://maps.google.com/..."
-                    value={googleMapsUrl}
-                    onChange={(e) => setGoogleMapsUrl(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                  />
-                </div>
                 <div>
                   <label className="block font-medium mb-1">Walkthrough Video URL</label>
                   <input
