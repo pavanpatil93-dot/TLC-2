@@ -19,16 +19,33 @@ with sync_playwright() as p:
         page = ctx.new_page()
         page_errors = []
         page.on('pageerror', lambda error: page_errors.append(str(error)))
-        principal = {'id':'synthetic-admin','email':'fixture@theleasingcompany.in','name':'Synthetic Admin','phone':'9999999999','role':'Super Administrator','status':'Active','division':'Commercial','authProvider':'email','tokenVerified':True}
+        principal = {'id':'synthetic-admin','email':'fixture@theleasingcompany.in','name':'Synthetic Admin','phone':'9999999999','role':'Super Administrator','status':'Active','division':'Commercial','authProvider':'staff','tokenVerified':True}
         sample = inventory['items'][0]
         code = sample['propertyCode']
         pid = sample['id']
         vault_reads = []
+        session = {'active': False}
+        def auth_response(route):
+            route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':principal}})
         def intercept(route):
             path = route.request.url.split('?')[0]
             if '/api/' in path:
-                if path.endswith('/api/auth/login'):
-                    route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':principal}})
+                if path.endswith('/api/auth/login') and route.request.method == 'POST':
+                    assert route.request.post_data_json.get('requireStaff') is True
+                    session['active'] = True
+                    auth_response(route)
+                elif path.endswith('/api/auth/refresh'):
+                    if session['active']:
+                        auth_response(route)
+                    else:
+                        route.fulfill(status=401,json={'ok':False})
+                elif '/api/admin/' in path and route.request.headers.get('authorization') != 'Bearer synthetic-only':
+                    route.fulfill(status=401,json={'ok':False})
+                elif path.endswith('/api/admin/inventory/reconciliation-status'):
+                    route.fulfill(json={'ok':True,'sheetConfirmedCodes':1,'storedRows':1,'publishableRows':1})
+                elif path.endswith(('/api/intake/submissions','/api/intake/invitations','/api/beta/feedback')):
+                    assert route.request.headers.get('authorization') == 'Bearer synthetic-only'
+                    route.fulfill(json={'ok':True,'data':{'items':[]}})
                 elif path.endswith('/api/admin/cards/'+pid):
                     assert route.request.headers.get('authorization') == 'Bearer synthetic-only', 'Private lookup requires authenticated request'
                     vault_reads.append(route.request.method)
@@ -54,7 +71,8 @@ with sync_playwright() as p:
                     route.fulfill(json=projects)
                 else:
                     print('Unhandled synthetic API route:', route.request.method, path.replace(LOCAL,''),flush=True)
-                    route.fulfill(status=401, json={'ok': False})
+                    # An unsupported fixture endpoint isn't evidence of an invalid authenticated session.
+                    route.fulfill(status=404 if session['active'] else 401, json={'ok': False})
             elif route.request.url.startswith(LOCAL + '/'):
                 route.continue_()
             else:
@@ -68,6 +86,7 @@ with sync_playwright() as p:
         page.get_by_label('Team Password').fill('synthetic-only')
         page.get_by_role('button', name='Enter Admin Portal').click()
         expect(page.locator('dialog[open]')).to_have_count(0,timeout=20000)
+        assert session['active'], 'Staff login never reached the synthetic API'
         nav = page.get_by_role('navigation', name='Mobile navigation')
         expect(nav.get_by_role('button', name='Inventory', exact=True)).to_be_visible(timeout=20000)
         page.get_by_role('button', name='Open menu').click()

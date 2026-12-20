@@ -288,7 +288,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       const aVer = a.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       const bVer = b.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       if (aVer !== bVer) return bVer - aVer;
-      return b.lastUpdated.localeCompare(a.lastUpdated);
+      // Older imported rows can lack lastUpdated; keep them below dated rows instead of unmounting discovery.
+      return String(b.lastUpdated ?? '').localeCompare(String(a.lastUpdated ?? ''));
     });
 
     // Balance only the unfiltered recommended feed, preserving eligibility and

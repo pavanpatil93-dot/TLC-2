@@ -17,11 +17,17 @@ with sync_playwright() as p:
         browser = engine.launch()
         ctx = browser.new_context(**p.devices[device], service_workers='block')
         page = ctx.new_page()
+        page_errors = []
+        page.on('pageerror', lambda error: page_errors.append(str(error)))
+        # Deliberately cover legacy rows without lastUpdated, while keeping other fixtures canonical.
+        legacy = dict(inventory['items'][1])
+        legacy.pop('lastUpdated')
+        fixture = dict(inventory, items=[inventory['items'][0], legacy])
         def intercept(route):
             path = route.request.url.split('?')[0]
             if '/api/' in path:
                 if route.request.method == 'GET' and path.endswith('/api/properties/public'):
-                    route.fulfill(json=inventory)
+                    route.fulfill(json=fixture)
                 elif route.request.method == 'GET' and path.endswith('/api/projects'):
                     route.fulfill(json=projects)
                 else:
@@ -32,6 +38,7 @@ with sync_playwright() as p:
                 route.abort()
         page.route('**/*', intercept)
         page.goto(LOCAL, wait_until='domcontentloaded')
+        expect(page.get_by_role('heading', name='Commercial properties in Pune', exact=True)).to_be_visible(timeout=20000)
         nav = page.get_by_role('navigation', name='Mobile navigation')
         nav.get_by_role('button', name='Explore', exact=True).click()
         expect(nav.get_by_role('button', name='Explore', exact=True)).to_have_attribute('aria-current','page')
@@ -88,5 +95,6 @@ with sync_playwright() as p:
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Explore page overflow'
         page.set_viewport_size({'width':320,'height':720})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), '320px Explore page overflow'
+        assert not page_errors, page_errors
         print(device, 'mobile Explore passed; filter reset and verified inventory snapshot:', len(inventory['items']))
         browser.close()

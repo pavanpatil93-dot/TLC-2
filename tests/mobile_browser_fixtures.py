@@ -9,8 +9,8 @@ def property_fixture(id, code, name, location, tab='Off Lease', kind='Office'):
                 priceSale=None if lease else 10000000, deposit=None, roiPercent=None,
                 possession='Ready to Move', furnishing='Unfurnished', availabilityStatus='Available',
                 verificationStatus='Verified', approvalStatus='Approved', archiveStatus='Active',
-                lastVerifiedDate='2026-12-01', images=[], mediaItems=[], floor='', unitNumber='',
-                ownerName='TLC Protected Owner', ownerPhone='', source='TLC Verified Inventory', remarks='', verifiedBy='')
+                lastVerifiedDate='2026-12-01', lastUpdated='2026-12-01T00:00:00Z', images=[], mediaItems=[], floor='', unitNumber='',
+                ownerName='TLC Protected Owner', ownerPhone='', source='TLC Verified Inventory', remarks='', verifiedBy='TLC')
 
 sample = property_fixture('cli-0068','CL-FIXTURE-01','Gera Imperium Alpha','Kharadi')
 sample['projectId'] = 'prj-cp-0197'
@@ -22,5 +22,5 @@ project = dict(id='prj-cp-0197', officialName='Gera Imperium Alpha', developerId
                verificationStatus='Developer Verified', constructionStatus='Completed',
                expectedPossession='', areaRange='700–1000 sq.ft', priceRange='', configurationsSummary='Office')
 projects = dict(ok=True, projects=[project], count=1, centralMediaLibrary=[])
-detail = dict(ok=True, property=sample, item=sample)
-gia = dict(ok=True, project=project, item=project, properties=[sample])
+detail = dict(ok=True, property=sample, project=project, centralMediaLibrary=[])
+gia = dict(ok=True, project=project, centralMedia=[], properties=[sample])

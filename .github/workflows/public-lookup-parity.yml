@@ -17,6 +17,6 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npx tsx --test tests/public-lookup-parity.pg.test.ts
+      - run: npx tsx --test tests/public-lookup-parity.pg.test.ts tests/beta-private-table-rls.pg.test.ts
         env:
           PARITY_DATABASE_URL: postgresql://postgres:parity@localhost:5432/postgres

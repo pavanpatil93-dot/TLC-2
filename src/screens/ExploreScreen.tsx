@@ -266,7 +266,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       const aVer = a.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       const bVer = b.verificationStatus === VerificationStatus.VERIFIED ? 1 : 0;
       if (aVer !== bVer) return bVer - aVer;
-      return b.lastUpdated.localeCompare(a.lastUpdated) || (!isStaff && q ? a.id.localeCompare(b.id, 'en') : 0);
+      return String(b.lastUpdated ?? '').localeCompare(String(a.lastUpdated ?? '')) || (!isStaff && q ? a.id.localeCompare(b.id, 'en') : 0);
     });
 
     return sorted;
