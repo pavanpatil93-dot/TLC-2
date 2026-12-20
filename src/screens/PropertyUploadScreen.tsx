@@ -1219,7 +1219,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             Submitting as <strong className="text-[#202629] dark:text-[#F5F5F2]">{activeAccount.name}</strong> ({activeAccount.role})
           </div>
           <h2 className="text-base font-bold mt-0.5">
-            Property Upload &amp; Media Studio
+            Property Management
           </h2>
         </div>
 
@@ -1453,7 +1453,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
                   <div>
                     <label className="block font-medium mb-1">Floor</label>
-                    <input
+                    <Choices label="Floor presets" options={['Basement','Lower Ground','Ground','Upper Ground',...Array.from({length:45},(_,i)=>String(i+1))]} value={floor} choose={setFloor}/>
+<input
                       type="text"
                       placeholder="e.g. 4th"
                       value={floor}
@@ -1577,7 +1578,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
                 <div>
                   <label className="block font-medium mb-1">Furnishing / Fit-out</label>
-                  <Choices label="Furnishing" options={Object.values(FurnishingType)} value={furnishing} choose={x=>setFurnishing(x as FurnishingType)}/>
+                  <Choices label="Furnishing" options={Object.values(FurnishingType).filter(v=>String(v)!=="Plug & Play" || v===furnishing)} value={furnishing} choose={x=>setFurnishing(x as FurnishingType)}/>
 
                 </div>
 
@@ -1613,10 +1614,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
               {/* Dynamic Lease Terms */}
               {isRental && (
-                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="min-w-0">
                     <label className="block font-medium mb-1">Security Deposit</label>
-                    <input
+                    <Choices label="Deposit presets" options={['2 months','3 months','4 months','5 months','6 months']} value={depositText} choose={setDepositText}/>
+<input
                       type="text"
                       value={depositText}
                       onChange={(e) => setDepositText(e.target.value)}
@@ -1625,7 +1627,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Tenure (Months)</label>
-                    <input
+                    <Choices label="Tenure presets" options={['12','18','24','36','48','60']} value={leaseTenureMonths} choose={setLeaseTenureMonths}/>
+<input
                       type="number"
                       value={leaseTenureMonths}
                       onChange={(e) => setLeaseTenureMonths(e.target.value)}
@@ -1634,7 +1637,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Lock-in (Months)</label>
-                    <input
+                    <Choices label="Lock-in presets" options={['0','12','18','24','36','48','60']} value={lockInMonths} choose={setLockInMonths}/>
+<input
                       type="number"
                       value={lockInMonths}
                       onChange={(e) => setLockInMonths(e.target.value)}
@@ -1643,7 +1647,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Rent-Free (Days)</label>
-                    <input
+                    <Choices label="Rent-free presets" options={['0','15','30','45','60','75','90']} value={rentFreeDays} choose={setRentFreeDays}/>
+<input
                       type="number"
                       value={rentFreeDays}
                       onChange={(e) => setRentFreeDays(e.target.value)}
@@ -1661,7 +1666,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </div>}
 
               {!isResi && (
-                <fieldset className="grid grid-cols-1 gap-4 border-t pt-3 lg:grid-cols-2">
+                <fieldset className="grid grid-cols-1 gap-2 border-t pt-3">
                   <legend className="text-sm font-semibold">Unit facilities &amp; compliance</legend>
                   {unitSpecificationFields.map(([key,label])=>{
                     const states = legalSpecificationField(key) ? legalEvidenceStates : specificationStates;
