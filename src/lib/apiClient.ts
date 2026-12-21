@@ -1620,4 +1620,38 @@ export const tlcApi = {
       body: JSON.stringify({ revision, contacts }),
     });
   },
+
+  async getProjectClassification(label?: string) {
+    const suffix = label ? `?label=${encodeURIComponent(label)}` : '';
+    return apiRequest<{
+      ok: boolean;
+      nonDestructive: boolean;
+      summary: {
+        totalCommercial: number;
+        counts: Record<string, number>;
+        publicEligibleCount: number;
+        availableProjectsCount: number;
+        allCommercialBuildingsCount: number;
+        suppressedCount: number;
+      };
+      count: number;
+      records: Array<{
+        projectId: string;
+        canonicalSlug: string;
+        officialName: string;
+        locality: string;
+        primaryLabel: string;
+        labels: string[];
+        reasons: string[];
+        linkedPropertyCount: number;
+        approvedMediaCount: number;
+        publicEligible: boolean;
+        availableProjectsEligible: boolean;
+        allCommercialBuildingsEligible: boolean;
+        suppressionReasons: string[];
+      }>;
+    }>(`/api/admin/projects/classification${suffix}`, {
+      cache: 'no-store',
+    });
+  },
 };

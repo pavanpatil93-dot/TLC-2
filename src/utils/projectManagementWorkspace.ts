@@ -8,6 +8,10 @@ import {
 import { matchProjectForProperty } from './projectMedia';
 import { normalizeProjectNameKey } from './projectNameKey';
 import { projectSpecificationFields } from './operationalSpecificationFields';
+import {
+  classifyDirectoryProjects,
+  type ProjectClassificationLabel,
+} from './projectDirectoryClassifier';
 
 export type ProjectAdminQueueId =
   | 'all'
@@ -96,6 +100,8 @@ export interface EnrichedAdminProjectRow {
   identityLocked: boolean;
   identityLockReasons: string[];
   updatedLabel: string;
+  classificationLabels?: ProjectClassificationLabel[];
+  publicDirectoryEligible?: boolean;
 }
 
 export const PROJECT_ADMIN_QUEUES: Array<{ id: ProjectAdminQueueId; label: string }> = [
@@ -386,6 +392,11 @@ export function buildEnrichedAdminProjectRows(
   centralMedia: readonly PropertyMediaItem[]
 ): EnrichedAdminProjectRow[] {
   const commercial = projects.filter((p) => p.division === 'Commercial');
+  const classifiedSummary = classifyDirectoryProjects(commercial, {
+    properties,
+    centralMediaLibrary: centralMedia,
+  });
+  const classMap = new Map(classifiedSummary.records.map((r) => [r.projectId, r]));
 
   return commercial.map((project) => {
     const aliases = new Set(
@@ -476,6 +487,8 @@ export function buildEnrichedAdminProjectRows(
       identityLocked: identityLockReasons.length > 0,
       identityLockReasons,
       updatedLabel,
+      classificationLabels: classMap.get(project.id)?.labels ?? [],
+      publicDirectoryEligible: classMap.get(project.id)?.publicEligible ?? false,
     };
   });
 }
@@ -502,6 +515,7 @@ export interface AdminProjectFilters {
   constructionStatus: string;
   completenessTier: '' | ProjectCompletenessPreview['tier'];
   sortBy: 'name' | 'completeness' | 'inventory' | 'updated';
+  classificationLabel?: '' | ProjectClassificationLabel;
 }
 
 export function filterAdminProjectRows(
@@ -548,6 +562,12 @@ export function filterAdminProjectRows(
     if (zone && (row.project.zone || '').toLowerCase() !== zone) return false;
     if (status && (row.project.constructionStatus || '').toLowerCase() !== status) return false;
     if (filters.completenessTier && row.completeness.tier !== filters.completenessTier) return false;
+    if (
+      filters.classificationLabel &&
+      !(row.classificationLabels ?? []).includes(filters.classificationLabel)
+    ) {
+      return false;
+    }
 
     if (q) {
       const hay = [

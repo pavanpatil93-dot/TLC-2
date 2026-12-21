@@ -19,6 +19,11 @@ import {
   type ProjectPublicationState,
 } from './projectPublication.js';
 import { directoryProjects } from './publicDirectory.js';
+import {
+  classifyDirectoryProjects,
+  PROJECT_CLASSIFICATION_LABELS,
+  type ProjectClassificationLabel,
+} from '../src/utils/projectDirectoryClassifier.js';
 import { projectPublicProperty } from './projections.js';
 import {
   buildCanonicalProjectSlug,
@@ -545,6 +550,53 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
       res.json({ ok: true, count: enriched.length, projects: enriched });
     } catch {
       res.status(503).json({ ok: false, code: 'ASSIGNED_PROJECTS_UNAVAILABLE' });
+    }
+  });
+
+  // =========================================================================
+  // 2B. NON-DESTRUCTIVE DIRECTORY CLASSIFICATION SUMMARY
+  // =========================================================================
+  adminRouter.get('/classification', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireActiveStaff(req, res, deps.isStaffRole)) return;
+    const labelFilter = typeof req.query.label === 'string' ? req.query.label.trim() : '';
+    const validLabelSet = new Set<string>(PROJECT_CLASSIFICATION_LABELS.map((l) => l.id));
+    if (labelFilter && !validLabelSet.has(labelFilter)) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_CLASSIFICATION_LABEL',
+        message: 'Unsupported classification label filter.',
+      });
+      return;
+    }
+
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const summary = classifyDirectoryProjects(projects, {
+        properties,
+        centralMediaLibrary: centralMedia,
+      });
+      const records = labelFilter
+        ? summary.records.filter((r) => r.labels.includes(labelFilter as ProjectClassificationLabel))
+        : summary.records;
+
+      res.json({
+        ok: true,
+        nonDestructive: true,
+        labelDefinitions: PROJECT_CLASSIFICATION_LABELS,
+        summary: {
+          totalCommercial: summary.totalCommercial,
+          counts: summary.counts,
+          publicEligibleCount: summary.publicEligibleCount,
+          availableProjectsCount: summary.availableProjectsCount,
+          allCommercialBuildingsCount: summary.allCommercialBuildingsCount,
+          suppressedCount: summary.suppressedCount,
+        },
+        count: records.length,
+        records,
+      });
+    } catch {
+      res.status(503).json({ ok: false, code: 'CLASSIFICATION_UNAVAILABLE' });
     }
   });
 

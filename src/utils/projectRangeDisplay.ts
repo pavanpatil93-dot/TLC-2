@@ -9,10 +9,15 @@ export function positiveRange(values: readonly number[], format: (n:number)=>str
 export function projectAreaDisplay(value: string|undefined):string {
   const text=value?.trim()||'';
   if(!text)return 'Area on Request';
+  const bare=text.match(/^([\d,.]+)\s*(?:sq\.?\s*ft\.?|sqft)?$/i);
+  if(bare){
+    const n=Number(bare[1].replace(/,/g,''));
+    if(!Number.isFinite(n)||n<50)return 'Area on Request';
+  }
   const match=text.match(/^([\d,.]+)\s*(?:[-–—]|to)\s*([\d,.]+)\s*(sq\.?\s*ft\.?|sqft)?$/i);
   if(match){
     const a=Number(match[1].replace(/,/g,'')), b=Number(match[2].replace(/,/g,''));
-    if(!Number.isFinite(a)||!Number.isFinite(b)||a<=0||b<=0||a>b)return 'Area on Request';
+    if(!Number.isFinite(a)||!Number.isFinite(b)||a<=0||b<=0||a>b||b<50)return 'Area on Request';
     if(a===b)return a.toLocaleString('en-IN')+' sq.ft.';
   }
   if(/^0(?:\.0+)?\s*(?:sq\.?\s*ft\.?|sqft)?$/i.test(text))return 'Area on Request';

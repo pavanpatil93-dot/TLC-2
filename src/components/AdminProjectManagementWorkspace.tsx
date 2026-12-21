@@ -43,6 +43,10 @@ import {
   ProjectAdminQueueId,
   ProjectCompletenessPreview,
 } from '../utils/projectManagementWorkspace';
+import {
+  PROJECT_CLASSIFICATION_LABELS,
+  type ProjectClassificationLabel,
+} from '../utils/projectDirectoryClassifier';
 
 interface AdminProjectManagementWorkspaceProps {
   onOpenPublicPreview: (project: DirectoryProject) => void;
@@ -126,6 +130,17 @@ export const AdminProjectManagementWorkspace: React.FC<
     () => computeProjectWorkspaceCounts(enrichedRows),
     [enrichedRows]
   );
+
+  const classificationCounts = useMemo(() => {
+    const map = new Map<ProjectClassificationLabel, number>();
+    for (const meta of PROJECT_CLASSIFICATION_LABELS) map.set(meta.id, 0);
+    for (const row of enrichedRows) {
+      for (const lbl of row.classificationLabels ?? []) {
+        map.set(lbl, (map.get(lbl) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [enrichedRows]);
 
   const [filters, setFilters] = useState<AdminProjectFilters>(DEFAULT_FILTERS);
   const [visibleCount, setVisibleCount] = useState(50);
@@ -304,7 +319,8 @@ export const AdminProjectManagementWorkspace: React.FC<
       filters.locality ||
       filters.zone ||
       filters.constructionStatus ||
-      filters.completenessTier
+      filters.completenessTier ||
+      filters.classificationLabel
   );
 
   const renderRowActions = (row: EnrichedAdminProjectRow) => {
@@ -768,6 +784,34 @@ export const AdminProjectManagementWorkspace: React.FC<
                 ))}
               </select>
             )}
+          </div>
+        </div>
+
+        {/* Non-Destructive Classification Filter */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#646D72] dark:text-[#9AA3A8]">
+              Classification:
+            </span>
+            <select
+              aria-label="Filter by directory classification"
+              value={filters.classificationLabel || ''}
+              onChange={(e) => {
+                setFilters((f) => ({
+                  ...f,
+                  classificationLabel: e.target.value as '' | ProjectClassificationLabel,
+                }));
+                setVisibleCount(50);
+              }}
+              className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+            >
+              <option value="">All Classifications ({enrichedRows.length})</option>
+              {PROJECT_CLASSIFICATION_LABELS.map((meta) => (
+                <option key={meta.id} value={meta.id}>
+                  {meta.label} ({classificationCounts.get(meta.id) ?? 0})
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
