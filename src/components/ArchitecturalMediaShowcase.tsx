@@ -572,7 +572,7 @@ export const ArchitecturalMediaShowcase: React.FC<ArchitecturalMediaShowcaseProp
           <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] p-8 text-center space-y-2">
             <Camera className="w-7 h-7 text-[#737C82] mx-auto opacity-70" />
             <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
-              No gallery photos available
+              {mode === 'property' ? 'Photos on request' : 'No gallery photos available'}
             </div>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto leading-relaxed">
               {mode === 'property'
