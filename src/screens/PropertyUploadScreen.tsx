@@ -133,6 +133,22 @@ function HybridUnitSpecificationPanel({
         </table>
       </div>
 
+      <div className="mt-3 hidden grid-cols-1 gap-3 lg:grid lg:grid-cols-3">
+        {unitSpecificationFields.slice(3).map(([key, label]) => {
+          const states = legalEvidenceStates.filter((value) => value !== 'Verified by TLC' || canApprove);
+          return <div key={key} className="rounded-lg border border-[#E6E3DD] p-3">
+            <p className="mb-2 text-sm font-medium">{label}</p>
+            <div className="grid grid-cols-2 gap-1">
+              {states.map((state) => {
+                const display = state || 'Not recorded';
+                return <button key={display} type="button" aria-pressed={(unitSpecs[key] || 'Not recorded') === display} onClick={() => select(key, display)}
+                  className="min-h-9 rounded-md border border-[#DCD8D0] px-2 text-[11px] aria-pressed:border-[#C64B17] aria-pressed:bg-[#C64B17] aria-pressed:text-white">{display}</button>;
+              })}
+            </div>
+          </div>;
+        })}
+      </div>
+
       <div className="grid grid-cols-1 gap-3 lg:hidden">
         {unitSpecificationFields.slice(0, 3).map(([key, label]) => (
           <div key={key}>
