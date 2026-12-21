@@ -84,7 +84,7 @@ function ReportView({report,onOpenAction}:{report:OperationalReport;onOpenAction
     <h3 className="mt-6 text-base font-semibold">Action queues</h3>
     <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Urgent first · {daily.horizonDays}-day upcoming visit and payment horizon</p>
     <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
-      {categories.map(c=>{
+      {categories.filter(c => allowedFinance || c !== 'receivable').map(c=>{
         const section=daily.sections[c], restricted=c==='receivable'&&!allowedFinance;
         return <div key={c} className="min-w-0 rounded-xl bg-slate-100 p-3 dark:bg-slate-800">
           <p className="text-sm font-medium">{categoryLabels[c]}</p>
@@ -93,15 +93,14 @@ function ReportView({report,onOpenAction}:{report:OperationalReport;onOpenAction
         </div>;
       })}
     </div>
-    <div className="mt-6">
+    {allowedFinance && <div className="mt-6">
       <h3 className="text-base font-semibold">Brokerage receivables</h3>
-      {!allowedFinance?<p className="mt-2 text-sm">Financial access restricted.</p>:
-        daily.receivables.state!=='ready'?<p className="mt-2 text-sm">Reconciled financial totals unavailable.</p>:
+      {daily.receivables.state!=='ready'?<p className="mt-2 text-sm">Reconciled financial totals unavailable.</p>:
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><p className="text-xs">Outstanding brokerage</p><p className="mt-1 break-words text-xl font-semibold tabular-nums">{formatMoney(daily.receivables.outstandingPaise)}</p></div>
           <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><p className="text-xs">Overdue brokerage</p><p className="mt-1 break-words text-xl font-semibold tabular-nums">{formatMoney(daily.receivables.overduePaise)}</p></div>
         </div>}
-    </div>
+    </div>}
     <h3 className="mb-3 mt-6 text-base font-semibold">Prioritized daily actions</h3>
     {actions.length?<ActionList actions={actions} onOpenAction={onOpenAction}/>:
       <p className="text-sm">{daily.state==='ready'?'No actions in the observed sources.':'No actions in available sections; other sources may be unavailable.'}</p>}

@@ -1,3 +1,4 @@
+import { createAdminRevenueRouter, postgresRevenueTargets } from './adminRevenue.js';
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
@@ -330,7 +331,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   }
   app.post('/api/traffic', async (req,res) => {
     const values = parseTraffic(req);
-    if (!values || (req.principal && isStaffRole(req.principal.role))) { res.sendStatus(204); return; }
+    if (!values || (req.accessToken && !req.principal) || (req.principal && isStaffRole(req.principal.role))) { res.sendStatus(204); return; }
     try { await db.recordTraffic(values); res.sendStatus(204); }
     catch { res.sendStatus(503); }
   });
@@ -465,7 +466,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           source: 'supabase-postgres' as 'supabase-postgres' | 'tlc-master-sheet-live',
         };
 
-        if (masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+        if (!databaseProjectAuthority && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
           try {
             const live = await masterSheet.fetchActiveProjects(false);
             liveProjects = {
@@ -479,10 +480,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           }
         }
 
+        const publicCount = await publicDb.listProperties()
+          .then(rows => rows.filter(isVerifiedPublicAvailable).length)
+          .catch(() => null);
         res.json({
           ok: true,
           stats: {
             ...stats,
+            propertiesPublished: publicCount,
             projectsTotal: liveProjects.total,
             projectsCommercial: liveProjects.commercial,
             projectsResidential: liveProjects.residential,
@@ -4084,14 +4089,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
 
   const crmPgPool = db.getRawPool?.() ?? deps.pgPool;
+  const brokerageLedgerStore = crmPgPool
+    ? createPostgresBrokerageLedgerStore(crmPgPool)
+    : process.env.NODE_ENV === 'production' ? null : createInMemoryBrokerageLedgerStore();
+  app.use('/api/admin/revenue', createAdminRevenueRouter({
+    targets: crmPgPool ? postgresRevenueTargets(crmPgPool) : null,
+    ledger: brokerageLedgerStore,
+    getPrincipal: req => req.principal ?? null,
+  }));
   app.use(
     '/api/crm',
     createBrokerageLedgerRouter({
-      store: crmPgPool
-        ? createPostgresBrokerageLedgerStore(crmPgPool)
-        : process.env.NODE_ENV === 'production'
-          ? null
-          : createInMemoryBrokerageLedgerStore(),
+      store: brokerageLedgerStore,
       getPrincipal: (req) =>
         req.principal
           ? {

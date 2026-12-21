@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'src/screens/ExploreScreen.tsx'
+      - 'src/screens/RoleDashboardScreen.tsx'
+      - 'src/components/AdminBusinessOverview.tsx'
+      - 'src/components/AdminRevenuePanel.tsx'
+      - 'server/adminRevenue.ts'
+      - 'tests/admin-dashboard-v2.test.ts'
       - 'src/components/AdminCard.tsx'
       - 'tests/mobile-super-admin-browser.test.py'
       - '.github/workflows/mobile-super-admin-acceptance.yml'
@@ -18,6 +23,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
+      - run: node --import tsx --test tests/admin-dashboard-v2.test.ts tests/super-admin-operational-assembler.test.ts tests/super-admin-operational-route.test.ts
       - run: npx --no-install vite build
       - uses: actions/setup-python@v5
         with:

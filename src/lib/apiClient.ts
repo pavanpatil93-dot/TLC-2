@@ -131,7 +131,7 @@ export interface MasterSheetDryRunPreview {
 export interface AdminDashboardSummaryPayload {
   stats: {
     propertiesTotal: number;
-    propertiesPublished: number;
+    propertiesPublished: number | null;
     propertiesVerifiedUnpublished: number;
     propertiesConfirmedAvailable: number;
     propertiesReverification: number;

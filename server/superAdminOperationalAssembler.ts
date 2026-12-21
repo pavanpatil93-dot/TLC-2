@@ -37,7 +37,7 @@ export interface OperationalSourceReader {
 }
 const idPattern=/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const managementRoles=new Set([UserRole.SUPER_ADMIN,UserRole.ADMIN,UserRole.COMMERCIAL_MANAGER]);
-const financeRoles=new Set([UserRole.SUPER_ADMIN,UserRole.ADMIN]);
+const financeRoles=new Set([UserRole.SUPER_ADMIN]);
 const reserved=/^(?:PUBLIC[-_ ]WEB|PUBLIC|GUEST|ANONYMOUS|UNKNOWN|REF(?:[:_-].*)?)$/i;
 const isId=(v:unknown):v is string=>typeof v==='string'&&idPattern.test(v)&&!reserved.test(v);
 export function canReadOperationalSources(p:AuthenticatedPrincipal|null|undefined):boolean {

@@ -1,5 +1,5 @@
 """Mounted candidate bundle; isolated synthetic fixtures, no production requests."""
-import json, time, urllib.request
+import json, os, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
@@ -13,8 +13,10 @@ for _ in range(40):
 else:
     raise RuntimeError('Candidate server unavailable')
 with sync_playwright() as p:
-    for engine, device in [(p.chromium, 'Pixel 7'), (p.webkit, 'iPhone 13')]:
-        browser = engine.launch()
+    local_chromium = os.environ.get('TLC_LOCAL_CHROMIUM_EXECUTABLE')
+    engines = [(p.chromium, 'Pixel 7')] if local_chromium else [(p.chromium, 'Pixel 7'), (p.webkit, 'iPhone 13')]
+    for engine, device in engines:
+        browser = engine.launch(**({'executable_path':local_chromium} if local_chromium else {}))
         ctx = browser.new_context(**p.devices[device], service_workers='block')
         page = ctx.new_page()
         page_errors = []
@@ -25,6 +27,7 @@ with sync_playwright() as p:
         pid = sample['id']
         vault_reads = []
         session = {'active': False}
+        revenue = {'targetPaise': None}
         def auth_response(route):
             route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':principal}})
         def intercept(route):
@@ -52,7 +55,15 @@ with sync_playwright() as p:
                     assert route.request.method == 'GET'
                     route.fulfill(json={'ok':True,'vault':{'propertyId':pid,'unitNumber':'SYN-01','ownerName':'Synthetic Owner','ownerPhone':'9999999999','source':'Fixture only'}})
                 elif path.endswith('/api/admin/dashboard-summary'):
-                    route.fulfill(json={'ok':True,'stats':{},'projectsSource':'fixture','masterSheetSync':None})
+                    route.fulfill(json={'ok':True,'stats':{'propertiesPublished':1,'propertiesTotal':1,'projectsCommercial':2,'brokersDirectoryTotal':652,'enquiriesOpen':3,'propertiesVerifiedUnpublished':0,'propertiesReverification':0,'reverificationRequestsOpen':0,'accountsPendingApproval':0,'accountsTotal':1},'projectsSource':'supabase-postgres','masterSheetSync':None})
+                elif path.endswith('/api/admin/revenue/target'):
+                    assert route.request.method == 'PUT'
+                    assert route.request.headers.get('authorization') == 'Bearer synthetic-only'
+                    body=route.request.post_data_json
+                    revenue['targetPaise']=body['targetPaise']
+                    route.fulfill(json={'ok':True,'month':'2026-12','targetPaise':revenue['targetPaise']})
+                elif path.endswith('/api/admin/revenue'):
+                    route.fulfill(json={'ok':True,'month':'2026-12','targetPaise':revenue['targetPaise'],'collectedPaise':100000,'unreconciledDeals':0})
                 elif path.endswith('/api/admin/traffic'):
                     route.fulfill(json={'ok':True,'report':{'visitors':0,'live':0,'views':0,'seconds':0,'whatsapp':0,'calls':0,'trend':[],'sources':[],'listings':[]}})
                 elif path.endswith('/api/admin/operational-dashboard'):
@@ -89,6 +100,33 @@ with sync_playwright() as p:
         assert session['active'], 'Staff login never reached the synthetic API'
         nav = page.get_by_role('navigation', name='Mobile navigation')
         expect(nav.get_by_role('button', name='Inventory', exact=True)).to_be_visible(timeout=20000)
+        nav.get_by_role('button', name='Dashboard', exact=True).click()
+        expect(page.get_by_role('heading', name='Business overview')).to_be_visible(timeout=15000)
+        expect(page.get_by_role('region', name='Dashboard notifications')).to_be_visible()
+        expect(page.get_by_text('Live properties', exact=True)).to_be_visible()
+        expect(page.get_by_text('Broker directory', exact=True)).to_be_visible()
+        expect(page.get_by_text('652', exact=True)).to_be_visible()
+        expect(page.get_by_text('Authorized TLC Master Sheet Synchronization (HE5-0)', exact=True)).to_have_count(0)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Overview overflow'
+        dashboard_nav=page.get_by_role('navigation',name='Admin dashboard sections')
+        dashboard_nav.get_by_role('button',name='Revenue',exact=True).click()
+        expect(page.get_by_role('heading',name='Monthly brokerage target')).to_be_visible()
+        page.get_by_label('Monthly target (₹)').fill('500000')
+        page.get_by_role('button',name='Save target').click()
+        expect(page.get_by_text('₹5,00,000',exact=True)).to_be_visible(timeout=10000)
+        assert revenue['targetPaise']==50000000
+        dashboard_nav.get_by_role('button',name='Overview',exact=True).click()
+        dashboard_nav.get_by_role('button',name='Revenue',exact=True).click()
+        expect(page.get_by_label('Monthly target (₹)')).to_have_value('500000')
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Revenue overflow'
+        dashboard_nav.get_by_role('button',name='Legacy archive',exact=True).click()
+        expect(page.get_by_text('Authorized TLC Master Sheet Synchronization (HE5-0)', exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='Dry-Run Preview')).to_be_visible()
+        expect(page.get_by_role('button',name='Sync & Publish Approved')).to_have_count(0)
+        expect(page.get_by_text('Inventory Reconciliation (Read-Only)', exact=True)).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Archive overflow'
+        dashboard_nav.get_by_role('button',name='Overview',exact=True).click()
+
         page.get_by_role('button', name='Open menu').click()
         page.get_by_role('dialog',name='Navigation menu').get_by_role('button', name='Users & Access', exact=True).click()
         expect(page.get_by_role('heading',name='Workspace controls')).to_be_visible(timeout=20000)
