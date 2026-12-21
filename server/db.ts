@@ -1,4 +1,5 @@
 import { databasePublicationEnabled } from './databasePublication.js';
+import { historicalRecoveryPublicationRowsSql, type RecoveryPublicationRow } from './historicalRecoveryPublication.js';
 import { canManageFollowUps, parseFollowUp, followUpHistory, appendFollowUp, type FollowUp, type FollowUpInput } from './enquiryOperations.js';
 import type { ProjectContactRow } from './projectContactDirectory.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
@@ -123,6 +124,7 @@ export interface TlcDataRepository {
   ): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
   listProperties(): Promise<PropertyItem[]>;
+  listDatabasePublicationRows?(): Promise<RecoveryPublicationRow[]>;
   findPublicPropertyCandidates?(key: string): Promise<PropertyItem[]>;
   searchPrivatePropertyIds(query: string): Promise<string[]>;
   getPropertyByIdOrCode(idOrCode: string): Promise<PropertyItem | null>;
@@ -695,6 +697,10 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `SELECT payload FROM tlc_properties ORDER BY updated_at DESC`
       );
       return rows.map((r) => r.payload);
+    },
+
+    async listDatabasePublicationRows(): Promise<RecoveryPublicationRow[]> {
+      return safeQuery<{ payload: PropertyItem; recovery_approved: boolean }>(historicalRecoveryPublicationRowsSql);
     },
 
     async findPublicPropertyCandidates(key: string): Promise<PropertyItem[]> {
