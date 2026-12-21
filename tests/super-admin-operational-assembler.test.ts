@@ -63,6 +63,12 @@ test('commercial manager may read operational sections but never calls finance r
   assert.equal(calls,0);assert.equal(r.financialAccess,'restricted');
   assert.equal(r.daily.receivables?.outstandingPaise,null);
 });
+test('ordinary Admin never reads dashboard financial sources',async()=>{
+  let calls=0;const r=await run({...empty(),readReceivables:async s=>{calls++;return envelope(s,'receivable',[invoice]);}},
+    {...principal,role:UserRole.ADMIN});
+  assert.equal(calls,0);assert.equal(r.financialAccess,'restricted');
+  assert.equal(r.daily.receivables?.outstandingPaise,null);
+});
 test('complete empty canonical sources remain real zeros',async()=>{
   const r=await daily(empty());assert.equal(r.state,'ready');assert.deepEqual(r.actions,[]);
   assert.equal(r.receivables.outstandingPaise,0);

@@ -87,6 +87,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
       case 'role-dashboard':
         return (
           <RoleDashboardScreen
+            key={JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, portalView])}
             onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />

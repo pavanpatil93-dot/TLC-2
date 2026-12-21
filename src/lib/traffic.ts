@@ -1,4 +1,5 @@
 import {useEffect} from 'react';
+import { getInMemoryAccessToken } from './apiClient';
 
 function attribution(){
   const params = new URLSearchParams(location.search);
@@ -24,14 +25,21 @@ function identify(){
   } catch { /* Storage disabled. Keep this page's random identifier. */ }
 }
 
+function excludedTestSession(){
+  try {
+    if (new URLSearchParams(location.search).get('tlc_test') === '1') sessionStorage.setItem('tlc.test', '1');
+    return sessionStorage.getItem('tlc.test') === '1';
+  } catch { return new URLSearchParams(location.search).get('tlc_test') === '1'; }
+}
 export function useTraffic(page:string,staff:boolean,listing='',project=''){
   useEffect(()=>{
     if(staff || !page || navigator.doNotTrack==='1' || Reflect.get(navigator,'globalPrivacyControl') ||
-      navigator.webdriver || !window.isSecureContext || !['www.theleasingcompany.in','theleasingcompany.in'].includes(location.hostname)) return;
+      navigator.webdriver || excludedTestSession() || !window.isSecureContext || !['www.theleasingcompany.in','theleasingcompany.in'].includes(location.hostname)) return;
     try { identify() } catch { return }
     let start=0, viewed=false;
     function send(event:string,seconds=0){
-      void fetch('/api/traffic',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},
+      const token = getInMemoryAccessToken();
+      void fetch('/api/traffic',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {})},
         body:JSON.stringify({visitor,source,page,listing,event,seconds})}).catch(()=>{});
     }
     function flush(){

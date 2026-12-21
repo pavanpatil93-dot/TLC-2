@@ -1,20 +1,19 @@
-"""Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
+"""Mounted candidate bundle; deterministic synthetic inventory and approved photo, no production requests."""
 import json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
-LIVE = 'https://tlc-pune.onrender.com'
-def read(path):
-    with urllib.request.urlopen(LIVE + path, timeout=90) as r:
-        return json.load(r)
-inventory = read('/api/properties/public')
-projects = read('/api/projects')
-project_detail = read('/api/public/projects/prj-cp-0197')
-assert project_detail.get('ok') and project_detail.get('properties')
-# Use only public inventory as a test fixture. Do not depend on anonymous access to full details.
-base_property = next(p for p in project_detail['properties'] if p.get('tab') == 'Off Lease')
-detail = {'ok': True, 'property': dict(base_property, propertyCode='CLI-0068'),
-          'project': project_detail['project'], 'centralMediaLibrary': project_detail.get('centralMedia', [])}
+from mobile_browser_fixtures import inventory, projects, gia
+assert gia.get('ok') and gia.get('properties')
+base_property = next(p for p in gia['properties'] if p.get('tab') == 'Off Lease')
+# Approved, fixture-bound unit photo; exercises the real gallery, without scraping live media.
+photo = dict(id='synthetic-unit-photo', url='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZs0AAAAASUVORK5CYII=',
+             category='Actual Office Interiors', scope='UNIT', propertyId=base_property['id'], propertyCode='CLI-0068',
+             projectId=base_property['projectId'], isCover=True, approvedForPublic=True, approvalStatus='Approved',
+             watermarked=False, addedAt='2026-12-01')
+fixture_property = dict(base_property, propertyCode='CLI-0068', mediaItems=[photo])
+detail = {'ok': True, 'property': fixture_property, 'project': gia['project'], 'centralMediaLibrary': []}
+inventory = dict(inventory, items=[fixture_property] + [p for p in inventory['items'] if p['id'] != base_property['id']])
 assert inventory.get('ok') and len(inventory.get('items', [])) > 0
 assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
 for _ in range(40):

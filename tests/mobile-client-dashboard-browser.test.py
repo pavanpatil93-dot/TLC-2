@@ -1,14 +1,9 @@
-"""Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
+"""Mounted candidate bundle; deterministic synthetic inventory, no production requests."""
 import json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
-LIVE = 'https://tlc-pune.onrender.com'
-def read(path):
-    with urllib.request.urlopen(LIVE + path, timeout=90) as r:
-        return json.load(r)
-inventory = read('/api/properties/public')
-projects = read('/api/projects')
+from mobile_browser_fixtures import inventory, projects
 assert inventory.get('ok') and len(inventory.get('items', [])) > 0
 assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
 for _ in range(40):

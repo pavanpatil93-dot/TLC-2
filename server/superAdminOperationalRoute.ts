@@ -33,7 +33,7 @@ function unavailable(reason:string){
 /** Explicit allowlist at each nested boundary; never spread repository payloads.
  * Financial output is independently constrained by the server principal. */
 export function projectOperationalDashboard(report:Report,principal:AuthenticatedPrincipal){
-  const financialAccess=(principal.role===UserRole.ADMIN||principal.role===UserRole.SUPER_ADMIN)
+  const financialAccess=principal.role===UserRole.SUPER_ADMIN
     && report.financialAccess==='permitted'?'permitted':'restricted';
   const inventory=report.inventory.state==='ready'?{
     state:'ready' as const,observedAt:report.inventory.observedAt,asOfDate:report.inventory.asOfDate,

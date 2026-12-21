@@ -45,7 +45,7 @@ export function sessionKey(s:OperationalSession|null):string|null {
     !['Commercial','All Businesses'].includes(s.division))return null;
   return JSON.stringify([s.accountId,s.generation,s.role,s.status,s.division]);
 }
-const finance=(s:OperationalSession)=>s.role===UserRole.ADMIN||s.role===UserRole.SUPER_ADMIN;
+const finance=(s:OperationalSession)=>s.role===UserRole.SUPER_ADMIN;
 const obj=(v:unknown):v is Record<string,unknown>=>typeof v==='object'&&v!==null&&!Array.isArray(v);
 const count=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const day=(v:unknown):v is string=>{
