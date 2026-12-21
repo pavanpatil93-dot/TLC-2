@@ -265,11 +265,11 @@ test('historical recovery requires separate trusted receipt, preserves new listi
     evidence(legacy),evidence({...legacy,id:'conflict',propertyCode:' cp-1 '},false)
   ]),[]);
   assert.equal(databasePublicRowsWithHistoricalRecovery([evidence(approved(),false)]).length,1);
-  // Receipt must bind both server-side audit actions and the unchanged row revision.
-  for (const fragment of ['INVENTORY_RECOVERY_PUBLICATION_APPROVED','INVENTORY_RECOVERY_RESTORE',
-    'originalPayloadDigest','payloadSha256','rowUpdatedEpoch','p.property_code','restore.created_at <= approval.created_at']) {
+  // Trusted restore provenance must bind the original payload; no second approval receipt.
+  for (const fragment of ['INVENTORY_RECOVERY_RESTORE', 'originalPayloadDigest','p.property_code','system:inventory-recovery','md5(p.payload::text)']) {
     assert.ok(historicalRecoveryPublicationRowsSql.includes(fragment));
   }
+  assert.ok(!historicalRecoveryPublicationRowsSql.includes('INVENTORY_RECOVERY_PUBLICATION_APPROVED'));
 });
 
 test('historical publication feed and authenticated details share eligibility and protect confidential fields',async()=>{
