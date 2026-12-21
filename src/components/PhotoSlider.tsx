@@ -165,13 +165,13 @@ export function PhotoSlider({
             />
             <span className="absolute bottom-2 left-3 rounded bg-black/75 px-2 py-1 text-[10px] text-white">
               {photo.isInherited
-                ? (photo.inheritedBadgeText?.includes('impression') ? photo.inheritedBadgeText : 'Building photo · Unit photos unavailable')
+                ? (photo.inheritedBadgeText?.includes('impression') ? photo.inheritedBadgeText : 'Building photo · Unit photos on request')
                 : 'Actual unit'}{' '}
               {count > 1 && ' · ' + (current + 1) + '/' + count}
             </span>
           </>
         ) : (
-          <span className="text-xs">Photograph pending verification</span>
+          <span className="text-xs">Photos on request</span>
         )}
       </button>
       {control}
