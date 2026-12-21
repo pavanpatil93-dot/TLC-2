@@ -16,10 +16,12 @@ import {
   primaryAmountForProperty,
 } from './calculations.js';
 import {
+  doesPropertyLinkToProject,
   isMediaApproved,
   matchProjectForProperty,
   suggestScopeForCategory,
 } from './projectMedia.js';
+import { isTestOrDummyProperty } from './commercialSales.js';
 import { normalizeProjectNameKey } from './projectNameKey.js';
 import { positiveRange, projectLeaseRateDisplay } from './projectRangeDisplay.js';
 import { isPublicDiscoveryRow } from './publicPropertySearch.js';
@@ -450,6 +452,38 @@ export function resolvePublicProjectCardMedia(
   };
 }
 
+export const QUICK_PUNE_LOCALITIES = [
+  'Kharadi',
+  'Viman Nagar',
+  'Baner',
+  'Hinjawadi',
+  'Kalyani Nagar',
+] as const;
+
+export function normalizeLocalityFilterKey(value?: string | null): string {
+  const clean = (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!clean) return '';
+  if (clean === 'hinjewadi') return 'hinjawadi';
+  if (clean === 'yerwada') return 'yerawada';
+  return clean;
+}
+
+export function matchesLocalityFilter(
+  projectLocality?: string | null,
+  selectedLocality?: string | null
+): boolean {
+  const target = normalizeLocalityFilterKey(selectedLocality);
+  if (!target) return true;
+  const actual = normalizeLocalityFilterKey(projectLocality);
+  if (!actual) return false;
+  if (actual === target) return true;
+  return (
+    actual.startsWith(`${target} `) ||
+    actual.includes(` ${target}`) ||
+    (target === 'hinjawadi' && actual.includes('hinjewadi'))
+  );
+}
+
 export interface ProjectPublicTelemetry {
   totalUnits: number;
   leaseCount: number;
@@ -464,6 +498,7 @@ export interface ProjectPublicTelemetry {
   leaseRentRangeText: string | null;
   leaseCarpetRateRangeText: string | null;
   salePriceRangeText: string | null;
+  yieldRangeText: string | null;
 }
 
 export function computeProjectPublicTelemetry(
@@ -488,6 +523,20 @@ export function computeProjectPublicTelemetry(
     .filter((r): r is number => r != null && Number.isFinite(r) && r > 0);
 
   const salePrices = salePriced.map((u) => primaryAmountForProperty(u));
+  const preLeasedYields = preLeasedUnits
+    .map((u) => Number(u.roiPercent))
+    .filter((roi) => Number.isFinite(roi) && roi > 0 && roi <= 35);
+
+  const formatYield = (roi: number): string => `${Number(roi.toFixed(2))}%`;
+  let yieldRangeText: string | null = null;
+  if (preLeasedYields.length > 0) {
+    const minYield = Math.min(...preLeasedYields);
+    const maxYield = Math.max(...preLeasedYields);
+    yieldRangeText =
+      minYield === maxYield
+        ? `${formatYield(minYield)} p.a.`
+        : `${formatYield(minYield)}–${formatYield(maxYield)} p.a.`;
+  }
 
   const transactionTypes: Array<'Lease' | 'Sale' | 'Pre-leased'> = [];
   if (leaseUnits.length > 0) transactionTypes.push('Lease');
@@ -524,6 +573,7 @@ export function computeProjectPublicTelemetry(
     leaseRentRangeText: positiveRange(leaseRents, (n) => formatIndianCurrency(n, true)),
     leaseCarpetRateRangeText: projectLeaseRateDisplay(leaseRatesBuiltUp),
     salePriceRangeText: positiveRange(salePrices, (n) => formatIndianCurrency(n, false)),
+    yieldRangeText,
   };
 }
 
@@ -535,12 +585,15 @@ export function matchPublicProjectProperties(
 ): PropertyItem[] {
   return properties.filter((unit) => {
     if (unit.portfolio !== 'Commercial') return false;
+    if (isTestOrDummyProperty(unit)) return false;
     if (staffViewer) {
       if (isClosedOrArchived(unit) || unit.sourceMissingFromMasterSheet) return false;
     } else if (!isPublicDiscoveryRow(unit)) {
       return false;
     }
-    if (unit.projectId) return unit.projectId === project.id;
+    if (unit.projectId) {
+      return doesPropertyLinkToProject(unit, project, allCommercialProjects);
+    }
     const matched = matchProjectForProperty(unit, allCommercialProjects as DirectoryProject[]);
     if (matched) return matched.id === project.id;
     const needle = normalizeProjectNameKey(project.officialName || '');
@@ -954,3 +1007,133 @@ export function isVerifiedPublicDeveloper(
   );
   return dev.verificationStatus === 'Verified' || linked;
 }
+
+export function matchesProjectDirectorySearch(
+  entry: Pick<PublicDirectoryEntry, 'project' | 'safeDeveloperName' | 'safeReraNumber'>,
+  query: string
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const { project, safeDeveloperName, safeReraNumber } = entry;
+  const hay = [
+    project.officialName,
+    project.alternateName,
+    safeDeveloperName,
+    project.locality,
+    normalizeLocalityFilterKey(project.locality),
+    project.sublocality,
+    project.zone,
+    project.subcategory,
+    safeReraNumber,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (hay.includes(q)) return true;
+
+  const qNormalizedLoc = normalizeLocalityFilterKey(q);
+  if (qNormalizedLoc && hay.includes(qNormalizedLoc)) return true;
+
+  const compactQ = q.replace(/[^a-z0-9]/g, '');
+  if (compactQ && safeReraNumber) {
+    const compactRera = safeReraNumber.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (compactRera.includes(compactQ)) return true;
+  }
+  return false;
+}
+
+export interface VerifiedDeveloperDirectorySummary {
+  developer: DeveloperProfile;
+  projectCount: number;
+  availableCount: number;
+  unitCount: number;
+}
+
+export function computeVerifiedDeveloperDirectorySummaries(
+  developers: readonly DeveloperProfile[],
+  eligibleEntries: readonly PublicDirectoryEntry[]
+): VerifiedDeveloperDirectorySummary[] {
+  const normalizeDev = (value?: string | null) =>
+    (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  return developers
+    .filter((dev) => isVerifiedPublicDeveloper(dev, eligibleEntries))
+    .map((dev) => {
+      const key = normalizeDev(dev.name);
+      const matchingProjects = eligibleEntries.filter(
+        (e) =>
+          (e.project.developerId && e.project.developerId === dev.id) ||
+          (e.safeDeveloperName && normalizeDev(e.safeDeveloperName) === key)
+      );
+      const availableCount = matchingProjects.filter((e) => e.telemetry.totalUnits > 0).length;
+      const unitCount = matchingProjects.reduce((sum, e) => sum + e.telemetry.totalUnits, 0);
+      return {
+        developer: dev,
+        projectCount: matchingProjects.length,
+        availableCount,
+        unitCount,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.unitCount - a.unitCount ||
+        b.availableCount - a.availableCount ||
+        b.projectCount - a.projectCount ||
+        a.developer.name.localeCompare(b.developer.name)
+    );
+}
+
+export interface PublicProjectRoutingInfo {
+  isSoldOut: boolean;
+  isTlcFallback: boolean;
+  deskName: string;
+  routingBadge: string;
+  routingHeadline: string;
+  routingDescription: string;
+}
+
+export function resolvePublicProjectRouting(
+  project: Pick<DirectoryProject, 'officialName' | 'developerStockStatus'> & {
+    publicRouting?: { mode?: string; deskName?: string; coordinatorLabel?: string };
+  }
+): PublicProjectRoutingInfo {
+  const isSoldOut = project.developerStockStatus === 'Sold Out';
+  const mode = project.publicRouting?.mode;
+  const hasAssignedSourcing = !isSoldOut && mode === 'tlc-sourcing-assigned';
+  const isTlcFallback = isSoldOut || !hasAssignedSourcing;
+  const deskName =
+    project.publicRouting?.deskName?.trim() || 'The Leasing Company — Commercial Desk';
+
+  if (isSoldOut) {
+    return {
+      isSoldOut: true,
+      isTlcFallback: true,
+      deskName,
+      routingBadge: 'Sold Out by Developer · TLC Desk',
+      routingHeadline: deskName,
+      routingDescription: `Developer primary stock in ${project.officialName} is sold out. Enquiries route directly to TLC Commercial Desk for verified resale, lease, and pre-leased options.`,
+    };
+  }
+
+  if (hasAssignedSourcing) {
+    return {
+      isSoldOut: false,
+      isTlcFallback: false,
+      deskName,
+      routingBadge: 'Authorized TLC Sourcing Desk',
+      routingHeadline: project.publicRouting?.coordinatorLabel?.trim() || deskName,
+      routingDescription: `Availability, technical specs, and guided inspections for ${project.officialName} are coordinated directly through TLC's authorized sourcing desk.`,
+    };
+  }
+
+  return {
+    isSoldOut: false,
+    isTlcFallback: true,
+    deskName,
+    routingBadge: 'TLC Authorized Project Desk',
+    routingHeadline: deskName,
+    routingDescription: `Enquiries and site visits for ${project.officialName} route directly to TLC Commercial Desk while protecting owner and client confidentiality.`,
+  };
+}
+

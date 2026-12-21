@@ -72,7 +72,8 @@ import {
   UserRole,
   VerificationStatus,
 } from '../src/types/tlc.js';
-import { matchProjectForProperty, suggestScopeForCategory } from '../src/utils/projectMedia.js';
+import { doesPropertyLinkToProject, matchProjectForProperty, suggestScopeForCategory } from '../src/utils/projectMedia.js';
+import { filterCommercialSalesInventory, type CommercialSaleDynamicFilter } from '../src/utils/commercialSales.js';
 import {
   AUTHORIZED_MASTER_SHEET_ID,
   getSafeIntegrationStatus,
@@ -118,6 +119,7 @@ import {
   isReverificationCandidate,
   isApprovedPropertyMedia,
   isVerifiedPublicAvailable,
+  isVerifiedPublicAvailableForView,
   projectBrokerProfile,
   projectBrokerRequirement,
   projectConfidentialPropertyVault,
@@ -933,10 +935,32 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch(err) { handleRouteError(res,err); }
   });
 
-  app.get('/api/properties/public', async (_req, res) => {
+  app.get('/api/properties/public', async (req, res) => {
     try {
+      const includeLandOrPlot = req.query.includeLandOrPlot === 'true' || req.query.includeLandOrPlot === '1';
+      const rawSaleFilter = typeof req.query.saleFilter === 'string' ? req.query.saleFilter.trim() : '';
+      const validSaleFilters = new Set<CommercialSaleDynamicFilter>([
+        'All',
+        'Resale',
+        'Developer Sales',
+        'Under Construction',
+        'Ready Properties',
+        'Pre-Leased Investments',
+        'Direct Owner',
+        'Direct Developer',
+      ]);
       const all = await publicDb.listProperties();
-      const verifiedPublic = all.filter(isVerifiedPublicAvailable).map(projectPublicProperty);
+      let filtered = all.filter((item) =>
+        isVerifiedPublicAvailableForView(item, { includeLandOrPlot })
+      );
+      if (rawSaleFilter && validSaleFilters.has(rawSaleFilter as CommercialSaleDynamicFilter)) {
+        filtered = filterCommercialSalesInventory(filtered, {
+          filter: rawSaleFilter as CommercialSaleDynamicFilter,
+          includeLandOrPlot,
+          publicOnly: true,
+        });
+      }
+      const verifiedPublic = filtered.map(projectPublicProperty);
       res.json({
         ok: true,
         count: verifiedPublic.length,
@@ -2590,9 +2614,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
       const matchingProject = projects.find(item => item.id === project.id) ?? project;
+      const commercialProjects = projects.filter(row => row.division === 'Commercial');
       const publicUnits = allProps.filter(p => {
-        if (!isVerifiedPublicAvailable(p) || (p.projectId && p.projectId !== project.id)) return false;
-        return matchProjectForProperty(p, projects.filter(row => row.division === 'Commercial'))?.id === matchingProject.id;
+        if (!isVerifiedPublicAvailable(p)) return false;
+        if (p.projectId) {
+          return doesPropertyLinkToProject(p, matchingProject, commercialProjects);
+        }
+        return matchProjectForProperty(p, commercialProjects)?.id === matchingProject.id;
       }).map(projectPublicProperty);
 
       const approvedCentral = mediaAll.filter((m) => {
@@ -2606,11 +2634,41 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         linkedPropertyCount: publicUnits.length,
       });
 
+      const isSoldOut = project.developerStockStatus === 'Sold Out';
+      let hasAssignedSourcingManager = false;
+      if (!isSoldOut && db.isConfigured() && typeof db.listPrivateProjectContactRows === 'function') {
+        const contactRows = await db.listPrivateProjectContactRows([project.id]).catch(() => []);
+        const row = contactRows.find((r) => r.project_id === project.id);
+        if (row && Array.isArray(row.contacts)) {
+          hasAssignedSourcingManager = row.contacts.some(
+            (c) =>
+              Boolean(c && typeof c === 'object' && (c as { role?: string }).role === 'Sourcing manager')
+          );
+        }
+      }
+
+      const publicRouting = isSoldOut
+        ? {
+            mode: 'tlc-sold-out' as const,
+            deskName: 'The Leasing Company — Commercial Desk',
+          }
+        : hasAssignedSourcingManager
+          ? {
+              mode: 'tlc-sourcing-assigned' as const,
+              deskName: 'The Leasing Company — Authorized Sourcing Desk',
+              coordinatorLabel: 'TLC Authorized Sourcing Coordinator',
+            }
+          : {
+              mode: 'tlc-desk-fallback' as const,
+              deskName: 'The Leasing Company — Commercial Desk',
+            };
+
       res.json({
         ok: true,
         project: {
           ...publicProject,
           canonicalSlug: buildCanonicalProjectSlug(project),
+          publicRouting,
         },
         completeness: {
           score: publicCompleteness.score,

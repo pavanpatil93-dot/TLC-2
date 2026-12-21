@@ -10,27 +10,22 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import {
-  DirectoryProject,
-  PropertyItem,
-  UserRole,
-} from '../types/tlc';
+import { DirectoryProject, PropertyItem } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard } from '../components/ProjectCard';
-import { ProjectQuickViewModal } from '../components/ProjectQuickViewModal';
-import { AdminProjectManagementWorkspace } from '../components/AdminProjectManagementWorkspace';
 import {
   buildPublicDirectoryEntries,
-  computeProjectPublicTelemetry,
-  isVerifiedPublicDeveloper,
-  matchPublicProjectProperties,
+  computeVerifiedDeveloperDirectorySummaries,
+  matchesLocalityFilter,
+  matchesProjectDirectorySearch,
+  normalizeLocalityFilterKey,
+  QUICK_PUNE_LOCALITIES,
   type PublicDirectoryEntry,
 } from '../utils/projectDirectoryClassifier';
-import { getProjectWorkspaceCapabilities } from '../utils/projectManagementWorkspace';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 
 interface ProjectDirectoryScreenProps {
-  onOpenProperty: (p: PropertyItem) => void;
+  onOpenProperty?: (p: PropertyItem) => void;
   onShareProject?: (project: DirectoryProject, verifiedUnitsCount: number) => void;
 }
 
@@ -41,29 +36,14 @@ function normalizeDevName(value?: string | null): string {
   return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
-  onOpenProperty,
-  onShareProject,
-}) => {
+export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () => {
   const {
     projects,
     developers,
     properties,
     centralMediaLibrary,
     openProjectPage,
-    openPropertyPage,
-    setFilter,
-    setRoute,
-    isStaffSession,
-    portalView,
-    activeAccount,
   } = useTlcStore();
-
-  const workspaceCapabilities = useMemo(
-    () => getProjectWorkspaceCapabilities(activeAccount.role, activeAccount.status, portalView),
-    [activeAccount.role, activeAccount.status, portalView]
-  );
-  const [workspaceMode, setWorkspaceMode] = useState<'management' | 'public'>('management');
 
   const [tab, setTab] = useState<DirectoryTab>('available');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -80,9 +60,6 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(48);
 
-  // Admin preview modal state (used only inside Admin Project Management preview)
-  const [adminPreviewProject, setAdminPreviewProject] = useState<DirectoryProject | null>(null);
-
   const directoryData = useMemo(
     () => buildPublicDirectoryEntries(projects, properties, centralMediaLibrary, false),
     [projects, properties, centralMediaLibrary]
@@ -90,11 +67,17 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 
   // Filter options dynamically derived from eligible commercial buildings (never hardcoded)
   const localityOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const entry of directoryData.allCommercialBuildings) {
-      if (entry.project.locality?.trim()) set.add(entry.project.locality.trim());
+    const map = new Map<string, string>();
+    for (const loc of QUICK_PUNE_LOCALITIES) {
+      map.set(normalizeLocalityFilterKey(loc), loc);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    for (const entry of directoryData.allCommercialBuildings) {
+      const clean = entry.project.locality?.trim();
+      if (!clean) continue;
+      const key = normalizeLocalityFilterKey(clean);
+      if (!map.has(key)) map.set(key, clean);
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
   }, [directoryData.allCommercialBuildings]);
 
   const categoryOptions = useMemo(() => {
@@ -125,26 +108,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [directoryData.allCommercialBuildings]);
 
-  const verifiedDevelopers = useMemo(() => {
-    const eligible = directoryData.allCommercialBuildings;
-    return developers
-      .filter((dev) => isVerifiedPublicDeveloper(dev, eligible))
-      .map((dev) => {
-        const key = normalizeDevName(dev.name);
-        const matchingProjects = eligible.filter(
-          (e) =>
-            (e.project.developerId && e.project.developerId === dev.id) ||
-            (e.safeDeveloperName && normalizeDevName(e.safeDeveloperName) === key)
-        );
-        const availableCount = matchingProjects.filter((e) => e.telemetry.totalUnits > 0).length;
-        return {
-          developer: dev,
-          projectCount: matchingProjects.length,
-          availableCount,
-        };
-      })
-      .sort((a, b) => b.availableCount - a.availableCount || b.projectCount - a.projectCount || a.developer.name.localeCompare(b.developer.name));
-  }, [developers, directoryData.allCommercialBuildings]);
+  const verifiedDevelopers = useMemo(
+    () =>
+      computeVerifiedDeveloperDirectorySummaries(
+        developers,
+        directoryData.allCommercialBuildings
+      ),
+    [developers, directoryData.allCommercialBuildings]
+  );
 
   const filteredDevelopers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -162,7 +133,6 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       : directoryData.allCommercialBuildings;
 
   const filteredEntries = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return activeBaseEntries.filter((entry) => {
       const { project, telemetry, safeDeveloperName } = entry;
 
@@ -172,7 +142,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       if (verifiedOnly && project.verificationStatus !== 'Developer Verified') {
         return false;
       }
-      if (localityFilter && project.locality.trim().toLowerCase() !== localityFilter.toLowerCase()) {
+      if (localityFilter && !matchesLocalityFilter(project.locality, localityFilter)) {
         return false;
       }
       if (
@@ -191,20 +161,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
       ) {
         return false;
       }
-      if (q) {
-        const hay = [
-          project.officialName,
-          project.alternateName,
-          safeDeveloperName,
-          project.locality,
-          project.sublocality,
-          project.zone,
-          project.subcategory,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (search && !matchesProjectDirectorySearch(entry, search)) {
+        return false;
       }
       return true;
     });
@@ -261,60 +219,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     }
   };
 
-  // Preserve Admin Project Management Workspace seamlessly for staff & verified developers
-  if (workspaceCapabilities.canViewWorkspace && workspaceMode === 'management') {
-    const commercialProjects = projects.filter((p) => p.division === 'Commercial');
-    return (
-      <div className="space-y-4">
-        <AdminProjectManagementWorkspace
-          onOpenPublicPreview={(prj) => setAdminPreviewProject(prj)}
-          onSwitchToPublicView={() => {
-            setTab('available');
-            setWorkspaceMode('public');
-          }}
-          onOpenDevelopersTab={() => {
-            setTab('developers');
-            setWorkspaceMode('public');
-          }}
-        />
-        {adminPreviewProject &&
-          (() => {
-            const allUnits = matchPublicProjectProperties(
-              adminPreviewProject,
-              properties,
-              commercialProjects,
-              isStaffSession && portalView === 'admin'
-            );
-            const telemetry = computeProjectPublicTelemetry(adminPreviewProject, allUnits);
-            return (
-              <ProjectQuickViewModal
-                project={adminPreviewProject}
-                units={allUnits}
-                stats={{
-                  totalUnits: telemetry.totalUnits,
-                  leaseCount: telemetry.leaseCount,
-                  saleCount: telemetry.saleCount + telemetry.preLeasedCount,
-                  verifiedCount: telemetry.verifiedCount,
-                  carpetRangeText: telemetry.carpetRangeText,
-                  leaseRentRangeText: telemetry.leaseRentRangeText,
-                  leaseCarpetRateRangeText: telemetry.leaseCarpetRateRangeText,
-                  salePriceRangeText: telemetry.salePriceRangeText,
-                }}
-                onClose={() => setAdminPreviewProject(null)}
-                onOpenFullPage={(prj) => openProjectPage(prj)}
-                onOpenUnitQuickView={(unit) => onOpenProperty(unit)}
-                onOpenUnitFullPage={(unit) => openPropertyPage(unit)}
-                onShareProject={onShareProject}
-                onOpenInExplorer={(prj) => {
-                  setFilter((f) => ({ ...f, query: prj.officialName }));
-                  setRoute('explore');
-                }}
-              />
-            );
-          })()}
-      </div>
-    );
-  }
+  const handleQuickLocalityClick = (locality: string) => {
+    const isSame = normalizeLocalityFilterKey(localityFilter) === normalizeLocalityFilterKey(locality);
+    setLocalityFilter(isSame ? '' : locality);
+    if (tab === 'developers') {
+      setTab('available');
+    }
+  };
 
   const totalLiveUnits = directoryData.availableProjects.reduce(
     (sum, item) => sum + item.telemetry.totalUnits,
@@ -323,22 +234,6 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* Admin Public Preview Banner */}
-      {workspaceCapabilities.canViewWorkspace && (
-        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#171C20] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-[#444D52] dark:text-[#C5CDD2]">
-            Viewing <strong>Public Commercial Projects Directory</strong> ({tab === 'available' ? 'Available Projects' : tab === 'all-buildings' ? 'All Commercial Buildings' : 'Developers'}).
-          </span>
-          <button
-            type="button"
-            onClick={() => setWorkspaceMode('management')}
-            className="min-h-10 px-3 rounded-lg bg-[#E96932] text-[#121619] font-semibold whitespace-nowrap"
-          >
-            Back to Project Management Workspace
-          </button>
-        </div>
-      )}
-
       {/* Editorial Commercial Projects Header */}
       <header className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
@@ -347,10 +242,10 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               Pune Commercial Directory
             </p>
             <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-              Commercial Projects &amp; Business Parks
+              Commercial Projects in Pune
             </h1>
             <p className="text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8] max-w-2xl leading-relaxed">
-              Verified commercial developments, IT parks, and retail hubs across Pune&apos;s prime corridors — compare available lease, outright sale, and pre-leased inventory or request off-market availability.
+              Discover verified commercial buildings and live availability
             </p>
           </div>
 
@@ -360,7 +255,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 {directoryData.availableProjects.length}
               </div>
               <div className="text-[10px] sm:text-[11px] leading-tight text-[#646D72] dark:text-[#9AA3A8]">
-                With Live Availability
+                Available Projects
               </div>
             </div>
             <div className="hidden sm:block h-7 w-px bg-[#E6E3DD] dark:bg-[#272E34]" aria-hidden="true" />
@@ -414,7 +309,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 type="button"
                 aria-pressed={tab === item.id}
                 onClick={() => setTab(item.id)}
-                className={`min-h-11 px-3 sm:px-3.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`min-h-11 px-3 sm:px-3.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   tab === item.id
                     ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                     : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
@@ -427,15 +322,15 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
           </nav>
 
           <div className="flex items-center gap-2 min-w-0">
-            <div className="relative flex-1 lg:w-72 min-w-0">
+            <div className="relative flex-1 lg:w-[348px] min-w-0">
               <Search
                 className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
               />
               <input
                 type="search"
-                aria-label="Search project, developer or locality"
-                placeholder="Search project, developer or locality"
+                aria-label="Search project, developer, locality or RERA number"
+                placeholder="Search project, developer, locality, RERA"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-9 pr-3 text-base sm:text-sm text-[#202629] dark:text-[#F5F5F2] placeholder:text-[#737C82] focus-visible:outline-2 focus-visible:outline-[#E96932]"
@@ -448,7 +343,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                   type="button"
                   onClick={() => setMobileFiltersOpen((v) => !v)}
                   aria-expanded={mobileFiltersOpen}
-                  className="lg:hidden inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold shrink-0"
+                  className="lg:hidden inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold shrink-0 whitespace-nowrap"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
@@ -464,7 +359,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                     aria-label="Grid view"
                     aria-pressed={viewMode === 'grid'}
                     onClick={() => setViewMode('grid')}
-                    className={`min-h-10 min-w-10 inline-flex items-center justify-center rounded-md transition-colors ${
+                    className={`min-h-11 min-w-11 inline-flex items-center justify-center rounded-md transition-colors ${
                       viewMode === 'grid'
                         ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                         : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -477,7 +372,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                     aria-label="List view"
                     aria-pressed={viewMode === 'list'}
                     onClick={() => setViewMode('list')}
-                    className={`min-h-10 min-w-10 inline-flex items-center justify-center rounded-md transition-colors ${
+                    className={`min-h-11 min-w-11 inline-flex items-center justify-center rounded-md transition-colors ${
                       viewMode === 'list'
                         ? 'bg-white dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
                         : 'text-[#646D72] dark:text-[#9AA3A8]'
@@ -489,6 +384,36 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               </>
             )}
           </div>
+        </div>
+
+        {/* Quick Locality Filters */}
+        <div
+          role="group"
+          aria-label="Popular Pune commercial corridors"
+          className="flex flex-wrap items-center gap-2 pt-1"
+        >
+          <span className="text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8] mr-1">
+            Key Micro-Markets:
+          </span>
+          {QUICK_PUNE_LOCALITIES.map((loc) => {
+            const active =
+              normalizeLocalityFilterKey(localityFilter) === normalizeLocalityFilterKey(loc);
+            return (
+              <button
+                key={loc}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleQuickLocalityClick(loc)}
+                className={`min-h-11 px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] hover:border-[#B84514]'
+                }`}
+              >
+                {loc}
+              </button>
+            );
+          })}
         </div>
       </header>
 
@@ -587,26 +512,31 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#F0EDE7] dark:border-[#232A30] text-xs">
             <div className="flex flex-wrap items-center gap-4">
-              {tab === 'all-buildings' && (
-                <label className="inline-flex items-center gap-2 min-h-9 cursor-pointer text-[#202629] dark:text-[#F5F5F2]">
-                  <input
-                    type="checkbox"
-                    checked={availableOnly}
-                    onChange={(e) => setAvailableOnly(e.target.checked)}
-                    className="h-4 w-4 accent-[#E96932]"
-                  />
-                  <span className="font-medium">Available inventory only</span>
-                </label>
-              )}
+              <label className="inline-flex items-center gap-2 min-h-11 cursor-pointer text-[#202629] dark:text-[#F5F5F2]">
+                <input
+                  type="checkbox"
+                  checked={tab === 'available' || availableOnly}
+                  onChange={(e) => {
+                    if (tab === 'available' && !e.target.checked) {
+                      setTab('all-buildings');
+                      setAvailableOnly(false);
+                    } else {
+                      setAvailableOnly(e.target.checked);
+                    }
+                  }}
+                  className="h-4 w-4 accent-[#E96932]"
+                />
+                <span className="font-medium">Available inventory only</span>
+              </label>
 
-              <label className="inline-flex items-center gap-2 min-h-9 cursor-pointer text-[#202629] dark:text-[#F5F5F2]">
+              <label className="inline-flex items-center gap-2 min-h-11 cursor-pointer text-[#202629] dark:text-[#F5F5F2]">
                 <input
                   type="checkbox"
                   checked={verifiedOnly}
                   onChange={(e) => setVerifiedOnly(e.target.checked)}
                   className="h-4 w-4 accent-[#E96932]"
                 />
-                <span className="font-medium">Developer verified only</span>
+                <span className="font-medium">Verified projects only</span>
               </label>
             </div>
 
@@ -615,13 +545,13 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                 <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">
                   {filteredEntries.length}
                 </strong>{' '}
-                {tab === 'available' ? 'projects with availability' : 'commercial buildings'}
+                {tab === 'available' || availableOnly ? 'available projects' : 'commercial buildings'}
               </span>
               {(search || activeFilterCount > 0) && (
                 <button
                   type="button"
                   onClick={clearAllFilters}
-                  className="inline-flex items-center gap-1 min-h-9 px-2.5 rounded-md font-semibold text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
+                  className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg font-semibold text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] whitespace-nowrap"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Reset</span>
@@ -647,7 +577,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredDevelopers.map(({ developer, projectCount, availableCount }) => (
+              {filteredDevelopers.map(({ developer, projectCount, availableCount, unitCount }) => (
                 <article
                   key={developer.id}
                   className="flex flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3"
@@ -685,11 +615,14 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                         {projectCount}
                       </span>{' '}
                       Project{projectCount === 1 ? '' : 's'}
-                      {availableCount > 0 && (
+                      {unitCount > 0 ? (
                         <span className="text-[#B84514] dark:text-[#F48A5D]">
-                          {' '}· {availableCount} Live
+                          {' '}·{' '}
+                          <span className="font-mono-num font-bold">{unitCount}</span> Live Unit
+                          {unitCount === 1 ? '' : 's'}
+                          {availableCount > 0 ? ` (${availableCount} Active)` : ''}
                         </span>
-                      )}
+                      ) : null}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -698,7 +631,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                           href={developer.websiteUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                          className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
                         >
                           <span>Website</span>
                           <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -709,11 +642,11 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
                           type="button"
                           onClick={() => {
                             setDeveloperFilter(developer.name);
-                            setTab('all-buildings');
+                            setTab(availableCount > 0 ? 'available' : 'all-buildings');
                           }}
-                          className="min-h-10 px-3 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-xs font-semibold text-[#121619]"
+                          className="min-h-11 px-3 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-xs font-semibold text-[#121619] whitespace-nowrap"
                         >
-                          View Buildings
+                          {availableCount > 0 ? 'View Projects' : 'View Buildings'}
                         </button>
                       )}
                     </div>
@@ -738,7 +671,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#157A3D] hover:bg-[#116631] px-4 text-xs font-semibold text-white transition-colors"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#157A3D] hover:bg-[#116631] px-4 text-xs font-semibold text-white transition-colors whitespace-nowrap"
             >
               <WhatsAppIcon className="w-4 h-4" />
               <span>Discuss Partnership on WhatsApp</span>

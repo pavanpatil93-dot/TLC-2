@@ -17,6 +17,11 @@ import {
   parseClientRequirementText,
 } from '../../src/utils/matching.js';
 import { isPricePrivate } from '../../src/utils/publicPrice.js';
+import {
+  isCommercialLandOrPlot,
+  isPreLeasedInvestmentBlockedFromPublic,
+  isTestOrDummyProperty,
+} from '../../src/utils/commercialSales.js';
 import { invokeGeminiStructuredJson, type GeminiInteractionsClient } from './client.js';
 import { type GeminiRuntimeConfig } from './config.js';
 import {
@@ -463,6 +468,7 @@ export interface MatchRequirementsOptions {
   inventory: readonly PropertyItem[];
   tolerancePercent?: number;
   includeNearby?: boolean;
+  includeLandOrPlot?: boolean;
   limit?: number;
   config?: GeminiRuntimeConfig;
   clientOverride?: GeminiInteractionsClient;
@@ -506,8 +512,16 @@ export async function matchCommercialInventory(
   const includeNearby = options.includeNearby ?? true;
   const limit = Math.min(25, Math.max(1, options.limit ?? 10));
 
+  const allowLandOrPlot =
+    options.includeLandOrPlot === true || parsedRequirement.assetClass === 'Commercial Land';
+
   const commercialActive = options.inventory.filter(
-    (p) => p.portfolio === 'Commercial' && !isClosedOrArchived(p)
+    (p) =>
+      p.portfolio === 'Commercial' &&
+      !isClosedOrArchived(p) &&
+      !isTestOrDummyProperty(p) &&
+      !isPreLeasedInvestmentBlockedFromPublic(p) &&
+      (allowLandOrPlot || !isCommercialLandOrPlot(p))
   );
 
   const scored: RequirementMatchCandidateResult[] = [];

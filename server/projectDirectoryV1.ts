@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import type { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc.js';
 import { normalizeProjectNameKey } from '../src/utils/projectNameKey.js';
-import { matchProjectForProperty } from '../src/utils/projectMedia.js';
+import { doesPropertyLinkToProject, matchProjectForProperty } from '../src/utils/projectMedia.js';
+import { isTestOrDummyProperty } from '../src/utils/commercialSales.js';
 import { approvedRecord, isPrivateProjectDraft, projectDraftDuplicate } from './projectDraft.js';
 import { isProjectPubliclyVisible, evaluateProjectArchiveEligibility } from './projectCleanup.js';
 
@@ -231,7 +232,8 @@ export function countLinkedPropertiesForProject(
     ].filter(Boolean)
   );
   return properties.filter((unit) => {
-    if (unit.projectId) return unit.projectId === project.id;
+    if (isTestOrDummyProperty(unit)) return false;
+    if (unit.projectId) return doesPropertyLinkToProject(unit, project, commercialProjects);
     const matched = matchProjectForProperty(unit, commercialProjects);
     if (matched) return matched.id === project.id;
     const unitKey = normalizeProjectNameKey(unit.projectName || '');

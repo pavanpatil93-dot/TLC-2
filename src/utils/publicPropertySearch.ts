@@ -1,4 +1,9 @@
 import { ArchiveStatus, AvailabilityStatus, InventoryTab, VerificationStatus, type PropertyItem } from '../types/tlc.js';
+import {
+  isCommercialLandOrPlot,
+  isPreLeasedInvestmentBlockedFromPublic,
+  isTestOrDummyProperty,
+} from './commercialSales.js';
 
 const PUBLIC_TABS = new Set<InventoryTab>([InventoryTab.OFFICE_LEASE, InventoryTab.OFFICE_OUTRIGHT, InventoryTab.SHOP_LEASE, InventoryTab.SHOP_OUTRIGHT, InventoryTab.PRE_LEASED]);
 const PUBLIC_AVAILABILITY = new Set<AvailabilityStatus>([AvailabilityStatus.AVAILABLE, AvailabilityStatus.ON_HOLD, AvailabilityStatus.UNDER_NEGOTIATION, AvailabilityStatus.TOKEN_RECEIVED]);
@@ -29,7 +34,10 @@ export function matchesPublicSearch(query: string, fields: readonly string[]): b
  * authoritative; never use this as an authorization or publication decision.
  * Reverification projections must not become public results or shortlist rows.
  */
-export function isPublicDiscoveryRow(p: PropertyItem): boolean {
+export function isPublicDiscoveryRowForView(
+  p: PropertyItem,
+  options: { includeLandOrPlot?: boolean } = {}
+): boolean {
   if (p.portfolio !== 'Commercial' || !PUBLIC_TABS.has(p.tab)) return false;
   if ('availabilityRequiresReconfirmation' in p) return false;
   if (p.archiveStatus !== ArchiveStatus.ACTIVE || p.sourceMissingFromMasterSheet || p.approvalStatus !== 'Approved') return false;
@@ -38,8 +46,14 @@ export function isPublicDiscoveryRow(p: PropertyItem): boolean {
   if (p.priceMode==='on-request') {
     if ([p.priceOrRent,p.rent,p.priceSale,p.roiPercent,p.deposit,p.agreementValue].some(v=>v!=null) || p.depositText) return false;
   } else if ((p.priceMode!==undefined && p.priceMode!=='public') || !Number.isFinite(p.priceOrRent) || p.priceOrRent<=0) return false;
-  if (![p.carpetAreaSqFt, p.builtUpAreaSqFt, p.saleableAreaSqFt].some(area => typeof area === 'number' && Number.isFinite(area) && area > 0)) return false;
-  if (/^TEST[-_\s]/i.test(p.propertyCode.trim()) || /^\s*TEST\s+SAMPLE\b/i.test(p.projectName)) return false;
+  const hasArea =
+    [p.carpetAreaSqFt, p.builtUpAreaSqFt, p.saleableAreaSqFt].some(area => typeof area === 'number' && Number.isFinite(area) && area > 0) ||
+    (options.includeLandOrPlot === true &&
+      [p.landAreaGuntha, p.landAreaAcres].some(area => typeof area === 'number' && Number.isFinite(area) && area > 0));
+  if (!hasArea) return false;
+  if (isTestOrDummyProperty(p)) return false;
+  if (isPreLeasedInvestmentBlockedFromPublic(p)) return false;
+  if (options.includeLandOrPlot !== true && isCommercialLandOrPlot(p)) return false;
   // Public projection shape: reject raw/privileged rows instead of attempting
   // to sanitize them on the client. This is defense in depth, not provenance.
   if (p.ownerName !== 'TLC Protected Owner' || p.ownerPhone !== '' || p.unitNumber !== '' || p.remarks !== '' ||
@@ -49,8 +63,12 @@ export function isPublicDiscoveryRow(p: PropertyItem): boolean {
   return p.verificationStatus === VerificationStatus.VERIFIED && p.source === 'TLC Verified Inventory';
 }
 
+export function isPublicDiscoveryRow(p: PropertyItem): boolean {
+  return isPublicDiscoveryRowForView(p, { includeLandOrPlot: false });
+}
+
 export function discoveryRows(rows: readonly PropertyItem[], isStaff: boolean): readonly PropertyItem[] {
-  return isStaff ? rows : rows.filter(isPublicDiscoveryRow);
+  return isStaff ? rows.filter((p) => !isTestOrDummyProperty(p)) : rows.filter(isPublicDiscoveryRow);
 }
 
 /** Local relevance only; never an investment/availability or CRM matching score. */

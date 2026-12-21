@@ -1047,7 +1047,13 @@ export const tlcApi = {
   async getPublicProjectDetail(idOrSlug: string) {
     return apiRequest<{
       ok: boolean;
-      project: DirectoryProject;
+      project: DirectoryProject & {
+        publicRouting?: {
+          mode?: 'tlc-sold-out' | 'tlc-sourcing-assigned' | 'tlc-desk-fallback';
+          deskName?: string;
+          coordinatorLabel?: string;
+        };
+      };
       centralMedia: PropertyMediaItem[];
       properties: PropertyItem[];
     }>(`/api/public/projects/${encodeURIComponent(idOrSlug)}`);

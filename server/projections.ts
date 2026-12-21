@@ -15,6 +15,12 @@ import {
 import { AuthenticatedPrincipal, isApprovalRole, isStaffRole } from './roles.js';
 import { primaryAmountForProperty } from '../src/utils/calculations.js';
 
+import {
+  isCommercialLandOrPlot,
+  isPreLeasedInvestmentBlockedFromPublic,
+  isTestOrDummyProperty,
+} from '../src/utils/commercialSales.js';
+
 const CLOSED_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.LEASED,
   AvailabilityStatus.SOLD,
@@ -40,18 +46,15 @@ const CONFIRMED_LIVE_AVAILABILITY = new Set<AvailabilityStatus>([
 ]);
 
 export function isTestOrDummyListing(
-  item: Pick<PropertyItem, 'propertyCode' | 'projectName' | 'remarks'>
+  item: Pick<PropertyItem, 'propertyCode' | 'projectName' | 'remarks'> & { id?: string }
 ): boolean {
-  const code = String(item.propertyCode || '').trim();
-  const project = String(item.projectName || '').trim();
-  const remarks = String(item.remarks || '').trim();
-  if (/^TEST[-_\s]/i.test(code)) return true;
-  if (/^\s*TEST\s+SAMPLE\b/i.test(project)) return true;
-  if (/DUMMY\s+TEST\s+LISTING|SAFE\s+TO\s+DELETE/i.test(remarks)) return true;
-  return false;
+  return isTestOrDummyProperty(item);
 }
 
-export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
+export function isVerifiedPublicAvailableForView(
+  item: PropertyItem,
+  options: { includeLandOrPlot?: boolean } = {}
+): boolean {
   if (item.portfolio !== 'Commercial' || !COMMERCIAL_TABS.has(item.tab) ||
       item.archiveStatus !== ArchiveStatus.ACTIVE || !item.id?.trim() || !item.propertyCode?.trim()) return false;
   if (isTestOrDummyListing(item)) return false;
@@ -62,19 +65,28 @@ export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
   // including an approved WhatsApp import, cannot substitute for verification.
   if (item.verificationStatus !== VerificationStatus.VERIFIED) return false;
   if (!CONFIRMED_LIVE_AVAILABILITY.has(item.availabilityStatus)) return false;
+  if (isPreLeasedInvestmentBlockedFromPublic(item)) return false;
+  if (options.includeLandOrPlot !== true && isCommercialLandOrPlot(item)) return false;
   if (!item.projectName?.trim() || !item.location?.trim()) return false;
   const hasArea =
     Number(item.carpetAreaSqFt || 0) > 0 ||
     Number(item.builtUpAreaSqFt || 0) > 0 ||
-    Number(item.saleableAreaSqFt || 0) > 0;
+    Number(item.saleableAreaSqFt || 0) > 0 ||
+    (options.includeLandOrPlot === true &&
+      (Number(item.landAreaGuntha || 0) > 0 || Number(item.landAreaAcres || 0) > 0));
   if (!hasArea || !Number.isFinite(item.priceOrRent) || item.priceOrRent <= 0 || primaryAmountForProperty({...item,priceMode:'public'}) !== item.priceOrRent) return false;
   return true;
+}
+
+export function isVerifiedPublicAvailable(item: PropertyItem): boolean {
+  return isVerifiedPublicAvailableForView(item, { includeLandOrPlot: false });
 }
 
 export function isReverificationCandidate(item: PropertyItem): boolean {
   if (isTestOrDummyListing(item)) return false;
   if (isClosedProperty(item)) return false;
   if (item.sourceMissingFromMasterSheet) return false;
+  if (item.requiresSuperAdminReview === true) return true;
   return item.verificationStatus !== VerificationStatus.VERIFIED;
 }
 
@@ -88,7 +100,9 @@ const publicPropertyFields = [
   'googleMapsUrl','brochureName','videoUrl','projectId','developerName','buildingGrade',
   'frontageFt','roadWidthFt','powerLoadKw','ceilingHeightFt','leaseTenureMonths','noticePeriodMonths',
   'rentFreeDays','agreementValue','stampDutyPercent','gstApplicable','gstIncluded','bathrooms','balconies','facing',
-  'landAreaGuntha','landAreaAcres','fsiPotential','zoningType','approvalStatus','lastUpdated','isBuilderStock'
+  'landAreaGuntha','landAreaAcres','fsiPotential','zoningType','approvalStatus','lastUpdated','isBuilderStock',
+  'saleSourceType','saleInventoryType','constructionStatus','occupancyStatus',
+  'reraRegistrationNo','reraPossessionDate','constructionMilestone','paymentPlan'
 ] as const satisfies readonly (keyof PropertyItem)[];
 
 export function isApprovedPropertyMedia(property: PropertyItem, media: PropertyMediaItem): boolean {

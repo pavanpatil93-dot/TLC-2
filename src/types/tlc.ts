@@ -186,6 +186,33 @@ export interface UserAccount {
   lastLoginAt?: string;
 }
 
+export type CommercialSaleSourceType =
+  | 'Direct Owner'
+  | 'Channel Partner / Broker'
+  | 'Developer / Builder'
+  | 'Corporate / Institutional'
+  | 'To Confirm';
+
+export type CommercialSaleInventoryType =
+  | 'Resale'
+  | 'Developer Stock'
+  | 'To Confirm';
+
+export type PropertyConstructionStatus =
+  | 'Pre-Launch'
+  | 'New Launch'
+  | 'Under Construction'
+  | 'Ready for Possession'
+  | 'Completed / OC Received'
+  | 'To Confirm';
+
+export type PropertyOccupancyStatus =
+  | 'Vacant'
+  | 'Owner Occupied'
+  | 'Tenant Occupied'
+  | 'Not Applicable'
+  | 'To Confirm';
+
 export interface PropertyItem {
   id: string;
   propertyCode: string;
@@ -284,6 +311,16 @@ export interface PropertyItem {
   lastUpdated: string;
   isFavorite?: boolean;
   isBuilderStock?: boolean;
+  saleSourceType?: CommercialSaleSourceType;
+  saleInventoryType?: CommercialSaleInventoryType;
+  constructionStatus?: PropertyConstructionStatus;
+  occupancyStatus?: PropertyOccupancyStatus;
+  reraRegistrationNo?: string;
+  reraPossessionDate?: string;
+  constructionMilestone?: string;
+  paymentPlan?: string;
+  requiresSuperAdminReview?: boolean;
+  superAdminReviewReason?: string;
 }
 
 export type CrmClientType = 'Direct Client' | 'Broker / CP' | 'Owner';

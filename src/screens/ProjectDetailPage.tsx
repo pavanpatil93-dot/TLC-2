@@ -14,41 +14,43 @@ import {
   Phone,
   ShieldAlert,
   ShieldCheck,
+  UserCheck,
 } from 'lucide-react';
 import {
-  AreaRateBasis,
   DirectoryProject,
-  InventoryTab,
   PropertyItem,
   PropertyMediaItem,
-  VerificationStatus,
 } from '../types/tlc';
 import { tlcApi } from '../lib/apiClient';
+import { resolveProjectPageMedia } from '../utils/projectMedia';
 import {
-  calculateRateForBasis,
-  formatIndianCurrency,
-  formatNumber,
-  isClosedOrArchived,
-  isRentalTab,
-  primaryAmountForProperty,
-} from '../utils/calculations';
-import {
-  matchProjectForProperty,
-  resolveProjectPageMedia,
-} from '../utils/projectMedia';
-import {
+  computeProjectPublicTelemetry,
   getProjectMapPreviewInfo,
+  matchPublicProjectProperties,
+  resolvePublicProjectRouting,
   sanitizePublicDeveloperName,
   sanitizePublicReraNumber,
   validateProjectAreaRange,
 } from '../utils/projectDirectoryClassifier';
-import { projectLeaseRateDisplay } from '../utils/projectRangeDisplay';
 import { getCanonicalProjectUrl } from '../utils/whatsapp';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
-import { ProjectUnitMatrix } from '../components/ProjectUnitMatrix';
+import {
+  ProjectTransactionTab,
+  ProjectUnitMatrix,
+} from '../components/ProjectUnitMatrix';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
+
+type PublicRoutingMeta = {
+  mode?: 'tlc-sold-out' | 'tlc-sourcing-assigned' | 'tlc-desk-fallback';
+  deskName?: string;
+  coordinatorLabel?: string;
+};
+
+type FetchedPublicProject = DirectoryProject & {
+  publicRouting?: PublicRoutingMeta;
+};
 
 interface ProjectDetailPageProps {
   onShareProject: (project: DirectoryProject, verifiedUnitsCount: number) => void;
@@ -57,31 +59,29 @@ interface ProjectDetailPageProps {
 
 export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   onShareProject,
-  onOpenProperty,
 }) => {
   const {
     selectedProjectSlug,
     projects,
+    developers,
     properties,
     centralMediaLibrary,
     activeReferral,
     myReferralToken,
-    isStaffSession,
-    portalView,
     setRoute,
     setFilter,
     openPropertyPage,
     notify,
   } = useTlcStore();
 
-  const isStaff = isStaffSession && portalView === 'admin';
-
-  const [fetchedProject, setFetchedProject] = useState<DirectoryProject | null>(null);
+  const [fetchedProject, setFetchedProject] = useState<FetchedPublicProject | null>(null);
   const [fetchedCentralMedia, setFetchedCentralMedia] = useState<PropertyMediaItem[]>([]);
   const [fetchedUnits, setFetchedUnits] = useState<PropertyItem[]>([]);
+  const [loadedFromServer, setLoadedFromServer] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [activeTxTab, setActiveTxTab] = useState<ProjectTransactionTab | undefined>(undefined);
 
   useEffect(() => {
     let active = true;
@@ -90,6 +90,8 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     setFetchedProject(null);
     setFetchedUnits([]);
     setFetchedCentralMedia([]);
+    setLoadedFromServer(false);
+    setActiveTxTab(undefined);
 
     if (!slug) {
       setLoading(false);
@@ -107,6 +109,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
         setFetchedProject(res.data.project);
         setFetchedCentralMedia(res.data.centralMedia || []);
         setFetchedUnits(res.data.properties || []);
+        setLoadedFromServer(true);
         setNotFound(false);
       } else {
         const local = projects.find(
@@ -117,6 +120,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
         );
         if (local) {
           setFetchedProject(local);
+          setLoadedFromServer(false);
         } else {
           setFetchedProject(null);
           setNotFound(true);
@@ -154,23 +158,16 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     return Array.from(map.values());
   }, [centralMediaLibrary, fetchedCentralMedia]);
 
+  // Pure public verified units (never leaks unverified/staff drafts on public views)
   const allUnits = useMemo(() => {
     if (!project) return [];
-    if (!isStaff) return fetchedUnits;
-    const map = new Map<string, PropertyItem>();
-    const eligible = (p: PropertyItem) =>
-      !p.sourceMissingFromMasterSheet &&
-      !isClosedOrArchived(p) &&
-      (isStaff || p.verificationStatus === VerificationStatus.VERIFIED);
-    const directory = projects.some((p) => p.id === project.id) ? projects : [...projects, project];
-    for (const u of fetchedUnits) if (eligible(u)) map.set(u.id, u);
-    for (const p of properties) {
-      if (!eligible(p)) continue;
-      const matched = matchProjectForProperty(p, directory);
-      if (matched?.id === project.id && !map.has(p.id)) map.set(p.id, p);
-    }
-    return Array.from(map.values());
-  }, [project, fetchedUnits, properties, projects, isStaff]);
+    if (loadedFromServer) return fetchedUnits;
+    const commercialDirectory = projects.filter((p) => p.division === 'Commercial');
+    const directory = commercialDirectory.some((p) => p.id === project.id)
+      ? commercialDirectory
+      : [...commercialDirectory, project];
+    return matchPublicProjectProperties(project, properties, directory, false);
+  }, [project, loadedFromServer, fetchedUnits, properties, projects]);
 
   // Dynamic SEO & Schema.org structured metadata for canonical project pages
   useEffect(() => {
@@ -299,31 +296,26 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     );
   }
 
-  const media = resolveProjectPageMedia(project, effectiveMediaLibrary, isStaff);
+  const media = resolveProjectPageMedia(project, effectiveMediaLibrary, false);
   const safeDeveloperName = sanitizePublicDeveloperName(project.developerName);
   const safeReraNumber = sanitizePublicReraNumber(project.reraNumber);
   const validatedAreaFallback = validateProjectAreaRange(project.areaRange);
   const mapPreview = getProjectMapPreviewInfo(project);
+  const telemetry = computeProjectPublicTelemetry(project, allUnits);
+  const publicRouting = resolvePublicProjectRouting(project);
 
-  const leaseUnits = allUnits.filter((u) => isRentalTab(u.tab) && primaryAmountForProperty(u) > 0);
-  const saleUnits = allUnits.filter((u) => !isRentalTab(u.tab) && primaryAmountForProperty(u) > 0);
-  const verifiedCount = allUnits.filter((u) => u.verificationStatus === VerificationStatus.VERIFIED).length;
-  const preLeasedCount = allUnits.filter((u) => u.tab === InventoryTab.PRE_LEASED).length;
-  const leaseCount = allUnits.filter((u) => isRentalTab(u.tab)).length;
-  const saleCount = allUnits.length - leaseCount - preLeasedCount;
-  const carpets = allUnits.map((u) => u.carpetAreaSqFt).filter((c) => Number.isFinite(c) && c > 0);
-  const builtUpAreas = allUnits
-    .map((u) => u.builtUpAreaSqFt)
-    .filter((a): a is number => a != null && Number.isFinite(a) && a > 0);
-  const leaseRatesBuiltUp = leaseUnits
-    .map((u) => calculateRateForBasis(u, AreaRateBasis.BUILT_UP))
-    .filter((r): r is number => r != null && Number.isFinite(r) && r > 0);
-  const salePrices = saleUnits.map((u) => primaryAmountForProperty(u));
+  const matchedDeveloper = safeDeveloperName
+    ? developers.find(
+        (d) =>
+          (project.developerId && d.id === project.developerId) ||
+          d.name.trim().toLowerCase() === safeDeveloperName.toLowerCase()
+      ) ?? null
+    : null;
 
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalProjectUrl(project, shareRefToken);
   const mapsUrl = mapPreview.mapsUrl;
-  const isSoldOut = project.developerStockStatus === 'Sold Out';
+  const isSoldOut = publicRouting.isSoldOut;
 
   const derivedTowers = Array.from(
     new Set([
@@ -354,9 +346,14 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     }
   };
 
-  const scrollToSection = (id: string) => {
+  const scrollToSection = (id: string, tx?: ProjectTransactionTab) => {
+    if (tx) setActiveTxTab(tx);
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const isVerifiedBadgeVisible =
+    project.verificationStatus === 'Developer Verified' ||
+    project.verificationStatus === 'Portal Listed';
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5">
@@ -365,7 +362,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
         <button
           type="button"
           onClick={() => setRoute('projects')}
-          className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+          className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Back to Projects</span>
@@ -375,7 +372,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           <button
             type="button"
             onClick={handleCopyCanonicalUrl}
-            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
           >
             {copiedLink ? (
               <Check className="w-3.5 h-3.5 text-[#16A34A]" aria-hidden="true" />
@@ -386,8 +383,8 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onShareProject(project, verifiedCount)}
-            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold"
+            onClick={() => onShareProject(project, telemetry.verifiedCount)}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap"
           >
             <WhatsAppIcon className="w-3.5 h-3.5" />
             <span>Share Project</span>
@@ -435,12 +432,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
       {/* Main 2-Column Editorial Detail Stage */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         <div className="min-w-0 lg:col-span-8 space-y-4 sm:space-y-5">
-          {/* Masthead & Calculated Telemetry */}
+          {/* Masthead & Live Calculated Telemetry */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
             <div className="p-4 sm:p-6 space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                {(project.verificationStatus === 'Developer Verified' ||
-                  project.verificationStatus === 'Portal Listed') && (
+                {isVerifiedBadgeVisible && (
                   <span className="inline-flex items-center gap-1 font-semibold text-[#15803D] dark:text-[#4ADE80]">
                     <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
@@ -450,7 +446,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                     </span>
                   </span>
                 )}
-                <span>·</span>
+                {isVerifiedBadgeVisible && <span>·</span>}
                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
                   {project.division}
                 </span>
@@ -527,29 +523,23 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   Live Availability
                 </div>
                 <div className="mt-1 text-base sm:text-lg font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2]">
-                  {allUnits.length} Unit{allUnits.length === 1 ? '' : 's'}
+                  {telemetry.totalUnits} Unit{telemetry.totalUnits === 1 ? '' : 's'}
                 </div>
                 <div className="text-[11px] text-[#15803D] dark:text-[#4ADE80]">
-                  {verifiedCount} verified
+                  {telemetry.verifiedCount} verified
                 </div>
               </div>
 
               <div className="p-3.5 sm:p-4">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  {carpets.length > 0 ? 'Available Carpet Range' : 'Area Range'}
+                  {telemetry.totalUnits > 0 ? 'Available Area Range' : 'Area Profile'}
                 </div>
                 <div className="mt-1 text-sm font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">
-                  {carpets.length > 0
-                    ? Math.min(...carpets) === Math.max(...carpets)
-                      ? `${formatNumber(carpets[0])} sq.ft.`
-                      : `${formatNumber(Math.min(...carpets))}–${formatNumber(Math.max(...carpets))} sq.ft.`
-                    : validatedAreaFallback || 'Available on enquiry'}
+                  {telemetry.displayAreaRangeText || validatedAreaFallback || 'Available on enquiry'}
                 </div>
-                {builtUpAreas.length > 0 && (
+                {telemetry.builtUpRangeText && (
                   <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                    {Math.min(...builtUpAreas) === Math.max(...builtUpAreas)
-                      ? `BUA ${formatNumber(builtUpAreas[0])} sq.ft.`
-                      : `BUA ${formatNumber(Math.min(...builtUpAreas))}–${formatNumber(Math.max(...builtUpAreas))} sq.ft.`}
+                    {telemetry.builtUpRangeText}
                   </div>
                 )}
               </div>
@@ -559,23 +549,26 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   Lease Rate (Built-up)
                 </div>
                 <div className="mt-1 text-sm font-bold font-mono-num text-[#15803D] dark:text-[#4ADE80] break-words">
-                  {projectLeaseRateDisplay(leaseRatesBuiltUp) ?? (leaseCount > 0 ? 'On Request' : '—')}
+                  {telemetry.leaseCarpetRateRangeText ??
+                    (telemetry.leaseCount > 0 ? 'Via TLC Desk' : '—')}
                 </div>
               </div>
 
               <div className="p-3.5 sm:p-4">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  Asking Sale Range
+                  {telemetry.preLeasedCount > 0 && telemetry.yieldRangeText
+                    ? 'Asking Sale & Yield'
+                    : 'Asking Sale Range'}
                 </div>
                 <div className="mt-1 text-sm font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] break-words">
-                  {salePrices.length > 0
-                    ? Math.min(...salePrices) === Math.max(...salePrices)
-                      ? formatIndianCurrency(salePrices[0], false)
-                      : `${formatIndianCurrency(Math.min(...salePrices), false)}–${formatIndianCurrency(Math.max(...salePrices), false)}`
-                    : saleCount + preLeasedCount > 0
-                      ? 'On Request'
-                      : '—'}
+                  {telemetry.salePriceRangeText ??
+                    (telemetry.saleCount + telemetry.preLeasedCount > 0 ? 'Via TLC Desk' : '—')}
                 </div>
+                {telemetry.preLeasedCount > 0 && telemetry.yieldRangeText && (
+                  <div className="text-[11px] font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                    Yield {telemetry.yieldRangeText}
+                  </div>
+                )}
               </div>
             </div>
           </section>
@@ -583,14 +576,18 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           {/* Separated Transaction Inventory Snapshot & Action Bar */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
             <div className="grid grid-cols-3 gap-2.5 text-center">
-              {[
-                { label: 'For Lease', count: leaseCount },
-                { label: 'For Sale', count: saleCount },
-                { label: 'Pre-Leased', count: preLeasedCount },
-              ].map((item) => (
-                <div
+              {(
+                [
+                  { label: 'For Lease', tx: 'Lease' as const, count: telemetry.leaseCount },
+                  { label: 'For Sale', tx: 'Sale' as const, count: telemetry.saleCount },
+                  { label: 'Pre-Leased', tx: 'Pre-Leased' as const, count: telemetry.preLeasedCount },
+                ] as const
+              ).map((item) => (
+                <button
                   key={item.label}
-                  className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-2.5"
+                  type="button"
+                  onClick={() => scrollToSection('tlc-project-units', item.tx)}
+                  className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] hover:border-[#E96932] p-2.5 transition-colors text-center min-h-11"
                 >
                   <div className="font-mono-num font-bold text-lg text-[#202629] dark:text-[#F5F5F2]">
                     {item.count}
@@ -598,11 +595,11 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
                     {item.label}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
 
-            {allUnits.length === 0 && (
+            {telemetry.totalUnits === 0 && (
               <div className="rounded-lg border border-[#E96932]/35 bg-[#FFF8F5] dark:bg-[#231B17] p-3.5 text-xs space-y-1">
                 <div className="font-bold text-[#B84514] dark:text-[#F48A5D]">
                   No Live Public Units Listed Right Now
@@ -616,19 +613,19 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             )}
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              {allUnits.length > 0 ? (
+              {telemetry.totalUnits > 0 ? (
                 <button
                   type="button"
                   onClick={() => scrollToSection('tlc-project-units')}
-                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-[#121619] text-xs font-semibold transition-colors"
+                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-[#121619] text-xs font-semibold transition-colors whitespace-nowrap"
                 >
-                  View Properties ({allUnits.length})
+                  View {telemetry.totalUnits} {telemetry.totalUnits === 1 ? 'Property' : 'Properties'}
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => scrollToSection('tlc-project-enquiry')}
-                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-[#121619] text-xs font-semibold transition-colors"
+                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-[#121619] text-xs font-semibold transition-colors whitespace-nowrap"
                 >
                   Request Inventory
                 </button>
@@ -636,14 +633,14 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               <button
                 type="button"
                 onClick={() => scrollToSection('tlc-project-enquiry')}
-                className="min-h-11 px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold hover:opacity-90"
+                className="min-h-11 px-4 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold hover:opacity-90 whitespace-nowrap"
               >
                 Schedule Site Visit
               </button>
               <button
                 type="button"
-                onClick={() => onShareProject(project, verifiedCount)}
-                className="min-h-11 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                onClick={() => onShareProject(project, telemetry.verifiedCount)}
+                className="min-h-11 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
               >
                 Share Project
               </button>
@@ -651,7 +648,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                className="inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
               >
                 <MapPin className="w-3.5 h-3.5 text-[#E96932]" aria-hidden="true" />
                 <span>Google Maps</span>
@@ -659,7 +656,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             </div>
           </section>
 
-          {/* Approved Project & Tower Media Gallery */}
+          {/* Approved Project & Tower Media Gallery Only */}
           <ArchitecturalMediaShowcase
             mode="project"
             title={project.officialName}
@@ -669,13 +666,14 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             aspectClassName="aspect-[4/3] sm:aspect-[16/9]"
           />
 
-          {/* Separated Live Inventory Matrix (Lease / Sale / Pre-leased) */}
+          {/* Dedicated Transaction Tabs Live Inventory (Lease / Sale / Pre-Leased) */}
           <div id="tlc-project-units" className="scroll-mt-24">
             <ProjectUnitMatrix
               project={project}
               units={allUnits}
-              isStaff={isStaff}
-              onQuickViewUnit={onOpenProperty}
+              isStaff={false}
+              activeTransactionTab={activeTxTab}
+              onTransactionTabChange={setActiveTxTab}
               onOpenUnitPage={(u) => openPropertyPage(u)}
               onOpenInExplorer={() => {
                 setFilter((f) => ({ ...f, query: project.officialName }));
@@ -684,7 +682,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             />
           </div>
 
-          {/* Overview, Specifications & Towers */}
+          {/* Overview, Technical Specifications & Towers */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-4">
             <h2 className="text-sm font-bold flex items-center gap-2 text-[#202629] dark:text-[#F5F5F2]">
               <Building2 className="w-4 h-4 text-[#E96932]" aria-hidden="true" />
@@ -692,14 +690,6 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-              {safeDeveloperName && (
-                <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
-                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Developer</div>
-                  <div className="mt-0.5 font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                    {safeDeveloperName}
-                  </div>
-                </div>
-              )}
               <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
                 <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Asset Category</div>
                 <div className="mt-0.5 font-semibold text-[#202629] dark:text-[#F5F5F2]">
@@ -731,16 +721,6 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Total Floors</div>
                   <div className="mt-0.5 font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
                     {project.totalFloors}
-                  </div>
-                </div>
-              )}
-              {safeReraNumber && (
-                <div className="p-3 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619]">
-                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                    MahaRERA Registration
-                  </div>
-                  <div className="mt-0.5 font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                    {safeReraNumber}
                   </div>
                 </div>
               )}
@@ -819,7 +799,69 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             )}
           </section>
 
-          {/* Location & Map Corridor Card */}
+          {/* RERA & Developer Details */}
+          {(safeReraNumber || safeDeveloperName) && (
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold flex items-center gap-2 text-[#202629] dark:text-[#F5F5F2]">
+                  <ShieldCheck className="w-4 h-4 text-[#15803D] dark:text-[#4ADE80]" aria-hidden="true" />
+                  <span>MahaRERA &amp; Developer Credentials</span>
+                </h2>
+                {matchedDeveloper?.websiteUrl && /^https:\/\//i.test(matchedDeveloper.websiteUrl) && (
+                  <a
+                    href={matchedDeveloper.websiteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center gap-1.5 px-2 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
+                  >
+                    <span>Developer Website</span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {safeReraNumber && (
+                  <div className="p-3.5 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] space-y-1">
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      MahaRERA Registration No.
+                    </div>
+                    <div className="font-mono-num text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                      {safeReraNumber}
+                    </div>
+                    {project.developerStockStatus && project.developerStockStatus !== 'Unknown' && (
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                        Developer Stock Status: {project.developerStockStatus}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {safeDeveloperName && (
+                  <div className="p-3.5 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] space-y-1">
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      Commercial Developer
+                    </div>
+                    <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                      {safeDeveloperName}
+                    </div>
+                    {matchedDeveloper?.specialization && (
+                      <p className="text-[11px] text-[#525A5F] dark:text-[#A5AEB4] leading-relaxed">
+                        {matchedDeveloper.specialization}
+                      </p>
+                    )}
+                    {matchedDeveloper?.hqCity && (
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                        HQ: {matchedDeveloper.hqCity}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Location & Map Preview Card */}
           <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold flex items-center gap-2 text-[#202629] dark:text-[#F5F5F2]">
@@ -830,7 +872,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
+                className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
               >
                 <span>Open in Google Maps</span>
                 <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -850,7 +892,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 min-h-10 px-3.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 min-h-11 px-3.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] font-semibold shrink-0"
               >
                 <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Directions</span>
@@ -859,26 +901,40 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
           </section>
         </div>
 
-        {/* Sticky Right Enquiry & Site-Visit Rail */}
+        {/* Sticky Right Authorized TLC / Sourcing POC + Enquiry & Site-Visit Rail */}
         <div
           id="tlc-project-enquiry"
           className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24"
         >
-          {isSoldOut && (
-            <div className="rounded-xl border border-[#E96932]/40 bg-[#FFF1EB] dark:bg-[#2B201B] p-3.5 text-xs text-[#9A3412] dark:text-[#FDBA74] space-y-1">
-              <div className="font-bold">Sold Out by Developer</div>
-              <p className="text-[11px] leading-relaxed">
-                Developer stock is closed. Enquire directly with TLC for verified leasing, resale, and pre-leased inventory in {project.officialName}.
-              </p>
+          {/* Authorized TLC / Sourcing POC Routing Card */}
+          <section
+            aria-label="Authorized TLC Sourcing Point of Contact"
+            className={`rounded-xl border p-4 space-y-2 text-xs ${
+              isSoldOut
+                ? 'border-[#E96932]/40 bg-[#FFF1EB] dark:bg-[#2B201B]'
+                : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#B84514] dark:text-[#F48A5D]">
+                <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{publicRouting.routingBadge}</span>
+              </span>
             </div>
-          )}
+            <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              {publicRouting.routingHeadline}
+            </div>
+            <p className="text-[11px] text-[#525A5F] dark:text-[#B4BDC2] leading-relaxed">
+              {publicRouting.routingDescription}
+            </p>
+          </section>
 
           <StickyEnquiryBookingRail
             mode="project"
             project={project}
-            eligibleProjectUnits={fetchedUnits}
+            eligibleProjectUnits={allUnits}
             sticky={false}
-            onShareWhatsApp={() => onShareProject(project, verifiedCount)}
+            onShareWhatsApp={() => onShareProject(project, telemetry.verifiedCount)}
             mapsUrl={mapsUrl}
             canonicalUrl={canonicalUrl}
           />

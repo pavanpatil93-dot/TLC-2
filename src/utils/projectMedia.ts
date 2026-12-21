@@ -148,30 +148,133 @@ export function extractTowerFromUnitOrProperty(property: Pick<PropertyItem, 'tow
   return '';
 }
 
+function normalizeCpProjectCode(id?: string | null): string | null {
+  const raw = String(id ?? '').trim().toLowerCase();
+  const match = raw.match(/^(?:prj-)?(cp-\d+)$/);
+  return match ? match[1] : null;
+}
+
+function canonicalProjectLocationKey(raw?: string | null): string {
+  const clean = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  if (clean === 'hinjawadi') return 'hinjewadi';
+  if (clean === 'yerwada') return 'yerawada';
+  if (clean === 'koreagaon park' || clean === 'kp') return 'koregaon park';
+  if (clean === 'vimannagar') return 'viman nagar';
+  if (clean === 'kalyaninagar') return 'kalyani nagar';
+  if (clean === 'pimpri' || clean === 'chinchwad' || clean === 'pimpri chinchwad') return 'pcmc';
+  if (clean === 'sb road' || clean === 'senapati bapat') return 'senapati bapat road';
+  return clean;
+}
+
+function projectNameMatchesCandidate(
+  propertyName: string | undefined,
+  project: Pick<DirectoryProject, 'officialName' | 'alternateName'>
+): boolean {
+  const literalProp = (propertyName || '').trim().toLowerCase();
+  const literalProj = (project.officialName || '').trim().toLowerCase();
+  const literalAlt = (project.alternateName || '').trim().toLowerCase();
+  if (!literalProp) return false;
+  if (literalProp === literalProj || (literalAlt && literalProp === literalAlt)) return true;
+  const keyProp = normalizeProjectKey(propertyName);
+  const keyProj = normalizeProjectKey(project.officialName);
+  const keyAlt = normalizeProjectKey(project.alternateName);
+  return Boolean(keyProp && ((keyProj && keyProp === keyProj) || (keyAlt && keyProp === keyAlt)));
+}
+
+/**
+ * Exact CP-XXXX <-> prj-cp-XXXX matching guardrail:
+ * Only links when canonical CP project ID, project name, locality/location, AND Commercial division all match.
+ */
+export function isExactCpProjectMatch(
+  property: Pick<PropertyItem, 'projectId' | 'projectName'> & Partial<Pick<PropertyItem, 'portfolio' | 'location'>>,
+  project: DirectoryProject
+): boolean {
+  const propCp = normalizeCpProjectCode(property.projectId);
+  const projCp = normalizeCpProjectCode(project.id);
+  if (!propCp || !projCp || propCp !== projCp) return false;
+  if (project.division !== 'Commercial') return false;
+  if (property.portfolio && property.portfolio !== 'Commercial') return false;
+  if (!projectNameMatchesCandidate(property.projectName, project)) return false;
+  const propLoc = canonicalProjectLocationKey(property.location);
+  const projLoc = canonicalProjectLocationKey(project.locality);
+  if (!propLoc || !projLoc) return false;
+  return propLoc === projLoc;
+}
+
 export function matchProjectForProperty(
-  property: Pick<PropertyItem, 'projectId' | 'projectName'> & Partial<Pick<PropertyItem, 'portfolio'>>,
+  property: Pick<PropertyItem, 'projectId' | 'projectName'> & Partial<Pick<PropertyItem, 'portfolio' | 'location'>>,
   projects: DirectoryProject[]
 ): DirectoryProject | null {
+  const propCp = normalizeCpProjectCode(property.projectId);
+  if (propCp) {
+    const exactCp = projects.find((p) => isExactCpProjectMatch(property, p));
+    if (exactCp) return exactCp;
+    // Explicit CP-XXXX identity must never silently fall back to a contradictory CP project.
+    return null;
+  }
+
+  // Exact non-CP ID check first when explicit projectId is present
+  const key = normalizeProjectKey(property.projectName);
+  const propLoc = canonicalProjectLocationKey(property.location);
+  const byId = property.projectId && projects.find(p => p.id === property.projectId);
+  if (byId) {
+    const divisionOk = !property.portfolio || byId.division === property.portfolio;
+    const nameOk = !key || projectNameMatchesCandidate(property.projectName, byId);
+    const projLoc = canonicalProjectLocationKey(byId.locality);
+    const locOk = !propLoc || !projLoc || propLoc === projLoc;
+    if (divisionOk && nameOk && locOk) return byId;
+    return null;
+  }
+
   // Prefer literal building and tower names before legacy alias normalization.
   const literal = property.projectName?.trim().toLowerCase();
   const literalMatches = literal ? projects.filter(p => p.officialName?.trim().toLowerCase() === literal) : [];
   if (literalMatches.length) {
-    if (literalMatches.length === 1) return literalMatches[0];
-    const eligible = property.portfolio
+    const divisionFiltered = property.portfolio
       ? literalMatches.filter(p => p.division === property.portfolio)
       : literalMatches;
-    return eligible.find(p => p.id === property.projectId) ??
-      (eligible.length === 1 ? eligible[0] : null);
+    const locFiltered = propLoc
+      ? divisionFiltered.filter(p => !canonicalProjectLocationKey(p.locality) || canonicalProjectLocationKey(p.locality) === propLoc)
+      : divisionFiltered;
+    if (locFiltered.length === 1) return locFiltered[0];
+    return locFiltered.find(p => p.id === property.projectId) ?? null;
   }
-  const key = normalizeProjectKey(property.projectName);
-  const byId = property.projectId && projects.find(p => p.id === property.projectId);
-  if (byId && (!key || normalizeProjectKey(byId.officialName) === key ||
-      normalizeProjectKey(byId.alternateName) === key)) return byId;
+
   if (!key) return null;
-  const exact = projects.filter(p => normalizeProjectKey(p.officialName) === key);
+  const exact = projects.filter(p =>
+    normalizeProjectKey(p.officialName) === key &&
+    (!property.portfolio || p.division === property.portfolio) &&
+    (!propLoc || !canonicalProjectLocationKey(p.locality) || canonicalProjectLocationKey(p.locality) === propLoc)
+  );
   if (exact.length) return exact.length === 1 ? exact[0] : null;
-  const aliases = projects.filter(p => normalizeProjectKey(p.alternateName) === key);
+  const aliases = projects.filter(p =>
+    normalizeProjectKey(p.alternateName) === key &&
+    (!property.portfolio || p.division === property.portfolio) &&
+    (!propLoc || !canonicalProjectLocationKey(p.locality) || canonicalProjectLocationKey(p.locality) === propLoc)
+  );
   return aliases.length === 1 ? aliases[0] : null;
+}
+
+export function doesPropertyLinkToProject(
+  property: Pick<PropertyItem, 'projectId' | 'projectName'> & Partial<Pick<PropertyItem, 'portfolio' | 'location'>>,
+  project: DirectoryProject,
+  allCommercialProjects: readonly DirectoryProject[] = []
+): boolean {
+  if (property.projectId) {
+    if (normalizeCpProjectCode(property.projectId) || normalizeCpProjectCode(project.id)) {
+      return isExactCpProjectMatch(property, project);
+    }
+    return property.projectId === project.id;
+  }
+  const matched = matchProjectForProperty(property, allCommercialProjects as DirectoryProject[]);
+  if (matched) return matched.id === project.id;
+  return false;
 }
 
 export function isMediaApproved(item: PropertyMediaItem): boolean {

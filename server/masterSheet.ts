@@ -15,6 +15,17 @@ import {
 } from '../src/types/tlc.js';
 import { AUTHORIZED_MASTER_SHEET_ID, ServerRuntimeConfig } from './config.js';
 import { isTestOrDummyListing } from './projections.js';
+import {
+  isCommercialLandOrPlot,
+  isExplicitUnverifiedPreLeasedCode,
+  normalizeBuilderStockFlag,
+  normalizeCommercialSaleTransactionType,
+  normalizeConstructionStatus,
+  normalizeOccupancyStatus,
+  normalizeSaleInventoryType,
+  normalizeSaleSourceType,
+  sanitizeOptionalCommercialField,
+} from '../src/utils/commercialSales.js';
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
@@ -543,7 +554,7 @@ function resolveRowClassification(
     return {
       tab: InventoryTab.PRE_LEASED,
       portfolio: 'Commercial',
-      transactionType: 'Pre-Leased',
+      transactionType: 'Pre-Leased Sale',
       propertyType: rawPropertyType || 'Commercial Investment',
     };
   }
@@ -887,9 +898,10 @@ export function parseInventoryTabRows(
 
     const preLeasedRaw = pickCell(row, headerMap, ['pre leased status', 'pre leased']);
     const isPreLeasedRow = /^(yes|true|y|pre-leased|pre leased|active)$/i.test(preLeasedRaw.trim());
+    const explicitTransaction = pickCell(row, headerMap, ['transaction type', 'transaction', 'deal type', 'deal']);
     const rawTransaction =
-      pickCell(row, headerMap, ['transaction type', 'transaction', 'deal type', 'deal']) ||
-      (isPreLeasedRow ? 'Pre-Leased' : '');
+      explicitTransaction ||
+      (isPreLeasedRow ? 'Pre-Leased Sale' : '');
     const rawPropertyType = pickCell(row, headerMap, [
       'asset type',
       'property type',
@@ -898,7 +910,9 @@ export function parseInventoryTabRows(
       'configuration',
     ]);
     const rent = canonicalCommercial
-      ? canonicalPositiveNumber(row, canonicalLease ? 'asking rent month' : 'current monthly rent')
+      ? canonicalLease
+        ? canonicalPositiveNumber(row, 'asking rent month')
+        : canonicalPositiveNumber(row, 'current monthly rent') || canonicalPositiveNumber(row, 'monthly rent')
       : parseNumeric(
       pickCell(row, headerMap, [
         'asking rent month',
@@ -927,6 +941,15 @@ export function parseInventoryTabRows(
     );
 
     const rowMeta = resolveRowClassification(meta, rawTransaction, rawPropertyType, rent, salePrice);
+    if (canonicalResale) {
+      rowMeta.transactionType = normalizeCommercialSaleTransactionType(
+        explicitTransaction,
+        isPreLeasedRow || rowMeta.tab === InventoryTab.PRE_LEASED
+      );
+      if (rowMeta.transactionType === 'Pre-Leased Sale') {
+        rowMeta.tab = InventoryTab.PRE_LEASED;
+      }
+    }
     const isRental = isRentalTransactionTab(rowMeta.tab);
     const priceOrRent = canonicalCommercial
       ? (isRental ? rent : salePrice)
@@ -1036,10 +1059,15 @@ export function parseInventoryTabRows(
         'cam',
       ]) || undefined;
     const escalationText =
-      pickCell(row, headerMap, ['escalation rate year', 'escalation rate', 'escalation']) ||
+      pickCell(row, headerMap, ['escalation', 'escalation rate year', 'escalation rate']) ||
       undefined;
-    const tenantName = pickCell(row, headerMap, ['tenant', 'lessee', 'company']) || undefined;
+    const tenantName =
+      pickCell(row, headerMap, ['tenant name internal', 'tenant name', 'tenant', 'lessee', 'company']) || undefined;
     const developerName = pickCell(row, headerMap, ['developer name', 'developer', 'builder']) || undefined;
+    const projectId =
+      sanitizeOptionalCommercialField(
+        pickCell(row, headerMap, ['project id', 'canonical project id', 'building id'])
+      ) || undefined;
     const googleMapsUrl = pickCell(row, headerMap, ['google map', 'map link', 'maps']) || undefined;
     const buildingGrade = inferBuildingGrade(pickCell(row, headerMap, ['grade', 'building grade']));
 
@@ -1050,7 +1078,7 @@ export function parseInventoryTabRows(
       parseNumeric(pickCell(row, headerMap, ['lease tenure months', 'lease tenure', 'tenure', 'lease term'])) ||
       undefined;
     const lockInMonths =
-      parseNumeric(pickCell(row, headerMap, ['lock in period months', 'lock in period', 'lock in', 'lockin'])) ||
+      parseNumeric(pickCell(row, headerMap, ['lock in period', 'lock in period months', 'lock in', 'lockin'])) ||
       undefined;
     const rentFreeDays = parseNumeric(pickCell(row, headerMap, ['rent free'])) || undefined;
     const bathrooms =
@@ -1058,7 +1086,85 @@ export function parseInventoryTabRows(
       undefined;
     const balconies = parseNumeric(pickCell(row, headerMap, ['balcon'])) || undefined;
 
+    const landAreaGuntha =
+      parseNumeric(pickCell(row, headerMap, ['land area guntha', 'guntha'])) || undefined;
+    const landAreaAcres =
+      parseNumeric(pickCell(row, headerMap, ['land area acres', 'acres', 'acre'])) || undefined;
+    const fsiPotential =
+      sanitizeOptionalCommercialField(pickCell(row, headerMap, ['fsi potential', 'fsi'])) || undefined;
+    const zoningType =
+      sanitizeOptionalCommercialField(pickCell(row, headerMap, ['zoning type', 'zoning', 'zone type'])) || undefined;
+
+    const hasHeaderAlias = (aliases: string[]): boolean =>
+      aliases.some((alias) => {
+        if (headerMap.has(alias)) return true;
+        const wordRe = new RegExp(`(^|\\s)${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`);
+        for (const key of headerMap.keys()) {
+          if (alias.length <= 3 ? wordRe.test(key) : key.includes(alias)) return true;
+        }
+        return false;
+      });
+
+    const isCommercialSaleContext =
+      canonicalResale ||
+      (rowMeta.portfolio === 'Commercial' &&
+        (rowMeta.tab === InventoryTab.OFFICE_OUTRIGHT ||
+          rowMeta.tab === InventoryTab.SHOP_OUTRIGHT ||
+          rowMeta.tab === InventoryTab.PRE_LEASED));
+
+    const rawSaleInventoryType = pickCell(row, headerMap, ['sale inventory type', 'inventory type']);
+    const saleInventoryType =
+      rawSaleInventoryType || (isCommercialSaleContext && hasHeaderAlias(['sale inventory type', 'inventory type']))
+        ? normalizeSaleInventoryType(rawSaleInventoryType)
+        : undefined;
+
+    const rawConstructionStatus = pickCell(row, headerMap, [
+      'construction status',
+      'oc construction status',
+      'construction stage',
+    ]);
+    const constructionStatus =
+      rawConstructionStatus ||
+      (isCommercialSaleContext &&
+        hasHeaderAlias(['construction status', 'oc construction status', 'construction stage']))
+        ? normalizeConstructionStatus(rawConstructionStatus)
+        : undefined;
+
+    const rawSaleSourceType = pickCell(row, headerMap, [
+      'sale source type',
+      'seller type',
+      'sale source',
+    ]);
+    const saleSourceType =
+      rawSaleSourceType ||
+      (isCommercialSaleContext && hasHeaderAlias(['sale source type', 'seller type', 'sale source']))
+        ? normalizeSaleSourceType(rawSaleSourceType)
+        : undefined;
+
+    const reraRegistrationNo = sanitizeOptionalCommercialField(
+      pickCell(row, headerMap, ['rera registration no', 'maharera no', 'rera number', 'maharera', 'rera id', 'rera'])
+    );
+    const reraPossessionDate = sanitizeOptionalCommercialField(
+      pickCell(row, headerMap, ['rera possession date', 'possession date', 'expected possession'])
+    );
+    const constructionMilestone = sanitizeOptionalCommercialField(
+      pickCell(row, headerMap, ['construction milestone', 'current milestone', 'milestone'])
+    );
+    const paymentPlan = sanitizeOptionalCommercialField(
+      pickCell(row, headerMap, ['payment plan', 'payment schedule', 'payment terms'])
+    );
+
+    const rawOccupancyStatus = pickCell(row, headerMap, ['occupancy status', 'occupancy']);
+    const occupancyStatus =
+      rawOccupancyStatus || (isCommercialSaleContext && hasHeaderAlias(['occupancy status', 'occupancy']))
+        ? normalizeOccupancyStatus(rawOccupancyStatus)
+        : undefined;
+
+    const rawBuilderStock = pickCell(row, headerMap, ['builder stock', 'is builder stock']);
+    const isBuilderStock = rawBuilderStock ? normalizeBuilderStockFlag(rawBuilderStock) : undefined;
+
     const lastVerifiedDate = pickCell(row, headerMap, [
+      'last verified date',
       'last verified',
       'verification date',
       'verified on',
@@ -1071,10 +1177,19 @@ export function parseInventoryTabRows(
     const inferredVer = inferVerification(rawVerification, lastVerifiedDate);
 
     // Completeness validation
+    const isLandRow = isCommercialLandOrPlot({
+      propertyType: rowMeta.propertyType,
+      subType: sheetTitle,
+    });
+    const hasAnyArea =
+      carpetAreaSqFt > 0 ||
+      (builtUpAreaSqFt ?? 0) > 0 ||
+      (saleableAreaSqFt ?? 0) > 0 ||
+      (isLandRow && ((landAreaGuntha ?? 0) > 0 || (landAreaAcres ?? 0) > 0));
     const missingFields: string[] = [];
     if (!projectName) missingFields.push('Project Name');
     if (!location) missingFields.push('Location');
-    if (carpetAreaSqFt <= 0 && (builtUpAreaSqFt ?? 0) <= 0 && (saleableAreaSqFt ?? 0) <= 0) {
+    if (!hasAnyArea) {
       missingFields.push('Area (Sq.Ft)');
     }
     if (priceOrRent <= 0) missingFields.push(isRental ? 'Monthly Rent' : 'Asking Price');
@@ -1086,22 +1201,64 @@ export function parseInventoryTabRows(
       null;
     const resolvedId = matchedExistingId || `ms-${slug}`;
 
-    // Strictly enforce: unverified or incomplete or non-Available properties NEVER auto-publish
+    const rawPublicationApproval = pickCell(row, headerMap, ['publication approval', 'aw publication approval']);
+    const hasPubApprovalColumn = hasHeaderAlias(['publication approval', 'aw publication approval']);
+    const pubApprovalLower = rawPublicationApproval.trim().toLowerCase();
+    const awApproved =
+      pubApprovalLower === 'approved' ||
+      pubApprovalLower === 'approved for publication' ||
+      pubApprovalLower === 'yes';
+    const awRejected = /^(?:rejected|blocked|do not publish|denied|no)$/i.test(pubApprovalLower);
+    const explicitFlaggedPreLeased = isExplicitUnverifiedPreLeasedCode(code);
+
+    // Strictly enforce: unverified, incomplete, rejected, flagged Pre-Leased, or non-Available properties NEVER auto-publish
     const canVerify =
       missingFields.length === 0 &&
       inferredVer === VerificationStatus.VERIFIED &&
-      availabilityStatus === AvailabilityStatus.AVAILABLE;
+      availabilityStatus === AvailabilityStatus.AVAILABLE &&
+      !awRejected &&
+      !explicitFlaggedPreLeased;
 
-    // Preserve source approval independently; the public gate still requires verification.
+    // Preserve source approval independently; the public gate still requires verification and approval.
     const canPublishWhatsApp =
-      rowMeta.portfolio === 'Commercial' && /^WA-/i.test(code) &&
-      missingFields.length === 0 && availabilityStatus === AvailabilityStatus.AVAILABLE &&
-      pickCell(row, headerMap, ['publication approval']).trim().toLowerCase() === 'approved for publication' &&
+      rowMeta.portfolio === 'Commercial' &&
+      /^WA-/i.test(code) &&
+      missingFields.length === 0 &&
+      availabilityStatus === AvailabilityStatus.AVAILABLE &&
+      awApproved &&
+      !explicitFlaggedPreLeased &&
       !/conflicting information/i.test(remarks);
 
-    const finalVerificationStatus = canVerify
-      ? VerificationStatus.VERIFIED
-      : VerificationStatus.PENDING;
+    const resolvedApprovalStatus = explicitFlaggedPreLeased
+      ? 'Pending Review'
+      : awRejected
+        ? 'Rejected'
+        : hasPubApprovalColumn
+          ? (awApproved ? 'Approved' : 'Pending Review')
+          : (canVerify || canPublishWhatsApp ? 'Approved' : 'Pending Review');
+
+    const finalVerificationStatus =
+      canVerify && !explicitFlaggedPreLeased
+        ? VerificationStatus.VERIFIED
+        : VerificationStatus.PENDING;
+
+    const explicitPossession = pickCell(row, headerMap, [
+      'target possession date',
+      'possession',
+      'handover',
+      'available from',
+      'oc construction status',
+    ]);
+    const resolvedPossession =
+      explicitPossession ||
+      reraPossessionDate ||
+      (constructionStatus && constructionStatus !== 'To Confirm'
+        ? constructionStatus
+        : rowMeta.tab === InventoryTab.UNDER_CONSTRUCTION
+          ? 'Under Construction'
+          : canonicalResale || (canPublishWhatsApp && !canVerify)
+            ? 'To Confirm'
+            : 'Immediate');
 
     const candidateProperty: PropertyItem = {
       id: resolvedId,
@@ -1111,6 +1268,7 @@ export function parseInventoryTabRows(
       portfolio: rowMeta.portfolio,
       transactionType: rowMeta.transactionType,
       projectName,
+      ...(projectId ? { projectId } : {}),
       location,
       unitNumber,
       towerName,
@@ -1123,29 +1281,41 @@ export function parseInventoryTabRows(
       carpetAreaSqFt,
       builtUpAreaSqFt,
       saleableAreaSqFt,
+      ...(landAreaGuntha !== undefined ? { landAreaGuntha } : {}),
+      ...(landAreaAcres !== undefined ? { landAreaAcres } : {}),
+      ...(fsiPotential ? { fsiPotential } : {}),
+      ...(zoningType ? { zoningType } : {}),
       priceOrRent,
       ...(canonicalCommercial ? { askingPriceUnit: 'INR' as const } : {}),
       priceSale: isRental ? null : priceOrRent || null,
       rent: isRental ? priceOrRent || null : rent > 0 ? rent : null,
       deposit: depositNum > 0 ? depositNum : null,
       depositText: depositText || undefined,
-      roiPercent: parseNumeric(pickCell(row, headerMap, ['current roi yield', 'roi', 'yield'])) || null,
-      possession:
-        pickCell(row, headerMap, [
-          'target possession date',
-          'possession',
-          'handover',
-          'available from',
-          'oc construction status',
-        ]) ||
-        (canPublishWhatsApp && !canVerify ? 'To Confirm' : rowMeta.tab === InventoryTab.UNDER_CONSTRUCTION ? 'Under Construction' : 'Immediate'),
+      roiPercent: parseNumeric(pickCell(row, headerMap, ['gross yield', 'current roi yield', 'roi', 'yield'])) || null,
+      possession: resolvedPossession,
       furnishing: inferFurnishing(pickCell(row, headerMap, ['condition furnishing', 'condition fit out', 'furnishing', 'condition'])),
+      ...(saleSourceType ? { saleSourceType } : {}),
+      ...(saleInventoryType ? { saleInventoryType } : {}),
+      ...(constructionStatus ? { constructionStatus } : {}),
+      ...(occupancyStatus ? { occupancyStatus } : {}),
+      ...(isBuilderStock !== undefined ? { isBuilderStock } : {}),
+      ...(reraRegistrationNo ? { reraRegistrationNo } : {}),
+      ...(reraPossessionDate ? { reraPossessionDate } : {}),
+      ...(constructionMilestone ? { constructionMilestone } : {}),
+      ...(paymentPlan ? { paymentPlan } : {}),
+      ...(explicitFlaggedPreLeased
+        ? {
+            requiresSuperAdminReview: true,
+            superAdminReviewReason:
+              'Flagged unverified Pre-Leased listing requires Super Admin review before publication',
+          }
+        : {}),
       availabilityStatus,
       verificationStatus: finalVerificationStatus,
-      approvalStatus: canVerify || canPublishWhatsApp ? 'Approved' : 'Pending Review',
+      approvalStatus: resolvedApprovalStatus,
       archiveStatus: ArchiveStatus.ACTIVE,
       lastVerifiedDate,
-      verifiedBy: canVerify ? 'TLC Master Sheet' : '',
+      verifiedBy: finalVerificationStatus === VerificationStatus.VERIFIED ? 'TLC Master Sheet' : '',
       ownerName: ownerName || 'TLC Protected Owner',
       ownerPhone,
       brokerName: brokerName || undefined,
@@ -1821,7 +1991,7 @@ export function createMasterSheetService(config: ServerRuntimeConfig): MasterShe
     }
 
     const rangesQuery = matchedTitles
-      .map((t) => `ranges=${encodeURIComponent(`'${t.replace(/'/g, "''")}'!A1:AZ5000`)}`)
+      .map((t) => `ranges=${encodeURIComponent(`'${t.replace(/'/g, "''")}'!A1:CZ5000`)}`)
       .join('&');
     const valuesResp = await fetch(
       `${GOOGLE_SHEETS_API_BASE}/${encodeURIComponent(config.masterSheetId)}/values:batchGet?${rangesQuery}`,

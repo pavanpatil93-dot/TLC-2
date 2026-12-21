@@ -17,15 +17,21 @@ import {
   buildPublicDirectoryEntries,
   classifyDirectoryProjects,
   computeProjectPublicTelemetry,
+  computeVerifiedDeveloperDirectorySummaries,
   hasInvalidDeveloperName,
   hasInvalidReraNumber,
   isInvalidOrMarketingProjectName,
+  matchesLocalityFilter,
+  matchesProjectDirectorySearch,
+  QUICK_PUNE_LOCALITIES,
   resolvePublicProjectCardMedia,
+  resolvePublicProjectRouting,
   sanitizePublicDeveloperName,
   sanitizePublicReraNumber,
   validateProjectAreaRange,
 } from '../src/utils/projectDirectoryClassifier.js';
 import { ProjectCard } from '../src/components/ProjectCard.js';
+import { ProjectUnitMatrix } from '../src/components/ProjectUnitMatrix.js';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import { projectAreaDisplay } from '../src/utils/projectRangeDisplay.js';
 
@@ -337,7 +343,10 @@ test('Cycle 3 ProjectCard removes Quick View, green WhatsApp square, No linked l
     })
   );
 
-  assert.match(htmlWithUnits, /View Properties/);
+  assert.match(htmlWithUnits, /View 1 Property/);
+  assert.match(htmlWithUnits, /Offices for lease/);
+  assert.doesNotMatch(htmlWithUnits, /Properties for sale/);
+  assert.doesNotMatch(htmlWithUnits, /Pre-leased properties/);
   assert.match(htmlWithUnits, /Project Details/);
   assert.doesNotMatch(htmlWithUnits, /Quick View/i);
   assert.doesNotMatch(htmlWithUnits, /No linked listings/i);
@@ -425,3 +434,232 @@ test('Cycle 3 GET /api/admin/projects/classification is auth-protected and class
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Prompt B telemetry & ProjectCard render exact non-zero Lease/Sale/Pre-Leased counts, yield range, and View X Properties CTA', () => {
+  const proj = makeProject({
+    id: 'prj-multi-1',
+    officialName: 'Panchshil Tech Park One',
+    developerName: 'Panchshil Realty',
+    locality: 'Kalyani Nagar',
+  });
+  const units: PropertyItem[] = [
+    makeUnit({ id: 'u1', projectId: proj.id, tab: InventoryTab.OFFICE_LEASE }),
+    makeUnit({ id: 'u2', projectId: proj.id, propertyCode: 'CP-502', tab: InventoryTab.OFFICE_LEASE }),
+    makeUnit({
+      id: 'u3',
+      projectId: proj.id,
+      propertyCode: 'CP-503',
+      tab: InventoryTab.PRE_LEASED,
+      priceOrRent: 80000000,
+      rent: null,
+      priceSale: 80000000,
+      roiPercent: 8.2,
+    }),
+  ];
+  const telemetry = computeProjectPublicTelemetry(proj, units);
+  assert.equal(telemetry.totalUnits, 3);
+  assert.equal(telemetry.leaseCount, 2);
+  assert.equal(telemetry.saleCount, 0);
+  assert.equal(telemetry.preLeasedCount, 1);
+  assert.equal(telemetry.yieldRangeText, '8.2% p.a.');
+
+  const html = renderToStaticMarkup(
+    React.createElement(ProjectCard, {
+      project: proj,
+      cardMedia: resolvePublicProjectCardMedia(proj, [], false),
+      telemetry,
+      safeDeveloperName: 'Panchshil Realty',
+      safeReraNumber: proj.reraNumber,
+      isVerified: true,
+      layout: 'grid',
+      onViewProperties: () => {},
+      onRequestInventory: () => {},
+      onOpenFullPage: () => {},
+    })
+  );
+
+  assert.match(html, /View 3 Properties/);
+  assert.match(html, /Offices for lease/);
+  assert.match(html, /Pre-leased properties/);
+  assert.match(html, /8\.2% p\.a\./);
+  assert.doesNotMatch(html, /Properties for sale/);
+});
+
+test('Prompt B RERA search, 5 quick Pune localities (including Hinjewadi/Hinjawadi normalization), and developer unit counts work cleanly', () => {
+  assert.deepEqual([...QUICK_PUNE_LOCALITIES], [
+    'Kharadi',
+    'Viman Nagar',
+    'Baner',
+    'Hinjawadi',
+    'Kalyani Nagar',
+  ]);
+  assert.equal(matchesLocalityFilter('Hinjewadi Phase 1', 'Hinjawadi'), true);
+  assert.equal(matchesLocalityFilter('Baner', 'Kharadi'), false);
+
+  const p1 = makeProject({
+    id: 'prj-dev-1',
+    officialName: 'Gera Commerzone',
+    developerId: 'dev-gera',
+    developerName: 'Gera Developments',
+    locality: 'Kharadi',
+    reraNumber: 'P52100099112',
+  });
+  const p2 = makeProject({
+    id: 'prj-dev-2',
+    officialName: 'Gera Imperium Oasis',
+    developerId: 'dev-gera',
+    developerName: 'Gera Developments',
+    locality: 'Hinjewadi',
+    reraNumber: 'P52100055443',
+  });
+  const u1 = makeUnit({ id: 'du-1', projectId: p1.id, projectName: p1.officialName, location: 'Kharadi' });
+  const u2 = makeUnit({ id: 'du-2', projectId: p1.id, propertyCode: 'CP-802', projectName: p1.officialName, location: 'Kharadi' });
+
+  const { entries } = buildPublicDirectoryEntries([p1, p2], [u1, u2], []);
+  assert.equal(entries.length, 2);
+
+  // RERA search
+  assert.equal(matchesProjectDirectorySearch(entries[0], 'P52100099112'), true);
+  assert.equal(matchesProjectDirectorySearch(entries[0], 'p52100099112'), true);
+  assert.equal(matchesProjectDirectorySearch(entries[0], 'P52100055443'), false);
+
+  const devSummaries = computeVerifiedDeveloperDirectorySummaries(
+    [
+      {
+        id: 'dev-gera',
+        name: 'Gera Developments',
+        group: 'Gera',
+        specialization: 'Commercial & IT Parks',
+        hqCity: 'Pune',
+        address: 'Pune',
+        websiteUrl: 'https://gera.in',
+        verificationStatus: 'Verified',
+      },
+    ],
+    entries
+  );
+  assert.equal(devSummaries.length, 1);
+  assert.equal(devSummaries[0].projectCount, 2);
+  assert.equal(devSummaries[0].availableCount, 1);
+  assert.equal(devSummaries[0].unitCount, 2);
+});
+
+test('Prompt B ProjectUnitMatrix renders dedicated Lease/Sale/Pre-Leased tabs and redacts unitNumber & tenantName in public mode', () => {
+  const proj = makeProject({ id: 'prj-matrix-1' });
+  const units: PropertyItem[] = [
+    makeUnit({
+      id: 'm1',
+      projectId: proj.id,
+      propertyCode: 'CP-901',
+      tab: InventoryTab.OFFICE_LEASE,
+      unitNumber: 'SECRET-DOOR-901',
+      tenantName: 'CONFIDENTIAL_CORP',
+    }),
+    makeUnit({
+      id: 'm2',
+      projectId: proj.id,
+      propertyCode: 'CP-902',
+      tab: InventoryTab.PRE_LEASED,
+      priceOrRent: 72000000,
+      rent: null,
+      priceSale: 72000000,
+      roiPercent: 8.5,
+      tenantName: 'SECRET_TENANT_NAME',
+    }),
+  ];
+
+  const html = renderToStaticMarkup(
+    React.createElement(ProjectUnitMatrix, {
+      project: proj,
+      units,
+      isStaff: false,
+      onOpenUnitPage: () => {},
+    })
+  );
+
+  assert.match(html, /Lease <span[^>]*>\(1\)<\/span>/);
+  assert.match(html, /Sale <span[^>]*>\(0\)<\/span>/);
+  assert.match(html, /Pre-Leased <span[^>]*>\(1\)<\/span>/);
+  assert.doesNotMatch(html, /SECRET-DOOR-901|CONFIDENTIAL_CORP|SECRET_TENANT_NAME|Quick View/);
+});
+
+test('Prompt B public project endpoint computes publicRouting fallback safely and never leaks builder POC phone/name', async () => {
+  const soldOutProj = makeProject({
+    id: 'prj-soldout-api',
+    officialName: 'Amar Madhuban',
+    locality: 'Baner',
+    developerStockStatus: 'Sold Out',
+    builderPocName: 'HIDDEN_POC_PERSON',
+    builderPocPhone: '9876500001',
+  });
+  const activeWithSourcingProj = makeProject({
+    id: 'prj-sourcing-api',
+    officialName: 'EON IT Park',
+    locality: 'Kharadi',
+    developerStockStatus: 'Available',
+    builderPocName: 'HIDDEN_POC_TWO',
+    builderPocPhone: '9876500002',
+  });
+
+  const soldOutRouting = resolvePublicProjectRouting({
+    officialName: soldOutProj.officialName,
+    developerStockStatus: 'Sold Out',
+  });
+  assert.equal(soldOutRouting.isSoldOut, true);
+  assert.equal(soldOutRouting.isTlcFallback, true);
+
+  const app = createTlcApiApp({
+    config: { isProduction: true, isVercel: false, resolvedAllowedOrigins: [] },
+    db: {
+      isConfigured: () => true,
+      listProjects: async () => [soldOutProj, activeWithSourcingProj],
+      listProperties: async () => [],
+      listCentralMedia: async () => [],
+      applyProjectEdits: async (rows: DirectoryProject[]) => rows,
+      listPrivateProjectContactRows: async (ids: string[]) =>
+        ids.includes('prj-sourcing-api')
+          ? [
+              {
+                project_id: 'prj-sourcing-api',
+                source_name: 'EON IT Park',
+                source_locality: 'Kharadi',
+                contacts: [{ name: 'HIDDEN_SOURCING_NAME', phone: '9876543210', role: 'Sourcing manager' }],
+                revision: 1,
+              },
+            ]
+          : [],
+    },
+    masterSheet: {
+      isConfigured: () => false,
+      isAuthorizedSheet: () => false,
+      confirmedInventoryCodes: async () => new Set<string>(),
+    },
+  } as unknown as TlcServerDeps);
+
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('No address');
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    const soldRes = await fetch(`${base}/api/public/projects/prj-soldout-api`);
+    assert.equal(soldRes.status, 200);
+    const soldData = await soldRes.json();
+    assert.equal(soldData.project.publicRouting.mode, 'tlc-sold-out');
+    assert.doesNotMatch(JSON.stringify(soldData), /HIDDEN_POC_PERSON|9876500001/);
+
+    const srcRes = await fetch(`${base}/api/public/projects/prj-sourcing-api`);
+    assert.equal(srcRes.status, 200);
+    const srcData = await srcRes.json();
+    assert.equal(srcData.project.publicRouting.mode, 'tlc-sourcing-assigned');
+    assert.doesNotMatch(JSON.stringify(srcData), /HIDDEN_POC_TWO|9876500002|HIDDEN_SOURCING_NAME|9876543210/);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+

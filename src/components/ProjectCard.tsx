@@ -3,16 +3,13 @@ import {
   ArrowUpRight,
   Building2,
   CheckCircle2,
-  Layers,
   MapPin,
-  Pencil,
 } from 'lucide-react';
 import { DirectoryProject } from '../types/tlc';
 import type {
   ProjectPublicTelemetry,
   ResolvedPublicProjectCardMedia,
 } from '../utils/projectDirectoryClassifier';
-import { CardPhotos } from './CardPhotos';
 
 export interface ProjectMarketTelemetry {
   totalUnits: number;
@@ -23,6 +20,7 @@ export interface ProjectMarketTelemetry {
   leaseRentRangeText: string | null;
   leaseCarpetRateRangeText: string | null;
   salePriceRangeText: string | null;
+  yieldRangeText?: string | null;
 }
 
 export interface ProjectCardProps {
@@ -33,8 +31,6 @@ export interface ProjectCardProps {
   safeReraNumber: string | null;
   isVerified: boolean;
   layout?: 'grid' | 'list';
-  enableAdminPhotoControls?: boolean;
-  onEdit?: () => void;
   onViewProperties: () => void;
   onRequestInventory: () => void;
   onOpenFullPage: () => void;
@@ -48,8 +44,6 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   safeReraNumber,
   isVerified,
   layout = 'grid',
-  enableAdminPhotoControls = false,
-  onEdit,
   onViewProperties,
   onRequestInventory,
   onOpenFullPage,
@@ -67,33 +61,23 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
     .join(', ');
 
-  const availabilityLabel = hasInventory
-    ? [
-        `${telemetry.totalUnits} Available`,
-        [
-          telemetry.leaseCount > 0 ? `${telemetry.leaseCount} Lease` : '',
-          telemetry.saleCount > 0 ? `${telemetry.saleCount} Sale` : '',
-          telemetry.preLeasedCount > 0 ? `${telemetry.preLeasedCount} Pre-leased` : '',
-        ]
-          .filter(Boolean)
-          .join(' · '),
-      ]
-        .filter(Boolean)
-        .join(' — ')
-    : isSoldOut
-      ? 'Developer Stock Sold Out · Resale & Lease Requests'
-      : 'Verified Building Profile · Register Requirement';
-
   const areaRowText =
     telemetry.displayAreaRangeText ||
     (hasInventory ? telemetry.carpetRangeText : null);
 
-  const transactionSummary =
-    telemetry.transactionTypes.length > 0
-      ? telemetry.transactionTypes.join(' / ')
-      : isSoldOut
-        ? 'Resale / Lease Requests'
-        : 'Upcoming / Off-Market';
+  const primaryCtaLabel = hasInventory
+    ? `View ${telemetry.totalUnits} ${telemetry.totalUnits === 1 ? 'Property' : 'Properties'}`
+    : 'Request Inventory';
+
+  const nonZeroCounts: Array<{ label: string; count: number }> = [
+    ...(telemetry.leaseCount > 0 ? [{ label: 'Offices for lease', count: telemetry.leaseCount }] : []),
+    ...(telemetry.saleCount > 0 ? [{ label: 'Properties for sale', count: telemetry.saleCount }] : []),
+    ...(telemetry.preLeasedCount > 0
+      ? [{ label: 'Pre-leased properties', count: telemetry.preLeasedCount }]
+      : []),
+  ];
+
+  const showYieldRow = telemetry.preLeasedCount > 0 && Boolean(telemetry.yieldRangeText);
 
   const mediaStage = (
     <div
@@ -115,8 +99,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               ? 'aspect-[16/10] md:h-full md:aspect-auto md:border-r border-b md:border-b-0'
               : 'h-[72px] md:h-full md:border-r border-b md:border-b-0'
             : hasLivePhoto
-              ? 'aspect-[16/9] border-b'
-              : 'h-[74px] border-b'
+              ? 'aspect-[16/9] max-h-44 border-b'
+              : 'h-[72px] border-b'
         }`}
       >
         {hasLivePhoto && coverPhoto ? (
@@ -131,7 +115,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               className="w-full h-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
             />
             <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/25 to-transparent"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
               aria-hidden="true"
             />
             <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-[10px] text-white">
@@ -176,25 +160,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 </div>
               </div>
             </div>
-            <span className="text-[10px] uppercase tracking-wider text-[#8C9499] shrink-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8C9499] shrink-0">
               TLC
             </span>
           </div>
         )}
       </button>
-
-      {enableAdminPhotoControls && <CardPhotos project={project} />}
-      {onEdit && (
-        <button
-          type="button"
-          onClick={onEdit}
-          aria-label={`Edit ${project.officialName}`}
-          className="absolute right-2 top-2 z-10 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-white/95 dark:bg-[#171C20]/95 px-2.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] border border-[#DCD8D0] dark:border-[#2F373D] shadow-xs hover:border-[#E96932]"
-        >
-          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Edit</span>
-        </button>
-      )}
     </div>
   );
 
@@ -208,9 +179,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       {isList ? (
         <>
           {mediaStage}
-          <div className="flex-1 min-w-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4">
+          <div className="flex-1 min-w-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 p-4">
             <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
                 {isVerified && (
                   <span className="inline-flex items-center gap-1 font-semibold text-[#15803D] dark:text-[#4ADE80]">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -218,27 +189,19 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                   </span>
                 )}
                 {project.constructionStatus && (
-                  <>
-                    <span aria-hidden="true" className="text-[#C8C2B8] dark:text-[#3A444C]">·</span>
-                    <span className="font-medium text-[#202629] dark:text-[#F5F5F2]">
-                      {project.constructionStatus}
-                    </span>
-                  </>
+                  <span className="font-medium text-[#202629] dark:text-[#F5F5F2]">
+                    {isVerified ? '· ' : ''}
+                    {project.constructionStatus}
+                  </span>
                 )}
                 {localityText && (
-                  <>
-                    <span aria-hidden="true" className="text-[#C8C2B8] dark:text-[#3A444C]">·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="w-3 h-3 text-[#E96932] shrink-0" aria-hidden="true" />
-                      <span>{localityText}</span>
-                    </span>
-                  </>
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-[#E96932] shrink-0" aria-hidden="true" />
+                    <span>{localityText}</span>
+                  </span>
                 )}
                 {safeReraNumber && (
-                  <>
-                    <span aria-hidden="true" className="text-[#C8C2B8] dark:text-[#3A444C]">·</span>
-                    <span className="font-mono-num">MahaRERA {safeReraNumber}</span>
-                  </>
+                  <span className="font-mono-num">MahaRERA {safeReraNumber}</span>
                 )}
               </div>
 
@@ -257,43 +220,66 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 )}
               </button>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pt-1">
-                <span className={`font-semibold ${hasInventory ? 'text-[#B84514] dark:text-[#F48A5D]' : 'text-[#525A5F] dark:text-[#B4BDC2]'}`}>
-                  {availabilityLabel}
-                </span>
-                {areaRowText && (
-                  <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                    {areaRowText}
+              {hasInventory ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs">
+                  {nonZeroCounts.map((item) => (
+                    <span
+                      key={item.label}
+                      className="font-medium text-[#202629] dark:text-[#F5F5F2]"
+                    >
+                      <span className="font-mono-num font-bold text-[#B84514] dark:text-[#F48A5D]">
+                        {item.count}
+                      </span>{' '}
+                      {item.label}
+                    </span>
+                  ))}
+                  {areaRowText && (
+                    <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                      {areaRowText}
+                    </span>
+                  )}
+                  {showYieldRow && (
+                    <span className="font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                      Yield {telemetry.yieldRangeText}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs">
+                  <span className="font-medium text-[#525A5F] dark:text-[#B4BDC2]">
+                    {isSoldOut ? 'Developer Stock Sold Out' : 'Verified Building Profile'}
                   </span>
-                )}
-                <span className="text-[#646D72] dark:text-[#9AA3A8]">
-                  {transactionSummary}
-                </span>
-              </div>
+                  {areaRowText && (
+                    <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                      {areaRowText}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {(telemetry.leaseCarpetRateRangeText || telemetry.salePriceRangeText) && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                   {telemetry.leaseCarpetRateRangeText && (
                     <span className="font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80]">
-                      Lease: {telemetry.leaseCarpetRateRangeText}
+                      Lease Rate: {telemetry.leaseCarpetRateRangeText}
                     </span>
                   )}
                   {telemetry.salePriceRangeText && (
                     <span className="font-mono-num font-semibold text-[#202629] dark:text-[#F5F5F2]">
-                      Sale: {telemetry.salePriceRangeText}
+                      Asking Sale: {telemetry.salePriceRangeText}
                     </span>
                   )}
                 </div>
               )}
             </div>
 
-            <div className="flex flex-row lg:flex-col items-stretch gap-2 shrink-0 lg:w-44 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#F0EDE7] dark:border-[#232A30]">
+            <div className="flex flex-row lg:flex-col items-stretch gap-2 shrink-0 lg:w-48 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#F0EDE7] dark:border-[#232A30]">
               <button
                 type="button"
                 onClick={hasInventory ? onViewProperties : onRequestInventory}
                 className="flex-1 lg:flex-none min-h-11 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-[#121619] text-xs font-semibold transition-colors whitespace-nowrap"
               >
-                {hasInventory ? 'View Properties' : 'Request Inventory'}
+                {primaryCtaLabel}
               </button>
               <button
                 type="button"
@@ -312,7 +298,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             {mediaStage}
 
             <div className="p-3.5 sm:p-4 space-y-2.5">
-              {/* Verification + Construction Status + Locality Line */}
+              {/* Verification + Locality + Construction Status */}
               <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
                 <div className="flex items-center gap-1.5 min-w-0">
                   {isVerified && (
@@ -338,7 +324,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 )}
               </div>
 
-              {/* Official Name & Verified Developer */}
+              {/* Official Name & Sanitized Developer */}
               <button
                 type="button"
                 onClick={onOpenFullPage}
@@ -354,24 +340,25 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 )}
               </button>
 
-              {/* Hairline Telemetry Table */}
+              {/* Compact Non-Zero Availability & Yield Telemetry */}
               <div className="pt-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-1.5 text-xs">
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#646D72] dark:text-[#9AA3A8]">Availability</span>
-                  <span
-                    className={`font-semibold text-right min-w-0 break-words ${
-                      hasInventory
-                        ? 'text-[#B84514] dark:text-[#F48A5D]'
-                        : 'text-[#525A5F] dark:text-[#B4BDC2]'
-                    }`}
-                  >
-                    {hasInventory
-                      ? `${telemetry.totalUnits} unit${telemetry.totalUnits === 1 ? '' : 's'}`
-                      : isSoldOut
-                        ? 'Developer Stock Sold Out'
-                        : 'Building Profile'}
-                  </span>
-                </div>
+                {nonZeroCounts.map((item) => (
+                  <div key={item.label} className="flex justify-between gap-2">
+                    <span className="text-[#646D72] dark:text-[#9AA3A8]">{item.label}</span>
+                    <span className="font-mono-num font-bold text-[#B84514] dark:text-[#F48A5D] shrink-0">
+                      {item.count}
+                    </span>
+                  </div>
+                ))}
+
+                {!hasInventory && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#646D72] dark:text-[#9AA3A8]">Building Status</span>
+                    <span className="font-medium text-[#525A5F] dark:text-[#B4BDC2] text-right min-w-0 break-words">
+                      {isSoldOut ? 'Developer Stock Sold Out' : 'Verified Building Profile'}
+                    </span>
+                  </div>
+                )}
 
                 {areaRowText && (
                   <div className="flex justify-between gap-2">
@@ -384,12 +371,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                   </div>
                 )}
 
-                <div className="flex justify-between gap-2">
-                  <span className="text-[#646D72] dark:text-[#9AA3A8]">Transactions</span>
-                  <span className="font-medium text-[#202629] dark:text-[#F5F5F2] text-right min-w-0 truncate">
-                    {transactionSummary}
-                  </span>
-                </div>
+                {showYieldRow && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#646D72] dark:text-[#9AA3A8]">Yield</span>
+                    <span className="font-mono-num font-semibold text-[#15803D] dark:text-[#4ADE80] text-right shrink-0">
+                      {telemetry.yieldRangeText}
+                    </span>
+                  </div>
+                )}
 
                 {telemetry.leaseCarpetRateRangeText && (
                   <div className="flex justify-between gap-2">
@@ -421,25 +410,18 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             </div>
           </div>
 
-          {/* Contextual Footer Actions */}
+          {/* Primary & Secondary Card Actions */}
           <div
             data-card-footer="true"
-            className="px-3.5 sm:px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D] space-y-2.5 text-xs"
+            className="px-3.5 sm:px-4 py-3 border-t border-[#F0EDE7] dark:border-[#232A30] bg-[#FAF9F6] dark:bg-[#14191D]"
           >
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#525A5F] dark:text-[#B4BDC2] truncate">
-                <Layers className="w-3.5 h-3.5 text-[#E96932] shrink-0" aria-hidden="true" />
-                <span className="truncate">{availabilityLabel}</span>
-              </span>
-            </div>
-
             <div className="flex items-stretch gap-2 w-full">
               <button
                 type="button"
                 onClick={hasInventory ? onViewProperties : onRequestInventory}
                 className="flex-1 min-w-0 min-h-11 px-3 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-xs font-semibold text-[#121619] transition-colors whitespace-nowrap"
               >
-                {hasInventory ? 'View Properties' : 'Request Inventory'}
+                {primaryCtaLabel}
               </button>
               <button
                 type="button"
