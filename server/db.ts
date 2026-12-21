@@ -165,6 +165,11 @@ export interface TlcDataRepository {
   privateContacts?(project: DirectoryProject, change?: {revision:number;contacts:unknown[];actor:string}): Promise<{revision:number;contacts:unknown[]}|null>;
   createProjectDraft(project: DirectoryProject): Promise<boolean>;
   transitionProjectDraft?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
+  transitionProjectPublicationState?(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean>;
+  recordProjectFieldAudit?(entry: import('./projectDirectoryV1.js').ProjectFieldAuditEntry): Promise<import('./projectDirectoryV1.js').ProjectFieldAuditEntry | null>;
+  listProjectFieldAudit?(projectId?: string, limit?: number): Promise<import('./projectDirectoryV1.js').ProjectFieldAuditEntry[]>;
+  saveProjectMergePreparation?(plan: import('./projectDirectoryV1.js').ProjectMergePreparationPlan): Promise<import('./projectDirectoryV1.js').ProjectMergePreparationPlan>;
+  listProjectMergePreparations?(limit?: number): Promise<import('./projectDirectoryV1.js').ProjectMergePreparationPlan[]>;
   applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
   saveProjectEdit(project: DirectoryProject, changes: Partial<DirectoryProject>): Promise<Partial<DirectoryProject>>;
 
@@ -1113,14 +1118,14 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       // retain their original overlay mechanism.
       if (project.id.startsWith('TLC-PRJ-DRAFT-')) {
         const rows = await safeQuery<{payload: DirectoryProject}>(
-          `UPDATE tlc_projects SET payload = payload || $2::jsonb ||
+          `UPDATE tlc_projects SET payload = (payload - 'returnReason') || $2::jsonb ||
              jsonb_build_object('publicationState','Draft',
                'publicationHistory', COALESCE(payload->'publicationHistory','[]'::jsonb)),
              updated_at=NOW()
            WHERE id=$1 AND payload->>'division'='Commercial'
-             AND COALESCE(payload->>'publicationState','Draft')='Draft'
+             AND COALESCE(payload->>'publicationState','Draft') IN ('Draft', 'Returned for Correction')
            RETURNING payload`, [project.id, JSON.stringify(changes)]);
-        if (!rows.length) throw new Error('Only private drafts in Draft state can be edited.');
+        if (!rows.length) throw new Error('Only private drafts in Draft or Returned for Correction state can be edited.');
         return rows[0].payload;
       }
       const rows = await safeQuery<{changes: Partial<DirectoryProject>}>(
@@ -1153,23 +1158,228 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         if (typeof r.row_json?.provenance === 'string' && r.row_json.provenance.trim()) {
           merged.provenance = r.row_json.provenance.trim();
         }
+        if (typeof r.row_json?.canonical_slug === 'string' && r.row_json.canonical_slug.trim()) {
+          merged.canonicalSlug = r.row_json.canonical_slug.trim();
+        }
+        if (typeof r.row_json?.identity_locked === 'boolean') {
+          merged.identityLocked = r.row_json.identity_locked;
+        }
+        if (typeof r.row_json?.return_reason === 'string' && r.row_json.return_reason.trim()) {
+          merged.returnReason = r.row_json.return_reason.trim();
+        }
+        if (typeof r.row_json?.completeness_score === 'number') {
+          merged.completenessScore = r.row_json.completeness_score;
+        }
+        if (typeof r.row_json?.completeness_tier === 'string' && r.row_json.completeness_tier.trim()) {
+          merged.completenessTier = r.row_json.completeness_tier.trim();
+        }
+        if (typeof r.row_json?.merged_into_project_id === 'string' && r.row_json.merged_into_project_id.trim()) {
+          merged.mergedIntoProjectId = r.row_json.merged_into_project_id.trim();
+        }
         return merged as unknown as DirectoryProject;
       });
     },
 
-    // Atomic state and audit append for private draft records. Publication remains
-    // disabled at public routes until the full authorization integration is mounted.
+    // Atomic state and audit append for private draft records.
     async transitionProjectDraft(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean> {
       if (!id.startsWith('TLC-PRJ-DRAFT-') || event.from !== expected) return false;
+      const extraPatch: Record<string, unknown> = {};
+      if (event.to === 'Returned for Correction') extraPatch.returnReason = event.reason;
+      if (event.to === 'Published') extraPatch.identityLocked = true;
       const rows = await safeQuery<{id:string}>(
-        `UPDATE tlc_projects SET payload = jsonb_set(
-          jsonb_set(payload, '{publicationState}', to_jsonb($3::text)),
-          '{publicationHistory}', COALESCE(payload->'publicationHistory', '[]'::jsonb) || jsonb_build_array($4::jsonb)),
+        `UPDATE tlc_projects SET payload = (
+            CASE WHEN $3::text <> 'Returned for Correction' THEN payload - 'returnReason' ELSE payload END
+          ) || jsonb_build_object(
+            'publicationState', $3::text,
+            'publicationHistory', COALESCE(payload->'publicationHistory', '[]'::jsonb) || jsonb_build_array($4::jsonb)
+          ) || $5::jsonb,
           updated_at = NOW()
           WHERE id = $1 AND payload->>'division' = 'Commercial'
           AND COALESCE(payload->>'publicationState', 'Draft') = $2
-          RETURNING id`, [id, expected, event.to, JSON.stringify(event)]);
+          RETURNING id`, [id, expected, event.to, JSON.stringify(event), JSON.stringify(extraPatch)]);
       return rows.length === 1;
+    },
+
+    // Atomic state transition for any commercial project stored in tlc_projects (draft or published).
+    async transitionProjectPublicationState(id: string, expected: string, event: import('./projectPublication.js').PublicationEvent): Promise<boolean> {
+      if (event.from !== expected) return false;
+      const extraPatch: Record<string, unknown> = {};
+      if (event.to === 'Returned for Correction') extraPatch.returnReason = event.reason;
+      if (event.to === 'Published') extraPatch.identityLocked = true;
+      const defaultState = id.startsWith('TLC-PRJ-DRAFT-') ? 'Draft' : 'Published';
+      const rows = await safeQuery<{id:string}>(
+        `UPDATE tlc_projects SET payload = (
+            CASE WHEN $3::text <> 'Returned for Correction' THEN payload - 'returnReason' ELSE payload END
+          ) || jsonb_build_object(
+            'publicationState', $3::text,
+            'publicationHistory', COALESCE(payload->'publicationHistory', '[]'::jsonb) || jsonb_build_array($4::jsonb)
+          ) || $5::jsonb,
+          updated_at = NOW()
+          WHERE id = $1 AND payload->>'division' = 'Commercial'
+          AND COALESCE(payload->>'publicationState', $6::text) = $2
+          RETURNING id`, [id, expected, event.to, JSON.stringify(event), JSON.stringify(extraPatch), defaultState]);
+      if (rows.length === 1) {
+        // Best-effort sync to additive governance columns if migration is present
+        try {
+          await safeQuery(
+            `UPDATE tlc_projects SET publication_state = $2,
+               return_reason = CASE WHEN $2 = 'Returned for Correction' THEN $3 ELSE NULL END,
+               identity_locked = CASE WHEN $2 = 'Published' THEN TRUE ELSE identity_locked END
+             WHERE id = $1`,
+            [id, event.to, event.reason]
+          );
+        } catch (colErr: any) {
+          if (colErr?.code !== '42703') {
+            // Ignore only missing optional additive column on older schema
+          }
+        }
+        return true;
+      }
+      return false;
+    },
+
+    async recordProjectFieldAudit(entry) {
+      try {
+        const rows = await safeQuery<{ id: string; created_at: Date | string }>(
+          `INSERT INTO public.project_field_audit (
+             project_id, action, actor_id, actor_role, reason, previous_state, next_state, changed_fields, created_at
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::timestamptz)
+           RETURNING id, created_at`,
+          [
+            entry.projectId,
+            entry.action,
+            entry.actorId,
+            entry.actorRole,
+            entry.reason ?? null,
+            entry.previousState ?? null,
+            entry.nextState ?? null,
+            JSON.stringify(entry.changedFields ?? []),
+            entry.createdAt,
+          ]
+        );
+        return rows[0] ? { ...entry, id: Number(rows[0].id) } : entry;
+      } catch (err: any) {
+        if (err?.code === '42P01' || err?.code === '42703') {
+          return null;
+        }
+        throw err;
+      }
+    },
+
+    async listProjectFieldAudit(projectId?: string, limit = 50) {
+      const bounded = Math.min(100, Math.max(1, Math.trunc(Number(limit) || 50)));
+      const cleanId = projectId?.trim() ? projectId.trim() : null;
+      try {
+        const rows = await safeQuery<{
+          id: string;
+          project_id: string;
+          action: import('./projectDirectoryV1.js').ProjectFieldAuditEntry['action'];
+          actor_id: string;
+          actor_role: string;
+          reason: string | null;
+          previous_state: string | null;
+          next_state: string | null;
+          changed_fields: import('./projectDirectoryV1.js').ProjectFieldDiffItem[];
+          created_at: Date | string;
+        }>(
+          `SELECT id, project_id, action, actor_id, actor_role, reason, previous_state, next_state, changed_fields, created_at
+           FROM public.project_field_audit
+           WHERE ($1::text IS NULL OR project_id = $1)
+           ORDER BY created_at DESC, id DESC
+           LIMIT $2`,
+          [cleanId, bounded]
+        );
+        return rows.map((row) => ({
+          id: Number(row.id),
+          projectId: row.project_id,
+          action: row.action,
+          actorId: row.actor_id,
+          actorRole: row.actor_role,
+          ...(row.reason ? { reason: row.reason } : {}),
+          ...(row.previous_state ? { previousState: row.previous_state } : {}),
+          ...(row.next_state ? { nextState: row.next_state } : {}),
+          changedFields: Array.isArray(row.changed_fields) ? row.changed_fields : [],
+          createdAt:
+            row.created_at instanceof Date
+              ? row.created_at.toISOString()
+              : new Date(row.created_at).toISOString(),
+        }));
+      } catch (err: any) {
+        if (err?.code === '42P01') return [];
+        throw err;
+      }
+    },
+
+    async saveProjectMergePreparation(plan) {
+      const rows = await safeQuery<{ id: string }>(
+        `INSERT INTO public.project_merge_preparations (
+           id, source_project_id, target_project_id, status, prepared_by, reason, plan_snapshot, created_at, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::timestamptz, $9::timestamptz)
+         ON CONFLICT (id) DO UPDATE SET
+           status = EXCLUDED.status,
+           reason = EXCLUDED.reason,
+           plan_snapshot = EXCLUDED.plan_snapshot,
+           updated_at = NOW()
+         RETURNING id`,
+        [
+          plan.id,
+          plan.sourceProjectId,
+          plan.targetProjectId,
+          plan.status,
+          plan.preparedBy,
+          plan.reason,
+          JSON.stringify(plan.planSnapshot),
+          plan.createdAt,
+          plan.updatedAt,
+        ]
+      );
+      if (rows.length !== 1) throw new Error('Merge preparation persistence was not confirmed.');
+      return plan;
+    },
+
+    async listProjectMergePreparations(limit = 50) {
+      const bounded = Math.min(100, Math.max(1, Math.trunc(Number(limit) || 50)));
+      try {
+        const rows = await safeQuery<{
+          id: string;
+          source_project_id: string;
+          target_project_id: string;
+          status: import('./projectDirectoryV1.js').ProjectMergePreparationPlan['status'];
+          prepared_by: string;
+          reason: string;
+          plan_snapshot: import('./projectDirectoryV1.js').ProjectMergePreparationPlan['planSnapshot'];
+          created_at: Date | string;
+          updated_at: Date | string;
+        }>(
+          `SELECT id, source_project_id, target_project_id, status, prepared_by, reason, plan_snapshot, created_at, updated_at
+           FROM public.project_merge_preparations
+           ORDER BY created_at DESC
+           LIMIT $1`,
+          [bounded]
+        );
+        return rows.map((row) => ({
+          id: row.id,
+          sourceProjectId: row.source_project_id,
+          targetProjectId: row.target_project_id,
+          status: row.status,
+          preparedBy: row.prepared_by,
+          reason: row.reason,
+          planSnapshot: row.plan_snapshot,
+          createdAt:
+            row.created_at instanceof Date
+              ? row.created_at.toISOString()
+              : new Date(row.created_at).toISOString(),
+          updatedAt:
+            row.updated_at instanceof Date
+              ? row.updated_at.toISOString()
+              : new Date(row.updated_at).toISOString(),
+        }));
+      } catch (err: any) {
+        if (err?.code === '42P01') return [];
+        throw err;
+      }
     },
 
     async createProjectDraft(project) {
@@ -1201,6 +1411,15 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
                        ELSE '{}'::jsonb END
                || CASE WHEN tlc_projects.payload ? 'provenance'
                        THEN jsonb_build_object('provenance', tlc_projects.payload->'provenance')
+                       ELSE '{}'::jsonb END
+               || CASE WHEN tlc_projects.payload ? 'canonicalSlug'
+                       THEN jsonb_build_object('canonicalSlug', tlc_projects.payload->'canonicalSlug')
+                       ELSE '{}'::jsonb END
+               || CASE WHEN tlc_projects.payload ? 'identityLocked'
+                       THEN jsonb_build_object('identityLocked', tlc_projects.payload->'identityLocked')
+                       ELSE '{}'::jsonb END
+               || CASE WHEN tlc_projects.payload ? 'returnReason'
+                       THEN jsonb_build_object('returnReason', tlc_projects.payload->'returnReason')
                        ELSE '{}'::jsonb END,
              updated_at = NOW()`,
           [
@@ -1242,6 +1461,15 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
                          ELSE '{}'::jsonb END
                  || CASE WHEN tlc_projects.payload ? 'provenance'
                          THEN jsonb_build_object('provenance', tlc_projects.payload->'provenance')
+                         ELSE '{}'::jsonb END
+                 || CASE WHEN tlc_projects.payload ? 'canonicalSlug'
+                         THEN jsonb_build_object('canonicalSlug', tlc_projects.payload->'canonicalSlug')
+                         ELSE '{}'::jsonb END
+                 || CASE WHEN tlc_projects.payload ? 'identityLocked'
+                         THEN jsonb_build_object('identityLocked', tlc_projects.payload->'identityLocked')
+                         ELSE '{}'::jsonb END
+                 || CASE WHEN tlc_projects.payload ? 'returnReason'
+                         THEN jsonb_build_object('returnReason', tlc_projects.payload->'returnReason')
                          ELSE '{}'::jsonb END,
                updated_at = NOW()`,
             [

@@ -419,6 +419,15 @@ export interface DirectoryProject {
   builderPocPhone?: string;
   towers?: string[];
   coverImageUrl?: string;
+  canonicalSlug?: string;
+  publicationState?: string;
+  archiveReason?: string;
+  returnReason?: string;
+  provenance?: string;
+  identityLocked?: boolean;
+  completenessScore?: number;
+  completenessTier?: 'Incomplete' | 'Basic' | 'Complete' | 'Rich';
+  mergedIntoProjectId?: string;
 }
 
 export interface DeveloperProfile {

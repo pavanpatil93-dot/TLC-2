@@ -129,6 +129,11 @@ export function findProjectBySlugOrId(
   const byId = projects.find((p) => p.id.toLowerCase() === clean);
   if (byId) return byId;
 
+  const byStoredCanonicalSlug = projects.find(
+    (p) => typeof p.canonicalSlug === 'string' && p.canonicalSlug.trim().toLowerCase() === clean
+  );
+  if (byStoredCanonicalSlug) return byStoredCanonicalSlug;
+
   const byExactSlug = projects.find(
     (p) => `${slugifyText(p.officialName)}-${slugifyText(p.locality)}` === clean
   );

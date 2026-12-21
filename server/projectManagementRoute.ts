@@ -1,0 +1,1000 @@
+import express from 'express';
+import {
+  UserRole,
+  type DirectoryProject,
+  type PropertyItem,
+  type PropertyMediaItem,
+} from '../src/types/tlc.js';
+import type { TlcDataRepository } from './db.js';
+import type { MasterSheetService } from './masterSheet.js';
+import type { ProjectCleanupRepository } from './projectCleanupRoute.js';
+import {
+  ProjectGovernanceUnavailableError,
+  transitionProjectGovernanceState,
+} from './projectCleanup.js';
+import { approvedRecord, projectDraftDuplicate, validSource } from './projectDraft.js';
+import {
+  projectPublicationTransition,
+  type ProjectPublicationAction,
+  type ProjectPublicationState,
+} from './projectPublication.js';
+import { directoryProjects } from './publicDirectory.js';
+import { projectPublicProperty } from './projections.js';
+import {
+  buildCanonicalProjectSlug,
+  compareProjectDuplicates,
+  computeProjectFieldDiff,
+  countLinkedPropertiesForProject,
+  evaluateProjectCompleteness,
+  evaluateProjectDeletionEligibility,
+  evaluateProjectPublicationEligibility,
+  filterAndSearchProjects,
+  findProjectDuplicateCandidates,
+  getProjectMediaBreakdown,
+  isProjectIdentityLocked,
+  prepareProjectMerge,
+  resolveProjectPublicationState,
+  type ProjectFieldAuditEntry,
+  type ProjectMergePreparationPlan,
+} from './projectDirectoryV1.js';
+
+export interface ProjectManagementRouterDeps {
+  db: TlcDataRepository;
+  masterSheet: MasterSheetService;
+  projectCleanupRepo?: ProjectCleanupRepository;
+  databaseProjectAuthority: boolean;
+  isStaffRole: (role: UserRole) => boolean;
+  isApprovalRole: (role: UserRole) => boolean;
+}
+
+function getActivePrincipal(req: express.Request) {
+  const principal = req.principal;
+  if (!principal) return null;
+  if (principal.status !== 'Active') return null;
+  return principal;
+}
+
+function requireVerifiedSuperAdmin(req: express.Request, res: express.Response) {
+  const principal = req.principal;
+  if (!principal || principal.tokenVerified !== true) {
+    res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
+    return null;
+  }
+  if (principal.role !== UserRole.SUPER_ADMIN || principal.status !== 'Active') {
+    res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Active Super Admin required.' });
+    return null;
+  }
+  return principal;
+}
+
+function requireActiveStaff(
+  req: express.Request,
+  res: express.Response,
+  isStaffRole: (role: UserRole) => boolean
+) {
+  const principal = req.principal;
+  if (!principal) {
+    res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
+    return null;
+  }
+  if (principal.status !== 'Active' || !isStaffRole(principal.role)) {
+    res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Authorized TLC staff required.' });
+    return null;
+  }
+  return principal;
+}
+
+export function createProjectManagementRouter(deps: ProjectManagementRouterDeps): {
+  publicRouter: express.Router;
+  adminRouter: express.Router;
+} {
+  const publicRouter = express.Router();
+  const adminRouter = express.Router();
+  adminRouter.use(express.json({ limit: '64kb' }));
+
+  const fallbackFieldAudit: ProjectFieldAuditEntry[] = [];
+  const fallbackMergePlans: ProjectMergePreparationPlan[] = [];
+
+  async function recordAudit(entry: ProjectFieldAuditEntry): Promise<ProjectFieldAuditEntry> {
+    if (deps.db.recordProjectFieldAudit) {
+      const saved = await deps.db.recordProjectFieldAudit(entry);
+      if (saved) return saved;
+    }
+    const stored = { ...entry, id: fallbackFieldAudit.length + 1 };
+    fallbackFieldAudit.unshift(stored);
+    return stored;
+  }
+
+  async function loadEffectiveProjects(): Promise<DirectoryProject[]> {
+    const dbStored = deps.db.isConfigured() ? await deps.db.listProjects() : [];
+    let combined: DirectoryProject[] = dbStored;
+    if (
+      !deps.databaseProjectAuthority &&
+      deps.masterSheet.isConfigured() &&
+      deps.masterSheet.isAuthorizedSheet()
+    ) {
+      try {
+        const live = await deps.masterSheet.fetchActiveProjects(false);
+        const dbById = new Map(dbStored.map((p) => [p.id, p]));
+        const mergedLive = live.projects.map((lp) => {
+          const stored = dbById.get(lp.id);
+          if (!stored) return lp;
+          return {
+            ...lp,
+            ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
+            ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
+            ...(stored.returnReason !== undefined ? { returnReason: stored.returnReason } : {}),
+            ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
+            ...(stored.canonicalSlug !== undefined ? { canonicalSlug: stored.canonicalSlug } : {}),
+            ...(stored.identityLocked !== undefined ? { identityLocked: stored.identityLocked } : {}),
+          } as DirectoryProject;
+        });
+        combined = [...mergedLive, ...dbStored.filter((p) => !p.id.startsWith('prj-'))];
+      } catch {
+        // Fall back to stored projects on transient Master Sheet failure
+      }
+    }
+    const commercial = combined.filter((p) => p.division === 'Commercial');
+    if (typeof deps.db.applyProjectEdits === 'function') {
+      return await deps.db.applyProjectEdits(commercial).catch(() => commercial);
+    }
+    return commercial;
+  }
+
+  async function loadInventoryContext(): Promise<{
+    projects: DirectoryProject[];
+    properties: PropertyItem[];
+    centralMedia: PropertyMediaItem[];
+  }> {
+    const [projects, properties, centralMedia] = await Promise.all([
+      loadEffectiveProjects(),
+      deps.db.isConfigured() ? deps.db.listProperties().catch(() => [] as PropertyItem[]) : Promise.resolve([] as PropertyItem[]),
+      deps.db.isConfigured() ? deps.db.listCentralMedia().catch(() => [] as PropertyMediaItem[]) : Promise.resolve([] as PropertyMediaItem[]),
+    ]);
+    return { projects, properties, centralMedia };
+  }
+
+  async function loadContactCounts(projectIds: readonly string[]): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (!deps.db.listPrivateProjectContactRows || projectIds.length === 0) return counts;
+    try {
+      const rows = await deps.db.listPrivateProjectContactRows(projectIds);
+      for (const row of rows) {
+        const len = Array.isArray(row.contacts) ? row.contacts.length : 0;
+        counts.set(row.project_id, len);
+      }
+    } catch {
+      // Fail safely when contact table is unavailable
+    }
+    return counts;
+  }
+
+  function findProjectByIdentifier(projects: readonly DirectoryProject[], idOrSlug: string): DirectoryProject | null {
+    const clean = decodeURIComponent(String(idOrSlug || '')).trim().toLowerCase();
+    if (!clean) return null;
+    return (
+      projects.find((p) => p.id.toLowerCase() === clean) ||
+      projects.find((p) => buildCanonicalProjectSlug(p).toLowerCase() === clean) ||
+      null
+    );
+  }
+
+  async function executePublicationAction(
+    req: express.Request,
+    res: express.Response,
+    action: ProjectPublicationAction
+  ) {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireVerifiedSuperAdmin(req, res);
+    if (!principal) return;
+
+    const id = String(req.params.id || '').trim();
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!id || !reason || reason.length > 500) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_REASON',
+        message: 'Provide a clear reason or verification source (1-500 characters).',
+      });
+      return;
+    }
+
+    try {
+      const { projects } = await loadInventoryContext();
+      const project = projects.find((p) => p.id === id && p.division === 'Commercial');
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+
+      const currentState = resolveProjectPublicationState(project) as ProjectPublicationState;
+      const releasing = action === 'approve' || action === 'publish';
+      let duplicate = false;
+      if (releasing) {
+        if (
+          !project.developerName?.trim() ||
+          (action === 'approve'
+            ? !validSource(reason)
+            : project.id.startsWith('TLC-PRJ-DRAFT-') && !approvedRecord(project as any, false))
+        ) {
+          res.status(400).json({
+            ok: false,
+            code: 'VERIFICATION_EVIDENCE_REQUIRED',
+            message:
+              'A developer name and recorded direct HTTPS verification source (without query parameters) are required.',
+          });
+          return;
+        }
+        const others = projects.filter((p) => p.id !== id);
+        duplicate = projectDraftDuplicate(project, others);
+        if (duplicate) {
+          res.status(409).json({
+            ok: false,
+            code: 'PROJECT_DUPLICATE_CONFLICT',
+            message: 'Matching project name and locality or MahaRERA registration already exists.',
+          });
+          return;
+        }
+      }
+
+      const event = projectPublicationTransition({
+        state: currentState,
+        action,
+        actorId: principal.id,
+        role: 'SUPER_ADMIN',
+        active: true,
+        commercial: true,
+        duplicate,
+        evidenceConfirmed: releasing,
+        reason,
+        at: new Date().toISOString(),
+      });
+      if (!event) {
+        res.status(409).json({
+          ok: false,
+          code: 'INVALID_STATE_TRANSITION',
+          message: `Cannot perform '${action}' from state '${currentState}'.`,
+        });
+        return;
+      }
+
+      const persisted = deps.db.transitionProjectPublicationState
+        ? await deps.db.transitionProjectPublicationState(id, currentState, event)
+        : deps.db.transitionProjectDraft && id.startsWith('TLC-PRJ-DRAFT-')
+          ? await deps.db.transitionProjectDraft(id, currentState, event)
+          : false;
+
+      if (!persisted) {
+        res.status(409).json({
+          ok: false,
+          code: 'TRANSITION_CONFLICT',
+          message: 'Project state changed concurrently or persistence is unavailable for this record.',
+        });
+        return;
+      }
+
+      const auditActionMap: Record<ProjectPublicationAction, ProjectFieldAuditEntry['action']> = {
+        submit: 'submit_review',
+        approve: 'approve',
+        publish: 'publish',
+        return_for_correction: 'return_for_correction',
+        unpublish: 'unpublish',
+        withdraw: 'withdraw',
+        reopen: 'reopen',
+      };
+
+      const audit = await recordAudit({
+        projectId: id,
+        action: auditActionMap[action],
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason,
+        previousState: event.from,
+        nextState: event.to,
+        changedFields: [
+          { field: 'publicationState', before: event.from, after: event.to },
+          ...(action === 'publish' ? [{ field: 'identityLocked', before: Boolean(project.identityLocked), after: true }] : []),
+          ...(action === 'return_for_correction' ? [{ field: 'returnReason', before: project.returnReason ?? null, after: reason }] : []),
+        ],
+        createdAt: event.at,
+      });
+
+      res.json({
+        ok: true,
+        projectId: id,
+        previousState: event.from,
+        state: event.to,
+        event,
+        audit,
+      });
+    } catch (err: any) {
+      res.status(503).json({
+        ok: false,
+        code: 'PUBLICATION_UNAVAILABLE',
+        message: err?.message || 'Unable to transition project publication state.',
+      });
+    }
+  }
+
+  // =========================================================================
+  // 1. PUBLIC / STAFF PROJECT SEARCH & FILTERS: GET /api/projects/search
+  // =========================================================================
+  publicRouter.get('/search', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const principal = getActivePrincipal(req);
+      const staffViewer = Boolean(principal && deps.isStaffRole(principal.role));
+
+      const offset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+      const minCompleteness =
+        req.query.minCompleteness !== undefined ? Number(req.query.minCompleteness) : undefined;
+      const sortRaw = String(req.query.sort || 'name').trim().toLowerCase();
+
+      if (
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > 100 ||
+        (minCompleteness !== undefined && (!Number.isFinite(minCompleteness) || minCompleteness < 0 || minCompleteness > 100)) ||
+        !['name', 'completeness', 'units'].includes(sortRaw)
+      ) {
+        res.status(400).json({ ok: false, code: 'INVALID_SEARCH_PARAMS', message: 'Invalid search pagination or filter parameters.' });
+        return;
+      }
+
+      const strParam = (name: string) => {
+        const val = req.query[name];
+        return typeof val === 'string' ? val.trim().slice(0, 120) : undefined;
+      };
+      const hasApprovedMedia =
+        req.query.hasApprovedMedia === 'true'
+          ? true
+          : req.query.hasApprovedMedia === 'false'
+            ? false
+            : undefined;
+
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const result = filterAndSearchProjects(
+        projects,
+        {
+          q: strParam('q'),
+          locality: strParam('locality'),
+          zone: strParam('zone'),
+          developer: strParam('developer'),
+          constructionStatus: strParam('constructionStatus'),
+          verificationStatus: strParam('verificationStatus'),
+          publicationState: staffViewer ? strParam('publicationState') : 'published',
+          developerStockStatus: strParam('developerStockStatus'),
+          hasApprovedMedia,
+          minCompleteness,
+          sort: sortRaw as 'name' | 'completeness' | 'units',
+          offset,
+          limit,
+          staffViewer,
+        },
+        { properties, centralMedia }
+      );
+
+      const safeItems = result.items.map((item) => {
+        if (staffViewer) return item;
+        const projected = directoryProjects([item], false)[0] ?? {};
+        return {
+          ...projected,
+          canonicalSlug: item.canonicalSlug,
+          completeness: {
+            score: item.completeness.score,
+            tier: item.completeness.tier,
+          },
+          linkedPropertyCount: item.linkedPropertyCount,
+          approvedMediaCount: item.approvedMediaCount,
+        };
+      });
+
+      res.json({
+        ok: true,
+        items: safeItems,
+        total: result.total,
+        offset: result.offset,
+        limit: result.limit,
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'PROJECT_SEARCH_UNAVAILABLE',
+        message: 'Project directory search is temporarily unavailable.',
+      });
+    }
+  });
+
+  // =========================================================================
+  // 2. DUPLICATE COMPARISON & CONTROLLED MERGE PREPARATION
+  // =========================================================================
+  adminRouter.get('/merge-preparations', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireVerifiedSuperAdmin(req, res)) return;
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+    if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+      res.status(400).json({ ok: false, code: 'INVALID_LIMIT', message: 'limit must be between 1 and 100.' });
+      return;
+    }
+    try {
+      const items = deps.db.listProjectMergePreparations
+        ? await deps.db.listProjectMergePreparations(rawLimit)
+        : fallbackMergePlans.slice(0, rawLimit);
+      res.json({ ok: true, count: items.length, items });
+    } catch {
+      res.status(503).json({ ok: false, code: 'MERGE_PREPARATIONS_UNAVAILABLE' });
+    }
+  });
+
+  adminRouter.post('/duplicates/compare', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireActiveStaff(req, res, deps.isStaffRole)) return;
+    const primaryId = typeof req.body?.primaryId === 'string' ? req.body.primaryId.trim() : '';
+    const candidateId = typeof req.body?.candidateId === 'string' ? req.body.candidateId.trim() : '';
+    if (!primaryId || !candidateId || primaryId === candidateId) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_COMPARISON_REQUEST',
+        message: 'Distinct primaryId and candidateId are required.',
+      });
+      return;
+    }
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const primary = findProjectByIdentifier(projects, primaryId);
+      const candidate = findProjectByIdentifier(projects, candidateId);
+      if (!primary || !candidate) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'One or both commercial projects were not found.' });
+        return;
+      }
+      const contactCounts = await loadContactCounts([primary.id, candidate.id]);
+      const comparison = compareProjectDuplicates(primary, candidate, {
+        allProjects: projects,
+        properties,
+        centralMedia,
+        contactCountByProjectId: contactCounts,
+      });
+      res.json({ ok: true, comparison });
+    } catch {
+      res.status(503).json({ ok: false, code: 'DUPLICATE_COMPARE_UNAVAILABLE' });
+    }
+  });
+
+  adminRouter.post('/merge-prepare', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireVerifiedSuperAdmin(req, res);
+    if (!principal) return;
+    const sourceProjectId = typeof req.body?.sourceProjectId === 'string' ? req.body.sourceProjectId.trim() : '';
+    const targetProjectId = typeof req.body?.targetProjectId === 'string' ? req.body.targetProjectId.trim() : '';
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+
+    if (!sourceProjectId || !targetProjectId || !reason) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_MERGE_REQUEST',
+        message: 'sourceProjectId, targetProjectId, and reason are required.',
+      });
+      return;
+    }
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const source = findProjectByIdentifier(projects, sourceProjectId);
+      const target = findProjectByIdentifier(projects, targetProjectId);
+      if (!source || !target) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Source or target commercial project not found.' });
+        return;
+      }
+      const contactCounts = await loadContactCounts([source.id, target.id]);
+      const prepared = prepareProjectMerge(source, target, {
+        actorId: principal.id,
+        reason,
+        allProjects: projects,
+        properties,
+        centralMedia,
+        contactCountByProjectId: contactCounts,
+      });
+      if (!prepared.ok) {
+        res.status(409).json({ ok: false, code: prepared.code, message: prepared.message });
+        return;
+      }
+
+      let persistedPlan = prepared.plan;
+      if (deps.db.saveProjectMergePreparation) {
+        try {
+          persistedPlan = await deps.db.saveProjectMergePreparation(prepared.plan);
+        } catch (err: any) {
+          if (err?.code === '42P01') {
+            fallbackMergePlans.unshift(prepared.plan);
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        fallbackMergePlans.unshift(prepared.plan);
+      }
+
+      const audit = await recordAudit({
+        projectId: source.id,
+        action: 'merge_prepare',
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason,
+        previousState: resolveProjectPublicationState(source),
+        nextState: resolveProjectPublicationState(source),
+        changedFields: [
+          { field: 'mergeTargetProjectId', before: null, after: target.id },
+          { field: 'mergePlanId', before: null, after: persistedPlan.id },
+        ],
+        createdAt: persistedPlan.createdAt,
+      });
+
+      res.status(201).json({ ok: true, plan: persistedPlan, audit });
+    } catch {
+      res.status(503).json({ ok: false, code: 'MERGE_PREPARE_UNAVAILABLE' });
+    }
+  });
+
+  // =========================================================================
+  // 3. PROJECT DETAIL, ELIGIBILITY, DUPLICATES, DELETION SAFETY, AUDIT
+  // =========================================================================
+  adminRouter.get('/:id/eligibility', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireActiveStaff(req, res, deps.isStaffRole)) return;
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, String(req.params.id || ''));
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+      const linkedProps = countLinkedPropertiesForProject(project, properties, projects);
+      const media = getProjectMediaBreakdown(project, centralMedia);
+      const contactCounts = await loadContactCounts([project.id]);
+      const publicationEligibility = evaluateProjectPublicationEligibility(project, {
+        allProjects: projects,
+        approvedMediaCount: media.approved.length,
+        linkedPropertyCount: linkedProps.length,
+      });
+      const deletionEligibility = evaluateProjectDeletionEligibility(project, {
+        linkedPropertyCount: linkedProps.length,
+        linkedMediaCount: media.total,
+        linkedContactCount: contactCounts.get(project.id) ?? 0,
+      });
+      const identityLock = isProjectIdentityLocked(project, linkedProps.length);
+      res.json({
+        ok: true,
+        projectId: project.id,
+        canonicalSlug: buildCanonicalProjectSlug(project),
+        completeness: publicationEligibility.completeness,
+        publicationEligibility,
+        deletionEligibility,
+        identityLock,
+      });
+    } catch {
+      res.status(503).json({ ok: false, code: 'ELIGIBILITY_UNAVAILABLE' });
+    }
+  });
+
+  adminRouter.get('/:id/duplicates', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireActiveStaff(req, res, deps.isStaffRole)) return;
+    try {
+      const { projects } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, String(req.params.id || ''));
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+      const candidates = findProjectDuplicateCandidates(project, projects);
+      res.json({ ok: true, projectId: project.id, count: candidates.length, candidates });
+    } catch {
+      res.status(503).json({ ok: false, code: 'DUPLICATES_UNAVAILABLE' });
+    }
+  });
+
+  adminRouter.get('/:id/deletion-eligibility', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireVerifiedSuperAdmin(req, res)) return;
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, String(req.params.id || ''));
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+      const linkedProps = countLinkedPropertiesForProject(project, properties, projects);
+      const media = getProjectMediaBreakdown(project, centralMedia);
+      const contactCounts = await loadContactCounts([project.id]);
+      const enquiries =
+        typeof deps.db.listEnquiries === 'function'
+          ? await deps.db.listEnquiries().catch(() => [])
+          : [];
+      const linkedEnquiryCount = enquiries.filter(
+        (e: any) => e.projectId === project.id || e.propertyId && linkedProps.some((p) => p.id === e.propertyId)
+      ).length;
+      const eligibility = evaluateProjectDeletionEligibility(project, {
+        linkedPropertyCount: linkedProps.length,
+        linkedMediaCount: media.total,
+        linkedContactCount: contactCounts.get(project.id) ?? 0,
+        linkedEnquiryCount,
+      });
+      res.json({ ok: true, projectId: project.id, eligibility });
+    } catch {
+      res.status(503).json({ ok: false, code: 'DELETION_ELIGIBILITY_UNAVAILABLE' });
+    }
+  });
+
+  adminRouter.get('/:id/audit', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireVerifiedSuperAdmin(req, res)) return;
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+    if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+      res.status(400).json({ ok: false, code: 'INVALID_LIMIT', message: 'limit must be between 1 and 100.' });
+      return;
+    }
+    const projectId = String(req.params.id || '').trim();
+    try {
+      const fieldHistory = deps.db.listProjectFieldAudit
+        ? await deps.db.listProjectFieldAudit(projectId, rawLimit)
+        : fallbackFieldAudit.filter((a) => a.projectId === projectId).slice(0, rawLimit);
+      const governanceHistory = deps.projectCleanupRepo?.listProjectGovernanceAudit
+        ? await deps.projectCleanupRepo.listProjectGovernanceAudit(projectId, rawLimit).catch(() => [])
+        : [];
+      res.json({
+        ok: true,
+        projectId,
+        count: fieldHistory.length,
+        items: fieldHistory,
+        governanceAudit: governanceHistory,
+      });
+    } catch {
+      res.status(503).json({ ok: false, code: 'PROJECT_AUDIT_UNAVAILABLE' });
+    }
+  });
+
+  // =========================================================================
+  // 4. DEDICATED LIFECYCLE ACTION ROUTES (SUBMIT, APPROVE, PUBLISH, RETURN, UNPUBLISH, ARCHIVE, RESTORE)
+  // =========================================================================
+  adminRouter.post('/:id/submit', (req, res) => void executePublicationAction(req, res, 'submit'));
+  adminRouter.post('/:id/approve', (req, res) => void executePublicationAction(req, res, 'approve'));
+  adminRouter.post('/:id/publish', (req, res) => void executePublicationAction(req, res, 'publish'));
+  adminRouter.post('/:id/return-for-correction', (req, res) => void executePublicationAction(req, res, 'return_for_correction'));
+  adminRouter.post('/:id/unpublish', (req, res) => void executePublicationAction(req, res, 'unpublish'));
+
+  const handleArchiveOrRestore = (action: 'archive' | 'restore') => async (req: express.Request, res: express.Response) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireVerifiedSuperAdmin(req, res);
+    if (!principal) return;
+    if (!deps.projectCleanupRepo || deps.projectCleanupRepo.mutationsEnabled === false) {
+      res.status(503).json({
+        ok: false,
+        code: 'GOVERNANCE_UNAVAILABLE',
+        message: 'Archive and restore are unavailable until governance persistence and provenance verification are enabled.',
+      });
+      return;
+    }
+    const projectId = String(req.params.id || '').trim();
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : undefined;
+    try {
+      const existing = await deps.projectCleanupRepo.getProjectForCleanup(projectId);
+      if (!existing) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Project not found.' });
+        return;
+      }
+      const { project, audit: govAudit } = transitionProjectGovernanceState(
+        existing,
+        action,
+        principal.id,
+        reason
+      );
+      await deps.projectCleanupRepo.saveProjectGovernance(project, govAudit);
+      const fieldAudit = await recordAudit({
+        projectId,
+        action,
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason,
+        previousState: String(existing.publicationState || 'Published'),
+        nextState: String(project.publicationState || 'Published'),
+        changedFields: [
+          {
+            field: 'publicationState',
+            before: existing.publicationState ?? 'Published',
+            after: project.publicationState ?? 'Published',
+          },
+          ...(action === 'archive'
+            ? [{ field: 'archiveReason', before: existing.archiveReason ?? null, after: project.archiveReason ?? null }]
+            : [{ field: 'archiveReason', before: existing.archiveReason ?? null, after: null }]),
+        ],
+        createdAt: govAudit.timestamp,
+      });
+      res.json({ ok: true, project, audit: govAudit, fieldAudit });
+    } catch (err: any) {
+      if (err instanceof ProjectGovernanceUnavailableError || err?.statusCode === 503) {
+        res.status(503).json({ ok: false, code: err?.code || 'GOVERNANCE_UNAVAILABLE', message: err?.message });
+        return;
+      }
+      res.status(409).json({
+        ok: false,
+        code: 'GOVERNANCE_CONFLICT',
+        message: err?.message || `Unable to ${action} project.`,
+      });
+    }
+  };
+
+  adminRouter.post('/:id/archive', handleArchiveOrRestore('archive'));
+  adminRouter.post('/:id/restore', handleArchiveOrRestore('restore'));
+
+  // =========================================================================
+  // 5. PROJECT-SCOPED MEDIA APPROVAL ROUTE
+  // =========================================================================
+  adminRouter.post('/:id/media/:mediaId/approval', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = req.principal;
+    if (!principal) {
+      res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
+      return;
+    }
+    if (principal.status !== 'Active' || !deps.isApprovalRole(principal.role)) {
+      res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Approval role required to moderate project media.' });
+      return;
+    }
+
+    const projectId = String(req.params.id || '').trim();
+    const mediaId = String(req.params.mediaId || '').trim();
+    const decision = String(req.body?.decision || '').trim();
+    const setAsCover = Boolean(req.body?.isProjectCover);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : undefined;
+
+    if (!['Approved', 'Rejected', 'Pending Review'].includes(decision)) {
+      res.status(400).json({ ok: false, code: 'INVALID_DECISION', message: 'decision must be Approved, Rejected, or Pending Review.' });
+      return;
+    }
+
+    try {
+      const { projects, centralMedia } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, projectId);
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+      if (decision === 'Approved' && project.id.startsWith('TLC-PRJ-DRAFT-') && resolveProjectPublicationState(project) !== 'Published') {
+        res.status(409).json({
+          ok: false,
+          code: 'DRAFT_PROJECT_MEDIA_LOCKED',
+          message: 'Media cannot be approved for public display while linked to an unpublished private project draft.',
+        });
+        return;
+      }
+      const mediaItem = centralMedia.find((m) => m.id === mediaId);
+      if (!mediaItem || (mediaItem.projectId && mediaItem.projectId !== project.id) || mediaItem.propertyId || mediaItem.propertyCode) {
+        res.status(404).json({ ok: false, code: 'MEDIA_NOT_FOUND', message: 'Project-scoped media item not found for this project.' });
+        return;
+      }
+
+      const today = new Date().toISOString().slice(0, 10);
+      const approvedForPublic = decision === 'Approved';
+      const updatedMedia: PropertyMediaItem = {
+        ...mediaItem,
+        projectId: project.id,
+        projectName: project.officialName,
+        approvalStatus: decision as PropertyMediaItem['approvalStatus'],
+        approvedForPublic,
+        isProjectCover: approvedForPublic ? setAsCover || Boolean(mediaItem.isProjectCover) : false,
+        approvedAt: approvedForPublic ? today : undefined,
+        approvedBy: approvedForPublic ? principal.name : undefined,
+      };
+      const saved = await deps.db.upsertCentralMedia(updatedMedia);
+      if (approvedForPublic && setAsCover && typeof deps.db.setProjectCoverMedia === 'function') {
+        await deps.db.setProjectCoverMedia(saved.id, project.id, project.officialName).catch(() => null);
+      }
+
+      const audit = await recordAudit({
+        projectId: project.id,
+        action: 'media_approval',
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason,
+        changedFields: [
+          { field: `media:${mediaId}:approvalStatus`, before: mediaItem.approvalStatus ?? 'Pending Review', after: decision },
+          { field: `media:${mediaId}:approvedForPublic`, before: Boolean(mediaItem.approvedForPublic), after: approvedForPublic },
+        ],
+        createdAt: new Date().toISOString(),
+      });
+      res.json({ ok: true, media: saved, audit });
+    } catch {
+      res.status(503).json({ ok: false, code: 'MEDIA_APPROVAL_UNAVAILABLE' });
+    }
+  });
+
+  // =========================================================================
+  // 6. SAFE DELETION GUARD (ALWAYS REFUSES UNSAFE DELETION WITH 409 + AUDIT)
+  // =========================================================================
+  adminRouter.delete('/:id', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireVerifiedSuperAdmin(req, res);
+    if (!principal) return;
+
+    const projectId = String(req.params.id || '').trim();
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, projectId);
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+
+      const linkedProps = countLinkedPropertiesForProject(project, properties, projects);
+      const media = getProjectMediaBreakdown(project, centralMedia);
+      const contactCounts = await loadContactCounts([project.id]);
+      const enquiries =
+        typeof deps.db.listEnquiries === 'function'
+          ? await deps.db.listEnquiries().catch(() => [])
+          : [];
+      const linkedEnquiryCount = enquiries.filter(
+        (e: any) => e.projectId === project.id || (e.propertyId && linkedProps.some((p) => p.id === e.propertyId))
+      ).length;
+
+      const eligibility = evaluateProjectDeletionEligibility(project, {
+        linkedPropertyCount: linkedProps.length,
+        linkedMediaCount: media.total,
+        linkedContactCount: contactCounts.get(project.id) ?? 0,
+        linkedEnquiryCount,
+      });
+
+      if (!eligibility.eligible) {
+        await recordAudit({
+          projectId: project.id,
+          action: 'delete_blocked',
+          actorId: principal.id,
+          actorRole: principal.role,
+          reason: eligibility.blockers.join(' | ').slice(0, 500),
+          previousState: eligibility.publicationState,
+          nextState: eligibility.publicationState,
+          changedFields: [],
+          createdAt: new Date().toISOString(),
+        });
+        res.status(409).json({
+          ok: false,
+          code: 'UNSAFE_PROJECT_DELETION',
+          message: 'Project cannot be deleted because active dependencies or governance protections exist.',
+          eligibility,
+        });
+        return;
+      }
+
+      // Even when zero blockers exist, Cycle 1 preserves records and requires archive-only lifecycle unless explicit deletion policy is activated
+      res.status(409).json({
+        ok: false,
+        code: 'ARCHIVE_PREFERRED_OVER_HARD_DELETE',
+        message: 'Project passed deletion eligibility checks, but hard deletion is disabled in Cycle 1 to preserve immutable audit trails and URLs. Keep the project archived.',
+        eligibility,
+      });
+    } catch {
+      res.status(503).json({ ok: false, code: 'DELETE_CHECK_UNAVAILABLE' });
+    }
+  });
+
+  // =========================================================================
+  // 7. AUTHENTICATED STAFF PROJECT DETAIL: GET /api/admin/projects/:id
+  //    (Registered AFTER static paths like /merge-preparations, /cleanup-review, /governance/audit)
+  // =========================================================================
+  adminRouter.get('/:id', async (req, res, next) => {
+    const param = String(req.params.id || '').trim();
+    // Yield cleanly to existing static routes mounted on /api/admin/projects
+    if (param === 'cleanup-review' || param === 'governance') {
+      next();
+      return;
+    }
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireActiveStaff(req, res, deps.isStaffRole);
+    if (!principal) return;
+
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, param);
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+
+      const linkedProps = countLinkedPropertiesForProject(project, properties, projects);
+      const media = getProjectMediaBreakdown(project, centralMedia);
+      const contactCounts = await loadContactCounts([project.id]);
+      const isVerifiedSuperAdmin =
+        principal.role === UserRole.SUPER_ADMIN && principal.tokenVerified === true;
+
+      let privateContacts: unknown[] | undefined;
+      if (isVerifiedSuperAdmin && deps.db.privateContacts) {
+        const contactRes = await deps.db.privateContacts(project).catch(() => null);
+        if (contactRes) privateContacts = contactRes.contacts;
+      }
+
+      const publicationEligibility = evaluateProjectPublicationEligibility(project, {
+        allProjects: projects,
+        approvedMediaCount: media.approved.length,
+        linkedPropertyCount: linkedProps.length,
+      });
+      const deletionEligibility = evaluateProjectDeletionEligibility(project, {
+        linkedPropertyCount: linkedProps.length,
+        linkedMediaCount: media.total,
+        linkedContactCount: contactCounts.get(project.id) ?? 0,
+      });
+      const identityLock = isProjectIdentityLocked(project, linkedProps.length);
+      const duplicateCandidates = findProjectDuplicateCandidates(project, projects);
+
+      const recentAudit = isVerifiedSuperAdmin
+        ? deps.db.listProjectFieldAudit
+          ? await deps.db.listProjectFieldAudit(project.id, 20).catch(() => [])
+          : fallbackFieldAudit.filter((a) => a.projectId === project.id).slice(0, 20)
+        : undefined;
+
+      const sanitizedProject: Record<string, unknown> = {
+        ...project,
+        canonicalSlug: buildCanonicalProjectSlug(project),
+        publicationState: resolveProjectPublicationState(project),
+      };
+      if (!isVerifiedSuperAdmin) {
+        delete sanitizedProject.builderPocPhone;
+        delete sanitizedProject.builderPocName;
+      }
+
+      res.json({
+        ok: true,
+        project: sanitizedProject,
+        completeness: publicationEligibility.completeness,
+        publicationEligibility,
+        deletionEligibility,
+        identityLock,
+        duplicateCandidates,
+        relationships: {
+          developer: {
+            developerId: project.developerId || null,
+            developerName: project.developerName || null,
+            developerStockStatus: project.developerStockStatus || null,
+          },
+          linkedProperties: {
+            total: linkedProps.length,
+            items: linkedProps.slice(0, 50).map((p) => ({
+              id: p.id,
+              propertyCode: p.propertyCode,
+              tab: p.tab,
+              towerName: p.towerName ?? null,
+              floor: p.floor || null,
+              carpetAreaSqFt: p.carpetAreaSqFt,
+              availabilityStatus: p.availabilityStatus,
+              verificationStatus: p.verificationStatus,
+              archiveStatus: p.archiveStatus,
+              publicSummary: projectPublicProperty(p),
+            })),
+          },
+          media: {
+            total: media.total,
+            approvedCount: media.approved.length,
+            pendingCount: media.pending.length,
+            rejectedCount: media.rejected.length,
+            coverMediaId: media.coverMedia?.id ?? null,
+            items: [...media.approved, ...media.pending, ...media.rejected],
+          },
+          contacts: isVerifiedSuperAdmin
+            ? {
+                count: privateContacts?.length ?? contactCounts.get(project.id) ?? 0,
+                items: privateContacts ?? [],
+              }
+            : {
+                count: contactCounts.get(project.id) ?? 0,
+                restricted: true,
+              },
+        },
+        ...(recentAudit ? { auditHistory: recentAudit } : {}),
+      });
+    } catch {
+      res.status(503).json({ ok: false, code: 'PROJECT_DETAIL_UNAVAILABLE' });
+    }
+  });
+
+  return { publicRouter, adminRouter };
+}

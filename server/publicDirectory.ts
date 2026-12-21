@@ -14,7 +14,7 @@ export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
       (staff || (!isPrivateProjectDraft(row) && isProjectPubliclyVisible(row as any)))
   );
   return staff ? commercial : commercial.map(row => ({...select(row, [
-    'id','officialName','alternateName','developerId','developerName','division','category',
+    'id','canonicalSlug','officialName','alternateName','developerId','developerName','division','category',
     'subcategory','zone','locality','sublocality','reraNumber','verificationStatus',
     'constructionStatus','expectedPossession','totalFloors','totalUnits','areaRange',
     'priceRange','configurationsSummary','officialUrl','developerStockStatus',

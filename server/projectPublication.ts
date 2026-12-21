@@ -1,5 +1,18 @@
-export type ProjectPublicationState = 'Draft' | 'Under Review' | 'Approved' | 'Published' | 'Withdrawn';
-export type ProjectPublicationAction = 'submit' | 'approve' | 'publish' | 'withdraw' | 'reopen';
+export type ProjectPublicationState =
+  | 'Draft'
+  | 'Under Review'
+  | 'Approved'
+  | 'Published'
+  | 'Returned for Correction'
+  | 'Withdrawn';
+export type ProjectPublicationAction =
+  | 'submit'
+  | 'approve'
+  | 'publish'
+  | 'return_for_correction'
+  | 'unpublish'
+  | 'withdraw'
+  | 'reopen';
 export interface PublicationEvent {
   from: ProjectPublicationState;
   to: ProjectPublicationState;
@@ -25,10 +38,12 @@ export function projectPublicationTransition(c: PublicationContext): Publication
   if (!c.active || c.role !== 'SUPER_ADMIN' || !c.actorId.trim() || !c.commercial ||
       !c.reason.trim() || c.reason.length > 500 || !Number.isFinite(Date.parse(c.at))) return null;
   let to: ProjectPublicationState;
-  if (c.action === 'submit' && (c.state === 'Draft' || c.state === 'Withdrawn')) to = 'Under Review';
-  else if (c.action === 'reopen' && c.state === 'Withdrawn') to = 'Draft';
+  if (c.action === 'submit' && (c.state === 'Draft' || c.state === 'Withdrawn' || c.state === 'Returned for Correction')) to = 'Under Review';
+  else if (c.action === 'reopen' && (c.state === 'Withdrawn' || c.state === 'Returned for Correction')) to = 'Draft';
+  else if (c.action === 'return_for_correction' && (c.state === 'Under Review' || c.state === 'Approved')) to = 'Returned for Correction';
   else if (c.action === 'approve' && c.state === 'Under Review' && !c.duplicate && c.evidenceConfirmed) to = 'Approved';
   else if (c.action === 'publish' && c.state === 'Approved' && !c.duplicate && c.evidenceConfirmed) to = 'Published';
+  else if (c.action === 'unpublish' && c.state === 'Published') to = 'Withdrawn';
   else if (c.action === 'withdraw' && (c.state === 'Published' || c.state === 'Approved' || c.state === 'Under Review')) to = 'Withdrawn';
   else return null;
   return {from:c.state,to,actorId:c.actorId,at:c.at,reason:c.reason.trim()};
