@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTlcApiApp, type TlcServerDeps } from '../server/app.js';
 import { databasePublicEligible, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from '../server/databasePublication.js';
+import { databasePublicRowsWithHistoricalRecovery, historicalRecoveryReady, historicalRecoveryPublicationRowsSql } from '../server/historicalRecoveryPublication.js';
 import { confirmPropertyPublication } from '../server/superAdminPublicationPolicy.js';
 import { ArchiveStatus, AvailabilityStatus, FurnishingType, InventoryTab, VerificationStatus, type PropertyItem } from '../src/types/tlc.js';
 
@@ -236,6 +237,70 @@ test('database-first listing lifecycle retains a canonical project, binds images
     assert.equal(rows.get(saved.id)?.databasePublicationApprovedAt,undefined);
     assert.equal((await write('/api/properties/'+saved.id,'PATCH',{availabilityStatus:AvailabilityStatus.AVAILABLE})).status,409);
     assert.equal(rows.size,1);assert.equal(auditActions.length,7);assert.equal(sheetCalls,0);
+  } finally {
+    if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
+    server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
+
+test('historical recovery requires separate trusted receipt, preserves new listing photo rule and rejects blocked rows',()=>{
+  const legacy={...row,mediaItems:[],verifiedBy:'',lastVerifiedDate:'',unitNumber:'101'};
+  const evidence=(payload:PropertyItem,recovery_approved=true)=>({payload,recovery_approved});
+  assert.equal(historicalRecoveryReady(legacy),true);
+  assert.equal(databasePublicEligible(legacy),false);
+  assert.equal(stampDatabaseApproval({...legacy},'Staff'),false);
+  assert.deepEqual(databasePublicRowsWithHistoricalRecovery([evidence(legacy,false)]),[]);
+  assert.deepEqual(databasePublicRowsWithHistoricalRecovery([evidence({...legacy,recovery_approved:true} as PropertyItem,false)]),[]);
+  assert.deepEqual(databasePublicRowsWithHistoricalRecovery([evidence(legacy)]),[legacy]);
+  for (const patch of [{ownerPhone:''},{availabilityStatus:AvailabilityStatus.WITHDRAWN},
+    {archiveStatus:ArchiveStatus.ARCHIVED},{approvalStatus:'Pending Review' as const},
+    {sourceMissingFromMasterSheet:true},{builtUpAreaSqFt:0},{priceOrRent:0},
+    {verificationStatus:VerificationStatus.PENDING},{portfolio:'Residential' as const}]) {
+    assert.deepEqual(databasePublicRowsWithHistoricalRecovery([evidence({...legacy,...patch})]),[]);
+  }
+  assert.deepEqual(databasePublicRowsWithHistoricalRecovery([
+    evidence(legacy),evidence({...legacy,id:'conflict',propertyCode:'CP-2'},false)
+  ]),[]);
+  assert.deepEqual(databasePublicRowsWithHistoricalRecovery([
+    evidence(legacy),evidence({...legacy,id:'conflict',propertyCode:' cp-1 '},false)
+  ]),[]);
+  assert.equal(databasePublicRowsWithHistoricalRecovery([evidence(approved(),false)]).length,1);
+  // Receipt must bind both server-side audit actions and the unchanged row revision.
+  for (const fragment of ['INVENTORY_RECOVERY_PUBLICATION_APPROVED','INVENTORY_RECOVERY_RESTORE',
+    'originalPayloadDigest','payloadSha256','rowUpdatedEpoch','p.property_code','restore.created_at <= approval.created_at']) {
+    assert.ok(historicalRecoveryPublicationRowsSql.includes(fragment));
+  }
+});
+
+test('historical publication feed and authenticated details share eligibility and protect confidential fields',async()=>{
+  const original=process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
+  process.env.TLC_DATABASE_PROPERTY_AUTHORITY='1';
+  const legacy={...row,mediaItems:[],images:['https://fixture.invalid/private-original'],unitNumber:'PRIVATE-UNIT',
+    ownerName:'PRIVATE-CONTACT',ownerPhone:'9999900000',verifiedBy:'',lastVerifiedDate:'',priceMode:'on-request'} as PropertyItem;
+  let receipt=true;
+  const rows=[legacy,{...legacy,id:'other',propertyCode:'CP-2',unitNumber:'DISTINCT'}];
+  const app=createTlcApiApp({
+    config:{isProduction:true,isVercel:false,resolvedAllowedOrigins:[]},
+    authService:{verifyAccessToken:async()=>({id:'staff',email:'staff@example.invalid',name:'Staff',role:'Super Administrator',status:'Active',tokenVerified:true})},
+    db:{isConfigured:()=>true,listProperties:async()=>rows,listDatabasePublicationRows:async()=>rows.map(payload=>({payload,recovery_approved:receipt && payload.id===legacy.id})),listCentralMedia:async()=>[],listProjects:async()=>[]},
+    masterSheet:{confirmedInventoryCodes:async()=>{throw Error('must not use Sheets at runtime');}}
+  } as unknown as TlcServerDeps);
+  const server=app.listen(0,'127.0.0.1');
+  try {
+    await new Promise<void>((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+    const address=server.address();if(!address||typeof address==='string')throw Error('No test listener');
+    const url='http://127.0.0.1:'+address.port;
+    const feed=await fetch(url+'/api/properties/public').then(r=>r.json());
+    assert.equal(feed.count,1);
+    const item=feed.items[0];assert.equal(item.id,legacy.id);
+    assert.equal(item.ownerPhone,'');assert.equal(item.unitNumber,'');
+    assert.equal(item.priceOrRent,null);assert.deepEqual(item.images,[]);
+    assert.equal(item.recovery_approved,undefined);assert.equal(item.databasePublicationApprovedAt,undefined);
+    const detail=await fetch(url+'/api/public/properties/'+legacy.id,{headers:{Authorization:'Bearer staff'}});
+    assert.equal(detail.status,200);
+    receipt=false;
+    assert.equal((await fetch(url+'/api/properties/public').then(r=>r.json())).count,0);
+    assert.equal((await fetch(url+'/api/public/properties/'+legacy.id,{headers:{Authorization:'Bearer staff'}})).status,404);
   } finally {
     if(original===undefined)delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;else process.env.TLC_DATABASE_PROPERTY_AUTHORITY=original;
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
