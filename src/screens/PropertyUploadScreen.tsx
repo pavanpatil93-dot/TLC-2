@@ -113,9 +113,6 @@ function HybridUnitSpecificationPanel({
           </thead>
           <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
             {unitSpecificationFields.map(([key, label]) => {
-              const choices = legalSpecificationField(key)
-                ? ['Document received', 'Verified by TLC', 'Not confirmed', 'Not available', 'Not applicable']
-                : standardStates;
               return <tr key={key}>
                 <th scope="row" className="p-2.5 font-medium">{label}</th>
                 {standardStates.map((state) => <td key={state} className="p-1 text-center">
@@ -124,9 +121,6 @@ function HybridUnitSpecificationPanel({
                     {state}
                   </button>
                 </td>)}
-                {legalSpecificationField(key) && choices.slice(0, 2).map((state) => (
-                  <td key={state} className="hidden"><button type="button" onClick={() => select(key, state)}>{state}</button></td>
-                ))}
               </tr>;
             })}
           </tbody>
