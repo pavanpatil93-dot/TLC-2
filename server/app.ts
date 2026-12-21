@@ -20,6 +20,7 @@ import { projectPublicationTransition } from './projectPublication.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { pairedListing } from './pairedListing.js';
 import { codeKey, uniqueInventoryIdentities } from './confirmedInventory.js';
+import { databasePublicRowsWithHistoricalRecovery } from './historicalRecoveryPublication.js';
 import { databasePublicationEnabled, databaseProjectAuthorityEnabled, databasePublicEligible, databasePublicationReady, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
 import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
@@ -230,18 +231,26 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       message:'Publication blocked. Confirm this property code as verified and available in the TLC Master Sheet, then retry after two minutes.'});
     return false;
   }
+  // The repository returns server-owned receipt evidence in the same row snapshot.
+  // In-memory adapters without that operation retain the original strict gate.
+  async function readDatabasePublicRows(): Promise<PropertyItem[]> {
+    return db.listDatabasePublicationRows
+      ? databasePublicRowsWithHistoricalRecovery(await db.listDatabasePublicationRows())
+      : databasePublicRows(await db.listProperties());
+  }
   const publicDb: TlcDataRepository = {
     ...db,
     async listProperties() {
-      if (databaseAuthority) return databasePublicRows(await db.listProperties());
+      if (databaseAuthority) return readDatabasePublicRows();
       const [rows, codes] = await Promise.all([db.listProperties(), confirmation()]);
       return uniqueInventoryIdentities(rows).filter(item=>codes.has(codeKey(item.propertyCode)));
     },
     async getPropertyByIdOrCode(id) {
       const key=String(id).trim().toLowerCase();
       if (databaseAuthority) {
-        const rows = await (db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties());
-        const matches = databasePublicRows(rows).filter(item=>item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key);
+        const eligibleRows = db.listDatabasePublicationRows ? await readDatabasePublicRows() :
+          databasePublicRows(await (db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties()));
+        const matches = eligibleRows.filter(item=>item.id.toLowerCase()===key || item.propertyCode.trim().toLowerCase()===key);
         return matches.length===1 ? matches[0] : null;
       }
       const [rows, codes] = await Promise.all([db.findPublicPropertyCandidates ? db.findPublicPropertyCandidates(key) : db.listProperties(), confirmation()]);
@@ -944,7 +953,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       // Read-only account summary: retain ownership identifier, not the confidential vault.
       // Public eligibility is independently checked against the authorized Master Sheet.
       const codes = databaseAuthority ? null : await confirmation().catch(() => null);
-      const publicIds = new Set(databaseAuthority ? databasePublicRows(allRows).map(p=>p.id) : codes ? uniqueInventoryIdentities(allRows).filter(p =>
+      const publicIds = new Set(databaseAuthority ? (await readDatabasePublicRows()).map(p=>p.id) : codes ? uniqueInventoryIdentities(allRows).filter(p =>
         codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
       const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
         isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
