@@ -283,7 +283,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2 border-t border-[#F0EDE7] dark:border-[#232A30]">
           <nav
             aria-label="Project directory sections"
-            className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34]"
+            className="flex items-center gap-1 p-1 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] overflow-x-auto max-w-full"
           >
             {(
               [
@@ -321,7 +321,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             ))}
           </nav>
 
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
             <div className="relative flex-1 lg:w-[348px] min-w-0">
               <Search
                 className="w-4 h-4 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -338,7 +338,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             </div>
 
             {tab !== 'developers' && (
-              <>
+              <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setMobileFiltersOpen((v) => !v)}
@@ -381,7 +381,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
                     <ListIcon className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
-              </>
+              </div>
             )}
           </div>
         </div>

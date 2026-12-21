@@ -18,21 +18,33 @@ export type ProjectAdminQueueId =
   | 'needs-review'
   | 'published'
   | 'drafts'
+  | 'approved'
+  | 'withdrawn'
+  | 'verification-pending'
   | 'no-inventory'
   | 'missing-media'
   | 'duplicates'
   | 'incorrect-data'
+  | 'incomplete'
   | 'archived';
 
 export interface ProjectSummaryCounts {
   all: number;
+  total: number;
   published: number;
   needsReview: number;
   drafts: number;
+  underReview: number;
+  verificationPending: number;
+  approved: number;
+  withdrawn: number;
   noInventory: number;
+  activeInventory: number;
   missingMedia: number;
   duplicates: number;
+  potentialDuplicates: number;
   incorrectData: number;
+  incomplete: number;
   archived: number;
 }
 
@@ -74,8 +86,11 @@ export interface EnrichedAdminProjectRow {
   project: DirectoryProject;
   canonicalSlug: string;
   publicationState: string;
+  coverImageUrl: string;
   linkedProperties: PropertyItem[];
   linkedPropertyCount: number;
+  leaseCount: number;
+  saleCount: number;
   approvedMediaCount: number;
   pendingMediaCount: number;
   totalMediaCount: number;
@@ -93,13 +108,20 @@ export interface EnrichedAdminProjectRow {
   isMissingMedia: boolean;
   isNeedsReview: boolean;
   isDraftQueue: boolean;
+  isUnderReview: boolean;
+  isVerificationPending: boolean;
+  isApproved: boolean;
+  isWithdrawn: boolean;
   isNoInventory: boolean;
+  isActiveInventory: boolean;
+  isIncomplete: boolean;
   isIncorrectData: boolean;
   isArchived: boolean;
   isPublished: boolean;
   identityLocked: boolean;
   identityLockReasons: string[];
   updatedLabel: string;
+  possessionLabel: string;
   classificationLabels?: ProjectClassificationLabel[];
   publicDirectoryEligible?: boolean;
 }
@@ -109,6 +131,8 @@ export const PROJECT_ADMIN_QUEUES: Array<{ id: ProjectAdminQueueId; label: strin
   { id: 'needs-review', label: 'Needs Review' },
   { id: 'published', label: 'Published' },
   { id: 'drafts', label: 'Drafts' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'withdrawn', label: 'Withdrawn' },
   { id: 'no-inventory', label: 'No Inventory' },
   { id: 'missing-media', label: 'Missing Media' },
   { id: 'duplicates', label: 'Duplicates' },
@@ -386,6 +410,28 @@ export function findClientDuplicateWarnings(
   return warnings.sort((a, b) => b.score - a.score || a.officialName.localeCompare(b.officialName));
 }
 
+export function countProjectTransactionInventory(
+  linkedProperties: readonly PropertyItem[]
+): { leaseCount: number; saleCount: number } {
+  let leaseCount = 0;
+  let saleCount = 0;
+  for (const unit of linkedProperties) {
+    const tx = String(unit.transactionType || '').toLowerCase();
+    const tab = String(unit.tab || '').toLowerCase();
+    if (
+      tab.includes('out') ||
+      tab.includes('pre') ||
+      tx.includes('sale') ||
+      tx.includes('pre-leased')
+    ) {
+      saleCount++;
+    } else if (tab.includes('lease') || tx.includes('lease') || tx.includes('rent')) {
+      leaseCount++;
+    }
+  }
+  return { leaseCount, saleCount };
+}
+
 export function buildEnrichedAdminProjectRows(
   projects: readonly DirectoryProject[],
   properties: readonly PropertyItem[],
@@ -409,6 +455,7 @@ export function buildEnrichedAdminProjectRows(
       const unitKey = normalizeProjectNameKey(unit.projectName || '');
       return Boolean(unitKey && aliases.has(unitKey));
     });
+    const { leaseCount, saleCount } = countProjectTransactionInventory(linkedProperties);
 
     const projectNameKey = normalizeProjectNameKey(project.officialName || '');
     const projectMedia = centralMedia.filter((m) => {
@@ -417,12 +464,19 @@ export function buildEnrichedAdminProjectRows(
       if (m.projectId) return m.projectId === project.id;
       return Boolean(projectNameKey && normalizeProjectNameKey(m.projectName || '') === projectNameKey);
     });
-    const approvedMediaCount = projectMedia.filter(
+    const approvedMedia = projectMedia.filter(
       (m) => m.approvedForPublic === true && m.approvalStatus === 'Approved'
-    ).length;
+    );
+    const approvedMediaCount = approvedMedia.length;
     const pendingMediaCount = projectMedia.filter(
       (m) => m.approvalStatus !== 'Approved' && m.approvalStatus !== 'Rejected'
     ).length;
+    const coverMedia =
+      approvedMedia.find((m) => m.isProjectCover) ||
+      approvedMedia[0] ||
+      projectMedia.find((m) => m.isProjectCover) ||
+      projectMedia[0];
+    const coverImageUrl = coverMedia?.url || project.coverImageUrl || '';
 
     const publicationState = resolveProjectStateLabel(project);
     const completeness = evaluateProjectCompletenessPreview(
@@ -434,6 +488,14 @@ export function buildEnrichedAdminProjectRows(
 
     const isArchived = publicationState === 'Archived';
     const isPublished = publicationState === 'Published';
+    const isUnderReview = !isArchived && publicationState === 'Under Review';
+    const isApproved = !isArchived && publicationState === 'Approved';
+    const isWithdrawn = !isArchived && publicationState === 'Withdrawn';
+    const isVerificationPending =
+      !isArchived &&
+      (project.verificationStatus === 'Needs Review' ||
+        isUnderReview ||
+        publicationState === 'Returned for Correction');
     const isNeedsReview =
       !isArchived &&
       (publicationState === 'Under Review' ||
@@ -447,6 +509,9 @@ export function buildEnrichedAdminProjectRows(
         publicationState === 'Returned for Correction' ||
         publicationState === 'Withdrawn');
     const isNoInventory = !isArchived && linkedProperties.length === 0;
+    const isActiveInventory = !isArchived && linkedProperties.length > 0;
+    const isIncomplete =
+      !isArchived && (completeness.tier === 'Incomplete' || completeness.score < 50);
     const isMissingMedia = !isArchived && approvedMediaCount === 0;
     const isIncorrectData = !isArchived && Boolean(project.dataQualityFlagged);
     const hasDuplicateWarning = !isArchived && duplicateWarnings.length > 0;
@@ -464,13 +529,17 @@ export function buildEnrichedAdminProjectRows(
     const updatedLabel = updatedRaw
       ? updatedRaw.slice(0, 10)
       : linkedProperties[0]?.lastUpdated?.slice(0, 10) || 'Synced';
+    const possessionLabel = project.expectedPossession || project.mahareraValidityDate || 'Immediate';
 
     return {
       project,
       canonicalSlug: buildProjectSlugPreview(project),
       publicationState,
+      coverImageUrl,
       linkedProperties,
       linkedPropertyCount: linkedProperties.length,
+      leaseCount,
+      saleCount,
       approvedMediaCount,
       pendingMediaCount,
       totalMediaCount: projectMedia.length,
@@ -480,13 +549,20 @@ export function buildEnrichedAdminProjectRows(
       isMissingMedia,
       isNeedsReview,
       isDraftQueue,
+      isUnderReview,
+      isVerificationPending,
+      isApproved,
+      isWithdrawn,
       isNoInventory,
+      isActiveInventory,
+      isIncomplete,
       isIncorrectData,
       isArchived,
       isPublished,
       identityLocked: identityLockReasons.length > 0,
       identityLockReasons,
       updatedLabel,
+      possessionLabel,
       classificationLabels: classMap.get(project.id)?.labels ?? [],
       publicDirectoryEligible: classMap.get(project.id)?.publicEligible ?? false,
     };
@@ -494,15 +570,25 @@ export function buildEnrichedAdminProjectRows(
 }
 
 export function computeProjectWorkspaceCounts(rows: readonly EnrichedAdminProjectRow[]): ProjectSummaryCounts {
+  const activeCount = rows.filter((r) => !r.isArchived).length;
+  const dupCount = rows.filter((r) => r.hasDuplicateWarning).length;
   return {
-    all: rows.filter((r) => !r.isArchived).length,
+    all: activeCount,
+    total: rows.length,
     published: rows.filter((r) => r.isPublished).length,
     needsReview: rows.filter((r) => r.isNeedsReview).length,
-    drafts: rows.filter((r) => r.isDraftQueue).length,
+    drafts: rows.filter((r) => !r.isArchived && r.publicationState === 'Draft').length,
+    underReview: rows.filter((r) => r.isUnderReview).length,
+    verificationPending: rows.filter((r) => r.isVerificationPending).length,
+    approved: rows.filter((r) => r.isApproved).length,
+    withdrawn: rows.filter((r) => r.isWithdrawn).length,
     noInventory: rows.filter((r) => r.isNoInventory).length,
+    activeInventory: rows.filter((r) => r.isActiveInventory).length,
     missingMedia: rows.filter((r) => r.isMissingMedia).length,
-    duplicates: rows.filter((r) => r.hasDuplicateWarning).length,
+    duplicates: dupCount,
+    potentialDuplicates: dupCount,
     incorrectData: rows.filter((r) => r.isIncorrectData).length,
+    incomplete: rows.filter((r) => r.isIncomplete).length,
     archived: rows.filter((r) => r.isArchived).length,
   };
 }
@@ -512,9 +598,15 @@ export interface AdminProjectFilters {
   query: string;
   locality: string;
   zone: string;
+  developerFilter?: string;
+  categoryFilter?: string;
+  verificationFilter?: string;
+  publicationFilter?: string;
+  inventoryFilter?: '' | 'active' | 'none';
   constructionStatus: string;
   completenessTier: '' | ProjectCompletenessPreview['tier'];
-  sortBy: 'name' | 'completeness' | 'inventory' | 'updated';
+  sortBy: 'name' | 'developer' | 'completeness' | 'inventory' | 'lease' | 'sale' | 'updated';
+  sortDir?: 'asc' | 'desc';
   classificationLabel?: '' | ProjectClassificationLabel;
 }
 
@@ -525,6 +617,10 @@ export function filterAdminProjectRows(
   const q = filters.query.trim().toLowerCase();
   const loc = filters.locality.trim().toLowerCase();
   const zone = filters.zone.trim().toLowerCase();
+  const dev = (filters.developerFilter || '').trim().toLowerCase();
+  const cat = (filters.categoryFilter || '').trim().toLowerCase();
+  const ver = (filters.verificationFilter || '').trim().toLowerCase();
+  const pub = (filters.publicationFilter || '').trim().toLowerCase();
   const status = filters.constructionStatus.trim().toLowerCase();
 
   const matched = rows.filter((row) => {
@@ -541,6 +637,15 @@ export function filterAdminProjectRows(
       case 'drafts':
         if (!row.isDraftQueue) return false;
         break;
+      case 'approved':
+        if (!row.isApproved) return false;
+        break;
+      case 'withdrawn':
+        if (!row.isWithdrawn) return false;
+        break;
+      case 'verification-pending':
+        if (!row.isVerificationPending) return false;
+        break;
       case 'no-inventory':
         if (!row.isNoInventory) return false;
         break;
@@ -553,6 +658,9 @@ export function filterAdminProjectRows(
       case 'incorrect-data':
         if (!row.isIncorrectData) return false;
         break;
+      case 'incomplete':
+        if (!row.isIncomplete) return false;
+        break;
       case 'archived':
         if (!row.isArchived) return false;
         break;
@@ -560,6 +668,12 @@ export function filterAdminProjectRows(
 
     if (loc && row.project.locality.toLowerCase() !== loc) return false;
     if (zone && (row.project.zone || '').toLowerCase() !== zone) return false;
+    if (dev && (row.project.developerName || '').toLowerCase() !== dev) return false;
+    if (cat && (row.project.category || '').toLowerCase() !== cat) return false;
+    if (ver && (row.project.verificationStatus || '').toLowerCase() !== ver) return false;
+    if (pub && row.publicationState.toLowerCase() !== pub) return false;
+    if (filters.inventoryFilter === 'active' && row.linkedPropertyCount === 0) return false;
+    if (filters.inventoryFilter === 'none' && row.linkedPropertyCount > 0) return false;
     if (status && (row.project.constructionStatus || '').toLowerCase() !== status) return false;
     if (filters.completenessTier && row.completeness.tier !== filters.completenessTier) return false;
     if (
@@ -588,18 +702,52 @@ export function filterAdminProjectRows(
     return true;
   });
 
+  const dir = filters.sortDir === 'desc' ? -1 : 1;
   const sorted = [...matched];
   sorted.sort((a, b) => {
+    if (filters.sortBy === 'developer') {
+      return (
+        dir * (a.project.developerName || '').localeCompare(b.project.developerName || '') ||
+        a.project.officialName.localeCompare(b.project.officialName)
+      );
+    }
     if (filters.sortBy === 'completeness') {
-      return b.completeness.score - a.completeness.score || a.project.officialName.localeCompare(b.project.officialName);
+      return (
+        (filters.sortDir === 'asc'
+          ? a.completeness.score - b.completeness.score
+          : b.completeness.score - a.completeness.score) ||
+        a.project.officialName.localeCompare(b.project.officialName)
+      );
     }
     if (filters.sortBy === 'inventory') {
-      return b.linkedPropertyCount - a.linkedPropertyCount || a.project.officialName.localeCompare(b.project.officialName);
+      return (
+        (filters.sortDir === 'asc'
+          ? a.linkedPropertyCount - b.linkedPropertyCount
+          : b.linkedPropertyCount - a.linkedPropertyCount) ||
+        a.project.officialName.localeCompare(b.project.officialName)
+      );
+    }
+    if (filters.sortBy === 'lease') {
+      return (
+        (filters.sortDir === 'asc' ? a.leaseCount - b.leaseCount : b.leaseCount - a.leaseCount) ||
+        a.project.officialName.localeCompare(b.project.officialName)
+      );
+    }
+    if (filters.sortBy === 'sale') {
+      return (
+        (filters.sortDir === 'asc' ? a.saleCount - b.saleCount : b.saleCount - a.saleCount) ||
+        a.project.officialName.localeCompare(b.project.officialName)
+      );
     }
     if (filters.sortBy === 'updated') {
-      return b.updatedLabel.localeCompare(a.updatedLabel) || a.project.officialName.localeCompare(b.project.officialName);
+      return (
+        (filters.sortDir === 'asc'
+          ? a.updatedLabel.localeCompare(b.updatedLabel)
+          : b.updatedLabel.localeCompare(a.updatedLabel)) ||
+        a.project.officialName.localeCompare(b.project.officialName)
+      );
     }
-    return a.project.officialName.localeCompare(b.project.officialName);
+    return dir * a.project.officialName.localeCompare(b.project.officialName);
   });
 
   return sorted;

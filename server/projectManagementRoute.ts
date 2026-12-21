@@ -800,6 +800,7 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
   adminRouter.post('/:id/publish', (req, res) => void executePublicationAction(req, res, 'publish'));
   adminRouter.post('/:id/return-for-correction', (req, res) => void executePublicationAction(req, res, 'return_for_correction'));
   adminRouter.post('/:id/unpublish', (req, res) => void executePublicationAction(req, res, 'unpublish'));
+  adminRouter.post('/:id/withdraw', (req, res) => void executePublicationAction(req, res, 'withdraw'));
 
   const handleArchiveOrRestore = (action: 'archive' | 'restore') => async (req: express.Request, res: express.Response) => {
     res.set('Cache-Control', 'private, no-store');
@@ -1181,6 +1182,171 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
       res.json({ ok: true, media: saved, audit });
     } catch {
       res.status(503).json({ ok: false, code: 'MEDIA_APPROVAL_UNAVAILABLE' });
+    }
+  });
+
+  // =========================================================================
+  // 5B. CONTROLLED BULK LIFECYCLE TRANSITIONS (ZERO BULK DELETE)
+  // =========================================================================
+  adminRouter.post('/bulk-lifecycle', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const body = req.body as {
+      projectIds?: unknown;
+      action?: unknown;
+      reason?: unknown;
+    } | null;
+
+    const action = typeof body?.action === 'string' ? body.action.trim() : '';
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+    const allowedActions = new Set([
+      'submit',
+      'withdraw',
+      'approve',
+      'publish',
+      'unpublish',
+      'archive',
+      'restore',
+    ]);
+    if (!allowedActions.has(action)) {
+      res.status(400).json({ ok: false, code: 'INVALID_BULK_ACTION', message: 'Select a supported lifecycle bulk action.' });
+      return;
+    }
+
+    const principal =
+      action === 'submit'
+        ? requireActiveWritableStaff(req, res, deps.isStaffRole)
+        : requireApprovalStaff(req, res, deps.isApprovalRole);
+    if (!principal) return;
+
+    if (!reason || reason.length < 3 || reason.length > 500) {
+      res.status(400).json({ ok: false, code: 'INVALID_REASON', message: 'Provide an audit reason (3-500 characters).' });
+      return;
+    }
+
+    if (
+      !Array.isArray(body?.projectIds) ||
+      body.projectIds.length === 0 ||
+      body.projectIds.length > 50 ||
+      body.projectIds.some((id) => typeof id !== 'string' || !id.trim())
+    ) {
+      res.status(400).json({ ok: false, code: 'INVALID_PROJECT_IDS', message: 'Select between 1 and 50 projects.' });
+      return;
+    }
+
+    const uniqueIds = Array.from(new Set(body.projectIds.map((id) => String(id).trim())));
+    try {
+      const { projects } = await loadInventoryContext();
+      const succeeded: string[] = [];
+      const skipped: Array<{ id: string; reason: string }> = [];
+
+      for (const id of uniqueIds) {
+        const project = projects.find((p) => p.id === id && p.division === 'Commercial');
+        if (!project) {
+          skipped.push({ id, reason: 'Commercial project not found' });
+          continue;
+        }
+
+        const currentStateStr = String(resolveProjectPublicationState(project));
+
+        if (action === 'archive' || action === 'restore') {
+          if (action === 'archive' && currentStateStr === 'Archived') {
+            skipped.push({ id, reason: 'Already Archived' });
+            continue;
+          }
+          if (action === 'restore' && currentStateStr !== 'Archived') {
+            skipped.push({ id, reason: 'Only Archived projects can be restored' });
+            continue;
+          }
+          if (!deps.projectCleanupRepo || deps.projectCleanupRepo.mutationsEnabled === false) {
+            skipped.push({ id, reason: 'Archive/restore governance persistence is unavailable' });
+            continue;
+          }
+          try {
+            const existingCleanup = await deps.projectCleanupRepo.getProjectForCleanup(id);
+            if (!existingCleanup) {
+              skipped.push({ id, reason: 'Project not found in governance store' });
+              continue;
+            }
+            const { project: updatedGov, audit: govAudit } = transitionProjectGovernanceState(
+              existingCleanup,
+              action,
+              principal.id,
+              reason
+            );
+            await deps.projectCleanupRepo.saveProjectGovernance(updatedGov, govAudit);
+            await recordAudit({
+              projectId: id,
+              action: 'bulk_lifecycle',
+              actorId: principal.id,
+              actorRole: principal.role,
+              reason: `${action}: ${reason}`,
+              previousState: currentStateStr,
+              nextState: String(updatedGov.publicationState || (action === 'archive' ? 'Archived' : 'Published')),
+              changedFields: [
+                {
+                  field: 'publicationState',
+                  before: currentStateStr,
+                  after: String(updatedGov.publicationState || (action === 'archive' ? 'Archived' : 'Published')),
+                },
+              ],
+              createdAt: govAudit.timestamp,
+            });
+            succeeded.push(id);
+          } catch (err: any) {
+            skipped.push({ id, reason: err?.message || 'Transition failed' });
+          }
+          continue;
+        }
+
+        const currentState = currentStateStr as ProjectPublicationState;
+        const releasing = action === 'approve' || action === 'publish';
+        if (releasing && (!project.developerName?.trim() || (action === 'approve' && !validSource(reason)))) {
+          skipped.push({ id, reason: 'Developer attribution and verified HTTPS source required to approve' });
+          continue;
+        }
+        const event = projectPublicationTransition({
+          state: currentState,
+          action: action as ProjectPublicationAction,
+          actorId: principal.id,
+          role: principal.role,
+          active: true,
+          commercial: true,
+          duplicate: false,
+          evidenceConfirmed: releasing,
+          reason,
+          at: new Date().toISOString(),
+        });
+        if (!event) {
+          skipped.push({ id, reason: `Cannot apply ${action} from ${currentState}` });
+          continue;
+        }
+        const persisted =
+          id.startsWith('TLC-PRJ-DRAFT-') && deps.db.transitionProjectDraft
+            ? await deps.db.transitionProjectDraft(id, currentState, event)
+            : deps.db.transitionProjectPublicationState
+              ? await deps.db.transitionProjectPublicationState(id, currentState, event)
+              : false;
+        if (!persisted) {
+          skipped.push({ id, reason: 'Persistence rejected conflicting state transition' });
+          continue;
+        }
+        await recordAudit({
+          projectId: id,
+          action: 'bulk_lifecycle',
+          actorId: principal.id,
+          actorRole: principal.role,
+          reason: `${action}: ${reason}`,
+          previousState: event.from,
+          nextState: event.to,
+          changedFields: [{ field: 'publicationState', before: event.from, after: event.to }],
+          createdAt: event.at,
+        });
+        succeeded.push(id);
+      }
+
+      res.json({ ok: true, action, succeeded, skipped });
+    } catch {
+      res.status(503).json({ ok: false, code: 'BULK_LIFECYCLE_UNAVAILABLE' });
     }
   });
 

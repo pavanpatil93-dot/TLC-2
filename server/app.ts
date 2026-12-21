@@ -32,6 +32,7 @@ import { createOperationalDashboardRouter, OPERATIONAL_DASHBOARD_PATH } from './
 import { createProjectCleanupRouter, type ProjectCleanupRepository } from './projectCleanupRoute.js';
 import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { createProjectManagementRouter } from './projectManagementRoute.js';
+import { createDeveloperRouter } from './developerRoute.js';
 import {
   buildCanonicalProjectSlug,
   checkProtectedIdentityMutation,
@@ -1957,10 +1958,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         'zone', 'category', 'subcategory', 'reraNumber', 'constructionStatus', 'areaRange', 'priceRange',
         'expectedPossession', 'configurationsSummary', 'officialUrl', 'floorPlateDetails',
         'parkingRatioDetails', 'visitorParkingDetails', 'powerBackupDetails', 'waterStpDetails',
-        'liftDetails', 'hvacDetails', 'developerStockStatus'
+        'liftDetails', 'hvacDetails', 'developerStockStatus',
+        'overviewDescription', 'city', 'completeAddress', 'pincode', 'launchDate',
+        'landAreaSqFt', 'totalDevelopmentSqFt', 'loadingPercent', 'floorToFloorHeight',
+        'fireSafetyDetails', 'buildingGrade', 'greenCertification',
+        'mahareraApplicable', 'mahareraValidityDate', 'ocStatus', 'ccStatus', 'fireNocStatus',
+        'indicativeLeaseRate', 'indicativeSaleRate', 'maintenanceCharges', 'camCharges',
+        'pricingSource', 'lastPricingVerifiedAt'
       ] as const;
       const arrayFields = ['towers', 'amenities', 'authorizedAccountIds'] as const;
-      const numberFields = ['totalFloors', 'totalUnits'] as const;
+      const integerFields = ['totalFloors', 'totalUnits', 'numberOfBuildings'] as const;
+      const floatFields = ['latitude', 'longitude'] as const;
+      const numberFields = [...integerFields, ...floatFields] as const;
       const controlFields = ['confirmIdentityChange', 'identityOverrideReason'] as const;
       const allowedAll = new Set<string>([...stringFields, ...arrayFields, ...numberFields, ...controlFields]);
       const changes: Partial<DirectoryProject> = {};
@@ -1985,9 +1994,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       for (const field of stringFields) {
         if (!Object.hasOwn(body, field)) continue;
         const value = body[field];
-        if (typeof value !== 'string' || value.trim().length > 240 ||
+        const maxLen = field === 'overviewDescription' || field === 'configurationsSummary' ? 1200 : 240;
+        if (typeof value !== 'string' || value.trim().length > maxLen ||
           (['officialName', 'locality'].includes(field) && !value.trim()) ||
           (field === 'developerStockStatus' && !['','Unknown','Available','Sold Out'].includes(value)) ||
+          (field === 'mahareraApplicable' && !['','Yes','No','Exempt'].includes(value)) ||
           (field === 'constructionStatus' && !['Ready to Move', 'Completed', 'Under Construction', 'New Launch'].includes(value))) {
           res.status(400).json({ ok: false, message: 'Check the project details and try again.' });
           return;
@@ -2008,7 +2019,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const clean = Array.from(new Set(raw.map((x) => x.trim()).filter(Boolean)));
         Object.assign(changes, { [field]: clean });
       }
-      for (const field of numberFields) {
+      for (const field of integerFields) {
         if (!Object.hasOwn(body, field)) continue;
         const raw = body[field];
         if (raw === null || raw === '') {
@@ -2021,6 +2032,21 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
         Object.assign(changes, { [field]: num });
+      }
+      for (const field of floatFields) {
+        if (!Object.hasOwn(body, field)) continue;
+        const raw = body[field];
+        if (raw === null || raw === '') {
+          Object.assign(changes, { [field]: undefined });
+          continue;
+        }
+        const num = typeof raw === 'number' ? raw : Number(raw);
+        const bound = field === 'latitude' ? 90 : 180;
+        if (!Number.isFinite(num) || num < -bound || num > bound) {
+          res.status(400).json({ ok: false, message: `Invalid ${field} coordinate.` });
+          return;
+        }
+        Object.assign(changes, { [field]: Number(num.toFixed(6)) });
       }
       if (Object.keys(changes).length === 0) {
         res.status(400).json({ok:false,message:'Provide at least one project field to update.'}); return;
@@ -4122,6 +4148,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
   app.use('/api/projects', projectManagementRoutes.publicRouter);
   app.use('/api/admin/projects', projectManagementRoutes.adminRouter);
+  const developerRoutes = createDeveloperRouter({
+    db,
+    isStaffRole,
+    isApprovalRole,
+  });
+  app.use('/api/developers', developerRoutes.publicRouter);
+  app.use('/api/admin/developers', developerRoutes.adminRouter);
   app.get('/api/admin/inventory/reconciliation-status',
     (_req,res,next)=>{res.set('Cache-Control','private, no-store');next();},
     requirePermission(p=>p.tokenVerified===true && p.role===UserRole.SUPER_ADMIN && p.status==='Active','Super Admin required.'),

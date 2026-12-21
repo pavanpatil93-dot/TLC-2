@@ -157,7 +157,16 @@ function parseBrowserLocationState(): {
   }
 
   const page = pathname.replace(/\/$/, '').toLowerCase();
-  const route = page === '/properties' ? 'explore' : page === '/projects' ? 'projects' : page === '/shorts' ? 'shorts' : 'dashboard';
+  const route =
+    page === '/properties'
+      ? 'explore'
+      : page === '/projects'
+        ? 'projects'
+        : page === '/project-admin'
+          ? 'project-admin'
+          : page === '/shorts'
+            ? 'shorts'
+            : 'dashboard';
   return { route, propertySlug: null, projectSlug: null, urlRef };
 }
 
@@ -332,6 +341,8 @@ interface TlcContextValue {
   projects: DirectoryProject[];
   projectStats: ProjectDirectoryStats;
   developers: DeveloperProfile[];
+  upsertDeveloper: (developer: DeveloperProfile) => void;
+  refreshDevelopers: () => Promise<void>;
   microMarkets: typeof SEED_MICRO_MARKETS;
   metroStations: typeof SEED_METRO_STATIONS;
   tenants: TenantRecord[];
@@ -626,6 +637,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [duplicateExclusions, setDuplicateExclusions] = useState<DuplicateLogRecord[]>([]);
   const [incompleteResolvedCount, setIncompleteResolvedCount] = useState<number>(0);
   const [incompleteSyncedAt, setIncompleteSyncedAt] = useState<string | null>(null);
+  const [developersState, setDevelopersState] = useState<DeveloperProfile[]>(SEED_DEVELOPERS);
 
   // Detect Supabase password recovery callback (/auth/reset-callback or recovery hash/token_hash)
   // Keep tokens strictly in memory and immediately scrub them from the browser URL bar.
@@ -829,8 +841,20 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     if (nextRoute !== 'property-detail' && nextRoute !== 'project-detail') {
-      if (nextRoute === 'explore' || nextRoute === 'projects' || nextRoute === 'shorts') {
-        const path = nextRoute === 'explore' ? '/properties' : nextRoute === 'shorts' ? '/shorts' : '/projects';
+      if (
+        nextRoute === 'explore' ||
+        nextRoute === 'projects' ||
+        nextRoute === 'project-admin' ||
+        nextRoute === 'shorts'
+      ) {
+        const path =
+          nextRoute === 'explore'
+            ? '/properties'
+            : nextRoute === 'shorts'
+              ? '/shorts'
+              : nextRoute === 'project-admin'
+                ? '/project-admin'
+                : '/projects';
         const ref = activeReferral?.refToken;
         if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
@@ -1132,6 +1156,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       adminMediaRes,
       sourceMissingRes,
       refTokenRes,
+      devRes,
     ] = await Promise.all([
       tlcApi.getPublicProperties(),
       tlcApi.getProjects(),
@@ -1146,10 +1171,15 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isStaff ? tlcApi.getAdminCentralMedia() : Promise.resolve(null),
       isStaff ? tlcApi.getSourceMissingProperties() : Promise.resolve(null),
       canSignReferral ? tlcApi.getMyReferralToken() : Promise.resolve(null),
+      tlcApi.getPublicDevelopers().catch(() => null),
     ]);
 
     // Discard private workspace responses from an account that has since changed.
     if (sessionGeneration !== getSessionGeneration()) return;
+
+    if (devRes?.ok && Array.isArray(devRes.data?.developers) && devRes.data.developers.length > 0) {
+      setDevelopersState(devRes.data.developers);
+    }
 
     setInventoryLoading(false);
     if (pubRes.ok) {
@@ -2897,6 +2927,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const upsertDeveloper = (developer: DeveloperProfile) => {
+    setDevelopersState((prev) => {
+      const exists = prev.some((d) => d.id === developer.id);
+      const next = exists
+        ? prev.map((d) => (d.id === developer.id ? developer : d))
+        : [developer, ...prev];
+      return next.sort((a, b) => a.name.localeCompare(b.name));
+    });
+  };
+
+  const refreshDevelopers = async () => {
+    const res = await tlcApi.getPublicDevelopers().catch(() => null);
+    if (res?.ok && Array.isArray(res.data?.developers) && res.data.developers.length > 0) {
+      setDevelopersState(res.data.developers);
+    }
+  };
+
   const updateSettings = (patch: Partial<TlcWorkspaceSettings>) => {
     setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
     notify('Workspace settings updated', 'success');
@@ -3030,7 +3077,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         calls: state.calls,
         projects: commercialProjects,
         projectStats,
-        developers: SEED_DEVELOPERS,
+        developers: developersState,
+        upsertDeveloper,
+        refreshDevelopers,
         microMarkets: SEED_MICRO_MARKETS,
         metroStations: SEED_METRO_STATIONS,
         tenants: state.tenants,

@@ -33,6 +33,8 @@ import { DailyOpsScreen } from './screens/DailyOpsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { PropertyDetailPage } from './screens/PropertyDetailPage';
 import { ProjectDetailPage } from './screens/ProjectDetailPage';
+import { AdminProjectManagementWorkspace } from './components/AdminProjectManagementWorkspace';
+import { canAccessRoute } from './utils/permissions';
 
 export const TlcWorkspaceRouter: React.FC = () => {
   const { route, filter, properties, startUploadProperty, openAuthModal } = useTlcStore();
@@ -47,7 +49,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
   } | null>(null);
 
   const detailProperty = properties.find((p) => p.id === detailPropertyId) ?? null;
-  const {isStaffSession, isAuthenticated, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, toggleShortlist, setRoute}=useTlcStore();
+  const {isStaffSession, isAuthenticated, selectedProjectSlug, selectedPropertySlug, portalView, activeAccount, inventoryLoadError, shortlistIds, openPropertyPage, openProjectPage, toggleShortlist, setRoute}=useTlcStore();
   const canViewPropertyDetails = isAuthenticated && activeAccount.status !== 'Suspended';
 
   const openDetailDrawer = (p: PropertyItem) => {
@@ -154,6 +156,21 @@ export const TlcWorkspaceRouter: React.FC = () => {
             key={JSON.stringify([selectedPropertySlug || '', activeAccount.id, activeAccount.role, isStaffSession && portalView === 'admin'])}
             onShareWhatsApp={(p) => openShareProperties([p])}
             onEditProperty={openEditModal}
+          />
+        );
+      case 'project-admin':
+        if (!isAuthenticated || !canAccessRoute(activeAccount.role, 'project-admin')) {
+          return (
+            <ProjectDirectoryScreen
+              onOpenProperty={openDetailDrawer}
+              onShareProject={openShareProjectModal}
+            />
+          );
+        }
+        return (
+          <AdminProjectManagementWorkspace
+            onOpenPublicPreview={(prj) => openProjectPage(prj)}
+            onSwitchToPublicView={() => setRoute('projects')}
           />
         );
       case 'project-detail':

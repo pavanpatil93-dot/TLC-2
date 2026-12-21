@@ -83,6 +83,7 @@ export interface ProjectFieldAuditEntry {
     | 'clear_incorrect'
     | 'developer_proposal'
     | 'developer_proposal_decision'
+    | 'bulk_lifecycle'
     | 'delete_draft'
     | 'delete_blocked';
   actorId: string;

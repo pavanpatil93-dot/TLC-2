@@ -3,6 +3,7 @@ import {
   AvailabilityStatus,
   BrokerProfile,
   BrokerRequirement,
+  DeveloperProfile,
   DirectoryProject,
   EnquiryStatus,
   PropertyEnquiry,
@@ -1424,7 +1425,7 @@ export const tlcApi = {
 
   async transitionProjectPublication(
     id: string,
-    action: 'submit' | 'approve' | 'publish' | 'return-for-correction' | 'unpublish',
+    action: 'submit' | 'approve' | 'publish' | 'return-for-correction' | 'unpublish' | 'withdraw',
     reason: string
   ) {
     return apiRequest<{ ok: boolean; state: string; projectId?: string }>(
@@ -1658,6 +1659,109 @@ export const tlcApi = {
       }>;
     }>(`/api/admin/projects/classification${suffix}`, {
       cache: 'no-store',
+    });
+  },
+
+  async bulkProjectLifecycle(
+    projectIds: string[],
+    action: 'submit' | 'withdraw' | 'approve' | 'publish' | 'unpublish' | 'archive' | 'restore',
+    reason: string
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      action: string;
+      succeeded: string[];
+      skipped: Array<{ id: string; reason: string }>;
+    }>('/api/admin/projects/bulk-lifecycle', {
+      method: 'POST',
+      body: JSON.stringify({ projectIds, action, reason }),
+    });
+  },
+
+  async getPublicDevelopers() {
+    return apiRequest<{ ok: boolean; developers: DeveloperProfile[] }>('/api/developers', {
+      cache: 'no-store',
+    });
+  },
+
+  async getAdminDevelopers() {
+    return apiRequest<{
+      ok: boolean;
+      developers: Array<{
+        developer: DeveloperProfile;
+        associatedProjectCount: number;
+        activeProjectCount: number;
+        duplicateCandidates: Array<{
+          developerId: string;
+          name: string;
+          hqCity: string;
+          verificationStatus: string;
+          score: number;
+          reasons: string[];
+        }>;
+      }>;
+      counts: {
+        total: number;
+        verified: number;
+        needsReview: number;
+        archived: number;
+        duplicates: number;
+      };
+    }>('/api/admin/developers', {
+      cache: 'no-store',
+    });
+  },
+
+  async createDeveloper(payload: Partial<DeveloperProfile> & { confirmDuplicate?: boolean }) {
+    return apiRequest<{
+      ok: boolean;
+      developer: DeveloperProfile;
+      duplicates?: Array<{ developerId: string; name: string; score: number; reasons: string[] }>;
+    }>('/api/admin/developers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateDeveloper(id: string, payload: Partial<DeveloperProfile>) {
+    return apiRequest<{ ok: boolean; developer: DeveloperProfile }>(
+      `/api/admin/developers/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async archiveDeveloper(id: string, reason?: string, mergedIntoDeveloperId?: string) {
+    return apiRequest<{ ok: boolean; developer: DeveloperProfile }>(
+      `/api/admin/developers/${encodeURIComponent(id)}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason, mergedIntoDeveloperId }),
+      }
+    );
+  },
+
+  async restoreDeveloper(id: string) {
+    return apiRequest<{ ok: boolean; developer: DeveloperProfile }>(
+      `/api/admin/developers/${encodeURIComponent(id)}/restore`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }
+    );
+  },
+
+  async compareDuplicateDevelopers(primaryId: string, candidateId: string) {
+    return apiRequest<{
+      ok: boolean;
+      primary: { developer: DeveloperProfile; associatedProjectCount: number; activeProjectCount: number };
+      candidate: { developer: DeveloperProfile; associatedProjectCount: number; activeProjectCount: number };
+      nonDestructiveNote: string;
+    }>('/api/admin/developers/duplicates/review', {
+      method: 'POST',
+      body: JSON.stringify({ primaryId, candidateId }),
     });
   },
 };

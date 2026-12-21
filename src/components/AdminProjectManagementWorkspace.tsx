@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
+  ArrowUpDown,
   Building2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   Flag,
   GitCompare,
@@ -17,6 +20,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { DirectoryProject, UserRole } from '../types/tlc';
@@ -24,6 +28,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi, getSessionGeneration } from '../lib/apiClient';
 import { ResponsiveDataList } from './ResponsiveDataList';
 import { ProjectFiveStepEditor } from './ProjectFiveStepEditor';
+import { AdminDeveloperDirectoryPanel } from './AdminDeveloperDirectoryPanel';
 import {
   ProjectAuditHistoryModal,
   ProjectDataQualitySidePanel,
@@ -59,10 +64,25 @@ const DEFAULT_FILTERS: AdminProjectFilters = {
   query: '',
   locality: '',
   zone: '',
+  developerFilter: '',
+  categoryFilter: '',
+  verificationFilter: '',
+  publicationFilter: '',
+  inventoryFilter: '',
   constructionStatus: '',
   completenessTier: '',
   sortBy: 'name',
+  sortDir: 'asc',
 };
+
+type BulkLifecycleAction =
+  | 'submit'
+  | 'withdraw'
+  | 'approve'
+  | 'publish'
+  | 'unpublish'
+  | 'archive'
+  | 'restore';
 
 export const AdminProjectManagementWorkspace: React.FC<
   AdminProjectManagementWorkspaceProps
@@ -142,13 +162,35 @@ export const AdminProjectManagementWorkspace: React.FC<
     return map;
   }, [enrichedRows]);
 
+  const [activeTab, setActiveTab] = useState<'projects' | 'developers'>('projects');
   const [filters, setFilters] = useState<AdminProjectFilters>(DEFAULT_FILTERS);
-  const [visibleCount, setVisibleCount] = useState(50);
+  const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkPrompt, setBulkPrompt] = useState<{ action: BulkLifecycleAction } | null>(null);
+  const [bulkReason, setBulkReason] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const localityOptions = useMemo(() => {
     const set = new Set<string>();
     for (const r of enrichedRows) {
       if (r.project.locality?.trim()) set.add(r.project.locality.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [enrichedRows]);
+
+  const developerOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of enrichedRows) {
+      if (r.project.developerName?.trim()) set.add(r.project.developerName.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [enrichedRows]);
+
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of enrichedRows) {
+      if (r.project.category?.trim()) set.add(r.project.category.trim());
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [enrichedRows]);
@@ -174,10 +216,12 @@ export const AdminProjectManagementWorkspace: React.FC<
     [enrichedRows, filters]
   );
 
-  const visibleRows = useMemo(
-    () => filteredRows.slice(0, visibleCount),
-    [filteredRows, visibleCount]
-  );
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const visibleRows = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredRows.slice(start, start + pageSize);
+  }, [filteredRows, safePage, pageSize]);
 
   // Active modals & side drawers
   const [editorState, setEditorState] = useState<{
@@ -194,9 +238,9 @@ export const AdminProjectManagementWorkspace: React.FC<
   const [auditTarget, setAuditTarget] = useState<DirectoryProject | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
-  // Governance prompt modal (Unpublish / Archive / Restore without window.prompt)
+  // Governance prompt modal (Unpublish / Archive / Restore / Withdraw without window.prompt)
   const [governancePrompt, setGovernancePrompt] = useState<{
-    action: 'unpublish' | 'archive' | 'restore';
+    action: 'submit' | 'approve' | 'publish' | 'unpublish' | 'withdraw' | 'archive' | 'restore';
     project: DirectoryProject;
   } | null>(null);
   const [governanceReason, setGovernanceReason] = useState('');
@@ -210,7 +254,39 @@ export const AdminProjectManagementWorkspace: React.FC<
 
   const setQueue = (queue: ProjectAdminQueueId) => {
     setFilters((f) => ({ ...f, queue }));
-    setVisibleCount(50);
+    setCurrentPage(1);
+    setSelectedIds(new Set());
+  };
+
+  const toggleSortColumn = (col: AdminProjectFilters['sortBy']) => {
+    setFilters((f) => ({
+      ...f,
+      sortBy: col,
+      sortDir: f.sortBy === col && f.sortDir === 'asc' ? 'desc' : 'asc',
+    }));
+  };
+
+  const toggleRowSelection = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const togglePageSelection = () => {
+    const pageIds = visibleRows.map((r) => r.project.id);
+    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of pageIds) next.delete(id);
+      } else {
+        for (const id of pageIds) next.add(id);
+      }
+      return next;
+    });
   };
 
   const handleOpenLinkedProperties = (project: DirectoryProject) => {
@@ -238,6 +314,11 @@ export const AdminProjectManagementWorkspace: React.FC<
       setAssignedProjects((prev) => (prev ? prev.filter((p) => p.id !== projectId) : prev));
     }
     if (reviewRowId === projectId) setReviewRowId(null);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(projectId);
+      return next;
+    });
     setWorkspaceNotice(`Removed empty draft ${projectId}.`);
   };
 
@@ -245,21 +326,14 @@ export const AdminProjectManagementWorkspace: React.FC<
     e.preventDefault();
     if (!governancePrompt || governanceBusy) return;
     const reason = governanceReason.trim();
-    if (governancePrompt.action === 'unpublish' && reason.length < 3) {
-      setWorkspaceNotice('Enter a brief reason before unpublishing.');
+    if (['unpublish', 'withdraw', 'approve'].includes(governancePrompt.action) && reason.length < 3) {
+      setWorkspaceNotice(`Enter a brief verification or governance reason before ${governancePrompt.action}.`);
       return;
     }
     setGovernanceBusy(true);
     try {
       const { action, project } = governancePrompt;
-      if (action === 'unpublish') {
-        const res = await tlcApi.transitionProjectPublication(project.id, 'unpublish', reason);
-        if (!res.ok || !res.data?.state) {
-          setWorkspaceNotice(res.message || 'Unpublish was not confirmed.');
-          return;
-        }
-        handleProjectSaved({ ...project, publicationState: res.data.state } as DirectoryProject);
-      } else if (action === 'archive') {
+      if (action === 'archive') {
         const res = await tlcApi.archiveAdminProject(
           project.id,
           reason || 'Archived via Admin Project Management'
@@ -279,11 +353,67 @@ export const AdminProjectManagementWorkspace: React.FC<
           return;
         }
         handleProjectSaved(res.data.project);
+      } else {
+        const res = await tlcApi.transitionProjectPublication(
+          project.id,
+          action,
+          reason || `Lifecycle transition: ${action}`
+        );
+        if (!res.ok || !res.data?.state) {
+          setWorkspaceNotice(res.message || `${action} was not confirmed.`);
+          return;
+        }
+        handleProjectSaved({ ...project, publicationState: res.data.state } as DirectoryProject);
       }
       setGovernancePrompt(null);
       setGovernanceReason('');
     } finally {
       setGovernanceBusy(false);
+    }
+  };
+
+  const submitBulkLifecycle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkPrompt || bulkBusy || selectedIds.size === 0) return;
+    const reason = bulkReason.trim() || `Bulk ${bulkPrompt.action} via Admin Governance`;
+    setBulkBusy(true);
+    try {
+      const ids = Array.from(selectedIds);
+      const res = await tlcApi.bulkProjectLifecycle(ids, bulkPrompt.action, reason);
+      if (!res.ok || !res.data) {
+        setWorkspaceNotice(res.message || 'Bulk action failed.');
+        return;
+      }
+      const nextStateMap: Record<BulkLifecycleAction, string> = {
+        submit: 'Under Review',
+        approve: 'Approved',
+        publish: 'Published',
+        unpublish: 'Draft',
+        withdraw: 'Withdrawn',
+        archive: 'Archived',
+        restore: 'Published',
+      };
+      const succeeded = Array.isArray(res.data.succeeded) ? res.data.succeeded : [];
+      const skipped = Array.isArray(res.data.skipped) ? res.data.skipped : [];
+      const nextState = nextStateMap[bulkPrompt.action];
+      for (const id of succeeded) {
+        const existing = workspaceProjects.find((p) => p.id === id);
+        if (existing) {
+          upsertProject({
+            ...existing,
+            publicationState: nextState,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+      setWorkspaceNotice(
+        `Bulk ${bulkPrompt.action}: ${succeeded.length} updated${skipped.length ? `, ${skipped.length} skipped by lifecycle/RBAC rules` : ''}.`
+      );
+      setSelectedIds(new Set());
+      setBulkPrompt(null);
+      setBulkReason('');
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -293,12 +423,18 @@ export const AdminProjectManagementWorkspace: React.FC<
     count: number;
     hint: string;
   }> = [
-    { id: 'all', label: 'All', count: counts.all, hint: 'Active commercial projects' },
+    { id: 'all', label: 'All Active', count: counts.all, hint: `Total incl. archived: ${counts.total}` },
     { id: 'published', label: 'Published', count: counts.published, hint: 'Live in directory' },
-    { id: 'needs-review', label: 'Needs Review', count: counts.needsReview, hint: 'Pending review or proposals' },
-    { id: 'missing-media', label: 'Missing Media', count: counts.missingMedia, hint: '0 approved photos' },
-    { id: 'duplicates', label: 'Duplicates', count: counts.duplicates, hint: 'Name or RERA overlaps' },
-    { id: 'archived', label: 'Archived', count: counts.archived, hint: 'Hidden from directory' },
+    { id: 'drafts', label: 'Draft', count: counts.drafts, hint: 'Private workspace drafts' },
+    { id: 'needs-review', label: 'Under Review', count: counts.underReview, hint: `Needs Review: ${counts.needsReview}` },
+    { id: 'verification-pending', label: 'Verification Pending', count: counts.verificationPending, hint: 'Awaiting KYC / RERA' },
+    { id: 'approved', label: 'Approved', count: counts.approved, hint: 'Ready to publish' },
+    { id: 'withdrawn', label: 'Withdrawn', count: counts.withdrawn, hint: 'Suspended from public' },
+    { id: 'archived', label: 'Archived', count: counts.archived, hint: 'Non-destructive archive' },
+    { id: 'duplicates', label: 'Potential Duplicates', count: counts.potentialDuplicates, hint: 'Name or RERA overlaps' },
+    { id: 'missing-media', label: 'Missing Media', count: counts.missingMedia, hint: `Active Inv: ${counts.activeInventory}` },
+    { id: 'no-inventory', label: 'No Inventory', count: counts.noInventory, hint: '0 linked active units' },
+    { id: 'incomplete', label: 'Incomplete', count: counts.incomplete, hint: `Flagged: ${counts.incorrectData}` },
   ];
 
   const queueCounts: Record<ProjectAdminQueueId, number> = {
@@ -306,10 +442,14 @@ export const AdminProjectManagementWorkspace: React.FC<
     'needs-review': counts.needsReview,
     published: counts.published,
     drafts: counts.drafts,
+    approved: counts.approved,
+    withdrawn: counts.withdrawn,
+    'verification-pending': counts.verificationPending,
     'no-inventory': counts.noInventory,
     'missing-media': counts.missingMedia,
     duplicates: counts.duplicates,
     'incorrect-data': counts.incorrectData,
+    incomplete: counts.incomplete,
     archived: counts.archived,
   };
 
@@ -318,6 +458,11 @@ export const AdminProjectManagementWorkspace: React.FC<
       filters.query.trim() ||
       filters.locality ||
       filters.zone ||
+      filters.developerFilter ||
+      filters.categoryFilter ||
+      filters.verificationFilter ||
+      filters.publicationFilter ||
+      filters.inventoryFilter ||
       filters.constructionStatus ||
       filters.completenessTier ||
       filters.classificationLabel
@@ -481,6 +626,49 @@ export const AdminProjectManagementWorkspace: React.FC<
                 <GitCompare className="w-3.5 h-3.5" /> Compare / Merge Duplicate
               </button>
             )}
+            {capabilities.canSubmitForReview &&
+              ['Draft', 'Returned for Correction', 'Withdrawn'].includes(row.publicationState) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenuId(null);
+                    setGovernanceReason('');
+                    setGovernancePrompt({ action: 'submit', project: prj });
+                  }}
+                  className="w-full min-h-9 px-2.5 rounded-lg text-left flex items-center gap-2 hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" /> Submit for Review
+                </button>
+              )}
+            {capabilities.canApproveOrPublish && row.publicationState === 'Under Review' && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  setGovernanceReason('');
+                  setGovernancePrompt({ action: 'approve', project: prj });
+                }}
+                className="w-full min-h-9 px-2.5 rounded-lg text-left flex items-center gap-2 text-[#166534] dark:text-[#4ADE80] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" /> Approve Project
+              </button>
+            )}
+            {capabilities.canApproveOrPublish && row.publicationState === 'Approved' && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  setGovernanceReason('');
+                  setGovernancePrompt({ action: 'publish', project: prj });
+                }}
+                className="w-full min-h-9 px-2.5 rounded-lg text-left flex items-center gap-2 text-[#166534] dark:text-[#4ADE80] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                <Eye className="w-3.5 h-3.5" /> Publish Project
+              </button>
+            )}
             {capabilities.canApproveOrPublish && row.isPublished && (
               <button
                 type="button"
@@ -493,6 +681,20 @@ export const AdminProjectManagementWorkspace: React.FC<
                 className="w-full min-h-9 px-2.5 rounded-lg text-left flex items-center gap-2 text-[#92400E] dark:text-[#FBBF24] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <ShieldAlert className="w-3.5 h-3.5" /> Unpublish
+              </button>
+            )}
+            {capabilities.canApproveOrPublish && !row.isArchived && row.publicationState !== 'Withdrawn' && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  setGovernanceReason('');
+                  setGovernancePrompt({ action: 'withdraw', project: prj });
+                }}
+                className="w-full min-h-9 px-2.5 rounded-lg text-left flex items-center gap-2 text-[#92400E] dark:text-[#FBBF24] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" /> Withdraw
               </button>
             )}
             {capabilities.canArchiveOrRestore && !row.isArchived && (
@@ -545,7 +747,7 @@ export const AdminProjectManagementWorkspace: React.FC<
 
   return (
     <div className="space-y-4">
-      {/* Workspace Header */}
+      {/* Workspace Header + Directory Toggle */}
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -561,11 +763,37 @@ export const AdminProjectManagementWorkspace: React.FC<
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
             {capabilities.isDeveloperMode
               ? 'Review assigned projects and submit specification or stock proposals for TLC approval.'
-              : 'Authoritative commercial buildings registry · zero-inventory publication supported · non-destructive merge & audit.'}
+              : 'Authoritative commercial buildings & developers registry · non-destructive merge & audit.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!capabilities.isDeveloperMode && (
+            <div className="inline-flex rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-0.5 bg-[#F8F7F4] dark:bg-[#121619]">
+              <button
+                type="button"
+                onClick={() => setActiveTab('projects')}
+                className={`min-h-10 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
+                  activeTab === 'projects'
+                    ? 'bg-white dark:bg-[#20272C] text-[#121619] dark:text-[#F4F2EE] shadow-xs'
+                    : 'text-[#646D72] dark:text-[#9AA3A8]'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" /> Projects ({counts.all})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('developers')}
+                className={`min-h-10 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
+                  activeTab === 'developers'
+                    ? 'bg-white dark:bg-[#20272C] text-[#121619] dark:text-[#F4F2EE] shadow-xs'
+                    : 'text-[#646D72] dark:text-[#9AA3A8]'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" /> Developers ({developers.length})
+              </button>
+            </div>
+          )}
           {onSwitchToPublicView && (
             <button
               type="button"
@@ -578,10 +806,10 @@ export const AdminProjectManagementWorkspace: React.FC<
           {onOpenDevelopersTab && (
             <button
               type="button"
-              onClick={onOpenDevelopersTab}
-              className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold whitespace-nowrap shrink-0"
+              onClick={() => setActiveTab('developers')}
+              className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold whitespace-nowrap shrink-0 sm:hidden"
             >
-              Developers ({developers.length})
+              Manage Developers
             </button>
           )}
           {capabilities.canCreateDraft && (
@@ -616,423 +844,741 @@ export const AdminProjectManagementWorkspace: React.FC<
         </div>
       )}
 
-      {/* 6 Summary Cards */}
-      <section
-        aria-label="Project governance summary counts"
-        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"
-      >
-        {summaryCards.map((card) => {
-          const active = filters.queue === card.id;
-          return (
-            <button
-              key={card.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setQueue(card.id)}
-              className={`rounded-xl border p-3 text-left transition-colors ${
-                active
-                  ? 'border-[#E96932] bg-[#FFF5EF] dark:bg-[#2A1D16]'
-                  : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] hover:bg-[#F8F7F4] dark:hover:bg-[#1D2429]'
-              }`}
+      {activeTab === 'developers' && !capabilities.isDeveloperMode ? (
+        <AdminDeveloperDirectoryPanel
+          capabilities={capabilities}
+          onFilterProjectsByDeveloper={(devName) => {
+            setFilters((f) => ({ ...DEFAULT_FILTERS, developerFilter: devName }));
+            setCurrentPage(1);
+            setActiveTab('projects');
+          }}
+        />
+      ) : (
+        <>
+          {/* 12 Live Governance & Health Counters */}
+          <section
+            aria-label="Project governance summary counts"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2"
+          >
+            {summaryCards.map((card) => {
+              const active = filters.queue === card.id;
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setQueue(card.id)}
+                  className={`rounded-xl border p-2.5 text-left transition-colors ${
+                    active
+                      ? 'border-[#E96932] bg-[#FFF5EF] dark:bg-[#2A1D16]'
+                      : 'border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] hover:bg-[#F8F7F4] dark:hover:bg-[#1D2429]'
+                  }`}
+                >
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] font-medium truncate">
+                    {card.label}
+                  </div>
+                  <div className="mt-0.5 text-xl font-bold font-mono-num text-[#121619] dark:text-[#F4F2EE]">
+                    {card.count}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+                    {card.hint}
+                  </div>
+                </button>
+              );
+            })}
+          </section>
+
+          {/* Queue Tabs & Search/Filter Toolbar */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-3">
+            <div
+              role="tablist"
+              aria-label="Project management queues"
+              className="flex overflow-x-auto gap-1.5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              <div className="text-xs text-[#646D72] dark:text-[#9AA3A8] font-medium">
-                {card.label}
+              {PROJECT_ADMIN_QUEUES.map((q) => {
+                const active = filters.queue === q.id;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setQueue(q.id)}
+                    className={`min-h-10 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+                      active
+                        ? 'border-[#E96932] bg-[#E96932] text-[#121619]'
+                        : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4] hover:text-[#121619] dark:hover:text-[#F4F2EE]'
+                    }`}
+                  >
+                    <span>{q.label}</span>
+                    <span className="ml-1.5 font-mono-num opacity-80">({queueCounts[q.id]})</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search & Structured Filters */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-center">
+              <div className="relative lg:col-span-2">
+                <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  aria-label="Search projects in workspace"
+                  placeholder="Search name, ID, slug, RERA, developer…"
+                  value={filters.query}
+                  onChange={(e) => {
+                    setFilters((f) => ({ ...f, query: e.target.value }));
+                    setCurrentPage(1);
+                  }}
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 text-xs focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                />
               </div>
-              <div className="mt-1 text-2xl font-bold font-mono-num text-[#121619] dark:text-[#F4F2EE]">
-                {card.count}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
-                {card.hint}
-              </div>
-            </button>
-          );
-        })}
-      </section>
 
-      {/* 9 Queue Tabs & Search/Filter Toolbar */}
-      <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-3">
-        <div
-          role="tablist"
-          aria-label="Project management queues"
-          className="flex overflow-x-auto gap-1.5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {PROJECT_ADMIN_QUEUES.map((q) => {
-            const active = filters.queue === q.id;
-            return (
-              <button
-                key={q.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setQueue(q.id)}
-                className={`min-h-11 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors ${
-                  active
-                    ? 'border-[#E96932] bg-[#E96932] text-[#121619]'
-                    : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4] hover:text-[#121619] dark:hover:text-[#F4F2EE]'
-                }`}
-              >
-                <span>{q.label}</span>
-                <span className="ml-1.5 font-mono-num opacity-80">({queueCounts[q.id]})</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Search & Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-center">
-          <div className="relative lg:col-span-2">
-            <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              aria-label="Search projects in workspace"
-              placeholder="Search name, ID, slug, RERA, developer…"
-              value={filters.query}
-              onChange={(e) => {
-                setFilters((f) => ({ ...f, query: e.target.value }));
-                setVisibleCount(50);
-              }}
-              className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 text-xs focus-visible:outline-2 focus-visible:outline-[#E96932]"
-            />
-          </div>
-
-          <select
-            aria-label="Filter by locality"
-            value={filters.locality}
-            onChange={(e) => {
-              setFilters((f) => ({ ...f, locality: e.target.value }));
-              setVisibleCount(50);
-            }}
-            className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-          >
-            <option value="">All Localities</option>
-            {localityOptions.map((loc) => (
-              <option key={loc} value={loc}>
-                {loc}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by construction status"
-            value={filters.constructionStatus}
-            onChange={(e) => {
-              setFilters((f) => ({ ...f, constructionStatus: e.target.value }));
-              setVisibleCount(50);
-            }}
-            className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-          >
-            <option value="">All Statuses</option>
-            {constructionOptions.map((cs) => (
-              <option key={cs} value={cs}>
-                {cs}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by completeness tier"
-            value={filters.completenessTier}
-            onChange={(e) => {
-              setFilters((f) => ({
-                ...f,
-                completenessTier: e.target.value as '' | ProjectCompletenessPreview['tier'],
-              }));
-              setVisibleCount(50);
-            }}
-            className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-          >
-            <option value="">All Completeness</option>
-            {(['Incomplete', 'Basic', 'Complete', 'Rich'] as const).map((tier) => (
-              <option key={tier} value={tier}>
-                {tier}
-              </option>
-            ))}
-          </select>
-
-          <div className="flex items-center gap-2">
-            <select
-              aria-label="Sort projects"
-              value={filters.sortBy}
-              onChange={(e) =>
-                setFilters((f) => ({
-                  ...f,
-                  sortBy: e.target.value as AdminProjectFilters['sortBy'],
-                }))
-              }
-              className="flex-1 min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-            >
-              <option value="name">Sort: Name</option>
-              <option value="completeness">Sort: Completeness</option>
-              <option value="inventory">Sort: Inventory</option>
-              <option value="updated">Sort: Updated</option>
-            </select>
-            {zoneOptions.length > 0 && (
               <select
-                aria-label="Filter by zone"
-                value={filters.zone}
+                aria-label="Filter by locality"
+                value={filters.locality}
                 onChange={(e) => {
-                  setFilters((f) => ({ ...f, zone: e.target.value }));
-                  setVisibleCount(50);
+                  setFilters((f) => ({ ...f, locality: e.target.value }));
+                  setCurrentPage(1);
                 }}
-                className="min-h-11 max-w-[110px] rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 text-xs"
+                className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
               >
-                <option value="">All Zones</option>
-                {zoneOptions.map((z) => (
-                  <option key={z} value={z}>
-                    {z}
+                <option value="">All Localities</option>
+                {localityOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
                   </option>
                 ))}
               </select>
-            )}
-          </div>
-        </div>
 
-        {/* Non-Destructive Classification Filter */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32] text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#646D72] dark:text-[#9AA3A8]">
-              Classification:
-            </span>
-            <select
-              aria-label="Filter by directory classification"
-              value={filters.classificationLabel || ''}
-              onChange={(e) => {
-                setFilters((f) => ({
-                  ...f,
-                  classificationLabel: e.target.value as '' | ProjectClassificationLabel,
-                }));
-                setVisibleCount(50);
-              }}
-              className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-            >
-              <option value="">All Classifications ({enrichedRows.length})</option>
-              {PROJECT_CLASSIFICATION_LABELS.map((meta) => (
-                <option key={meta.id} value={meta.id}>
-                  {meta.label} ({classificationCounts.get(meta.id) ?? 0})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+              <select
+                aria-label="Filter by developer"
+                value={filters.developerFilter || ''}
+                onChange={(e) => {
+                  setFilters((f) => ({ ...f, developerFilter: e.target.value }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Developers</option>
+                {developerOptions.map((dev) => (
+                  <option key={dev} value={dev}>
+                    {dev}
+                  </option>
+                ))}
+              </select>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
-          <span role="status" className="font-mono-num">
-            {filteredRows.length} matching commercial project{filteredRows.length === 1 ? '' : 's'}
-          </span>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setFilters(DEFAULT_FILTERS);
-                setVisibleCount(50);
-              }}
-              className="min-h-9 px-2.5 rounded border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#B84514] dark:text-[#F48A5D] inline-flex items-center gap-1"
-            >
-              <SlidersHorizontal className="w-3 h-3" /> Reset Filters
-            </button>
-          )}
-        </div>
-      </section>
+              <select
+                aria-label="Filter by construction status"
+                value={filters.constructionStatus}
+                onChange={(e) => {
+                  setFilters((f) => ({ ...f, constructionStatus: e.target.value }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Construction</option>
+                {constructionOptions.map((cs) => (
+                  <option key={cs} value={cs}>
+                    {cs}
+                  </option>
+                ))}
+              </select>
 
-      {/* Responsive Desktop Table & Mobile Cards */}
-      <ResponsiveDataList
-        items={visibleRows}
-        keyExtractor={(row) => row.project.id}
-        emptyState={
-          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-2">
-            <Building2 className="w-6 h-6 mx-auto text-[#646D72]" />
-            <h2 className="text-base font-bold">No matching projects in this queue</h2>
-            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-              Adjust queue tabs or search filters, or create a new commercial project draft.
-            </p>
-            <div className="flex justify-center gap-2 pt-2">
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={() => setFilters(DEFAULT_FILTERS)}
-                  className="min-h-11 px-4 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"
+              <select
+                aria-label="Filter by inventory availability"
+                value={filters.inventoryFilter || ''}
+                onChange={(e) => {
+                  setFilters((f) => ({
+                    ...f,
+                    inventoryFilter: e.target.value as '' | 'active' | 'none',
+                  }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Inventory States</option>
+                <option value="active">Active Inventory (&gt; 0 units)</option>
+                <option value="none">Zero Linked Inventory</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-center pt-1">
+              <select
+                aria-label="Filter by category"
+                value={filters.categoryFilter || ''}
+                onChange={(e) => {
+                  setFilters((f) => ({ ...f, categoryFilter: e.target.value }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Categories</option>
+                {categoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by verification status"
+                value={filters.verificationFilter || ''}
+                onChange={(e) => {
+                  setFilters((f) => ({ ...f, verificationFilter: e.target.value }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Verification</option>
+                <option value="Developer Verified">Developer Verified</option>
+                <option value="Portal Listed">Portal Listed</option>
+                <option value="Needs Review">Needs Review</option>
+              </select>
+
+              <select
+                aria-label="Filter by completeness tier"
+                value={filters.completenessTier}
+                onChange={(e) => {
+                  setFilters((f) => ({
+                    ...f,
+                    completenessTier: e.target.value as '' | ProjectCompletenessPreview['tier'],
+                  }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Completeness</option>
+                {(['Incomplete', 'Basic', 'Complete', 'Rich'] as const).map((tier) => (
+                  <option key={tier} value={tier}>
+                    {tier}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by directory classification"
+                value={filters.classificationLabel || ''}
+                onChange={(e) => {
+                  setFilters((f) => ({
+                    ...f,
+                    classificationLabel: e.target.value as '' | ProjectClassificationLabel,
+                  }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Classifications ({enrichedRows.length})</option>
+                {PROJECT_CLASSIFICATION_LABELS.map((meta) => (
+                  <option key={meta.id} value={meta.id}>
+                    {meta.label} ({classificationCounts.get(meta.id) ?? 0})
+                  </option>
+                ))}
+              </select>
+
+              {zoneOptions.length > 0 ? (
+                <select
+                  aria-label="Filter by zone"
+                  value={filters.zone}
+                  onChange={(e) => {
+                    setFilters((f) => ({ ...f, zone: e.target.value }));
+                    setCurrentPage(1);
+                  }}
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
                 >
-                  Show All Projects
-                </button>
+                  <option value="">All Zones</option>
+                  {zoneOptions.map((z) => (
+                    <option key={z} value={z}>
+                      {z}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div />
               )}
-              {capabilities.canCreateDraft && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditorState({ mode: 'create', project: null, initialStep: 1 })
+
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Sort projects"
+                  value={filters.sortBy}
+                  onChange={(e) =>
+                    setFilters((f) => ({
+                      ...f,
+                      sortBy: e.target.value as AdminProjectFilters['sortBy'],
+                    }))
                   }
-                  className="min-h-11 px-4 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+                  className="flex-1 min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
                 >
-                  Add Commercial Project
-                </button>
-              )}
-            </div>
-          </div>
-        }
-        columns={[
-          {
-            key: 'project',
-            header: 'Project & Developer',
-            render: (row) => (
-              <div className="min-w-[200px] space-y-0.5">
+                  <option value="name">Sort: Name</option>
+                  <option value="developer">Sort: Developer</option>
+                  <option value="inventory">Sort: Units</option>
+                  <option value="lease">Sort: Lease Units</option>
+                  <option value="sale">Sort: Sale Units</option>
+                  <option value="completeness">Sort: Completeness</option>
+                  <option value="updated">Sort: Updated</option>
+                </select>
                 <button
                   type="button"
-                  onClick={() => setReviewRowId(row.project.id)}
-                  className="font-semibold text-left hover:text-[#B84514] dark:hover:text-[#F48A5D] break-words"
+                  aria-label="Toggle sort direction"
+                  onClick={() =>
+                    setFilters((f) => ({
+                      ...f,
+                      sortDir: f.sortDir === 'desc' ? 'asc' : 'desc',
+                    }))
+                  }
+                  className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]"
                 >
-                  {row.project.officialName}
+                  <ArrowUpDown className="w-3.5 h-3.5" />
                 </button>
-                <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  {row.project.developerName || 'Unattributed Developer'} · /projects/{row.canonicalSlug}
-                </div>
-                {row.project.dataQualityFlagged && (
-                  <div className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
-                    Flagged: {row.project.dataQualityIssueType || 'Data issue'}
-                  </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8] pt-1 border-t border-[#ECE9E3] dark:border-[#252C32]">
+              <span role="status" className="font-mono-num">
+                {filteredRows.length} matching commercial project{filteredRows.length === 1 ? '' : 's'} · Page {safePage} of {totalPages}
+              </span>
+              <div className="flex items-center gap-2">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilters(DEFAULT_FILTERS);
+                      setCurrentPage(1);
+                    }}
+                    className="min-h-9 px-2.5 rounded border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#B84514] dark:text-[#F48A5D] inline-flex items-center gap-1"
+                  >
+                    <SlidersHorizontal className="w-3 h-3" /> Reset Filters
+                  </button>
                 )}
-                {row.project.pendingDeveloperProposal && (
-                  <div className="text-[11px] font-medium text-[#92400E] dark:text-[#FBBF24]">
-                    Pending developer update proposal
-                  </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Controlled Multi-Select Bulk Lifecycle Bar */}
+          {selectedIds.size > 0 && !capabilities.isDeveloperMode && (
+            <section
+              aria-label="Bulk lifecycle actions"
+              className="rounded-xl border border-[#E96932]/50 bg-[#FFF5EF] dark:bg-[#2A1D16] p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <div className="font-semibold flex items-center gap-2">
+                <span className="font-mono-num">{selectedIds.size} project(s) selected</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="underline text-[#646D72] dark:text-[#9AA3A8]"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {capabilities.canSubmitForReview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkReason('');
+                      setBulkPrompt({ action: 'submit' });
+                    }}
+                    className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold"
+                  >
+                    Bulk Submit
+                  </button>
+                )}
+                {capabilities.canApproveOrPublish && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkReason('');
+                        setBulkPrompt({ action: 'approve' });
+                      }}
+                      className="min-h-9 px-2.5 rounded-lg border border-[#166534]/50 bg-white dark:bg-[#171C20] text-[#166534] dark:text-[#4ADE80] font-semibold"
+                    >
+                      Bulk Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkReason('');
+                        setBulkPrompt({ action: 'publish' });
+                      }}
+                      className="min-h-9 px-2.5 rounded-lg bg-[#166534] text-white font-semibold"
+                    >
+                      Bulk Publish
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkReason('');
+                        setBulkPrompt({ action: 'unpublish' });
+                      }}
+                      className="min-h-9 px-2.5 rounded-lg border border-[#D97706] bg-white dark:bg-[#171C20] text-[#92400E] dark:text-[#FBBF24] font-semibold"
+                    >
+                      Bulk Unpublish
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkReason('');
+                        setBulkPrompt({ action: 'withdraw' });
+                      }}
+                      className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold"
+                    >
+                      Bulk Withdraw
+                    </button>
+                  </>
+                )}
+                {capabilities.canArchiveOrRestore && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkReason('');
+                        setBulkPrompt({ action: 'archive' });
+                      }}
+                      className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold"
+                    >
+                      Bulk Archive
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkReason('');
+                        setBulkPrompt({ action: 'restore' });
+                      }}
+                      className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold"
+                    >
+                      Bulk Restore
+                    </button>
+                  </>
                 )}
               </div>
-            ),
-          },
-          {
-            key: 'locality',
-            header: 'Locality & RERA',
-            render: (row) => (
-              <div className="text-xs space-y-0.5">
-                <div className="font-medium">{row.project.locality}</div>
-                <div className="text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
-                  {row.project.zone || 'Pune'}
-                  {row.project.reraNumber ? ` · ${row.project.reraNumber}` : ''}
-                </div>
-              </div>
-            ),
-          },
-          {
-            key: 'status',
-            header: 'Status',
-            render: (row) => (
-              <div className="text-xs space-y-0.5">
-                <div className="font-semibold">{row.publicationState}</div>
-                <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                  {row.project.constructionStatus || 'Unspecified'}
-                  {row.project.developerStockStatus ? ` · ${row.project.developerStockStatus}` : ''}
-                </div>
-              </div>
-            ),
-          },
-          {
-            key: 'completeness',
-            header: 'Completeness',
-            render: (row) => (
-              <div className="min-w-[110px] space-y-1 text-xs font-mono-num">
-                <div>
-                  {row.completeness.score}/100 · {row.completeness.tier}
-                </div>
-                <div className="h-1.5 rounded-full bg-[#ECE9E3] dark:bg-[#272E34] overflow-hidden">
-                  <div
-                    className="h-full bg-[#E96932]"
-                    style={{ width: `${row.completeness.score}%` }}
-                  />
-                </div>
-              </div>
-            ),
-          },
-          {
-            key: 'inventory',
-            header: 'Inventory & Media',
-            render: (row) => (
-              <div className="text-xs font-mono-num space-y-0.5">
-                <div>{row.linkedPropertyCount} units</div>
-                <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                  {row.approvedMediaCount} approved · {row.totalMediaCount} total
-                </div>
-              </div>
-            ),
-          },
-          {
-            key: 'poc',
-            header: 'POC / Access',
-            render: (row) => (
-              <div className="text-xs text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
-                {capabilities.canManageContacts
-                  ? 'Super Admin POC'
-                  : 'Restricted'}
-                {Array.isArray(row.project.authorizedAccountIds) &&
-                  row.project.authorizedAccountIds.length > 0 && (
-                    <div>{row.project.authorizedAccountIds.length} assigned</div>
+            </section>
+          )}
+
+          {/* Responsive Sticky Desktop Table & Mobile Cards */}
+          <ResponsiveDataList
+            stickyHeader
+            items={visibleRows}
+            keyExtractor={(row) => row.project.id}
+            emptyState={
+              <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-2">
+                <Building2 className="w-6 h-6 mx-auto text-[#646D72]" />
+                <h2 className="text-base font-bold">No matching projects in this queue</h2>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  Adjust queue tabs or search filters, or create a new commercial project draft.
+                </p>
+                <div className="flex justify-center gap-2 pt-2">
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilters(DEFAULT_FILTERS);
+                        setCurrentPage(1);
+                      }}
+                      className="min-h-11 px-4 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"
+                    >
+                      Show All Projects
+                    </button>
                   )}
-              </div>
-            ),
-          },
-          {
-            key: 'updated',
-            header: 'Updated',
-            render: (row) => (
-              <span className="text-xs font-mono-num text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">
-                {row.updatedLabel}
-              </span>
-            ),
-          },
-          {
-            key: 'actions',
-            header: 'Actions',
-            render: (row) => renderRowActions(row),
-          },
-        ]}
-        renderMobileCard={(row) => (
-          <article className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setReviewRowId(row.project.id)}
-                  className="text-sm font-bold text-left hover:text-[#B84514] break-words"
-                >
-                  {row.project.officialName}
-                </button>
-                <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  {row.project.developerName || 'Unattributed'} · {row.project.locality}
+                  {capabilities.canCreateDraft && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditorState({ mode: 'create', project: null, initialStep: 1 })
+                      }
+                      className="min-h-11 px-4 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+                    >
+                      Add Commercial Project
+                    </button>
+                  )}
                 </div>
               </div>
-              <span className="text-xs font-mono-num font-semibold shrink-0">
-                {row.publicationState}
+            }
+            columns={[
+              {
+                key: 'select',
+                header: (
+                  <input
+                    type="checkbox"
+                    aria-label="Select all projects on page"
+                    checked={
+                      visibleRows.length > 0 && visibleRows.every((r) => selectedIds.has(r.project.id))
+                    }
+                    onChange={togglePageSelection}
+                  />
+                ),
+                render: (row) => (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${row.project.officialName}`}
+                    checked={selectedIds.has(row.project.id)}
+                    onChange={() => toggleRowSelection(row.project.id)}
+                  />
+                ),
+              },
+              {
+                key: 'project',
+                header: (
+                  <button
+                    type="button"
+                    onClick={() => toggleSortColumn('name')}
+                    className="inline-flex items-center gap-1 hover:text-[#121619] dark:hover:text-white"
+                  >
+                    <span>Project</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                ),
+                render: (row) => (
+                  <div className="flex items-start gap-2.5 min-w-[210px]">
+                    {row.coverImageUrl ? (
+                      <img
+                        src={row.coverImageUrl}
+                        alt={row.project.officialName}
+                        className="w-10 h-10 rounded-lg object-cover border border-[#E6E3DD] dark:border-[#272E34] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] grid place-items-center text-[10px] font-bold text-[#646D72] shrink-0">
+                        {row.project.officialName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="space-y-0.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setReviewRowId(row.project.id)}
+                        className="font-semibold text-left hover:text-[#B84514] dark:hover:text-[#F48A5D] break-words"
+                      >
+                        {row.project.officialName}
+                      </button>
+                      <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8] truncate max-w-[210px]">
+                        /projects/{row.canonicalSlug}
+                        {row.project.reraNumber ? ` · ${row.project.reraNumber}` : ''}
+                      </div>
+                      {row.project.dataQualityFlagged && (
+                        <div className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
+                          Flagged: {row.project.dataQualityIssueType || 'Data issue'}
+                        </div>
+                      )}
+                      {row.project.pendingDeveloperProposal && (
+                        <div className="text-[11px] font-medium text-[#92400E] dark:text-[#FBBF24]">
+                          Pending developer proposal
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'developer',
+                header: (
+                  <button
+                    type="button"
+                    onClick={() => toggleSortColumn('developer')}
+                    className="inline-flex items-center gap-1 hover:text-[#121619] dark:hover:text-white"
+                  >
+                    <span>Developer &amp; Locality</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                ),
+                render: (row) => (
+                  <div className="text-xs space-y-0.5 min-w-[140px]">
+                    <div className="font-medium truncate max-w-[180px]">
+                      {row.project.developerName || 'Unattributed'}
+                    </div>
+                    <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                      {row.project.locality} · {row.project.zone || 'Pune'}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'category',
+                header: 'Type & Possession',
+                render: (row) => (
+                  <div className="text-xs space-y-0.5 min-w-[130px]">
+                    <div className="font-medium truncate max-w-[160px]">
+                      {row.project.category || 'Commercial'}
+                    </div>
+                    <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                      {row.project.constructionStatus || 'Unspecified'} · {row.possessionLabel}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'status',
+                header: 'Publication & KYC',
+                render: (row) => (
+                  <div className="text-xs space-y-0.5 whitespace-nowrap">
+                    <div className="font-semibold">{row.publicationState}</div>
+                    <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                      {row.project.verificationStatus}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'inventory',
+                header: (
+                  <button
+                    type="button"
+                    onClick={() => toggleSortColumn('inventory')}
+                    className="inline-flex items-center gap-1 hover:text-[#121619] dark:hover:text-white"
+                  >
+                    <span>Units (L / S) &amp; Media</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                ),
+                render: (row) => (
+                  <div className="text-xs font-mono-num space-y-0.5 whitespace-nowrap">
+                    <div>
+                      <strong>{row.linkedPropertyCount}</strong> units ({row.leaseCount}L / {row.saleCount}S)
+                    </div>
+                    <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                      {row.approvedMediaCount}/{row.totalMediaCount} photos
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'completeness',
+                header: (
+                  <button
+                    type="button"
+                    onClick={() => toggleSortColumn('completeness')}
+                    className="inline-flex items-center gap-1 hover:text-[#121619] dark:hover:text-white"
+                  >
+                    <span>Score</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                ),
+                render: (row) => (
+                  <div className="min-w-[88px] space-y-1 text-xs font-mono-num">
+                    <div>{row.completeness.score}%</div>
+                    <div className="h-1.5 rounded-full bg-[#ECE9E3] dark:bg-[#272E34] overflow-hidden">
+                      <div
+                        className="h-full bg-[#E96932]"
+                        style={{ width: `${row.completeness.score}%` }}
+                      />
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'updated',
+                header: (
+                  <button
+                    type="button"
+                    onClick={() => toggleSortColumn('updated')}
+                    className="inline-flex items-center gap-1 hover:text-[#121619] dark:hover:text-white"
+                  >
+                    <span>Updated</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                  </button>
+                ),
+                render: (row) => (
+                  <span className="text-xs font-mono-num text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">
+                    {row.updatedLabel}
+                  </span>
+                ),
+              },
+              {
+                key: 'actions',
+                header: 'Actions',
+                render: (row) => renderRowActions(row),
+              },
+            ]}
+            renderMobileCard={(row) => (
+              <article className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${row.project.officialName}`}
+                      checked={selectedIds.has(row.project.id)}
+                      onChange={() => toggleRowSelection(row.project.id)}
+                      className="mt-1 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setReviewRowId(row.project.id)}
+                        className="text-sm font-bold text-left hover:text-[#B84514] break-words"
+                      >
+                        {row.project.officialName}
+                      </button>
+                      <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                        {row.project.developerName || 'Unattributed'} · {row.project.locality}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-xs font-mono-num font-semibold shrink-0">
+                    {row.publicationState}
+                  </span>
+                </div>
+
+                <div className="text-xs font-mono-num text-[#525A5F] dark:text-[#A5AEB4]">
+                  {row.completeness.score}% ({row.completeness.tier}) · {row.linkedPropertyCount} units ({row.leaseCount}L / {row.saleCount}S) · {row.approvedMediaCount} photos · Updated {row.updatedLabel}
+                </div>
+
+                {row.project.dataQualityFlagged && (
+                  <div className="text-xs text-[#B91C1C] dark:text-[#FCA5A5] font-medium">
+                    Flagged: {row.project.dataQualityIssueType || 'Needs verification'}
+                  </div>
+                )}
+
+                <div className="pt-1 border-t border-[#ECE9E3] dark:border-[#252C32]">
+                  {renderRowActions(row)}
+                </div>
+              </article>
+            )}
+          />
+
+          {/* Pagination & Page Size Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-4 py-2.5 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+            <div className="flex items-center gap-2">
+              <span className="font-mono-num">
+                Showing {filteredRows.length === 0 ? 0 : (safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredRows.length)} of {filteredRows.length}
               </span>
+              <select
+                aria-label="Rows per page"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value) as 25 | 50 | 100);
+                  setCurrentPage(1);
+                }}
+                className="min-h-9 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 text-xs font-mono-num"
+              >
+                <option value={25}>25 / page</option>
+                <option value={50}>50 / page</option>
+                <option value={100}>100 / page</option>
+              </select>
             </div>
 
-            <div className="text-xs font-mono-num text-[#525A5F] dark:text-[#A5AEB4]">
-              {row.completeness.score}/100 ({row.completeness.tier}) · {row.linkedPropertyCount} units · {row.approvedMediaCount} photos · Updated {row.updatedLabel}
-            </div>
-
-            {row.project.dataQualityFlagged && (
-              <div className="text-xs text-[#B91C1C] dark:text-[#FCA5A5] font-medium">
-                Flagged: {row.project.dataQualityIssueType || 'Needs verification'}
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold inline-flex items-center gap-1 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                </button>
+                <span className="font-mono-num px-2">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold inline-flex items-center gap-1 disabled:opacity-40"
+                >
+                  Next <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
-
-            <div className="pt-1 border-t border-[#ECE9E3] dark:border-[#252C32]">
-              {renderRowActions(row)}
-            </div>
-          </article>
-        )}
-      />
-
-      {filteredRows.length > visibleRows.length && (
-        <div className="flex items-center justify-between text-xs text-[#646D72] dark:text-[#9AA3A8]">
-          <span className="font-mono-num">
-            Showing {visibleRows.length} of {filteredRows.length} projects
-          </span>
-          <button
-            type="button"
-            onClick={() => setVisibleCount((c) => c + 50)}
-            className="min-h-11 px-4 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold"
-          >
-            Load 50 More
-          </button>
-        </div>
+          </div>
+        </>
       )}
 
       {/* Existing Super Admin Cleanup & Private POC Directory (Zero duplication) */}
@@ -1201,6 +1747,75 @@ export const AdminProjectManagementWorkspace: React.FC<
                 className="min-h-10 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold capitalize"
               >
                 {governanceBusy ? 'Submitting…' : `Confirm ${governancePrompt.action}`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Controlled Bulk Lifecycle Action Confirmation Modal */}
+      {bulkPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Bulk ${bulkPrompt.action} projects`}
+        >
+          <div
+            className="fixed inset-0 bg-black/50"
+            onClick={() => {
+              if (!bulkBusy) setBulkPrompt(null);
+            }}
+          />
+          <form
+            onSubmit={submitBulkLifecycle}
+            className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold capitalize">
+                Bulk {bulkPrompt.action} ({selectedIds.size} project{selectedIds.size === 1 ? '' : 's'})
+              </h3>
+              <button
+                type="button"
+                aria-label="Close bulk action dialog"
+                onClick={() => {
+                  if (!bulkBusy) setBulkPrompt(null);
+                }}
+                className="min-h-9 min-w-9 inline-flex items-center justify-center rounded border"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[#646D72] dark:text-[#9AA3A8]">
+              Each project transition is validated against server lifecycle and RBAC rules and logged in the audit trail.
+            </p>
+            <label className="block space-y-1">
+              <span className="font-semibold">Audit reason *</span>
+              <textarea
+                rows={2}
+                required
+                minLength={3}
+                value={bulkReason}
+                onChange={(e) => setBulkReason(e.target.value)}
+                placeholder="Document reason or verification source…"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent p-2.5 text-xs"
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setBulkPrompt(null)}
+                className="min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={bulkBusy}
+                className="min-h-10 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold capitalize"
+              >
+                {bulkBusy ? 'Processing…' : `Execute Bulk ${bulkPrompt.action}`}
               </button>
             </div>
           </form>

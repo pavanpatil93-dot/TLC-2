@@ -474,6 +474,33 @@ export interface DirectoryProject {
   updatedAt?: string;
   submittedById?: string;
   authorizedAccountIds?: string[];
+  overviewDescription?: string;
+  city?: string;
+  completeAddress?: string;
+  pincode?: string;
+  latitude?: number;
+  longitude?: number;
+  launchDate?: string;
+  landAreaSqFt?: string;
+  totalDevelopmentSqFt?: string;
+  numberOfBuildings?: number;
+  loadingPercent?: string;
+  floorToFloorHeight?: string;
+  fireSafetyDetails?: string;
+  buildingGrade?: string;
+  greenCertification?: string;
+  mahareraApplicable?: 'Yes' | 'No' | 'Exempt' | '';
+  mahareraValidityDate?: string;
+  ocStatus?: string;
+  ccStatus?: string;
+  fireNocStatus?: string;
+  complianceDocs?: Array<{ label: string; url: string }>;
+  indicativeLeaseRate?: string;
+  indicativeSaleRate?: string;
+  maintenanceCharges?: string;
+  camCharges?: string;
+  pricingSource?: string;
+  lastPricingVerifiedAt?: string;
   pendingDeveloperProposal?: {
     id: string;
     submittedById: string;
@@ -486,15 +513,31 @@ export interface DirectoryProject {
   } | null;
 }
 
+export interface DeveloperRepresentative {
+  name: string;
+  role: string;
+  phone?: string;
+  email?: string;
+  publicDisplay?: boolean;
+}
+
 export interface DeveloperProfile {
   id: string;
   name: string;
+  canonicalSlug?: string;
   group: string;
   specialization: string;
   hqCity: string;
   address: string;
   websiteUrl: string;
+  logoUrl?: string;
+  description?: string;
   verificationStatus: string;
+  archiveStatus?: 'Active' | 'Archived';
+  mergedIntoDeveloperId?: string;
+  authorizedReps?: DeveloperRepresentative[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface PuneMicroMarket {
@@ -783,6 +826,7 @@ export type AppRoute =
   | 'tlc-connect'
   | 'enquiries'
   | 'projects'
+  | 'project-admin'
   | 'calls'
   | 'crm'
   | 'pipeline'

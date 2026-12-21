@@ -19,6 +19,7 @@ import {
   AvailabilityStatus,
   BrokerProfile,
   BrokerRequirement,
+  DeveloperProfile,
   DirectoryProject,
   EnquiryStatus,
   PropertyEnquiry,
@@ -177,6 +178,13 @@ export interface TlcDataRepository {
 
   bulkUpsertProjects(projects: DirectoryProject[]): Promise<number>;
   reconcileMasterSheetProjects(projects: DirectoryProject[]): Promise<number>;
+  listDevelopers?(): Promise<DeveloperProfile[]>;
+  upsertDeveloper?(developer: DeveloperProfile): Promise<DeveloperProfile>;
+  setDeveloperArchiveStatus?(
+    id: string,
+    archiveStatus: 'Active' | 'Archived',
+    mergedIntoDeveloperId?: string
+  ): Promise<DeveloperProfile | null>;
   listCentralMedia(): Promise<PropertyMediaItem[]>;
   upsertCentralMedia(media: PropertyMediaItem): Promise<PropertyMediaItem>;
   deleteCentralMedia(id: string): Promise<boolean>;
@@ -1567,6 +1575,124 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       } finally {
         client.release();
       }
+    },
+
+    async listDevelopers(): Promise<DeveloperProfile[]> {
+      try {
+        const rows = await safeQuery<{
+          id: string;
+          name: string;
+          canonical_slug: string | null;
+          developer_group: string;
+          specialization: string;
+          hq_city: string;
+          address: string;
+          website_url: string;
+          logo_url: string;
+          description: string;
+          verification_status: string;
+          archive_status: 'Active' | 'Archived';
+          authorized_reps: DeveloperProfile['authorizedReps'];
+          merged_into_developer_id: string | null;
+          payload: Record<string, unknown>;
+          created_at: string;
+          updated_at: string;
+        }>(`SELECT * FROM tlc_developers ORDER BY name ASC`);
+        return rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          ...(r.canonical_slug ? { canonicalSlug: r.canonical_slug } : {}),
+          group: r.developer_group || '',
+          specialization: r.specialization || '',
+          hqCity: r.hq_city || 'Pune',
+          address: r.address || '',
+          websiteUrl: r.website_url || '',
+          ...(r.logo_url ? { logoUrl: r.logo_url } : {}),
+          ...(r.description ? { description: r.description } : {}),
+          verificationStatus: r.verification_status || 'Needs Review',
+          archiveStatus: r.archive_status || 'Active',
+          ...(r.merged_into_developer_id ? { mergedIntoDeveloperId: r.merged_into_developer_id } : {}),
+          authorizedReps: Array.isArray(r.authorized_reps) ? r.authorized_reps : [],
+          createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
+          updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+        }));
+      } catch (err: unknown) {
+        const pgCode = (err as { code?: string })?.code;
+        if (pgCode === '42P01') return [];
+        throw err;
+      }
+    },
+
+    async upsertDeveloper(developer: DeveloperProfile): Promise<DeveloperProfile> {
+      await safeQuery(
+        `INSERT INTO tlc_developers (
+          id, name, canonical_slug, developer_group, specialization, hq_city, address,
+          website_url, logo_url, description, verification_status, archive_status,
+          authorized_reps, merged_into_developer_id, payload, created_at, updated_at
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6, $7,
+          $8, $9, $10, $11, $12,
+          $13::jsonb, $14, $15::jsonb, NOW(), NOW()
+        )
+        ON CONFLICT (id)
+        DO UPDATE SET
+          name = EXCLUDED.name,
+          canonical_slug = EXCLUDED.canonical_slug,
+          developer_group = EXCLUDED.developer_group,
+          specialization = EXCLUDED.specialization,
+          hq_city = EXCLUDED.hq_city,
+          address = EXCLUDED.address,
+          website_url = EXCLUDED.website_url,
+          logo_url = EXCLUDED.logo_url,
+          description = EXCLUDED.description,
+          verification_status = EXCLUDED.verification_status,
+          archive_status = EXCLUDED.archive_status,
+          authorized_reps = EXCLUDED.authorized_reps,
+          merged_into_developer_id = EXCLUDED.merged_into_developer_id,
+          payload = EXCLUDED.payload,
+          updated_at = NOW()`,
+        [
+          developer.id,
+          developer.name,
+          developer.canonicalSlug || null,
+          developer.group || '',
+          developer.specialization || '',
+          developer.hqCity || 'Pune',
+          developer.address || '',
+          developer.websiteUrl || '',
+          developer.logoUrl || '',
+          developer.description || '',
+          developer.verificationStatus || 'Needs Review',
+          developer.archiveStatus || 'Active',
+          JSON.stringify(developer.authorizedReps || []),
+          developer.mergedIntoDeveloperId || null,
+          JSON.stringify(developer),
+        ]
+      );
+      return developer;
+    },
+
+    async setDeveloperArchiveStatus(
+      id: string,
+      archiveStatus: 'Active' | 'Archived',
+      mergedIntoDeveloperId?: string
+    ): Promise<DeveloperProfile | null> {
+      const rows = await safeQuery<{ payload: DeveloperProfile }>(
+        `UPDATE tlc_developers
+         SET archive_status = $2,
+             merged_into_developer_id = COALESCE($3, merged_into_developer_id),
+             payload = jsonb_set(payload, '{archiveStatus}', to_jsonb($2::text)),
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING payload`,
+        [id, archiveStatus, mergedIntoDeveloperId || null]
+      );
+      if (!rows.length) return null;
+      return {
+        ...rows[0].payload,
+        archiveStatus,
+        ...(mergedIntoDeveloperId ? { mergedIntoDeveloperId } : {}),
+      };
     },
 
     async listCentralMedia(): Promise<PropertyMediaItem[]> {

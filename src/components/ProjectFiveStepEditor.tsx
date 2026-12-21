@@ -123,6 +123,32 @@ function createBaselineValues(project: DirectoryProject | null): ProjectEditorFo
       : [],
     verificationSourceUrl: '',
     developerProposalNote: '',
+    overviewDescription: project?.overviewDescription ?? '',
+    city: project?.city ?? 'Pune',
+    completeAddress: project?.completeAddress ?? '',
+    pincode: project?.pincode ?? '',
+    latitude: project?.latitude != null ? String(project.latitude) : '',
+    longitude: project?.longitude != null ? String(project.longitude) : '',
+    launchDate: project?.launchDate ?? '',
+    landAreaSqFt: project?.landAreaSqFt ?? '',
+    totalDevelopmentSqFt: project?.totalDevelopmentSqFt ?? '',
+    numberOfBuildings: project?.numberOfBuildings != null ? String(project.numberOfBuildings) : '',
+    loadingPercent: project?.loadingPercent ?? '',
+    floorToFloorHeight: project?.floorToFloorHeight ?? '',
+    fireSafetyDetails: project?.fireSafetyDetails ?? '',
+    buildingGrade: project?.buildingGrade ?? '',
+    greenCertification: project?.greenCertification ?? '',
+    mahareraApplicable: (project?.mahareraApplicable as ProjectEditorFormValues['mahareraApplicable']) ?? '',
+    mahareraValidityDate: project?.mahareraValidityDate ?? '',
+    ocStatus: project?.ocStatus ?? '',
+    ccStatus: project?.ccStatus ?? '',
+    fireNocStatus: project?.fireNocStatus ?? '',
+    indicativeLeaseRate: project?.indicativeLeaseRate ?? '',
+    indicativeSaleRate: project?.indicativeSaleRate ?? '',
+    maintenanceCharges: project?.maintenanceCharges ?? '',
+    camCharges: project?.camCharges ?? '',
+    pricingSource: project?.pricingSource ?? '',
+    lastPricingVerifiedAt: project?.lastPricingVerifiedAt ?? '',
   };
 }
 
@@ -377,6 +403,29 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
       'liftDetails',
       'hvacDetails',
       'developerStockStatus',
+      'overviewDescription',
+      'city',
+      'completeAddress',
+      'pincode',
+      'launchDate',
+      'landAreaSqFt',
+      'totalDevelopmentSqFt',
+      'loadingPercent',
+      'floorToFloorHeight',
+      'fireSafetyDetails',
+      'buildingGrade',
+      'greenCertification',
+      'mahareraApplicable',
+      'mahareraValidityDate',
+      'ocStatus',
+      'ccStatus',
+      'fireNocStatus',
+      'indicativeLeaseRate',
+      'indicativeSaleRate',
+      'maintenanceCharges',
+      'camCharges',
+      'pricingSource',
+      'lastPricingVerifiedAt',
     ];
     for (const k of optionalStrings) {
       const val = String(form[k] ?? '').trim();
@@ -386,6 +435,9 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
     if (form.amenities.length > 0) payload.amenities = form.amenities;
     if (form.totalFloors.trim()) payload.totalFloors = Number(form.totalFloors.trim());
     if (form.totalUnits.trim()) payload.totalUnits = Number(form.totalUnits.trim());
+    if (form.numberOfBuildings.trim()) payload.numberOfBuildings = Number(form.numberOfBuildings.trim());
+    if (form.latitude.trim()) payload.latitude = Number(form.latitude.trim());
+    if (form.longitude.trim()) payload.longitude = Number(form.longitude.trim());
     return payload;
   };
 
@@ -417,6 +469,29 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
       'waterStpDetails',
       'liftDetails',
       'hvacDetails',
+      'overviewDescription',
+      'city',
+      'completeAddress',
+      'pincode',
+      'launchDate',
+      'landAreaSqFt',
+      'totalDevelopmentSqFt',
+      'loadingPercent',
+      'floorToFloorHeight',
+      'fireSafetyDetails',
+      'buildingGrade',
+      'greenCertification',
+      'mahareraApplicable',
+      'mahareraValidityDate',
+      'ocStatus',
+      'ccStatus',
+      'fireNocStatus',
+      'indicativeLeaseRate',
+      'indicativeSaleRate',
+      'maintenanceCharges',
+      'camCharges',
+      'pricingSource',
+      'lastPricingVerifiedAt',
     ];
     for (const k of strKeys) {
       const cur = String(form[k] ?? '').trim();
@@ -436,6 +511,15 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
     }
     if (form.totalUnits.trim() !== baseline.totalUnits.trim()) {
       patch.totalUnits = form.totalUnits.trim() ? Number(form.totalUnits.trim()) : null;
+    }
+    if (form.numberOfBuildings.trim() !== baseline.numberOfBuildings.trim()) {
+      patch.numberOfBuildings = form.numberOfBuildings.trim() ? Number(form.numberOfBuildings.trim()) : null;
+    }
+    if (form.latitude.trim() !== baseline.latitude.trim()) {
+      patch.latitude = form.latitude.trim() ? Number(form.latitude.trim()) : null;
+    }
+    if (form.longitude.trim() !== baseline.longitude.trim()) {
+      patch.longitude = form.longitude.trim() ? Number(form.longitude.trim()) : null;
     }
     if (confirmIdentityChange && identityOverrideReason.trim()) {
       patch.confirmIdentityChange = true;
@@ -1122,6 +1206,91 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                     className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm"
                   />
                 </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">City</span>
+                  <input
+                    type="text"
+                    value={form.city}
+                    onChange={(e) => setField('city', e.target.value)}
+                    placeholder="Pune"
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Pincode</span>
+                  <input
+                    type="text"
+                    maxLength={12}
+                    value={form.pincode}
+                    onChange={(e) => setField('pincode', e.target.value)}
+                    placeholder="e.g. 411014"
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm font-mono-num"
+                  />
+                </label>
+
+                <label className="block space-y-1 sm:col-span-2">
+                  <span className="text-xs font-semibold">Complete Site Address</span>
+                  <input
+                    type="text"
+                    value={form.completeAddress}
+                    onChange={(e) => setField('completeAddress', e.target.value)}
+                    placeholder="Survey / Plot No., Road, Micro-Market, Pune"
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Latitude</span>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    min={-90}
+                    max={90}
+                    value={form.latitude}
+                    onChange={(e) => setField('latitude', e.target.value)}
+                    placeholder="18.5538"
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm font-mono-num"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Longitude</span>
+                  <input
+                    type="number"
+                    step="0.000001"
+                    min={-180}
+                    max={180}
+                    value={form.longitude}
+                    onChange={(e) => setField('longitude', e.target.value)}
+                    placeholder="73.9477"
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm font-mono-num"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold">Launch Date / Year</span>
+                  <input
+                    type="text"
+                    value={form.launchDate}
+                    onChange={(e) => setField('launchDate', e.target.value)}
+                    placeholder="e.g. Oct 2023"
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm"
+                  />
+                </label>
+
+                <label className="block space-y-1 sm:col-span-2">
+                  <span className="text-xs font-semibold">Project Overview &amp; Positioning</span>
+                  <textarea
+                    rows={2}
+                    maxLength={1200}
+                    value={form.overviewDescription}
+                    onChange={(e) => setField('overviewDescription', e.target.value)}
+                    placeholder="Concise institutional positioning, transit connectivity, and anchor ecosystem…"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] p-3 text-sm"
+                  />
+                </label>
               </div>
 
               {/* Towers list */}
@@ -1397,6 +1566,98 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                             />
                           </label>
                         ))}
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Land Area (Acres / Sq.Ft.)</span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={form.landAreaSqFt}
+                            onChange={(e) => setField('landAreaSqFt', e.target.value)}
+                            placeholder="e.g. 5.5 Acres (2,40,000 sq.ft.)"
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Total Development Area</span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={form.totalDevelopmentSqFt}
+                            onChange={(e) => setField('totalDevelopmentSqFt', e.target.value)}
+                            placeholder="e.g. 1.2M sq.ft. Built-up"
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Number of Buildings / Wings</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={form.numberOfBuildings}
+                            onChange={(e) => setField('numberOfBuildings', e.target.value)}
+                            placeholder="e.g. 3"
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs font-mono-num"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Loading / Efficiency (%)</span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={form.loadingPercent}
+                            onChange={(e) => setField('loadingPercent', e.target.value)}
+                            placeholder="e.g. 28% / 72% efficiency"
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Floor-to-Floor Height</span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={form.floorToFloorHeight}
+                            onChange={(e) => setField('floorToFloorHeight', e.target.value)}
+                            placeholder="e.g. 3.95m (13 ft clear)"
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Fire Safety Details</span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={form.fireSafetyDetails}
+                            onChange={(e) => setField('fireSafetyDetails', e.target.value)}
+                            placeholder="NBC compliant sprinklers, refuge floors"
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Building Grade</span>
+                          <select
+                            value={form.buildingGrade}
+                            onChange={(e) => setField('buildingGrade', e.target.value)}
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
+                          >
+                            <option value="">Select Grade</option>
+                            <option value="Grade A+">Grade A+</option>
+                            <option value="Grade A">Grade A</option>
+                            <option value="Grade B">Grade B</option>
+                            <option value="Boutique">Boutique</option>
+                          </select>
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-xs font-medium">Green Building Certification</span>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={form.greenCertification}
+                            onChange={(e) => setField('greenCertification', e.target.value)}
+                            placeholder="e.g. IGBC Platinum / LEED Gold"
+                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
+                          />
+                        </label>
                       </div>
                     )}
                   </div>
@@ -1463,9 +1724,21 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                   </div>
 
                   {!capabilities.isReadOnly && (
-                    <label className="flex items-center justify-center gap-2 min-h-12 rounded-lg border border-dashed border-[#E96932]/70 bg-[#FFF5EF]/40 dark:bg-[#2A1D16]/40 px-4 py-3 text-xs font-semibold cursor-pointer">
+                    <label
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const dropped = Array.from(e.dataTransfer.files ?? []);
+                        if (dropped.length > 0) void handleMediaFiles(dropped);
+                      }}
+                      className="flex items-center justify-center gap-2 min-h-14 rounded-lg border border-dashed border-[#E96932]/70 bg-[#FFF5EF]/40 dark:bg-[#2A1D16]/40 px-4 py-3 text-xs font-semibold cursor-pointer hover:bg-[#FFF5EF]/80 transition-colors"
+                    >
                       <Upload className="w-4 h-4 text-[#B84514] dark:text-[#F48A5D]" />
-                      <span>{mediaBusy ? 'Uploading project photos…' : 'Select project / tower photos (JPEG, PNG, WebP)'}</span>
+                      <span>{mediaBusy ? 'Uploading project photos…' : 'Drag & drop or click to select project / tower photos (JPEG, PNG, WebP)'}</span>
                       <input
                         type="file"
                         multiple
@@ -1751,6 +2024,144 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                   <div>Specs: {liveCompleteness.breakdown.specifications}/35</div>
                   <div>Media: {liveCompleteness.breakdown.media}/15</div>
                   <div>Inventory: {liveCompleteness.breakdown.inventory}/10</div>
+                </div>
+              </div>
+
+              {/* Compliance & Commercial Rate Guidance */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2.5">
+                  <h4 className="font-bold">Statutory Compliance &amp; Certificates</h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="block space-y-1">
+                      <span className="font-semibold">MahaRERA Applicable</span>
+                      <select
+                        value={form.mahareraApplicable}
+                        onChange={(e) =>
+                          setField('mahareraApplicable', e.target.value as ProjectEditorFormValues['mahareraApplicable'])
+                        }
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      >
+                        <option value="">Unconfirmed</option>
+                        <option value="Yes">Yes (RERA Registered)</option>
+                        <option value="No">No (Pre-RERA / Completed)</option>
+                        <option value="Exempt">Exempt</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">RERA Validity Date</span>
+                      <input
+                        type="text"
+                        value={form.mahareraValidityDate}
+                        onChange={(e) => setField('mahareraValidityDate', e.target.value)}
+                        placeholder="e.g. 2028-12-31"
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs font-mono-num"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">OC Status</span>
+                      <input
+                        type="text"
+                        value={form.ocStatus}
+                        onChange={(e) => setField('ocStatus', e.target.value)}
+                        placeholder="Received / Part OC / Pending"
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">CC Status</span>
+                      <input
+                        type="text"
+                        value={form.ccStatus}
+                        onChange={(e) => setField('ccStatus', e.target.value)}
+                        placeholder="Full CC / Plinth CC"
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-semibold">Fire NOC Status</span>
+                      <input
+                        type="text"
+                        value={form.fireNocStatus}
+                        onChange={(e) => setField('fireNocStatus', e.target.value)}
+                        placeholder="Final Fire NOC Active"
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold">Commercial Rate Guidance</h4>
+                    <span className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+                      Asking vs Verified Source
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="block space-y-1">
+                      <span className="font-semibold">Indicative Lease Rate</span>
+                      <input
+                        type="text"
+                        value={form.indicativeLeaseRate}
+                        onChange={(e) => setField('indicativeLeaseRate', e.target.value)}
+                        placeholder="₹85–110 / sq.ft. / mo"
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">Indicative Sale Rate</span>
+                      <input
+                        type="text"
+                        value={form.indicativeSaleRate}
+                        onChange={(e) => setField('indicativeSaleRate', e.target.value)}
+                        placeholder="₹12,000–14,500 / sq.ft."
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">CAM Charges</span>
+                      <input
+                        type="text"
+                        value={form.camCharges}
+                        onChange={(e) => setField('camCharges', e.target.value)}
+                        placeholder="₹14 / sq.ft."
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">Maintenance Charges</span>
+                      <input
+                        type="text"
+                        value={form.maintenanceCharges}
+                        onChange={(e) => setField('maintenanceCharges', e.target.value)}
+                        placeholder="Included / Actuals"
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">Pricing Source</span>
+                      <select
+                        value={form.pricingSource}
+                        onChange={(e) => setField('pricingSource', e.target.value)}
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      >
+                        <option value="">Asking / Unverified</option>
+                        <option value="Verified Developer Sheet">Verified Developer Sheet</option>
+                        <option value="Verified Active Listing">Verified Active Listing</option>
+                        <option value="Broker Asking Guidance">Broker Asking Guidance</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">Pricing Verified Date</span>
+                      <input
+                        type="text"
+                        value={form.lastPricingVerifiedAt}
+                        onChange={(e) => setField('lastPricingVerifiedAt', e.target.value)}
+                        placeholder="YYYY-MM-DD"
+                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs font-mono-num"
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
 

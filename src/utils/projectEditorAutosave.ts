@@ -30,6 +30,32 @@ export interface ProjectEditorFormValues {
   authorizedAccountIds: string[];
   verificationSourceUrl: string;
   developerProposalNote: string;
+  overviewDescription: string;
+  city: string;
+  completeAddress: string;
+  pincode: string;
+  latitude: string;
+  longitude: string;
+  launchDate: string;
+  landAreaSqFt: string;
+  totalDevelopmentSqFt: string;
+  numberOfBuildings: string;
+  loadingPercent: string;
+  floorToFloorHeight: string;
+  fireSafetyDetails: string;
+  buildingGrade: string;
+  greenCertification: string;
+  mahareraApplicable: 'Yes' | 'No' | 'Exempt' | '';
+  mahareraValidityDate: string;
+  ocStatus: string;
+  ccStatus: string;
+  fireNocStatus: string;
+  indicativeLeaseRate: string;
+  indicativeSaleRate: string;
+  maintenanceCharges: string;
+  camCharges: string;
+  pricingSource: string;
+  lastPricingVerifiedAt: string;
 }
 
 export interface ProjectEditorAutosaveRecord {

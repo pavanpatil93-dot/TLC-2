@@ -83,6 +83,10 @@ export function canAccessRoute(role: UserRole, route: AppRoute): boolean {
     return category === 'broker' || category === 'admin';
   }
 
+  if (route === 'project-admin') {
+    return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.DEVELOPER;
+  }
+
   return INTERNAL_STAFF_ROLES.has(role);
 }
 

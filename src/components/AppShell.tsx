@@ -255,7 +255,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             items: [
               { id: 'role-dashboard', label: activeAccount.role === UserRole.DEVELOPER ? 'Developer Dashboard' : 'Owner Dashboard', icon: LayoutDashboard },
               ...(activeAccount.role === UserRole.DEVELOPER
-                ? [{ id: 'projects' as AppRoute, label: 'Commercial Projects', icon: Building2 }]
+                ? [
+                    { id: 'projects' as AppRoute, label: 'Commercial Projects', icon: Building2 },
+                    { id: 'project-admin' as AppRoute, label: 'Project Governance', icon: ShieldCheck },
+                  ]
                 : []),
               { id: 'upload', label: 'Post Property', icon: Upload },
               {
@@ -285,6 +288,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             badge: reverificationRequiredCount || undefined,
           },
           { id: 'projects', label: 'Commercial Projects', icon: Building2 },
+          { id: 'project-admin', label: 'Project Governance', icon: ShieldCheck },
           {
             id: 'upload',
             label: 'Verification & Publish',
@@ -364,6 +368,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           ? 'Enquiries & Site Visits'
           : 'Enquiries',
     projects: 'Projects & Developments',
+    'project-admin': 'Project Governance Directory',
     'property-detail': 'Property Profile',
     'project-detail': 'Project Profile',
     calls: 'Calls',
