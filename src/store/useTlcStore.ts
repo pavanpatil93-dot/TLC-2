@@ -448,6 +448,7 @@ interface TlcContextValue {
   ) => Promise<{ ok: boolean; missing?: string[]; message?: string }>;
   refreshLiveWorkspace: (forceRefreshProjects?: boolean) => Promise<void>;
   adminSummary: AdminDashboardSummaryPayload | null;
+  refreshAdminSummary: () => Promise<boolean>;
   sourceMissingProperties: PropertyItem[];
   loadSourceMissingProperties: () => Promise<void>;
   reconfirmSourceMissingProperty: (
@@ -607,6 +608,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     useState<PasswordRecoverySession | null>(null);
   const [inventoryLoading,setInventoryLoading] = useState(true);
   const workspaceRequest = useRef(0);
+  const adminSummaryRequest = useRef(0);
   const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
   const [editingUploadProperty, setEditingUploadProperty] = useState<PropertyItem | null>(null);
   const [projectStats, setProjectStats] = useState<ProjectDirectoryStats>({
@@ -952,18 +954,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  const refreshAdminSummary = async (current = enquiryCurrent) => {
-    if (!isInternalStaffRole(activeAccount.role) || !current()) return;
+  const requestAdminSummary = async (current: () => boolean, staff: boolean): Promise<boolean> => {
+    if (!staff || !current()) return false;
+    const request = ++adminSummaryRequest.current;
+    const valid = () => current() && request === adminSummaryRequest.current;
     const summaryRes = await tlcApi.getAdminDashboardSummary();
-    if (current() && summaryRes.ok && summaryRes.data) {
-      const summary = {
-        stats: summaryRes.data.stats,
-        projectsSource: summaryRes.data.projectsSource,
-        masterSheetSync: summaryRes.data.masterSheetSync,
-      };
-      setAdminSummary(previous => current() ? summary : previous);
-    }
+    if (!valid() || !summaryRes.ok || !summaryRes.data) return false;
+    const summary = {
+      stats: summaryRes.data.stats,
+      projectsSource: summaryRes.data.projectsSource,
+      masterSheetSync: summaryRes.data.masterSheetSync,
+    };
+    setAdminSummary(previous => valid() ? summary : previous);
+    return true;
   };
+
+  const refreshAdminSummary = (current = enquiryCurrent) =>
+    requestAdminSummary(current, isInternalStaffRole(activeAccount.role));
 
   const loadIncompleteInventory = async () => {
     if (!canApprovePublish(activeAccount.role)) return;
@@ -1118,7 +1125,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       revReqRes,
       brkRes,
       reqRes,
-      summaryRes,
+      , // Summary applies independently of the slower workspace requests.
       usersRes,
       incRes,
       adminMediaRes,
@@ -1132,7 +1139,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       canSeeBrokerData ? tlcApi.getReverificationRequests() : Promise.resolve(null),
       canSeeBrokerData ? tlcApi.getBrokers() : Promise.resolve(null),
       canSeeBrokerData ? tlcApi.getBrokerRequirements() : Promise.resolve(null),
-      isStaff ? tlcApi.getAdminDashboardSummary() : Promise.resolve(null),
+      requestAdminSummary(() => sessionGeneration === getSessionGeneration(), isStaff),
       canAdminUsers ? tlcApi.getAdminUsers() : Promise.resolve(null),
       canAdminUsers ? tlcApi.getIncompleteInventory() : Promise.resolve(null),
       isStaff ? tlcApi.getAdminCentralMedia() : Promise.resolve(null),
@@ -1155,13 +1162,6 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (projRes.ok) {
       applyProjectsResponse(projRes.data);
-    }
-    if (summaryRes?.ok && summaryRes.data) {
-      setAdminSummary({
-        stats: summaryRes.data.stats,
-        projectsSource: summaryRes.data.projectsSource,
-        masterSheetSync: summaryRes.data.masterSheetSync,
-      });
     }
     if (incRes?.ok && incRes.data) {
       setIncompleteInventory(incRes.data.incompleteRecords || []);
@@ -3050,6 +3050,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         approveReverificationAndPublish,
         refreshLiveWorkspace,
         adminSummary,
+        refreshAdminSummary,
         sourceMissingProperties,
         loadSourceMissingProperties,
         reconfirmSourceMissingProperty,
