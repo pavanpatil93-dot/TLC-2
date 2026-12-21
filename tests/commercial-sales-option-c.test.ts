@@ -462,6 +462,11 @@ test('Commercial Land / Plot rows are excluded from standard views by default an
     masterSheet: { confirmedInventoryCodes: async () => new Set(parsed.items.map((p) => p.propertyCode)) },
   } as unknown as TlcServerDeps;
 
+  // Keep this route test deterministic when the Render build environment enables
+  // database-authoritative publication. This fixture intentionally exercises the
+  // legacy Master Sheet confirmation path.
+  const previousDatabaseAuthority = process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
+  delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
   const server = createTlcApiApp(deps).listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
@@ -485,6 +490,8 @@ test('Commercial Land / Plot rows are excluded from standard views by default an
     );
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    if (previousDatabaseAuthority === undefined) delete process.env.TLC_DATABASE_PROPERTY_AUTHORITY;
+    else process.env.TLC_DATABASE_PROPERTY_AUTHORITY = previousDatabaseAuthority;
   }
 });
 
