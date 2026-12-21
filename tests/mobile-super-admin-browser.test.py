@@ -28,6 +28,7 @@ with sync_playwright() as p:
         vault_reads = []
         session = {'active': False}
         revenue = {'targetPaise': None}
+        summary = {'enquiriesOpen': 3, 'fail': False}
         def auth_response(route):
             route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':principal}})
         def intercept(route):
@@ -55,7 +56,10 @@ with sync_playwright() as p:
                     assert route.request.method == 'GET'
                     route.fulfill(json={'ok':True,'vault':{'propertyId':pid,'unitNumber':'SYN-01','ownerName':'Synthetic Owner','ownerPhone':'9999999999','source':'Fixture only'}})
                 elif path.endswith('/api/admin/dashboard-summary'):
-                    route.fulfill(json={'ok':True,'stats':{'propertiesPublished':1,'propertiesTotal':1,'projectsCommercial':2,'brokersDirectoryTotal':652,'enquiriesOpen':3,'propertiesVerifiedUnpublished':0,'propertiesReverification':0,'reverificationRequestsOpen':0,'accountsPendingApproval':0,'accountsTotal':1},'projectsSource':'supabase-postgres','masterSheetSync':None})
+                    if summary['fail']:
+                        route.fulfill(status=503,json={'ok':False,'code':'SOURCE_UNAVAILABLE'})
+                        return
+                    route.fulfill(json={'ok':True,'stats':{'propertiesPublished':1,'propertiesTotal':1,'projectsCommercial':2,'brokersDirectoryTotal':652,'enquiriesOpen':summary['enquiriesOpen'],'propertiesVerifiedUnpublished':0,'propertiesReverification':0,'reverificationRequestsOpen':0,'accountsPendingApproval':0,'accountsTotal':1},'projectsSource':'supabase-postgres','masterSheetSync':None})
                 elif path.endswith('/api/admin/revenue/target'):
                     assert route.request.method == 'PUT'
                     assert route.request.headers.get('authorization') == 'Bearer synthetic-only'
@@ -106,6 +110,17 @@ with sync_playwright() as p:
         expect(page.get_by_text('Live properties', exact=True)).to_be_visible()
         expect(page.get_by_text('Broker directory', exact=True)).to_be_visible()
         expect(page.get_by_text('652', exact=True)).to_be_visible()
+        expect(page.get_by_role('button', name='3 Open enquiries')).to_be_visible()
+        summary['enquiriesOpen'] = 7
+        page.get_by_role('button', name='Refresh', exact=True).click()
+        expect(page.get_by_role('button', name='7 Open enquiries')).to_be_visible()
+        summary['fail'] = True
+        page.get_by_role('button', name='Refresh', exact=True).click()
+        expect(page.get_by_text('Dashboard refresh failed.', exact=False)).to_be_visible()
+        expect(page.get_by_role('button', name='7 Open enquiries')).to_be_visible()
+        summary['fail'] = False
+        page.get_by_role('button', name='Refresh', exact=True).click()
+        expect(page.get_by_text('Dashboard refresh failed.', exact=False)).to_have_count(0)
         expect(page.get_by_text('Authorized TLC Master Sheet Synchronization (HE5-0)', exact=True)).to_have_count(0)
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Overview overflow'
         dashboard_nav=page.get_by_role('navigation',name='Admin dashboard sections')

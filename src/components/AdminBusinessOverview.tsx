@@ -9,8 +9,17 @@ const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) &
 export function AdminBusinessOverview({ summary, inventoryError, canPost, canApprove, canManageUsers, onRoute, onReview, onActions, onRefresh }:{
   summary: AdminDashboardSummaryPayload | null; inventoryError: unknown;
   canPost: boolean; canApprove: boolean; canManageUsers: boolean;
-  onRoute: (route: AppRoute) => void; onReview: () => void; onActions: () => void; onRefresh: () => void;
+  onRoute: (route: AppRoute) => void; onReview: () => void; onActions: () => void; onRefresh: () => Promise<boolean>;
 }) {
+  const [refreshing, setRefreshing] = React.useState(false);
+  const [refreshFailed, setRefreshFailed] = React.useState(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    setRefreshFailed(false);
+    try { setRefreshFailed(!(await onRefresh())); }
+    catch { setRefreshFailed(true); }
+    finally { setRefreshing(false); }
+  };
   const s = summary?.stats;
   const metrics = [
     { label: 'Live properties', value: s?.propertiesPublished, Icon: Building2, route: 'explore' },
@@ -26,7 +35,8 @@ export function AdminBusinessOverview({ summary, inventoryError, canPost, canApp
   ];
   const hasKnown = notices.some(row => typeof row.value === 'number');
   return <div className="space-y-3">
-    <div className="flex items-center justify-between gap-2"><p className={'text-xs '+muted}>{summary ? 'Database-backed workspace' : 'Waiting for verified figures'}</p><button type="button" onClick={onRefresh} className="min-h-11 inline-flex items-center gap-1 text-xs font-semibold"><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
+    <div className="flex items-center justify-between gap-2"><p className={'text-xs '+muted}>{summary ? 'Database-backed workspace' : 'Waiting for verified figures'}</p><button type="button" onClick={() => void refresh()} disabled={refreshing} className="min-h-11 inline-flex items-center gap-1 text-xs font-semibold disabled:opacity-50"><RefreshCw size={15} aria-hidden="true"/> {refreshing ? 'Refreshing…' : 'Refresh'}</button></div>
+    {refreshFailed && <p role="alert" className="rounded-lg border border-amber-300 p-3 text-xs text-amber-900 dark:text-amber-200">Dashboard refresh failed. Previously verified figures may be out of date.</p>}
     {Boolean(inventoryError) && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-[#2D2412] p-3 text-xs text-amber-900 dark:text-amber-200">Inventory refresh failed. Displayed figures may be out of date.</p>}
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
       {metrics.map(({label,value,Icon,route}) => <button key={route} onClick={() => onRoute(route)} type="button" className={tile+' min-h-24 p-3 text-left hover:border-[#E96932]'}><div className="flex justify-between items-start gap-1"><Icon size={18} className="text-[#E96932] shrink-0" aria-hidden="true"/><ArrowUpRight size={14} className={muted}/></div><p className="mt-2 text-2xl leading-none font-bold tabular-nums">{count(value)}</p><p className={'mt-1 text-xs '+muted}>{label}</p></button>)}

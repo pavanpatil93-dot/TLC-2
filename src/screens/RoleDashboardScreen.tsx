@@ -92,6 +92,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     compareIds,
     toggleFavorite,
     adminSummary,
+    refreshAdminSummary,
     sourceMissingProperties,
     reconfirmSourceMissingProperty,
     incompleteInventory,
@@ -1336,7 +1337,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       </nav>
       {selectedAdminSection === 'overview' && <AdminBusinessOverview summary={adminSummary} inventoryError={inventoryLoadError}
         canPost={canSubmitUpload(activeAccount.role,activeAccount.status)} canApprove={canApprove} canManageUsers={canManageAccounts(activeAccount.role)}
-        onRoute={setRoute} onReview={() => setAdminSection('review')} onActions={() => setAdminSection('actions')} onRefresh={() => void refreshLiveWorkspace()} />}
+        onRoute={setRoute} onReview={() => setAdminSection('review')} onActions={() => setAdminSection('actions')} onRefresh={refreshAdminSummary} />}
       {selectedAdminSection === 'actions' && <OperationalDashboard sessionProvider={operationalSessionProvider}
         onOpenAction={category => setRoute(category === 'verification' ? 'reverification' : category === 'receivable' ? 'pipeline' : category === 'negotiation' ? 'crm' : 'enquiries')} />}
       {superAdmin && selectedAdminSection === 'revenue' && <AdminRevenuePanel key={activeAccount.id} onOpenLedger={() => setRoute('pipeline')} />}
