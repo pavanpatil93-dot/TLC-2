@@ -74,6 +74,101 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
       className={'min-h-11 shrink-0 whitespace-nowrap rounded-full border px-3.5 text-sm font-medium transition-colors '+(value===o?'border-[#C64B17] bg-[#C64B17] text-white':'border-stone-300 dark:border-[#424A50]')}>{o}</button>
   )}</div>;
 }
+
+function HybridUnitSpecificationPanel({
+  unitSpecs,
+  setUnitSpecs,
+  canApprove,
+  inheritedSource,
+  applyReusableSpecs,
+}: {
+  unitSpecs: Record<string, string>;
+  setUnitSpecs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  canApprove: boolean;
+  inheritedSource?: string;
+  applyReusableSpecs?: () => void;
+}) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const completed = unitSpecificationFields.filter(([key]) => Boolean(unitSpecs[key])).length;
+  const select = (key: string, value: string) =>
+    setUnitSpecs((current) => ({ ...current, [key]: value === 'Not recorded' ? '' : value }));
+  const standardStates = ['Available', 'Not available', 'Not confirmed', 'Not applicable'];
+
+  return (
+    <fieldset className="border-t border-[#ECE9E3] dark:border-[#232A30] pt-3">
+      <legend className="text-sm font-semibold">Unit facilities &amp; compliance</legend>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-slate-500">{completed}/6 recorded · leave a field unselected when it is unknown.</p>
+        {inheritedSource && applyReusableSpecs && (
+          <button type="button" onClick={applyReusableSpecs} className="min-h-10 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]">
+            Reuse from {inheritedSource}
+          </button>
+        )}
+      </div>
+
+      <div className="hidden lg:block overflow-x-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72]">
+            <tr><th className="p-2.5">Specification</th>{standardStates.map((state) => <th key={state} className="p-2 text-center font-medium">{state}</th>)}</tr>
+          </thead>
+          <tbody className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+            {unitSpecificationFields.map(([key, label]) => {
+              const choices = legalSpecificationField(key)
+                ? ['Document received', 'Verified by TLC', 'Not confirmed', 'Not available', 'Not applicable']
+                : standardStates;
+              return <tr key={key}>
+                <th scope="row" className="p-2.5 font-medium">{label}</th>
+                {standardStates.map((state) => <td key={state} className="p-1 text-center">
+                  <button type="button" aria-pressed={unitSpecs[key] === state} onClick={() => select(key, state)}
+                    className="min-h-9 rounded-md px-2 text-[11px] aria-pressed:bg-[#C64B17] aria-pressed:text-white">
+                    {state}
+                  </button>
+                </td>)}
+                {legalSpecificationField(key) && choices.slice(0, 2).map((state) => (
+                  <td key={state} className="hidden"><button type="button" onClick={() => select(key, state)}>{state}</button></td>
+                ))}
+              </tr>;
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 lg:hidden">
+        {unitSpecificationFields.slice(0, 3).map(([key, label]) => (
+          <div key={key}>
+            <p className="mb-1 text-sm font-medium">{label}</p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {standardStates.map((state) => <button key={state} type="button" aria-pressed={unitSpecs[key] === state} onClick={() => select(key, state)}
+                className="min-h-11 rounded-lg border border-[#DCD8D0] px-2 text-xs font-medium aria-pressed:border-[#C64B17] aria-pressed:bg-[#C64B17] aria-pressed:text-white">{state}</button>)}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <button type="button" onClick={() => setMoreOpen((open) => !open)} aria-expanded={moreOpen}
+        className="mt-3 flex min-h-11 w-full items-center justify-between rounded-lg border px-3 text-left text-sm font-semibold">
+        Compliance &amp; additional specifications <span>{moreOpen ? '−' : '+'}</span>
+      </button>
+      {moreOpen && <div className="mt-2 grid grid-cols-1 gap-3">
+        {unitSpecificationFields.slice(3).map(([key, label]) => {
+          const states = legalEvidenceStates.filter((value) => value !== 'Verified by TLC' || canApprove);
+          return <div key={key} className="rounded-lg border border-[#E6E3DD] p-3">
+            <p className="mb-2 text-sm font-medium">{label}</p>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {states.map((state) => {
+                const display = state || 'Not recorded';
+                return <button key={display} type="button" aria-pressed={(unitSpecs[key] || 'Not recorded') === display} onClick={() => select(key, display)}
+                  className="min-h-11 rounded-lg border border-[#DCD8D0] px-2 text-xs font-medium aria-pressed:border-[#C64B17] aria-pressed:bg-[#C64B17] aria-pressed:text-white">{display}</button>;
+              })}
+            </div>
+            {['Document received', 'Verified by TLC'].includes(unitSpecs[key]) && <p className="mt-2 text-xs text-[#92400E]">Keep supporting evidence in the private record; public listing copy must not claim certification until TLC verifies it.</p>}
+          </div>;
+        })}
+      </div>}
+    </fieldset>
+  );
+}
+
 // Launch safety: re-enable only after multilingual intake acceptance.
 const ENABLE_WHATSAPP_INTAKE = false;
 
@@ -800,6 +895,16 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   };
 
   // Reusable approved Project & Tower photographs for the currently selected project
+  const reusableSpecificationSource = useMemo(() => {
+    if (!selectedProjectId && !projectName.trim()) return undefined;
+    return properties.find((property) =>
+      property.id !== editingId &&
+      (selectedProjectId ? property.projectId === selectedProjectId :
+        property.projectName.trim().toLowerCase() === projectName.trim().toLowerCase()) &&
+      unitSpecificationFields.some(([key]) => Boolean(property[key]))
+    );
+  }, [properties, editingId, selectedProjectId, projectName]);
+
   const reusableProjectPhotos = useMemo(() => {
     const key = normalizeProjectKey(projectName);
     if (!key) return [];
@@ -1691,22 +1796,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               </div>}
 
               {!isResi && (
-                <fieldset className="grid grid-cols-1 gap-2 border-t pt-3">
-                  <legend className="text-sm font-semibold">Unit facilities &amp; compliance</legend>
-                  {unitSpecificationFields.map(([key,label])=>{
-                    const states = legalSpecificationField(key) ? legalEvidenceStates : specificationStates;
-                    const options = states.filter(v=>v!=='Verified by TLC'||canApprove);
-                    return (
-                      <div key={key} className="min-w-0 border-b border-[#E6E3DD] dark:border-[#272E34] py-2">
-                        <p className="mb-1 text-sm font-medium">{label}</p>
-                        <Choices label={label} options={options.map(v=>v || 'Not recorded')}
-                          value={unitSpecs[key] || 'Not recorded'}
-                          choose={choice=>setUnitSpecs(v=>({...v,[key]:choice==='Not recorded'?'':choice}))}/>
-                      </div>
-                    );
-                  })}
-                  <p className="text-xs text-slate-500 lg:col-span-2">Compliance status is an internal record, not a certification. Confirm source documents before verification.</p>
-                </fieldset>
+                <HybridUnitSpecificationPanel
+                  unitSpecs={unitSpecs}
+                  setUnitSpecs={setUnitSpecs}
+                  canApprove={canApprove}
+                  inheritedSource={reusableSpecificationSource?.propertyCode}
+                  applyReusableSpecs={reusableSpecificationSource ? () => {
+                    setUnitSpecs((current) => ({
+                      ...current,
+                      ...Object.fromEntries(unitSpecificationFields.map(([key]) => [key, reusableSpecificationSource[key] || current[key] || ''])),
+                    }));
+                    notify(`Reused specifications from ${reusableSpecificationSource.propertyCode}. Review each value before saving.`, 'info');
+                  } : undefined}
+                />
               )}
               {/* Dynamic Commercial Office Specs */}
               {!isResi && !isShop && (
@@ -2464,7 +2566,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <p>{carpetNum} sq.ft. carpet · {buaNum?buaNum+' sq.ft. built-up · ':''}{furnishing}</p>
                   <strong>{(!canApprove||priceMode==='on-request')?'Price on request':amount>0?formatIndianCurrency(amount,lease):'Enter asking amount'}</strong>
                 </article>})}</div>}
-              <section id="tlc-upload-review" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
+              <section id="tlc-upload-review" className="sticky bottom-3 z-20 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-5 scroll-mt-24 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-base font-bold">Review and submit</h3>
                   <span
