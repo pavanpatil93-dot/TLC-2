@@ -84,6 +84,37 @@ function requireActiveStaff(
   return principal;
 }
 
+function requireActiveWritableStaff(
+  req: express.Request,
+  res: express.Response,
+  isStaffRole: (role: UserRole) => boolean
+) {
+  const principal = requireActiveStaff(req, res, isStaffRole);
+  if (!principal) return null;
+  if (principal.role === UserRole.READ_ONLY) {
+    res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Read-only accounts cannot modify projects.' });
+    return null;
+  }
+  return principal;
+}
+
+function requireApprovalStaff(
+  req: express.Request,
+  res: express.Response,
+  isApprovalRole: (role: UserRole) => boolean
+) {
+  const principal = req.principal;
+  if (!principal || principal.tokenVerified !== true) {
+    res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
+    return null;
+  }
+  if (principal.status !== 'Active' || !isApprovalRole(principal.role)) {
+    res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Active TLC approval role required.' });
+    return null;
+  }
+  return principal;
+}
+
 export function createProjectManagementRouter(deps: ProjectManagementRouterDeps): {
   publicRouter: express.Router;
   adminRouter: express.Router;
@@ -185,7 +216,10 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
     action: ProjectPublicationAction
   ) {
     res.set('Cache-Control', 'private, no-store');
-    const principal = requireVerifiedSuperAdmin(req, res);
+    const principal =
+      action === 'submit' || action === 'reopen'
+        ? requireActiveWritableStaff(req, res, deps.isStaffRole)
+        : requireApprovalStaff(req, res, deps.isApprovalRole);
     if (!principal) return;
 
     const id = String(req.params.id || '').trim();
@@ -241,7 +275,7 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         state: currentState,
         action,
         actorId: principal.id,
-        role: 'SUPER_ADMIN',
+        role: principal.role,
         active: true,
         commercial: true,
         duplicate,
@@ -463,9 +497,60 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
     }
   });
 
+  adminRouter.get('/assigned', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = req.principal;
+    if (!principal || principal.tokenVerified !== true) {
+      res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
+      return;
+    }
+    if (principal.status !== 'Active' || (!deps.isStaffRole(principal.role) && principal.role !== UserRole.DEVELOPER)) {
+      res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Authorized developer or TLC staff required.' });
+      return;
+    }
+    try {
+      const { projects, properties, centralMedia } = await loadInventoryContext();
+      const visible = deps.isStaffRole(principal.role)
+        ? projects
+        : projects.filter((p) => {
+            const state = resolveProjectPublicationState(p);
+            if (state === 'Archived') return false;
+            return (
+              p.submittedById === principal.id ||
+              (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principal.id)) ||
+              (Boolean(p.developerId) && p.developerId === principal.id)
+            );
+          });
+      const enriched = visible.map((proj) => {
+        const linked = countLinkedPropertiesForProject(proj, properties, projects);
+        const media = getProjectMediaBreakdown(proj, centralMedia);
+        const completeness = evaluateProjectCompleteness(proj, {
+          approvedMediaCount: media.approved.length,
+          linkedPropertyCount: linked.length,
+        });
+        const copy: Record<string, unknown> = {
+          ...proj,
+          canonicalSlug: buildCanonicalProjectSlug(proj),
+          publicationState: resolveProjectPublicationState(proj),
+          completeness,
+          linkedPropertyCount: linked.length,
+          approvedMediaCount: media.approved.length,
+        };
+        if (principal.role !== UserRole.SUPER_ADMIN) {
+          delete copy.builderPocPhone;
+          delete copy.builderPocName;
+        }
+        return copy;
+      });
+      res.json({ ok: true, count: enriched.length, projects: enriched });
+    } catch {
+      res.status(503).json({ ok: false, code: 'ASSIGNED_PROJECTS_UNAVAILABLE' });
+    }
+  });
+
   adminRouter.post('/merge-prepare', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const principal = requireVerifiedSuperAdmin(req, res);
+    const principal = requireApprovalStaff(req, res, deps.isApprovalRole);
     if (!principal) return;
     const sourceProjectId = typeof req.body?.sourceProjectId === 'string' ? req.body.sourceProjectId.trim() : '';
     const targetProjectId = typeof req.body?.targetProjectId === 'string' ? req.body.targetProjectId.trim() : '';
@@ -666,7 +751,7 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
 
   const handleArchiveOrRestore = (action: 'archive' | 'restore') => async (req: express.Request, res: express.Response) => {
     res.set('Cache-Control', 'private, no-store');
-    const principal = requireVerifiedSuperAdmin(req, res);
+    const principal = requireApprovalStaff(req, res, deps.isApprovalRole);
     if (!principal) return;
     if (!deps.projectCleanupRepo || deps.projectCleanupRepo.mutationsEnabled === false) {
       res.status(503).json({
@@ -727,6 +812,243 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
 
   adminRouter.post('/:id/archive', handleArchiveOrRestore('archive'));
   adminRouter.post('/:id/restore', handleArchiveOrRestore('restore'));
+
+  // =========================================================================
+  // 4b. DATA QUALITY ISSUE FLAGGING & DEVELOPER PROPOSAL WORKFLOW
+  // =========================================================================
+  adminRouter.post('/:id/mark-incorrect', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireActiveWritableStaff(req, res, deps.isStaffRole);
+    if (!principal) return;
+    const projectId = String(req.params.id || '').trim();
+    const flagged = req.body?.flagged !== false;
+    const issueType = typeof req.body?.issueType === 'string' ? req.body.issueType.trim().slice(0, 80) : '';
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
+    if (flagged && (!note || note.length < 3)) {
+      res.status(400).json({ ok: false, code: 'INVALID_ISSUE_NOTE', message: 'Provide a clear data-quality issue note (min 3 chars).' });
+      return;
+    }
+    try {
+      const { projects } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, projectId);
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const patch = flagged
+        ? {
+            dataQualityFlagged: true,
+            dataQualityIssueType: issueType || 'Incorrect Data',
+            dataQualityNote: note,
+            dataQualityFlaggedBy: principal.name || principal.id,
+            dataQualityFlaggedAt: nowIso,
+          }
+        : {
+            dataQualityFlagged: false,
+            dataQualityIssueType: '',
+            dataQualityNote: '',
+            dataQualityFlaggedBy: '',
+            dataQualityFlaggedAt: '',
+          };
+
+      if (typeof deps.db.saveProjectGovernanceFields === 'function') {
+        await deps.db.saveProjectGovernanceFields(project, patch);
+      } else {
+        await deps.db.saveProjectEdit(project, patch as Partial<DirectoryProject>);
+      }
+
+      const audit = await recordAudit({
+        projectId: project.id,
+        action: flagged ? 'mark_incorrect' : 'clear_incorrect',
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason: note || (flagged ? issueType : 'Cleared data quality issue flag'),
+        previousState: resolveProjectPublicationState(project),
+        nextState: resolveProjectPublicationState(project),
+        changedFields: [
+          { field: 'dataQualityFlagged', before: Boolean(project.dataQualityFlagged), after: flagged },
+          { field: 'dataQualityNote', before: project.dataQualityNote ?? '', after: patch.dataQualityNote },
+        ],
+        createdAt: nowIso,
+      });
+
+      res.json({ ok: true, project: { ...project, ...patch }, audit });
+    } catch {
+      res.status(503).json({ ok: false, code: 'MARK_INCORRECT_UNAVAILABLE' });
+    }
+  });
+
+  adminRouter.post('/:id/developer-proposal', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = req.principal;
+    if (!principal || principal.tokenVerified !== true) {
+      res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
+      return;
+    }
+    if (principal.status !== 'Active' || principal.role !== UserRole.DEVELOPER) {
+      res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Active Developer account required.' });
+      return;
+    }
+    const projectId = String(req.params.id || '').trim();
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
+    const rawChanges = req.body?.proposedChanges;
+    if (!note || !rawChanges || typeof rawChanges !== 'object' || Array.isArray(rawChanges)) {
+      res.status(400).json({ ok: false, code: 'INVALID_PROPOSAL', message: 'Provide proposedChanges object and a summary note.' });
+      return;
+    }
+
+    const allowedDeveloperFields = new Set([
+      'constructionStatus',
+      'expectedPossession',
+      'areaRange',
+      'priceRange',
+      'configurationsSummary',
+      'developerStockStatus',
+      'floorPlateDetails',
+      'parkingRatioDetails',
+      'visitorParkingDetails',
+      'powerBackupDetails',
+      'waterStpDetails',
+      'liftDetails',
+      'hvacDetails',
+      'amenities',
+      'officialUrl',
+    ]);
+    const sanitizedChanges: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rawChanges as Record<string, unknown>)) {
+      if (!allowedDeveloperFields.has(k)) continue;
+      if (k === 'amenities') {
+        if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || x.trim().length > 60)) continue;
+        sanitizedChanges.amenities = v.map((x) => x.trim()).filter(Boolean).slice(0, 40);
+      } else if (typeof v === 'string') {
+        sanitizedChanges[k] = v.trim().slice(0, 240);
+      }
+    }
+    if (Object.keys(sanitizedChanges).length === 0) {
+      res.status(400).json({ ok: false, code: 'EMPTY_PROPOSAL', message: 'At least one permitted specification or stock change is required.' });
+      return;
+    }
+
+    try {
+      const { projects } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, projectId);
+      if (!project) {
+        res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
+        return;
+      }
+      const isAssigned =
+        project.submittedById === principal.id ||
+        (Array.isArray(project.authorizedAccountIds) && project.authorizedAccountIds.includes(principal.id)) ||
+        (Boolean(project.developerId) && project.developerId === principal.id);
+      if (!isAssigned) {
+        res.status(403).json({ ok: false, code: 'PROJECT_NOT_ASSIGNED', message: 'You can only propose edits for assigned projects.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const proposal = {
+        id: `dev-prop-${Date.now()}`,
+        submittedById: principal.id,
+        submittedByName: principal.name,
+        submittedByEmail: principal.email,
+        submittedAt: nowIso,
+        note,
+        proposedChanges: sanitizedChanges,
+        status: 'Pending' as const,
+      };
+      if (typeof deps.db.saveProjectGovernanceFields === 'function') {
+        await deps.db.saveProjectGovernanceFields(project, { pendingDeveloperProposal: proposal });
+      } else {
+        await deps.db.saveProjectEdit(project, { pendingDeveloperProposal: proposal } as Partial<DirectoryProject>);
+      }
+      const audit = await recordAudit({
+        projectId: project.id,
+        action: 'developer_proposal',
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason: note,
+        previousState: resolveProjectPublicationState(project),
+        nextState: resolveProjectPublicationState(project),
+        changedFields: Object.entries(sanitizedChanges).map(([field, after]) => ({
+          field: `proposal:${field}`,
+          before: (project as unknown as Record<string, unknown>)[field] ?? null,
+          after,
+        })),
+        createdAt: nowIso,
+      });
+
+      res.status(202).json({
+        ok: true,
+        proposal,
+        project: { ...project, pendingDeveloperProposal: proposal },
+        audit,
+      });
+    } catch {
+      res.status(503).json({ ok: false, code: 'DEVELOPER_PROPOSAL_UNAVAILABLE' });
+    }
+  });
+
+  adminRouter.post('/:id/developer-proposal/decision', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = requireApprovalStaff(req, res, deps.isApprovalRole);
+    if (!principal) return;
+    const projectId = String(req.params.id || '').trim();
+    const decision = String(req.body?.decision || '').trim();
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : '';
+    if (!['apply', 'dismiss'].includes(decision)) {
+      res.status(400).json({ ok: false, code: 'INVALID_DECISION', message: 'decision must be apply or dismiss.' });
+      return;
+    }
+    try {
+      const { projects } = await loadInventoryContext();
+      const project = findProjectByIdentifier(projects, projectId);
+      if (!project || !project.pendingDeveloperProposal) {
+        res.status(404).json({ ok: false, code: 'PROPOSAL_NOT_FOUND', message: 'No pending developer proposal found for this project.' });
+        return;
+      }
+      const existingProposal = project.pendingDeveloperProposal;
+      const nowIso = new Date().toISOString();
+      let updatedProject = { ...project, pendingDeveloperProposal: null } as DirectoryProject;
+
+      if (decision === 'apply') {
+        const appliedPatch = {
+          ...existingProposal.proposedChanges,
+          pendingDeveloperProposal: null,
+        } as Partial<DirectoryProject>;
+        if (typeof deps.db.saveProjectGovernanceFields === 'function') {
+          await deps.db.saveProjectGovernanceFields(project, appliedPatch as Record<string, unknown>);
+        } else {
+          await deps.db.saveProjectEdit(project, appliedPatch);
+        }
+        updatedProject = { ...project, ...appliedPatch };
+      } else {
+        if (typeof deps.db.saveProjectGovernanceFields === 'function') {
+          await deps.db.saveProjectGovernanceFields(project, { pendingDeveloperProposal: null });
+        } else {
+          await deps.db.saveProjectEdit(project, { pendingDeveloperProposal: null } as Partial<DirectoryProject>);
+        }
+      }
+
+      const audit = await recordAudit({
+        projectId: project.id,
+        action: 'developer_proposal_decision',
+        actorId: principal.id,
+        actorRole: principal.role,
+        reason: `${decision}: ${note || existingProposal.note}`.slice(0, 500),
+        previousState: resolveProjectPublicationState(project),
+        nextState: resolveProjectPublicationState(updatedProject),
+        changedFields: decision === 'apply'
+          ? computeProjectFieldDiff(project, updatedProject, Object.keys(existingProposal.proposedChanges))
+          : [{ field: 'pendingDeveloperProposal', before: existingProposal.id, after: null }],
+        createdAt: nowIso,
+      });
+
+      res.json({ ok: true, decision, project: updatedProject, audit });
+    } catch {
+      res.status(503).json({ ok: false, code: 'PROPOSAL_DECISION_UNAVAILABLE' });
+    }
+  });
 
   // =========================================================================
   // 5. PROJECT-SCOPED MEDIA APPROVAL ROUTE
@@ -866,11 +1188,30 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         return;
       }
 
-      // Even when zero blockers exist, Cycle 1 preserves records and requires archive-only lifecycle unless explicit deletion policy is activated
+      if (project.id.startsWith('TLC-PRJ-DRAFT-') && typeof deps.db.deleteEmptyProjectDraft === 'function') {
+        const deleted = await deps.db.deleteEmptyProjectDraft(project.id);
+        if (deleted) {
+          const audit = await recordAudit({
+            projectId: project.id,
+            action: 'delete_draft',
+            actorId: principal.id,
+            actorRole: principal.role,
+            reason: `Deleted empty draft (${project.officialName}) after eligibility verification`,
+            previousState: eligibility.publicationState,
+            nextState: 'Deleted',
+            changedFields: [],
+            createdAt: new Date().toISOString(),
+          });
+          res.json({ ok: true, deletedId: project.id, eligibility, audit });
+          return;
+        }
+      }
+
+      // Non-draft records preserve archive-only lifecycle to retain immutable URLs & audit trails
       res.status(409).json({
         ok: false,
         code: 'ARCHIVE_PREFERRED_OVER_HARD_DELETE',
-        message: 'Project passed deletion eligibility checks, but hard deletion is disabled in Cycle 1 to preserve immutable audit trails and URLs. Keep the project archived.',
+        message: 'Non-draft directory projects cannot be hard-deleted to preserve immutable URLs and audit history. Keep the project archived.',
         eligibility,
       });
     } catch {

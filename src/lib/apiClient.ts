@@ -1351,4 +1351,273 @@ export const tlcApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  async searchProjectsAdmin(params: Record<string, string | number | boolean | undefined>) {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') qs.set(k, String(v));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      ok: boolean;
+      items: DirectoryProject[];
+      total: number;
+      offset: number;
+      limit: number;
+    }>(`/api/projects/search${suffix}`);
+  },
+
+  async getAdminProjectDetail(idOrSlug: string) {
+    return apiRequest<{
+      ok: boolean;
+      project: DirectoryProject;
+      completeness: Record<string, unknown>;
+      publicationEligibility: { eligible: boolean; blockers: string[]; duplicateConflict: boolean; completeness: Record<string, unknown> };
+      deletionEligibility: {
+        eligible: boolean;
+        blockers: string[];
+        linkedPropertyCount: number;
+        linkedMediaCount: number;
+        linkedContactCount: number;
+        linkedEnquiryCount: number;
+        publicationState: string;
+        provenance: string;
+      };
+      identityLock: { locked: boolean; reasons: string[] };
+      duplicateCandidates: Array<{
+        projectId: string;
+        officialName: string;
+        locality: string;
+        reraNumber: string;
+        publicationState: string;
+        confidence: 'high' | 'medium';
+        score: number;
+        reasons: string[];
+      }>;
+      relationships: Record<string, unknown>;
+      auditHistory?: Array<Record<string, unknown>>;
+    }>(`/api/admin/projects/${encodeURIComponent(idOrSlug)}`);
+  },
+
+  async createAdminProjectDraft(payload: Record<string, unknown>) {
+    return apiRequest<{ ok: boolean; project: DirectoryProject }>('/api/admin/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateAdminProject(id: string, payload: Record<string, unknown>) {
+    return apiRequest<{ ok: boolean; project: DirectoryProject }>(
+      `/api/admin/projects/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async transitionProjectPublication(
+    id: string,
+    action: 'submit' | 'approve' | 'publish' | 'return-for-correction' | 'unpublish',
+    reason: string
+  ) {
+    return apiRequest<{ ok: boolean; state: string; projectId?: string }>(
+      `/api/admin/projects/${encodeURIComponent(id)}/${action}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    );
+  },
+
+  async archiveAdminProject(id: string, reason?: string) {
+    return apiRequest<{ ok: boolean; project: DirectoryProject }>(
+      `/api/admin/projects/${encodeURIComponent(id)}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    );
+  },
+
+  async restoreAdminProject(id: string, reason?: string) {
+    return apiRequest<{ ok: boolean; project: DirectoryProject }>(
+      `/api/admin/projects/${encodeURIComponent(id)}/restore`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    );
+  },
+
+  async markProjectIncorrect(
+    id: string,
+    payload: { flagged: boolean; issueType?: string; note?: string }
+  ) {
+    return apiRequest<{ ok: boolean; project: DirectoryProject }>(
+      `/api/admin/projects/${encodeURIComponent(id)}/mark-incorrect`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async getProjectDuplicates(id: string) {
+    return apiRequest<{
+      ok: boolean;
+      projectId: string;
+      count: number;
+      candidates: Array<{
+        projectId: string;
+        officialName: string;
+        locality: string;
+        reraNumber: string;
+        publicationState: string;
+        confidence: 'high' | 'medium';
+        score: number;
+        reasons: string[];
+      }>;
+    }>(`/api/admin/projects/${encodeURIComponent(id)}/duplicates`);
+  },
+
+  async compareProjectDuplicates(primaryId: string, candidateId: string) {
+    return apiRequest<{
+      ok: boolean;
+      comparison: {
+        primary: Record<string, unknown>;
+        candidate: Record<string, unknown>;
+        recommendedCanonicalId: string;
+        recommendationReasons: string[];
+        fields: Array<{
+          field: string;
+          label: string;
+          primaryValue: string | number | null;
+          candidateValue: string | number | null;
+          differs: boolean;
+        }>;
+      };
+    }>('/api/admin/projects/duplicates/compare', {
+      method: 'POST',
+      body: JSON.stringify({ primaryId, candidateId }),
+    });
+  },
+
+  async prepareProjectMerge(sourceProjectId: string, targetProjectId: string, reason: string) {
+    return apiRequest<{ ok: boolean; plan: Record<string, unknown> }>(
+      '/api/admin/projects/merge-prepare',
+      {
+        method: 'POST',
+        body: JSON.stringify({ sourceProjectId, targetProjectId, reason }),
+      }
+    );
+  },
+
+  async getProjectDeletionEligibility(id: string) {
+    return apiRequest<{
+      ok: boolean;
+      projectId: string;
+      eligibility: {
+        eligible: boolean;
+        blockers: string[];
+        linkedPropertyCount: number;
+        linkedMediaCount: number;
+        linkedContactCount: number;
+        linkedEnquiryCount: number;
+        publicationState: string;
+        provenance: string;
+      };
+    }>(`/api/admin/projects/${encodeURIComponent(id)}/deletion-eligibility`);
+  },
+
+  async deleteEmptyProjectDraft(id: string) {
+    return apiRequest<{ ok: boolean; deletedId: string }>(
+      `/api/admin/projects/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async getProjectFieldAudit(id: string, limit = 50) {
+    return apiRequest<{
+      ok: boolean;
+      projectId: string;
+      count: number;
+      items: Array<Record<string, unknown>>;
+      governanceAudit: Array<Record<string, unknown>>;
+    }>(`/api/admin/projects/${encodeURIComponent(id)}/audit?limit=${limit}`);
+  },
+
+  async moderateProjectMedia(
+    projectId: string,
+    mediaId: string,
+    decision: 'Approved' | 'Rejected' | 'Pending Review',
+    options?: { isProjectCover?: boolean; reason?: string }
+  ) {
+    return apiRequest<{ ok: boolean; media: PropertyMediaItem }>(
+      `/api/admin/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaId)}/approval`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision, ...options }),
+      }
+    );
+  },
+
+  async getAssignedProjects() {
+    return apiRequest<{ ok: boolean; count: number; projects: DirectoryProject[] }>(
+      '/api/admin/projects/assigned'
+    );
+  },
+
+  async submitDeveloperProjectProposal(
+    id: string,
+    proposedChanges: Record<string, unknown>,
+    note: string
+  ) {
+    return apiRequest<{ ok: boolean; proposal: Record<string, unknown>; project: DirectoryProject }>(
+      `/api/admin/projects/${encodeURIComponent(id)}/developer-proposal`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ proposedChanges, note }),
+      }
+    );
+  },
+
+  async decideDeveloperProjectProposal(
+    id: string,
+    decision: 'apply' | 'dismiss',
+    note?: string
+  ) {
+    return apiRequest<{ ok: boolean; decision: string; project: DirectoryProject }>(
+      `/api/admin/projects/${encodeURIComponent(id)}/developer-proposal/decision`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision, note }),
+      }
+    );
+  },
+
+  async getAdminProjectContacts(projectId: string) {
+    return apiRequest<{
+      ok: boolean;
+      contacts: Array<{ name: string; phone: string; role: string }>;
+      revision: number;
+    }>(`/api/admin/projects/${encodeURIComponent(projectId)}/contacts`, {
+      cache: 'no-store',
+    });
+  },
+
+  async saveAdminProjectContacts(
+    projectId: string,
+    revision: number | null,
+    contacts: Array<{ name: string; phone: string; role: string }>
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      contacts: Array<{ name: string; phone: string; role: string }>;
+      revision: number;
+    }>(`/api/admin/projects/${encodeURIComponent(projectId)}/contacts`, {
+      method: 'POST',
+      body: JSON.stringify({ revision, contacts }),
+    });
+  },
 };

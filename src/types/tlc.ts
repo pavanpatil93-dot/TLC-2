@@ -428,6 +428,25 @@ export interface DirectoryProject {
   completenessScore?: number;
   completenessTier?: 'Incomplete' | 'Basic' | 'Complete' | 'Rich';
   mergedIntoProjectId?: string;
+  amenities?: string[];
+  dataQualityFlagged?: boolean;
+  dataQualityIssueType?: string;
+  dataQualityNote?: string;
+  dataQualityFlaggedBy?: string;
+  dataQualityFlaggedAt?: string;
+  updatedAt?: string;
+  submittedById?: string;
+  authorizedAccountIds?: string[];
+  pendingDeveloperProposal?: {
+    id: string;
+    submittedById: string;
+    submittedByName: string;
+    submittedByEmail?: string;
+    submittedAt: string;
+    note: string;
+    proposedChanges: Record<string, unknown>;
+    status: 'Pending' | 'Applied' | 'Dismissed';
+  } | null;
 }
 
 export interface DeveloperProfile {

@@ -33,6 +33,8 @@ import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { ProjectQuickViewModal } from '../components/ProjectQuickViewModal';
 import { SuperAdminPocDirectory } from '../components/SuperAdminPocDirectory';
 import { SuperAdminProjectCleanup } from '../components/SuperAdminProjectCleanup';
+import { AdminProjectManagementWorkspace } from '../components/AdminProjectManagementWorkspace';
+import { getProjectWorkspaceCapabilities } from '../utils/projectManagementWorkspace';
 
 interface ProjectDirectoryScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -68,6 +70,11 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
   );
 
   const isStaff = isStaffSession && portalView === 'admin';
+  const workspaceCapabilities = useMemo(
+    () => getProjectWorkspaceCapabilities(activeAccount.role, activeAccount.status, portalView),
+    [activeAccount.role, activeAccount.status, portalView]
+  );
+  const [workspaceMode, setWorkspaceMode] = useState<'management' | 'public'>('management');
 
   const [tab, setTab] = useState<'projects' | 'developers'>('projects');
   const [divisionFilter, setDivisionFilter] = useState<'All' | 'Commercial' | 'Residential'>('Commercial');
@@ -235,8 +242,61 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = ({
     finally{setSaving(false);}
   };
 
+  if (workspaceCapabilities.canViewWorkspace && workspaceMode === 'management') {
+    return (
+      <div className="space-y-4">
+        <AdminProjectManagementWorkspace
+          onOpenPublicPreview={(prj) => setSelectedProject(prj)}
+          onSwitchToPublicView={() => {
+            setTab('projects');
+            setWorkspaceMode('public');
+          }}
+          onOpenDevelopersTab={() => {
+            setTab('developers');
+            setWorkspaceMode('public');
+          }}
+        />
+        {selectedProject &&
+          (() => {
+            const allUnits = linkedUnitsForProject(selectedProject);
+            const stats = computeActualProjectMarketStats(allUnits);
+            return (
+              <ProjectQuickViewModal
+                project={selectedProject}
+                units={allUnits}
+                stats={stats}
+                onClose={() => setSelectedProject(null)}
+                onOpenFullPage={(prj) => openProjectPage(prj)}
+                onOpenUnitQuickView={(unit) => onOpenProperty(unit)}
+                onOpenUnitFullPage={(unit) => openPropertyPage(unit)}
+                onShareProject={onShareProject}
+                onOpenInExplorer={(prj) => {
+                  setFilter((f) => ({ ...f, query: prj.officialName }));
+                  setRoute('explore');
+                }}
+              />
+            );
+          })()}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3 sm:space-y-4">
+      {workspaceCapabilities.canViewWorkspace && (
+        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span>
+            Viewing <strong>Public Directory Preview</strong> ({tab === 'developers' ? 'Developers' : 'Commercial Projects'}).
+          </span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('management')}
+            className="min-h-10 px-3 rounded-lg bg-[#E96932] text-[#121619] font-semibold whitespace-nowrap"
+          >
+            Back to Project Management Workspace
+          </button>
+        </div>
+      )}
       <div className="sm:hidden px-1"><h1 className="text-2xl font-bold tracking-tight">Commercial projects</h1><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Explore Pune buildings, developers and available spaces.</p></div>
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-2 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2">

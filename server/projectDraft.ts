@@ -17,18 +17,87 @@ export function approvedRecord(p:ReviewRecord,published=false){
 }
 export const isPrivateProjectDraft=(p:ReviewRecord)=>p.id.startsWith('TLC-PRJ-DRAFT-')&&!approvedRecord(p,true);
 const key=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+const STRING_FIELDS = [
+ 'officialName','alternateName','developerName','developerId','locality','sublocality','zone',
+ 'category','subcategory','reraNumber','constructionStatus','areaRange','priceRange',
+ 'expectedPossession','configurationsSummary','officialUrl','floorPlateDetails',
+ 'parkingRatioDetails','visitorParkingDetails','powerBackupDetails','waterStpDetails',
+ 'liftDetails','hvacDetails','developerStockStatus'
+] as const;
+const ARRAY_FIELDS = ['towers', 'amenities'] as const;
+const NUMBER_FIELDS = ['totalFloors', 'totalUnits'] as const;
+const ALLOWED_FIELDS = new Set<string>([...STRING_FIELDS, ...ARRAY_FIELDS, ...NUMBER_FIELDS]);
+
 export function parseProjectDraft(raw:unknown):DirectoryProject|null{
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
  const b=raw as Record<string,unknown>;
- const fields=['officialName','developerName','locality','reraNumber','constructionStatus','areaRange','priceRange','expectedPossession','configurationsSummary','floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails','waterStpDetails','liftDetails','hvacDetails','developerStockStatus'] as const;
- if(Object.keys(b).some(x=>!fields.includes(x as typeof fields[number])))return null;
- const v=Object.fromEntries(fields.map(k=>[k,b[k]===undefined?'':b[k]]));
+ if(Object.keys(b).some(x=>!ALLOWED_FIELDS.has(x)))return null;
+ const v=Object.fromEntries(STRING_FIELDS.map(k=>[k,b[k]===undefined?'':b[k]]));
  if(Object.values(v).some(x=>typeof x!=='string'||x.trim().length>240))return null;
- const f=Object.fromEntries(fields.map(k=>[k,String(v[k]).trim()])) as Record<typeof fields[number],string>;
+ const f=Object.fromEntries(STRING_FIELDS.map(k=>[k,String(v[k]).trim()])) as Record<typeof STRING_FIELDS[number],string>;
  if(!['','Unknown','Available','Sold Out'].includes(f.developerStockStatus))return null;
  if(!key(f.officialName)||!key(f.locality)||!['Ready to Move','Completed','Under Construction','New Launch'].includes(f.constructionStatus))return null;
+
+ const cleanArray = (val: unknown, maxItems: number): string[] | null => {
+  if (val === undefined) return [];
+  if (!Array.isArray(val) || val.length > maxItems) return null;
+  const out: string[] = [];
+  for (const item of val) {
+   if (typeof item !== 'string') return null;
+   const t = item.trim();
+   if (t.length > 80) return null;
+   if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+ };
+ const towers = cleanArray(b.towers, 40);
+ const amenities = cleanArray(b.amenities, 60);
+ if (!towers || !amenities) return null;
+
+ const cleanCount = (val: unknown): number | undefined | null => {
+  if (val === undefined || val === null || val === '') return undefined;
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isSafeInteger(n) || n < 0 || n > 100000) return null;
+  return n;
+ };
+ const totalFloors = cleanCount(b.totalFloors);
+ const totalUnits = cleanCount(b.totalUnits);
+ if (totalFloors === null || totalUnits === null) return null;
+
  const id='TLC-PRJ-DRAFT-'+createHash('sha256').update(JSON.stringify([key(f.officialName),key(f.locality)])).digest('hex').slice(0,24);
- return {id,officialName:f.officialName,developerName:f.developerName,developerId:'',division:'Commercial',category:'Commercial',subcategory:'',zone:'Pune',locality:f.locality,reraNumber:f.reraNumber,verificationStatus:'Needs Review',constructionStatus:f.constructionStatus as DirectoryProject['constructionStatus'],expectedPossession:f.expectedPossession,areaRange:f.areaRange,priceRange:f.priceRange,configurationsSummary:f.configurationsSummary,floorPlateDetails:f.floorPlateDetails,parkingRatioDetails:f.parkingRatioDetails,visitorParkingDetails:f.visitorParkingDetails,powerBackupDetails:f.powerBackupDetails,waterStpDetails:f.waterStpDetails,liftDetails:f.liftDetails,hvacDetails:f.hvacDetails,developerStockStatus:f.developerStockStatus};
+ return {
+  id,
+  officialName:f.officialName,
+  ...(f.alternateName ? { alternateName: f.alternateName } : {}),
+  developerName:f.developerName,
+  developerId:f.developerId || '',
+  division:'Commercial',
+  category:f.category || 'Commercial',
+  subcategory:f.subcategory || '',
+  zone:f.zone || 'Pune',
+  locality:f.locality,
+  ...(f.sublocality ? { sublocality: f.sublocality } : {}),
+  reraNumber:f.reraNumber,
+  verificationStatus:'Needs Review',
+  constructionStatus:f.constructionStatus as DirectoryProject['constructionStatus'],
+  expectedPossession:f.expectedPossession,
+  ...(totalFloors !== undefined ? { totalFloors } : {}),
+  ...(totalUnits !== undefined ? { totalUnits } : {}),
+  areaRange:f.areaRange,
+  priceRange:f.priceRange,
+  configurationsSummary:f.configurationsSummary,
+  ...(f.officialUrl ? { officialUrl: f.officialUrl } : {}),
+  floorPlateDetails:f.floorPlateDetails,
+  parkingRatioDetails:f.parkingRatioDetails,
+  visitorParkingDetails:f.visitorParkingDetails,
+  powerBackupDetails:f.powerBackupDetails,
+  waterStpDetails:f.waterStpDetails,
+  liftDetails:f.liftDetails,
+  hvacDetails:f.hvacDetails,
+  developerStockStatus:f.developerStockStatus,
+  ...(towers.length ? { towers } : {}),
+  ...(amenities.length ? { amenities } : {}),
+ };
 }
 export function projectDraftDuplicate(c:DirectoryProject,projects:readonly DirectoryProject[]){
  return projects.some(p=>p.division==='Commercial'&&(key(p.officialName)===key(c.officialName)&&key(p.locality)===key(c.locality)||Boolean(c.reraNumber&&/^P\d{5,}$/i.test(c.reraNumber)&&key(p.reraNumber||'')===key(c.reraNumber))));

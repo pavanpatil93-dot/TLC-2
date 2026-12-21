@@ -1804,16 +1804,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }catch{res.status(503).json({ok:false,message:'Could not confirm manager access. Reload before retrying.'});}
   });
 
-  app.post('/api/admin/projects', requirePermission(p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'), async (req,res) => {
+  app.post('/api/admin/projects', requirePermission(p => p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY), async (req,res) => {
     res.set('Cache-Control','private, no-store');
     try {
       const parsedDraft=parseProjectDraft(req.body);
       if(!parsedDraft){res.status(400).json({ok:false,message:'Enter project name, locality and confirmed construction status.'});return;}
       const draft: DirectoryProject = {
         ...parsedDraft,
+        submittedById: req.principal!.id,
         canonicalSlug: buildCanonicalProjectSlug(parsedDraft),
         publicationState: 'Draft',
         provenance: 'manual',
+        updatedAt: new Date().toISOString(),
       };
       let sources: DirectoryProject[];
       if (databaseProjectAuthority) {
@@ -1845,7 +1847,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }catch(err){handleRouteError(res,err);}
   });
   app.post('/api/admin/projects/:id/publication', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY
   ), async (req,res) => {
     res.set('Cache-Control','private, no-store');
     try {
@@ -1856,6 +1858,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           !['submit','withdraw','reopen','approve','publish','return_for_correction','unpublish'].includes(body.action) || typeof body.reason !== 'string' ||
           !body.reason.trim() || body.reason.length>500) {
         res.status(400).json({ok:false,message:'Choose a valid review action and provide a reason or source.'}); return;
+      }
+      const principal = req.principal!;
+      if (!['submit', 'reopen'].includes(body.action) && (!isApprovalRole(principal.role) || principal.tokenVerified !== true)) {
+        res.status(403).json({ok:false,code:'FORBIDDEN',message:'Only authorized TLC Admins or Managers can approve, publish, return, or unpublish projects.'}); return;
       }
       const canTransitionAny = typeof db.transitionProjectPublicationState === 'function';
       if ((!id.startsWith('TLC-PRJ-DRAFT-') && !canTransitionAny) || (!db.transitionProjectDraft && !canTransitionAny)) {
@@ -1884,8 +1890,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(409).json({ok:false,message:'Matching project name and locality or registration already exists.'});return;
         }
       }
-      const event=projectPublicationTransition({state,action:body.action,actorId:req.principal!.id,
-        role:'SUPER_ADMIN',active:true,commercial:true,duplicate:false,evidenceConfirmed:releasing,
+      const event=projectPublicationTransition({state,action:body.action,actorId:principal.id,
+        role:principal.role,active:true,commercial:true,duplicate:false,evidenceConfirmed:releasing,
         reason:body.reason,at:new Date().toISOString()});
       const persisted = event
         ? (id.startsWith('TLC-PRJ-DRAFT-') && db.transitionProjectDraft
@@ -1906,8 +1912,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         await db.recordProjectFieldAudit({
           projectId: id,
           action: auditAction,
-          actorId: req.principal!.id,
-          actorRole: req.principal!.role,
+          actorId: principal.id,
+          actorRole: principal.role,
           reason: body.reason.trim(),
           previousState: event.from,
           nextState: event.to,
@@ -1919,16 +1925,24 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch(err){handleRouteError(res,err);}
   });
   app.patch('/api/admin/projects/:id', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY
   ), async (req, res) => {
     try {
-      const fields = ['officialName', 'developerName', 'locality', 'reraNumber',
-        'constructionStatus', 'areaRange', 'priceRange', 'expectedPossession', 'configurationsSummary','floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails','waterStpDetails','liftDetails','hvacDetails','developerStockStatus'] as const;
+      const stringFields = [
+        'officialName', 'alternateName', 'developerName', 'developerId', 'locality', 'sublocality',
+        'zone', 'category', 'subcategory', 'reraNumber', 'constructionStatus', 'areaRange', 'priceRange',
+        'expectedPossession', 'configurationsSummary', 'officialUrl', 'floorPlateDetails',
+        'parkingRatioDetails', 'visitorParkingDetails', 'powerBackupDetails', 'waterStpDetails',
+        'liftDetails', 'hvacDetails', 'developerStockStatus'
+      ] as const;
+      const arrayFields = ['towers', 'amenities', 'authorizedAccountIds'] as const;
+      const numberFields = ['totalFloors', 'totalUnits'] as const;
       const controlFields = ['confirmIdentityChange', 'identityOverrideReason'] as const;
+      const allowedAll = new Set<string>([...stringFields, ...arrayFields, ...numberFields, ...controlFields]);
       const changes: Partial<DirectoryProject> = {};
       res.set('Cache-Control','private, no-store');
       const body = req.body;
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some(field => !(fields as readonly string[]).includes(field) && !(controlFields as readonly string[]).includes(field))) {
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some(field => !allowedAll.has(field))) {
         res.status(400).json({ok:false,message:'Invalid project edit fields.'}); return;
       }
       const confirmIdentityChange = body.confirmIdentityChange === true;
@@ -1939,7 +1953,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if (body.identityOverrideReason !== undefined && (typeof body.identityOverrideReason !== 'string' || body.identityOverrideReason.trim().length > 500)) {
         res.status(400).json({ok:false,message:'identityOverrideReason must be a string up to 500 characters.'}); return;
       }
-      for (const field of fields) {
+      const isVerifiedSuperAdmin =
+        req.principal?.role === UserRole.SUPER_ADMIN &&
+        req.principal?.status === 'Active' &&
+        req.principal?.tokenVerified === true;
+
+      for (const field of stringFields) {
         if (!Object.hasOwn(body, field)) continue;
         const value = body[field];
         if (typeof value !== 'string' || value.trim().length > 240 ||
@@ -1950,6 +1969,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
         Object.assign(changes, { [field]: value.trim() });
+      }
+      for (const field of arrayFields) {
+        if (!Object.hasOwn(body, field)) continue;
+        if (field === 'authorizedAccountIds' && !isVerifiedSuperAdmin) {
+          res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Only Super Admin can assign authorized developer accounts.' });
+          return;
+        }
+        const raw = body[field];
+        if (!Array.isArray(raw) || raw.length > 60 || raw.some((x) => typeof x !== 'string' || x.trim().length > 80)) {
+          res.status(400).json({ ok: false, message: `Invalid ${field} list.` });
+          return;
+        }
+        const clean = Array.from(new Set(raw.map((x) => x.trim()).filter(Boolean)));
+        Object.assign(changes, { [field]: clean });
+      }
+      for (const field of numberFields) {
+        if (!Object.hasOwn(body, field)) continue;
+        const raw = body[field];
+        if (raw === null || raw === '') {
+          Object.assign(changes, { [field]: undefined });
+          continue;
+        }
+        const num = typeof raw === 'number' ? raw : Number(raw);
+        if (!Number.isSafeInteger(num) || num < 0 || num > 100000) {
+          res.status(400).json({ ok: false, message: `Invalid ${field} count.` });
+          return;
+        }
+        Object.assign(changes, { [field]: num });
       }
       if (Object.keys(changes).length === 0) {
         res.status(400).json({ok:false,message:'Provide at least one project field to update.'}); return;
@@ -1967,7 +2014,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const linkedCount = countLinkedPropertiesForProject(project, allProps, projects).length;
       const identityCheck = checkProtectedIdentityMutation(project, changes as Record<string, unknown>, {
         linkedPropertyCount: linkedCount,
-        isSuperAdmin: req.principal?.role === UserRole.SUPER_ADMIN && req.principal?.status === 'Active',
+        isSuperAdmin: isVerifiedSuperAdmin,
         confirmIdentityChange,
         identityOverrideReason,
       });
@@ -2004,8 +2051,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(409).json({ok:false,message:'Matching project name and locality or registration already exists.'});return;
         }
       }
-      const saved = await db.saveProjectEdit(project, changes);
-      const mergedProject = { ...project, ...saved };
+      const patchWithTimestamp: Partial<DirectoryProject> = {
+        ...changes,
+        updatedAt: new Date().toISOString(),
+      };
+      const saved = await db.saveProjectEdit(project, patchWithTimestamp);
+      const mergedProject = { ...project, ...saved, ...patchWithTimestamp };
       if (db.recordProjectFieldAudit) {
         const diff = computeProjectFieldDiff(project, mergedProject, Object.keys(changes));
         await db.recordProjectFieldAudit({

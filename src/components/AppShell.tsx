@@ -251,9 +251,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       case 'owner':
         return [
           {
-            label: 'Owner Workspace',
+            label: activeAccount.role === UserRole.DEVELOPER ? 'Developer Workspace' : 'Owner Workspace',
             items: [
-              { id: 'role-dashboard', label: 'Owner Dashboard', icon: LayoutDashboard },
+              { id: 'role-dashboard', label: activeAccount.role === UserRole.DEVELOPER ? 'Developer Dashboard' : 'Owner Dashboard', icon: LayoutDashboard },
+              ...(activeAccount.role === UserRole.DEVELOPER
+                ? [{ id: 'projects' as AppRoute, label: 'Project Management', icon: Building2 }]
+                : []),
               { id: 'upload', label: 'Post Property', icon: Upload },
               {
                 id: 'my-listings',
@@ -281,7 +284,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             icon: ShieldAlert,
             badge: reverificationRequiredCount || undefined,
           },
-          { id: 'projects', label: 'Projects', icon: Building2 },
+          { id: 'projects', label: 'Project Management', icon: Building2 },
           {
             id: 'upload',
             label: 'Verification & Publish',
@@ -406,7 +409,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         return [
           ['role-dashboard', 'Dashboard'],
           ['explore', 'Inventory'],
-          ['reverification', 'Reverification'],
+          ['projects', 'Projects'],
           ['enquiries', 'Enquiries'],
         ];
       case 'guest':

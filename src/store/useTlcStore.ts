@@ -571,6 +571,7 @@ interface TlcContextValue {
   upsertBrokerVendor: (bv: BrokerVendorRecord) => void;
   submitDailyReport: (report: Omit<DailyReportRecord, 'id' | 'submittedAtIst'>) => void;
   upsertProject: (project: DirectoryProject) => void;
+  removeProject: (projectId: string) => void;
   settings: TlcWorkspaceSettings;
   updateSettings: (patch: Partial<TlcWorkspaceSettings>) => void;
   exportInventoryCsv: () => void;
@@ -2889,6 +2890,13 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notify(`Project ${project.officialName} saved`, 'success');
   };
 
+  const removeProject = (projectId: string) => {
+    setState((s) => ({
+      ...s,
+      projects: s.projects.filter((p) => p.id !== projectId),
+    }));
+  };
+
   const updateSettings = (patch: Partial<TlcWorkspaceSettings>) => {
     setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
     notify('Workspace settings updated', 'success');
@@ -3122,6 +3130,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         upsertBrokerVendor,
         submitDailyReport,
         upsertProject,
+        removeProject,
         settings: state.settings,
         updateSettings,
         exportInventoryCsv,

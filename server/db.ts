@@ -172,6 +172,8 @@ export interface TlcDataRepository {
   listProjectMergePreparations?(limit?: number): Promise<import('./projectDirectoryV1.js').ProjectMergePreparationPlan[]>;
   applyProjectEdits(projects: DirectoryProject[]): Promise<DirectoryProject[]>;
   saveProjectEdit(project: DirectoryProject, changes: Partial<DirectoryProject>): Promise<Partial<DirectoryProject>>;
+  saveProjectGovernanceFields?(project: DirectoryProject, patch: Record<string, unknown>): Promise<Partial<DirectoryProject>>;
+  deleteEmptyProjectDraft?(id: string): Promise<boolean>;
 
   bulkUpsertProjects(projects: DirectoryProject[]): Promise<number>;
   reconcileMasterSheetProjects(projects: DirectoryProject[]): Promise<number>;
@@ -1176,8 +1178,75 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         if (typeof r.row_json?.merged_into_project_id === 'string' && r.row_json.merged_into_project_id.trim()) {
           merged.mergedIntoProjectId = r.row_json.merged_into_project_id.trim();
         }
+        if (Array.isArray(r.row_json?.amenities) && r.row_json.amenities.length > 0 && !Array.isArray(merged.amenities)) {
+          merged.amenities = r.row_json.amenities;
+        }
+        if (typeof r.row_json?.data_quality_flagged === 'boolean') {
+          merged.dataQualityFlagged = r.row_json.data_quality_flagged;
+        }
+        if (typeof r.row_json?.data_quality_issue_type === 'string' && r.row_json.data_quality_issue_type.trim()) {
+          merged.dataQualityIssueType = r.row_json.data_quality_issue_type.trim();
+        }
+        if (typeof r.row_json?.data_quality_note === 'string' && r.row_json.data_quality_note.trim()) {
+          merged.dataQualityNote = r.row_json.data_quality_note.trim();
+        }
+        if (typeof r.row_json?.data_quality_flagged_by === 'string' && r.row_json.data_quality_flagged_by.trim()) {
+          merged.dataQualityFlaggedBy = r.row_json.data_quality_flagged_by.trim();
+        }
+        if (r.row_json?.data_quality_flagged_at) {
+          merged.dataQualityFlaggedAt = String(r.row_json.data_quality_flagged_at);
+        }
+        if (typeof r.row_json?.submitted_by_id === 'string' && r.row_json.submitted_by_id.trim()) {
+          merged.submittedById = r.row_json.submitted_by_id.trim();
+        }
+        if (Array.isArray(r.row_json?.authorized_account_ids) && r.row_json.authorized_account_ids.length > 0 && !Array.isArray(merged.authorizedAccountIds)) {
+          merged.authorizedAccountIds = r.row_json.authorized_account_ids;
+        }
+        if (r.row_json?.pending_developer_proposal && merged.pendingDeveloperProposal === undefined) {
+          merged.pendingDeveloperProposal = r.row_json.pending_developer_proposal;
+        }
+        if (r.row_json?.updated_at && !merged.updatedAt) {
+          merged.updatedAt = String(r.row_json.updated_at);
+        }
         return merged as unknown as DirectoryProject;
       });
+    },
+
+    async saveProjectGovernanceFields(project, patch) {
+      if (project.id.startsWith('TLC-PRJ-DRAFT-')) {
+        const rows = await safeQuery<{ payload: DirectoryProject }>(
+          `UPDATE tlc_projects SET payload = payload || $2::jsonb, updated_at = NOW()
+           WHERE id = $1 AND payload->>'division' = 'Commercial'
+           RETURNING payload`,
+          [project.id, JSON.stringify(patch)]
+        );
+        return rows[0]?.payload ?? patch;
+      }
+      const rows = await safeQuery<{ changes: Partial<DirectoryProject> }>(
+        `INSERT INTO tlc_metrics.project_edits AS existing (project_id, source_name, source_locality, changes)
+         VALUES ($1, $2, $3, $4::jsonb)
+         ON CONFLICT (project_id) DO UPDATE SET
+           changes = CASE WHEN existing.source_name = EXCLUDED.source_name
+                            AND existing.source_locality = EXCLUDED.source_locality
+                           THEN existing.changes || EXCLUDED.changes ELSE EXCLUDED.changes END,
+           source_name = EXCLUDED.source_name, source_locality = EXCLUDED.source_locality
+         RETURNING changes`,
+        [project.id, project.officialName, project.locality, JSON.stringify(patch)]
+      );
+      return rows[0]?.changes ?? patch;
+    },
+
+    async deleteEmptyProjectDraft(id: string): Promise<boolean> {
+      if (!id.startsWith('TLC-PRJ-DRAFT-')) return false;
+      const rows = await safeQuery<{ id: string }>(
+        `DELETE FROM tlc_projects
+         WHERE id = $1
+           AND payload->>'division' = 'Commercial'
+           AND COALESCE(payload->>'publicationState', 'Draft') IN ('Draft', 'Returned for Correction', 'Withdrawn', 'Archived')
+         RETURNING id`,
+        [id]
+      );
+      return rows.length === 1;
     },
 
     // Atomic state and audit append for private draft records.

@@ -78,6 +78,11 @@ export interface ProjectFieldAuditEntry {
     | 'identity_override'
     | 'media_approval'
     | 'merge_prepare'
+    | 'mark_incorrect'
+    | 'clear_incorrect'
+    | 'developer_proposal'
+    | 'developer_proposal_decision'
+    | 'delete_draft'
     | 'delete_blocked';
   actorId: string;
   actorRole: string;
