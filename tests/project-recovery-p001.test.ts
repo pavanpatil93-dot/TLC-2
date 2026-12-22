@@ -588,7 +588,7 @@ test('Recovery P001 UI SSR smoke check: Admin workspace, Developer panel & 5-ste
       })
     )
   );
-  assert.match(workspaceHtml, /Verification Pending/);
+  assert.match(workspaceHtml, /More Filters/);
   assert.match(workspaceHtml, /Potential Duplicates/);
   assert.match(workspaceHtml, /Rows per page/);
 

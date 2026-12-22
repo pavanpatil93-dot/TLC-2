@@ -163,6 +163,7 @@ export const AdminProjectManagementWorkspace: React.FC<
   }, [enrichedRows]);
 
   const [activeTab, setActiveTab] = useState<'projects' | 'developers'>('projects');
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [filters, setFilters] = useState<AdminProjectFilters>(DEFAULT_FILTERS);
   const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
   const [currentPage, setCurrentPage] = useState(1);
@@ -423,18 +424,12 @@ export const AdminProjectManagementWorkspace: React.FC<
     count: number;
     hint: string;
   }> = [
-    { id: 'all', label: 'All Active', count: counts.all, hint: `Total incl. archived: ${counts.total}` },
+    { id: 'all', label: 'All Projects', count: counts.all, hint: `Total incl. archived: ${counts.total}` },
     { id: 'published', label: 'Published', count: counts.published, hint: 'Live in directory' },
-    { id: 'drafts', label: 'Draft', count: counts.drafts, hint: 'Private workspace drafts' },
-    { id: 'needs-review', label: 'Under Review', count: counts.underReview, hint: `Needs Review: ${counts.needsReview}` },
-    { id: 'verification-pending', label: 'Verification Pending', count: counts.verificationPending, hint: 'Awaiting KYC / RERA' },
-    { id: 'approved', label: 'Approved', count: counts.approved, hint: 'Ready to publish' },
-    { id: 'withdrawn', label: 'Withdrawn', count: counts.withdrawn, hint: 'Suspended from public' },
-    { id: 'archived', label: 'Archived', count: counts.archived, hint: 'Non-destructive archive' },
-    { id: 'duplicates', label: 'Potential Duplicates', count: counts.potentialDuplicates, hint: 'Name or RERA overlaps' },
+    { id: 'needs-review', label: 'Needs Review', count: counts.needsReview, hint: `${counts.underReview} submitted` },
     { id: 'missing-media', label: 'Missing Media', count: counts.missingMedia, hint: `Active Inv: ${counts.activeInventory}` },
     { id: 'no-inventory', label: 'No Inventory', count: counts.noInventory, hint: '0 linked active units' },
-    { id: 'incomplete', label: 'Incomplete', count: counts.incomplete, hint: `Flagged: ${counts.incorrectData}` },
+    { id: 'duplicates', label: 'Potential Duplicates', count: counts.potentialDuplicates, hint: 'Name or RERA overlaps' },
   ];
 
   const queueCounts: Record<ProjectAdminQueueId, number> = {
@@ -468,6 +463,36 @@ export const AdminProjectManagementWorkspace: React.FC<
       filters.classificationLabel
   );
 
+  const activeFilterChips = [
+    filters.publicationFilter
+      ? { key: 'publication', label: `Status: ${filters.publicationFilter}`, clear: () => setFilters((f) => ({ ...f, publicationFilter: '' })) }
+      : null,
+    filters.locality
+      ? { key: 'locality', label: `Locality: ${filters.locality}`, clear: () => setFilters((f) => ({ ...f, locality: '' })) }
+      : null,
+    filters.developerFilter
+      ? { key: 'developer', label: `Developer: ${filters.developerFilter}`, clear: () => setFilters((f) => ({ ...f, developerFilter: '' })) }
+      : null,
+    filters.constructionStatus
+      ? { key: 'construction', label: `Construction: ${filters.constructionStatus}`, clear: () => setFilters((f) => ({ ...f, constructionStatus: '' })) }
+      : null,
+    filters.inventoryFilter
+      ? { key: 'inventory', label: filters.inventoryFilter === 'active' ? 'Active inventory' : 'No inventory', clear: () => setFilters((f) => ({ ...f, inventoryFilter: '' })) }
+      : null,
+    filters.categoryFilter
+      ? { key: 'category', label: `Category: ${filters.categoryFilter}`, clear: () => setFilters((f) => ({ ...f, categoryFilter: '' })) }
+      : null,
+    filters.verificationFilter
+      ? { key: 'verification', label: `Verification: ${filters.verificationFilter}`, clear: () => setFilters((f) => ({ ...f, verificationFilter: '' })) }
+      : null,
+    filters.completenessTier
+      ? { key: 'completeness', label: `Quality: ${filters.completenessTier}`, clear: () => setFilters((f) => ({ ...f, completenessTier: '' })) }
+      : null,
+    filters.zone
+      ? { key: 'zone', label: `Zone: ${filters.zone}`, clear: () => setFilters((f) => ({ ...f, zone: '' })) }
+      : null,
+  ].filter((chip): chip is { key: string; label: string; clear: () => void } => Boolean(chip));
+
   const renderRowActions = (row: EnrichedAdminProjectRow) => {
     const prj = row.project;
     const isMenuOpen = openMenuId === prj.id;
@@ -479,7 +504,7 @@ export const AdminProjectManagementWorkspace: React.FC<
       !row.isPublished;
 
     return (
-      <div className="relative flex flex-wrap items-center gap-1.5">
+      <div className="relative flex flex-nowrap items-center justify-end gap-1">
         {capabilities.canEditProject && (
           <button
             type="button"
@@ -487,9 +512,9 @@ export const AdminProjectManagementWorkspace: React.FC<
               setOpenMenuId(null);
               setEditorState({ mode: 'quick-edit', project: prj, initialStep: 1 });
             }}
-            className="min-h-10 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap shrink-0"
+            className="min-h-9 px-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap shrink-0"
           >
-            Quick Edit
+            Edit
           </button>
         )}
         <button
@@ -498,7 +523,7 @@ export const AdminProjectManagementWorkspace: React.FC<
             setOpenMenuId(null);
             setReviewRowId(prj.id);
           }}
-          className="min-h-10 px-2.5 rounded-lg bg-[#E96932]/15 text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold hover:bg-[#E96932]/25 whitespace-nowrap shrink-0"
+          className="min-h-9 px-2 rounded-lg bg-[#E96932]/15 text-[#B84514] dark:text-[#F48A5D] text-[11px] font-semibold hover:bg-[#E96932]/25 whitespace-nowrap shrink-0"
         >
           Review
         </button>
@@ -507,7 +532,7 @@ export const AdminProjectManagementWorkspace: React.FC<
           aria-expanded={isMenuOpen}
           aria-label={`More actions for ${prj.officialName}`}
           onClick={() => setOpenMenuId((cur) => (cur === prj.id ? null : prj.id))}
-          className="min-h-10 min-w-10 px-2 inline-flex items-center justify-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+          className="min-h-9 min-w-9 px-2 inline-flex items-center justify-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
         >
           <MoreHorizontal className="w-4 h-4" />
         </button>
@@ -753,10 +778,10 @@ export const AdminProjectManagementWorkspace: React.FC<
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
               {capabilities.isDeveloperMode
-                ? 'Assigned Commercial Projects'
-                : 'Commercial Project Governance & Directory'}
+                ? 'Assigned Projects'
+                : 'Projects'}
             </h1>
-            <span className="text-xs font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
               {activeAccount.role}
             </span>
           </div>
@@ -855,7 +880,7 @@ export const AdminProjectManagementWorkspace: React.FC<
         />
       ) : (
         <>
-          {/* 12 Live Governance & Health Counters */}
+          {/* Primary governance and health counters */}
           <section
             aria-label="Project governance summary counts"
             className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2"
@@ -877,7 +902,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] font-medium truncate">
                     {card.label}
                   </div>
-                  <div className="mt-0.5 text-xl font-bold font-mono-num text-[#121619] dark:text-[#F4F2EE]">
+                  <div className="mt-0.5 text-xl font-bold text-[#121619] dark:text-[#F4F2EE]">
                     {card.count}
                   </div>
                   <div className="mt-0.5 text-[10px] text-[#646D72] dark:text-[#9AA3A8] truncate">
@@ -917,9 +942,9 @@ export const AdminProjectManagementWorkspace: React.FC<
               })}
             </div>
 
-            {/* Search & Structured Filters */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-center">
-              <div className="relative lg:col-span-2">
+            {/* Primary search and filters stay compact; specialist filters expand on demand. */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-[minmax(280px,2fr)_repeat(3,minmax(150px,1fr))_auto] gap-2 items-center">
+              <div className="relative">
                 <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
@@ -933,6 +958,25 @@ export const AdminProjectManagementWorkspace: React.FC<
                   className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 text-xs focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
               </div>
+
+              <select
+                aria-label="Filter by publication status"
+                value={filters.publicationFilter || ''}
+                onChange={(e) => {
+                  setFilters((f) => ({ ...f, publicationFilter: e.target.value }));
+                  setCurrentPage(1);
+                }}
+                className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              >
+                <option value="">All Statuses</option>
+                <option value="Published">Published</option>
+                <option value="Under Review">Under Review</option>
+                <option value="Approved">Approved</option>
+                <option value="Draft">Draft</option>
+                <option value="Returned for Correction">Returned for Correction</option>
+                <option value="Withdrawn">Withdrawn</option>
+                <option value="Archived">Archived</option>
+              </select>
 
               <select
                 aria-label="Filter by locality"
@@ -968,6 +1012,22 @@ export const AdminProjectManagementWorkspace: React.FC<
                 ))}
               </select>
 
+              <button
+                type="button"
+                aria-expanded={moreFiltersOpen}
+                onClick={() => setMoreFiltersOpen((open) => !open)}
+                className={`min-h-11 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                  moreFiltersOpen
+                    ? 'border-[#E96932] bg-[#FFF5EF] dark:bg-[#2A1D16] text-[#B84514] dark:text-[#F48A5D]'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" /> More Filters
+              </button>
+            </div>
+
+            {moreFiltersOpen && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-2 items-center rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FCFBF9] dark:bg-[#121619] p-2.5">
               <select
                 aria-label="Filter by construction status"
                 value={filters.constructionStatus}
@@ -975,35 +1035,26 @@ export const AdminProjectManagementWorkspace: React.FC<
                   setFilters((f) => ({ ...f, constructionStatus: e.target.value }));
                   setCurrentPage(1);
                 }}
-                className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
               >
                 <option value="">All Construction</option>
-                {constructionOptions.map((cs) => (
-                  <option key={cs} value={cs}>
-                    {cs}
-                  </option>
-                ))}
+                {constructionOptions.map((cs) => <option key={cs} value={cs}>{cs}</option>)}
               </select>
 
               <select
                 aria-label="Filter by inventory availability"
                 value={filters.inventoryFilter || ''}
                 onChange={(e) => {
-                  setFilters((f) => ({
-                    ...f,
-                    inventoryFilter: e.target.value as '' | 'active' | 'none',
-                  }));
+                  setFilters((f) => ({ ...f, inventoryFilter: e.target.value as '' | 'active' | 'none' }));
                   setCurrentPage(1);
                 }}
-                className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
               >
                 <option value="">All Inventory States</option>
-                <option value="active">Active Inventory (&gt; 0 units)</option>
-                <option value="none">Zero Linked Inventory</option>
+                <option value="active">Active Inventory</option>
+                <option value="none">No Inventory</option>
               </select>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-center pt-1">
               <select
                 aria-label="Filter by category"
                 value={filters.categoryFilter || ''}
@@ -1011,7 +1062,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                   setFilters((f) => ({ ...f, categoryFilter: e.target.value }));
                   setCurrentPage(1);
                 }}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
               >
                 <option value="">All Categories</option>
                 {categoryOptions.map((cat) => (
@@ -1028,12 +1079,13 @@ export const AdminProjectManagementWorkspace: React.FC<
                   setFilters((f) => ({ ...f, verificationFilter: e.target.value }));
                   setCurrentPage(1);
                 }}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
               >
                 <option value="">All Verification</option>
                 <option value="Developer Verified">Developer Verified</option>
                 <option value="Portal Listed">Portal Listed</option>
                 <option value="Needs Review">Needs Review</option>
+                <option value="Verification Pending">Verification Pending</option>
               </select>
 
               <select
@@ -1046,7 +1098,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                   }));
                   setCurrentPage(1);
                 }}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
               >
                 <option value="">All Completeness</option>
                 {(['Incomplete', 'Basic', 'Complete', 'Rich'] as const).map((tier) => (
@@ -1066,7 +1118,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                   }));
                   setCurrentPage(1);
                 }}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
               >
                 <option value="">All Classifications ({enrichedRows.length})</option>
                 {PROJECT_CLASSIFICATION_LABELS.map((meta) => (
@@ -1084,7 +1136,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                     setFilters((f) => ({ ...f, zone: e.target.value }));
                     setCurrentPage(1);
                   }}
-                  className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                  className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
                 >
                   <option value="">All Zones</option>
                   {zoneOptions.map((z) => (
@@ -1107,7 +1159,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                       sortBy: e.target.value as AdminProjectFilters['sortBy'],
                     }))
                   }
-                  className="flex-1 min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                  className="flex-1 min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs"
                 >
                   <option value="name">Sort: Name</option>
                   <option value="developer">Sort: Developer</option>
@@ -1132,9 +1184,28 @@ export const AdminProjectManagementWorkspace: React.FC<
                 </button>
               </div>
             </div>
+            )}
+
+            {activeFilterChips.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5" aria-label="Active project filters">
+                {activeFilterChips.map((chip) => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={() => {
+                      chip.clear();
+                      setCurrentPage(1);
+                    }}
+                    className="min-h-8 px-2.5 rounded-full border border-[#E9B79F] dark:border-[#6B3B25] bg-[#FFF5EF] dark:bg-[#2A1D16] text-[11px] font-medium text-[#8F3A16] dark:text-[#F4A27D] inline-flex items-center gap-1.5"
+                  >
+                    {chip.label} <X className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8] pt-1 border-t border-[#ECE9E3] dark:border-[#252C32]">
-              <span role="status" className="font-mono-num">
+              <span role="status">
                 {filteredRows.length} matching commercial project{filteredRows.length === 1 ? '' : 's'} · Page {safePage} of {totalPages}
               </span>
               <div className="flex items-center gap-2">
@@ -1258,6 +1329,10 @@ export const AdminProjectManagementWorkspace: React.FC<
           {/* Responsive Sticky Desktop Table & Mobile Cards */}
           <ResponsiveDataList
             stickyHeader
+            containedScroll={false}
+            compact
+            tableLayout="fixed"
+            desktopBreakpoint="lg"
             items={visibleRows}
             keyExtractor={(row) => row.project.id}
             emptyState={
@@ -1297,6 +1372,7 @@ export const AdminProjectManagementWorkspace: React.FC<
             columns={[
               {
                 key: 'select',
+                width: '38px',
                 header: (
                   <input
                     type="checkbox"
@@ -1318,6 +1394,7 @@ export const AdminProjectManagementWorkspace: React.FC<
               },
               {
                 key: 'project',
+                width: '22%',
                 header: (
                   <button
                     type="button"
@@ -1329,7 +1406,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                   </button>
                 ),
                 render: (row) => (
-                  <div className="flex items-start gap-2.5 min-w-[210px]">
+                  <div className="flex items-start gap-2 min-w-0">
                     {row.coverImageUrl ? (
                       <img
                         src={row.coverImageUrl}
@@ -1349,7 +1426,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                       >
                         {row.project.officialName}
                       </button>
-                      <div className="text-[11px] font-mono-num text-[#646D72] dark:text-[#9AA3A8] truncate max-w-[210px]">
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
                         /projects/{row.canonicalSlug}
                         {row.project.reraNumber ? ` · ${row.project.reraNumber}` : ''}
                       </div>
@@ -1369,6 +1446,7 @@ export const AdminProjectManagementWorkspace: React.FC<
               },
               {
                 key: 'developer',
+                width: '16%',
                 header: (
                   <button
                     type="button"
@@ -1380,8 +1458,8 @@ export const AdminProjectManagementWorkspace: React.FC<
                   </button>
                 ),
                 render: (row) => (
-                  <div className="text-xs space-y-0.5 min-w-[140px]">
-                    <div className="font-medium truncate max-w-[180px]">
+                  <div className="text-xs space-y-0.5 min-w-0">
+                    <div className="font-medium truncate">
                       {row.project.developerName || 'Unattributed'}
                     </div>
                     <div className="text-[#646D72] dark:text-[#9AA3A8]">
@@ -1391,68 +1469,77 @@ export const AdminProjectManagementWorkspace: React.FC<
                 ),
               },
               {
-                key: 'category',
-                header: 'Type & Possession',
+                key: 'status',
+                width: '17%',
+                header: 'Status',
                 render: (row) => (
-                  <div className="text-xs space-y-0.5 min-w-[130px]">
-                    <div className="font-medium truncate max-w-[160px]">
-                      {row.project.category || 'Commercial'}
-                    </div>
-                    <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                  <div className="text-xs space-y-0.5 min-w-0">
+                    <div className="font-semibold truncate">{row.publicationState}</div>
+                    <div className="text-[#646D72] dark:text-[#9AA3A8] truncate">
                       {row.project.constructionStatus || 'Unspecified'} · {row.possessionLabel}
                     </div>
-                  </div>
-                ),
-              },
-              {
-                key: 'status',
-                header: 'Publication & KYC',
-                render: (row) => (
-                  <div className="text-xs space-y-0.5 whitespace-nowrap">
-                    <div className="font-semibold">{row.publicationState}</div>
-                    <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                      {row.project.verificationStatus}
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+                      {row.project.verificationStatus || 'Verification pending'}
                     </div>
                   </div>
                 ),
               },
               {
                 key: 'inventory',
+                width: '9%',
                 header: (
                   <button
                     type="button"
                     onClick={() => toggleSortColumn('inventory')}
                     className="inline-flex items-center gap-1 hover:text-[#121619] dark:hover:text-white"
                   >
-                    <span>Units (L / S) &amp; Media</span>
+                    <span>Inventory</span>
                     <ArrowUpDown className="w-3 h-3" />
                   </button>
                 ),
                 render: (row) => (
-                  <div className="text-xs font-mono-num space-y-0.5 whitespace-nowrap">
+                  <div className="text-xs space-y-0.5 whitespace-nowrap">
                     <div>
-                      <strong>{row.linkedPropertyCount}</strong> units ({row.leaseCount}L / {row.saleCount}S)
+                      <strong>{row.linkedPropertyCount}</strong> units
                     </div>
                     <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                      {row.approvedMediaCount}/{row.totalMediaCount} photos
+                      {row.leaseCount} lease · {row.saleCount} sale
                     </div>
                   </div>
                 ),
               },
               {
+                key: 'media',
+                width: '9%',
+                header: 'Media',
+                render: (row) => (
+                  <div className="text-xs space-y-0.5">
+                    <div className={`font-semibold ${row.approvedMediaCount > 0 ? 'text-[#166534] dark:text-[#4ADE80]' : 'text-[#92400E] dark:text-[#FBBF24]'}`}>
+                      {row.totalMediaCount === 0
+                        ? 'No media'
+                        : `${row.approvedMediaCount} approved`}
+                    </div>
+                    {row.pendingMediaCount > 0 && (
+                      <div className="text-[#92400E] dark:text-[#FBBF24]">{row.pendingMediaCount} pending</div>
+                    )}
+                  </div>
+                ),
+              },
+              {
                 key: 'completeness',
+                width: '9%',
                 header: (
                   <button
                     type="button"
                     onClick={() => toggleSortColumn('completeness')}
                     className="inline-flex items-center gap-1 hover:text-[#121619] dark:hover:text-white"
                   >
-                    <span>Score</span>
+                    <span>Quality</span>
                     <ArrowUpDown className="w-3 h-3" />
                   </button>
                 ),
                 render: (row) => (
-                  <div className="min-w-[88px] space-y-1 text-xs font-mono-num">
+                  <div className="space-y-1 text-xs">
                     <div>{row.completeness.score}%</div>
                     <div className="h-1.5 rounded-full bg-[#ECE9E3] dark:bg-[#272E34] overflow-hidden">
                       <div
@@ -1465,6 +1552,7 @@ export const AdminProjectManagementWorkspace: React.FC<
               },
               {
                 key: 'updated',
+                width: '8%',
                 header: (
                   <button
                     type="button"
@@ -1476,14 +1564,17 @@ export const AdminProjectManagementWorkspace: React.FC<
                   </button>
                 ),
                 render: (row) => (
-                  <span className="text-xs font-mono-num text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">
+                  <span className="text-xs text-[#646D72] dark:text-[#9AA3A8] whitespace-nowrap">
                     {row.updatedLabel}
                   </span>
                 ),
               },
               {
                 key: 'actions',
+                width: '148px',
                 header: 'Actions',
+                headerClassName: 'sticky right-0 z-20 bg-[#F8F7F4] dark:bg-[#121619] border-l border-[#ECE9E3] dark:border-[#252C32]',
+                cellClassName: 'sticky right-0 z-10 bg-white dark:bg-[#171C20] border-l border-[#ECE9E3] dark:border-[#252C32]',
                 render: (row) => renderRowActions(row),
               },
             ]}
@@ -1511,13 +1602,16 @@ export const AdminProjectManagementWorkspace: React.FC<
                       </div>
                     </div>
                   </div>
-                  <span className="text-xs font-mono-num font-semibold shrink-0">
+                  <span className="text-xs font-semibold shrink-0">
                     {row.publicationState}
                   </span>
                 </div>
 
-                <div className="text-xs font-mono-num text-[#525A5F] dark:text-[#A5AEB4]">
-                  {row.completeness.score}% ({row.completeness.tier}) · {row.linkedPropertyCount} units ({row.leaseCount}L / {row.saleCount}S) · {row.approvedMediaCount} photos · Updated {row.updatedLabel}
+                <div className="grid grid-cols-2 gap-2 text-xs text-[#525A5F] dark:text-[#A5AEB4]">
+                  <div><span className="font-semibold text-[#121619] dark:text-[#F4F2EE]">{row.completeness.score}%</span> quality</div>
+                  <div><span className="font-semibold text-[#121619] dark:text-[#F4F2EE]">{row.linkedPropertyCount}</span> linked units</div>
+                  <div>{row.totalMediaCount === 0 ? 'No media' : `${row.approvedMediaCount} approved photos`}</div>
+                  <div>Updated {row.updatedLabel}</div>
                 </div>
 
                 {row.project.dataQualityFlagged && (
