@@ -225,14 +225,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           <button
             type="button"
             onClick={() => setRoute('explore')}
-            className="px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold"
+            className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
           >
             Browse Active Pune Inventory
           </button>
           <button
             type="button"
             onClick={() => setRoute('projects')}
-            className="px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="min-h-11 px-4 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
           >
             Explore Project Directory
           </button>
@@ -264,6 +264,12 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
   const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);
   const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, I am interested in ${property.propertyCode} - ${property.projectName || property.propertyType}.\n${canonicalUrl}`)}`;
+  const contactPhoneDigits =
+    activeReferral?.contactSharingEnabled && activeReferral.phone
+      ? activeReferral.phone.replace(/\D/g, '').slice(-10)
+      : '';
+  const callHref =
+    contactPhoneDigits.length === 10 ? `tel:+91${contactPhoneDigits}` : 'tel:+919766880099';
 
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
   const safeMap=isStaff?null:publicDetailMap(property,properties,inventoryLoadError);
@@ -547,9 +553,29 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           </section>
 
           {!isStaff && (
-            <div aria-label="Property contact actions" className="grid grid-cols-2 gap-2 lg:hidden">
-              <a href="#tlc-property-enquiry" className="flex items-center justify-center rounded-lg min-h-12 px-2 bg-[#E96932] text-[#121619] font-semibold text-xs sm:text-sm">Request site visit</a>
-              <a href={deskLink} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-1.5 rounded-lg min-h-12 px-2 bg-[#166534] text-white font-semibold text-xs sm:text-sm"><WhatsAppIcon className="w-4 h-4 shrink-0"/> WhatsApp enquiry</a>
+            <div aria-label="Property contact actions" className="grid grid-cols-3 gap-1.5 lg:hidden">
+              <a
+                href={callHref}
+                className="flex items-center justify-center gap-1 rounded-lg min-h-12 px-2 border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] font-semibold text-xs sm:text-sm"
+              >
+                <Phone className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
+                <span>Call</span>
+              </a>
+              <a
+                href={deskLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-center gap-1 rounded-lg min-h-12 px-2 bg-[#166534] text-white font-semibold text-xs sm:text-sm"
+              >
+                <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">WhatsApp</span>
+              </a>
+              <a
+                href="#tlc-property-enquiry"
+                className="flex items-center justify-center rounded-lg min-h-12 px-2 bg-[#E96932] text-[#121619] font-semibold text-xs sm:text-sm text-center"
+              >
+                Site visit
+              </a>
             </div>
           )}
           {/* Interactive Multi-Photo Gallery + Fullscreen Lightbox */}
@@ -596,7 +622,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
+                className="inline-flex min-h-11 items-center gap-1 font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded"
               >
                 <span>{mapsLabel}</span>
                 <ExternalLink className="w-3 h-3" />
@@ -706,15 +732,46 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             mapsLabel={mapsLabel}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 pb-16 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
+          <p className="px-2 pb-24 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
         </div>
       </div>
+      {!isStaff && (
+        <div
+          aria-label="Sticky mobile property actions"
+          className="fixed inset-x-0 bottom-16 z-30 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur-xs px-2.5 py-2 lg:hidden"
+        >
+          <div className="max-w-lg mx-auto grid grid-cols-3 gap-1.5">
+            <a
+              href={callHref}
+              className="flex items-center justify-center gap-1 rounded-lg min-h-11 px-2 border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] font-semibold text-xs"
+            >
+              <Phone className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
+              <span>Call TLC</span>
+            </a>
+            <a
+              href={deskLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-1 rounded-lg min-h-11 px-2 bg-[#166534] text-white font-semibold text-xs"
+            >
+              <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>WhatsApp</span>
+            </a>
+            <a
+              href="#tlc-property-enquiry"
+              className="flex items-center justify-center rounded-lg min-h-11 px-2 bg-[#E96932] text-[#121619] font-semibold text-xs"
+            >
+              Site Visit
+            </a>
+          </div>
+        </div>
+      )}
       {!isStaff && similarProperties.length > 0 && (
         <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
           <h2 className="text-base font-bold">Similar properties in {property.location}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {similarProperties.map((p) => (
-              <button key={p.id} type="button" onClick={() => { openPropertyPage(p); window.scrollTo({ top: 0 }); }} className="text-left rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 hover:border-[#E96932]">
+              <button key={p.id} type="button" onClick={() => { openPropertyPage(p); window.scrollTo({ top: 0 }); }} className="min-h-11 text-left rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]">
                 <div className="font-semibold text-sm">{p.projectName || p.propertyType}</div>
                 <div className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">{p.carpetAreaSqFt > 0 ? `${formatNumber(p.carpetAreaSqFt)} sq.ft carpet · ` : ''}{p.propertyType}</div>
                 <div className="mt-1 flex justify-between gap-2 text-xs font-semibold"><span>{primaryAmountForProperty(p) > 0 ? formatIndianCurrency(primaryAmountForProperty(p), isRentalTab(p.tab)) : 'Price on request'}</span><span className="text-[#B84514] dark:text-[#F48A5D]">View details →</span></div>

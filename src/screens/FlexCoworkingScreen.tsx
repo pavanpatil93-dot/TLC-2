@@ -101,14 +101,20 @@ export const FlexCoworkingScreen: React.FC = () => {
       if (p.verificationStatus !== 'Verified' || p.availabilityStatus === 'Leased' || p.availabilityStatus === 'Sold') {
         return false;
       }
-      const haystack = `${p.propertyType} ${p.subType || ''} ${p.projectName || ''} ${p.location || ''}`.toLowerCase();
+      const haystack = `${p.propertyType} ${p.subType || ''} ${p.furnishing || ''} ${p.projectName || ''} ${p.location || ''}`.toLowerCase();
       const isFlex =
         haystack.includes('cowork') ||
         haystack.includes('co-work') ||
         haystack.includes('managed') ||
         haystack.includes('flex');
       if (!isFlex) return false;
-      if (typeFilter !== 'All' && !haystack.includes(typeFilter.toLowerCase())) return false;
+      if (typeFilter !== 'All') {
+        const matchesCabin = typeFilter === 'Private Cabin' && p.cabins != null && p.cabins > 0;
+        const matchesDesk = typeFilter === 'Dedicated Desk' && p.workstations != null && p.workstations > 0;
+        if (!haystack.includes(typeFilter.toLowerCase()) && !matchesCabin && !matchesDesk) {
+          return false;
+        }
+      }
       if (seatsNeeded > 1 && p.workstations != null && p.workstations > 0 && p.workstations < seatsNeeded) {
         return false;
       }

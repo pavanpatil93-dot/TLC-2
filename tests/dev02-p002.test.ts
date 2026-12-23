@@ -255,6 +255,15 @@ test('DEV02 P002 routes, homepage shortcuts, Explore filters, Property actions, 
   const flexSource = read('src/screens/FlexCoworkingScreen.tsx');
   assert.match(flexSource, /isPublicDiscoveryRow\(p\)/);
   assert.match(flexSource, /p\.workstations < seatsNeeded/);
+  assert.match(flexSource, /p\.furnishing \|\| ''/);
+
+  const drawerSource = read('src/components/PropertyDetailDrawer.tsx');
+  assert.match(drawerSource, /publicDetailMap\(property,\s*properties,\s*inventoryLoadError\)/);
+  assert.match(drawerSource, /isStaff\s*\?\s*\(property\.googleMapsUrl/);
+  assert.match(drawerSource, /mapsLabel=\{mapsLabel\}/);
+
+  assert.match(propertyPageSource, /min-h-11 items-center gap-1 font-semibold/);
+  assert.match(propertyPageSource, /focus-visible:outline-\[#E96932\]/);
 
   const shortsCss = read('src/features/shorts/shortsFeed.css');
   assert.match(shortsCss, /\.dark \.tlc-shorts/);

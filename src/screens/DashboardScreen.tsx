@@ -40,6 +40,7 @@ import {
   CANONICAL_PUNE_LOCATIONS,
   LEASE_BUDGET_PRESETS,
   SALE_BUDGET_PRESETS,
+  canonicalizeLocation,
   classifyLocationMatch,
 } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
@@ -47,6 +48,7 @@ import { PropertyCard } from '../components/PropertyCard';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
+import { matchesPublicSearch } from '../utils/publicPropertySearch';
 import { deriveCascade, EMPTY_CASCADE, chooseType, chooseTransaction, chooseLocation, publicAvailableRows, type Cascade, type PropertyType, type Transaction, type FitOut } from '../utils/homeSearchCascade';
 
 const HOME_BATCH_SIZE = 12;
@@ -256,18 +258,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       if (maxBudget != null && (!Number.isFinite(amt) || amt <= 0 || amt > maxBudget)) return false;
 
       if (q) {
-        const haystack = [
+        const matched = matchesPublicSearch(q, [
           p.propertyCode,
           p.projectName,
           p.location,
+          canonicalizeLocation(p.location),
           p.propertyType,
+          p.subType || '',
           p.tab,
           p.bhk || '',
           p.furnishing || '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!q.split(/\s+/).every(term => haystack.includes(term))) return false;
+        ]);
+        if (!matched) return false;
       }
 
       return true;
@@ -900,7 +902,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <h2 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">Commercial marketplace &amp; tools</h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Explore flexible workspaces, video reels, post-lease services, and investment calculators.</p>
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => setRoute('flex')}
@@ -936,14 +938,36 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setRoute('explore')}
+            onClick={() => setRoute('compare')}
             className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
           >
             <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
               <MapPin className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
-              Map &amp; Compare
+              Compare Properties{compareIds.length > 0 ? ` (${compareIds.length})` : ''}
             </span>
-            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Micro-market zones &amp; side-by-side specs</span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Side-by-side built-up PSF &amp; commercial terms</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('brokerage-calc')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Calculator className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Commercial Calculators
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Yield, lease-vs-buy, escalation &amp; occupancy cost</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('pune-intel')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <ClipboardList className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Market Intelligence
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Pune micro-market built-up PSF benchmarks</span>
           </button>
         </div>
       </section>
@@ -966,6 +990,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button type="button" onClick={() => setRoute('shorts')} className="block min-h-11 text-left text-sm hover:underline">TLC Shorts &amp; Reels</button>
             <button type="button" onClick={() => setRoute('services')} className="block min-h-11 text-left text-sm hover:underline">Commercial services</button>
             <button type="button" onClick={() => setRoute('compare')} className="block min-h-11 text-left text-sm hover:underline">Compare properties</button>
+            <button type="button" onClick={() => setRoute('brokerage-calc')} className="block min-h-11 text-left text-sm hover:underline">Calculators</button>
+            <button type="button" onClick={() => setRoute('pune-intel')} className="block min-h-11 text-left text-sm hover:underline">Market intelligence</button>
             <button type="button" onClick={() => startUploadProperty(null)} className="block min-h-11 text-left text-sm hover:underline">List property free</button>
             <a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">Send requirement</a>
           </div>

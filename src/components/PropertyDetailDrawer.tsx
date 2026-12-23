@@ -29,6 +29,7 @@ import {
 } from '../utils/calculations';
 import { getCanonicalPropertyUrl } from '../utils/whatsapp';
 import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
+import { publicDetailMap } from '../utils/publicDetailDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
 import { canApprovePublish } from '../utils/permissions';
 import { ArchitecturalMediaShowcase } from './ArchitecturalMediaShowcase';
@@ -60,6 +61,8 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
     portalView,
     centralMediaLibrary,
     projects,
+    properties,
+    inventoryLoadError,
     openPropertyPage,
     openProjectPage,
     myReferralToken,
@@ -147,8 +150,11 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
   );
 
   const mapsQuery = encodeURIComponent(`${property.projectName} ${property.location} Pune`);
-  const mapsUrl =
-    property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
+  const safeMap = isStaff ? null : publicDetailMap(property, properties, inventoryLoadError);
+  const mapsUrl = isStaff
+    ? (property.googleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`)
+    : safeMap?.url ?? null;
+  const mapsLabel = isStaff ? 'Open Micro-Market on Google Maps' : safeMap?.label;
 
   // Build dynamic specification rows strictly from available actual data
   const specRows: { label: string; value: string }[] = [];
@@ -296,7 +302,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
             <button
               type="button"
               onClick={handleCopyCanonicalUrl}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
             >
               {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">{copiedLink ? 'Link Copied' : 'Copy Link'}</span>
@@ -308,7 +314,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
                 onClose();
                 openPropertyPage(property);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold transition-colors"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
             >
               <span>Open Full Page</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -318,7 +324,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close quick view"
-              className="p-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -529,6 +535,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
                 sticky={false}
                 onShareWhatsApp={() => onShareWhatsApp(property)}
                 mapsUrl={mapsUrl}
+                mapsLabel={mapsLabel}
                 canonicalUrl={canonicalUrl}
               />
 
@@ -564,7 +571,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
                       onClose();
                       openProjectPage(matchedProject);
                     }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+                    className="w-full inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
                   >
                     <span>Explore All Units in {matchedProject.officialName}</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
