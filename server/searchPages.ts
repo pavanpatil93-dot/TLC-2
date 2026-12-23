@@ -21,7 +21,7 @@ export async function directoryLinks(db: TlcDataRepository, kind: 'properties' |
 
 export async function sitemap(db: TlcDataRepository) {
   const [properties, projects] = await Promise.all([directoryLinks(db,'properties'), directoryLinks(db,'projects')]);
-  const paths = new Set(['/', '/properties', '/projects', ...properties.map(x => x.path), ...projects.map(x => x.path)]);
+  const paths = new Set(['/', '/properties', '/projects', '/shorts', ...properties.map(x => x.path), ...projects.map(x => x.path)]);
   return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
     Array.from(paths, path => '<url><loc>' + escapeHtmlAttr(site + path) + '</loc></url>').join('\n') + '\n</urlset>';
 }

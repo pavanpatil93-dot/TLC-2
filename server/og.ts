@@ -19,6 +19,7 @@ export interface OgPageMetadata {
   canonicalUrl: string;
   type: 'website' | 'article';
   noIndex?: boolean;
+  structuredData?: Record<string, unknown>;
 }
 
 export function slugifyText(input: string): string {
@@ -171,7 +172,13 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
   let out = html
     .replace(/<title>[\s\S]*?<\/title>/gi, '')
     .replace(/<meta\s+[^>]*(?:name=["'](?:description|twitter:[^"']+|robots)["']|property=["']og:[^"']+["'])[^>]*>/gi, '')
-    .replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>/gi, '');
+    .replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<script\s+[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, '');
+
+  const safeJsonLd =
+    !meta.noIndex && meta.structuredData
+      ? `<script type="application/ld+json">${JSON.stringify(meta.structuredData).replace(/</g, '\\u003c')}</script>`
+      : '';
 
   const extraTags = [
     meta.noIndex ? '<meta name="robots" content="noindex" />' : '',
@@ -188,7 +195,8 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     `<meta name="twitter:title" content="${safeTitle}" />`,
     `<meta name="twitter:description" content="${safeDesc}" />`,
     `<meta name="twitter:image" content="${safeImg}" />`,
-  ].join('\n    ');
+    safeJsonLd,
+  ].filter(Boolean).join('\n    ');
 
   return out.replace(/<\/head>/i, () => `    ${extraTags}\n  </head>`);
 }
@@ -351,12 +359,39 @@ export async function buildOgMetadataForRoutePath(
         ]
           .filter(Boolean)
           .join(' · ');
+        const publicCode = encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase());
+        const canonicalPropUrl = `${origin}/properties/${publicCode}`;
+        const propImageUrl = `${origin}/api/og/image/property/${publicCode}`;
         return {
           title,
           description: desc,
-          imageUrl: origin + "/api/og/image/property/" + encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase()),
-          canonicalUrl: origin + "/properties/" + encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase()),
+          imageUrl: propImageUrl,
+          canonicalUrl: canonicalPropUrl,
           type: 'website',
+          structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'RealEstateListing',
+            name: title,
+            description: desc,
+            url: canonicalPropUrl,
+            image: propImageUrl,
+            address: {
+              '@type': 'PostalAddress',
+              addressLocality: prop.location,
+              addressRegion: 'Maharashtra',
+              addressCountry: 'IN',
+            },
+            ...(amount > 0 && prop.priceMode !== 'on-request'
+              ? {
+                  offers: {
+                    '@type': 'Offer',
+                    price: amount,
+                    priceCurrency: 'INR',
+                    availability: 'https://schema.org/InStock',
+                  },
+                }
+              : {}),
+          },
         };
       }
     } catch {
@@ -387,12 +422,29 @@ export async function buildOgMetadataForRoutePath(
       }
       const prj = findProjectBySlugOrId(projects, slugOrId);
       if (prj) {
+        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
+        const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
+        const projDesc = [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · ');
         return {
           title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
-          description: [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '),
-          imageUrl: origin + "/api/og/image/project/" + encodeURIComponent(prj.id),
-          canonicalUrl: origin + "/projects/" + encodeURIComponent(prj.id),
+          description: projDesc,
+          imageUrl: projImageUrl,
+          canonicalUrl: canonicalProjUrl,
           type: 'website',
+          structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'Place',
+            name: prj.officialName,
+            description: projDesc,
+            url: canonicalProjUrl,
+            image: projImageUrl,
+            address: {
+              '@type': 'PostalAddress',
+              addressLocality: prj.locality,
+              addressRegion: 'Maharashtra',
+              addressCountry: 'IN',
+            },
+          },
         };
       }
     } catch {

@@ -1,5 +1,6 @@
 import { CrmLead, InventoryTab, PropertyItem, StandardTransactionType } from '../types/tlc';
 import { isClosedOrArchived, parseCurrencyInput, primaryAmountForProperty, resolveStandardTransactionType } from './calculations';
+import { isPricePrivate } from './publicPrice';
 
 export type LocationMatchType = 'EXACT' | 'NEARBY' | 'OTHER' | 'MISSING';
 
@@ -151,7 +152,7 @@ export interface MatchBreakdown {
 
 export interface ParsedRequirement {
   rawText: string;
-  transaction: 'Lease' | 'Sale' | 'Any';
+  transaction: 'Lease' | 'Sale' | 'Pre-Leased' | 'Any';
   portfolio: 'Commercial' | 'Residential' | 'Any';
   locations: string[];
   targetAreaSqFt: number | null;
@@ -159,15 +160,41 @@ export interface ParsedRequirement {
   furnishingHint: string | null;
 }
 
-export function parseClientRequirementText(text: string): ParsedRequirement {
-  const lower = (text || '').toLowerCase();
+const DEVANAGARI_LOCATION_PATTERNS: Array<[RegExp, string]> = [
+  [/खराडी/, 'Kharadi'],
+  [/बाणेर|बानेर/, 'Baner'],
+  [/हिंजवडी|हिंजेवाड़ी/, 'Hinjewadi'],
+  [/विमान\s*नगर/, 'Viman Nagar'],
+  [/कोरेगाव\s*पार्क/, 'Koregaon Park'],
+  [/कल्याणी\s*नगर/, 'Kalyani Nagar'],
+  [/मगरपट्टा/, 'Magarpatta'],
+  [/हडपसर/, 'Hadapsar'],
+  [/शिवाजीनगर/, 'Shivajinagar'],
+  [/वाकड/, 'Wakad'],
+  [/बालेवाडी/, 'Balewadi'],
+  [/औंध/, 'Aundh'],
+];
 
-  let transaction: 'Lease' | 'Sale' | 'Any' = 'Any';
-  if (/\b(lease|rent|rental|on rent)\b/.test(lower)) transaction = 'Lease';
-  else if (/\b(buy|sale|purchase|outright|resale|pre-leased|invest)\b/.test(lower)) transaction = 'Sale';
+function normalizeDevanagariDigitsLocal(input: string): string {
+  const digits = '०१२३४५६७८९';
+  return input.replace(/[०-९]/g, (d) => String(digits.indexOf(d)));
+}
+
+export function parseClientRequirementText(text: string): ParsedRequirement {
+  const normalizedText = normalizeDevanagariDigitsLocal(text || '');
+  const lower = normalizedText.toLowerCase();
+
+  let transaction: 'Lease' | 'Sale' | 'Pre-Leased' | 'Any' = 'Any';
+  if (/\b(?:pre[\s-]*leased|preleased|tenanted|lease\s+rental\s+discount)\b|रनिंग\s*टेनंट/.test(lower)) {
+    transaction = 'Pre-Leased';
+  } else if (/\b(lease|rent|rental|on rent|kiraye|bhadyane)\b|किराए|किराया|भाड्याने|भाडे/.test(lower)) {
+    transaction = 'Lease';
+  } else if (/\b(buy|sale|purchase|outright|resale|invest)\b|खरेदी|विकत|बिक्री/.test(lower)) {
+    transaction = 'Sale';
+  }
 
   let portfolio: 'Commercial' | 'Residential' | 'Any' = 'Any';
-  if (/\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park)\b/.test(lower)) {
+  if (/\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park|coworking|co-working|warehouse|industrial|clinic|restaurant|cafe)\b|ऑफिस|कार्यालय|दुकान|गोदाम/.test(lower)) {
     portfolio = 'Commercial';
   } else if (/\b(bhk|flat|apartment|villa|bungalow|residential|penthouse)\b/.test(lower)) {
     portfolio = 'Residential';
@@ -179,24 +206,32 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
       locationsSet.add(canonical);
     }
   }
+  for (const [regex, canonical] of DEVANAGARI_LOCATION_PATTERNS) {
+    if (regex.test(normalizedText)) {
+      locationsSet.add(canonical);
+    }
+  }
 
-  // Extract area (e.g., 1500 sq ft, 2500 sqft, 40 workstations -> ~40*50=2000 sq ft)
+  // Extract area (e.g., 1500 sq ft, 2500 sqft, 40 workstations -> ~40*55=2200 sq ft)
   let targetAreaSqFt: number | null = null;
-  const areaMatch = lower.match(/(\d[\d,]*)\s*(?:sq\.?\s*ft|sqft|sft)/);
+  const areaMatch = lower.match(/(\d[\d,]*)\s*(?:sq\.?\s*ft|sqft|sft|चौरस\s*फूट|वर्ग\s*फुट)/);
   if (areaMatch) {
     targetAreaSqFt = Number(areaMatch[1].replace(/,/g, ''));
   } else {
-    const seatMatch = lower.match(/(\d+)\s*(?:seating|seats|workstations|pax)/);
+    const seatMatch = lower.match(/(\d+)\s*(?:seating|seats|workstations|pax|वर्कस्टेशन)/);
     if (seatMatch) {
       targetAreaSqFt = Number(seatMatch[1]) * 55;
     }
   }
 
-  // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000)
+  // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000, लाख, करोड़, कोटी)
   let targetBudget: number | null = null;
-  const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k)\b/);
+  const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)\b/);
   if (budgetMatch) {
-    targetBudget = parseCurrencyInput(`${budgetMatch[1]} ${budgetMatch[2]}`);
+    const unit = budgetMatch[2]
+      .replace(/लाख/, 'lac')
+      .replace(/करोड़|कोटी/, 'cr');
+    targetBudget = parseCurrencyInput(`${budgetMatch[1]} ${unit}`);
   } else {
     const rawNumMatch = lower.match(/(?:budget|under|upto|up to|max)\s*(?:rs\.?|inr|₹)?\s*(\d{5,9})/);
     if (rawNumMatch) {
@@ -235,19 +270,23 @@ export function matchPropertiesForRequirement(
     if (req.portfolio !== 'Any' && prop.portfolio !== req.portfolio) continue;
 
     // Transaction filter if explicitly known
+    const stdTx = resolveStandardTransactionType(prop.transactionType, prop.tab);
     const isPropLease =
       prop.tab === InventoryTab.OFFICE_LEASE ||
       prop.tab === InventoryTab.SHOP_LEASE ||
-      prop.tab === InventoryTab.RESIDENTIAL_RENT;
+      prop.tab === InventoryTab.RESIDENTIAL_RENT ||
+      stdTx === StandardTransactionType.LEASE;
+    if (req.transaction === 'Pre-Leased' && stdTx !== StandardTransactionType.PRE_LEASED_SALE) continue;
     if (req.transaction === 'Lease' && !isPropLease) continue;
-    if (req.transaction === 'Sale' && isPropLease) continue;
+    if (req.transaction === 'Sale' && (isPropLease || stdTx === StandardTransactionType.PRE_LEASED_SALE)) continue;
 
     let score = 0;
     const reasons: string[] = [];
     const mismatchNotes: string[] = [];
 
-    // 1. Price / Budget weight: 30
-    const amount = primaryAmountForProperty(prop);
+    // 1. Price / Budget weight: 30 (never use private on-request prices for budget qualification)
+    const pricePrivate = isPricePrivate(prop);
+    const amount = pricePrivate ? 0 : primaryAmountForProperty(prop);
     if (req.targetBudget && req.targetBudget > 0 && amount > 0) {
       const ratio = amount / req.targetBudget;
       const maxAllowed = 1 + tolerancePercent / 100;
@@ -266,7 +305,7 @@ export function matchPropertiesForRequirement(
     } else if (amount > 0) {
       score += 18;
     } else if (req.targetBudget && req.targetBudget > 0) {
-      mismatchNotes.push('Asking price unverified; budget fit unknown');
+      mismatchNotes.push(pricePrivate ? 'Price on request; verify commercial fit' : 'Asking price unverified; budget fit unknown');
     }
 
     // 2. Area / Size weight: 25
@@ -351,7 +390,8 @@ export function matchPropertiesForLead(properties: PropertyItem[], lead: CrmLead
     parsed.targetAreaSqFt = lead.carpetSqFt;
   }
   parsed.portfolio = lead.segment;
-  if (lead.transaction === 'Lease') parsed.transaction = 'Lease';
+  if (lead.transaction === 'Pre-Leased') parsed.transaction = 'Pre-Leased';
+  else if (lead.transaction === 'Lease') parsed.transaction = 'Lease';
   else parsed.transaction = 'Sale';
 
   const leadLocs = lead.location

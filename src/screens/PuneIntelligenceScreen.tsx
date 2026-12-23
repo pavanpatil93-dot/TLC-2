@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArchiveStatus, AvailabilityStatus, PropertyItem, StandardTransactionType, VerificationStatus } from '../types/tlc';
+import { ArchiveStatus, AvailabilityStatus, PropertyItem, StandardTransactionType, UserRole, VerificationStatus } from '../types/tlc';
 import {
   calculateEscalatedRent,
   calculateGrossYield,
@@ -75,7 +75,10 @@ function summarizeMarkets(properties: PropertyItem[], transaction: MarketTransac
 }
 
 export const PuneIntelligenceScreen: React.FC = () => {
-  const { properties, metroStations, inventoryLoadError, isStaffSession, portalView } = useTlcStore();
+  const { properties, metroStations, inventoryLoadError, isStaffSession, isAuthenticated, activeAccount, portalView } = useTlcStore();
+  const canUseMarketingGenerator =
+    (isStaffSession && portalView === 'admin') ||
+    (isAuthenticated && activeAccount.role === UserRole.BROKER && activeAccount.status === 'Active');
 
   const [tab, setTab] = useState<'markets' | 'metro' | 'roi'>('markets');
   const [marketSearch, setMarketSearch] = useState('');
@@ -330,7 +333,27 @@ export const PuneIntelligenceScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
+            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Locality-Wise Benchmarks</div>
+            {(() => {
+              const rows = summarizeLocalityBenchmarks(evidenceInventory).slice(0, 6);
+              if (rows.length === 0) {
+                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified locality benchmarks with public built-up rates yet.</p>;
+              }
+              return rows.map((row) => (
+                <div key={`${row.location}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] dark:border-[#232A30] last:border-0">
+                  <span className="truncate">{row.location} · {row.transaction}</span>
+                  <span className="font-mono-num font-medium shrink-0">
+                    {row.suppressed || row.medianAskingBuiltUpPsf == null
+                      ? `Insufficient data (${row.sampleSize})`
+                      : `₹${Math.round(row.medianAskingBuiltUpPsf).toLocaleString('en-IN')}/sf (${row.sampleSize})`}
+                  </span>
+                </div>
+              ));
+            })()}
+          </div>
+
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
             <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Building-Wise Benchmarks</div>
             {(() => {
@@ -390,7 +413,7 @@ export const PuneIntelligenceScreen: React.FC = () => {
           </div>
         </div>
       </section>}
-      {isStaffSession && portalView === 'admin' && <TlcMarketingGeneratorPanel />}
+      {canUseMarketingGenerator && <TlcMarketingGeneratorPanel />}
     </div>
   );
 };

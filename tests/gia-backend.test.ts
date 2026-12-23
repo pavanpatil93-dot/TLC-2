@@ -278,8 +278,28 @@ test('technical SEO meta/noindex rules distinguish public indexable pages from p
   const xml = await sitemap(repoWithNonPublic);
   assert.ok(xml.includes('/projects/' + project.id));
   assert.ok(xml.includes('/properties/cp-fixture'));
+  assert.ok(xml.includes('/shorts'));
   assert.ok(!xml.includes('prj-archived'));
   assert.ok(!xml.includes('prj-pending'));
   assert.ok(!xml.includes('cp-pend'));
+
+  assert.ok(publicProjMeta.structuredData);
+  const projHtml = injectOgMetaIntoHtml('<html><head><title>TLC</title></head><body></body></html>', publicProjMeta);
+  assert.match(projHtml, /application\/ld\+json/);
+  assert.doesNotMatch(projHtml, /PRIVATE_/);
+
+  const publicPropMeta = await buildOgMetadataForRoutePath('/properties/cp-fixture', req, config, { ...db, getPropertyByIdOrCode: async () => listing } as any, sheet);
+  assert.ok(publicPropMeta?.structuredData);
+  assert.equal((publicPropMeta.structuredData as { offers?: { price?: number } }).offers?.price, 40000);
+
+  const privatePropMeta = await buildOgMetadataForRoutePath('/properties/cp-fixture', req, config, { ...db, getPropertyByIdOrCode: async () => ({ ...listing, priceMode: 'on-request' }) } as any, sheet);
+  assert.ok(privatePropMeta?.structuredData);
+  assert.equal((privatePropMeta.structuredData as Record<string, unknown>).offers, undefined);
+  const privPropHtml = injectOgMetaIntoHtml('<html><head><title>TLC</title></head><body></body></html>', privatePropMeta!);
+  assert.match(privPropHtml, /RealEstateListing/);
+  assert.doesNotMatch(privPropHtml, /PRIVATE_|9822|40000/);
+
+  const noIndexHtml = injectOgMetaIntoHtml('<html><head><title>TLC</title></head><body></body></html>', { ...publicProjMeta, noIndex: true });
+  assert.doesNotMatch(noIndexHtml, /application\/ld\+json/);
 });
 

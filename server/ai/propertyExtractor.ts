@@ -16,6 +16,7 @@ import {
 } from './security.js';
 import {
   AiModuleError,
+  COMMERCIAL_ASSET_CLASSES,
   type CommercialAssetClass,
   type ConfidenceLevel,
   type DuplicateCandidate,
@@ -35,7 +36,7 @@ const PROPERTY_EXTRACTION_SCHEMA: Record<string, unknown> = {
     transactionType: { type: ['string', 'null'], enum: ['Lease', 'Sale', 'Pre-Leased Sale', null] },
     assetClass: {
       type: ['string', 'null'],
-      enum: ['Office', 'Shop', 'Showroom', 'Warehouse', 'Industrial', 'Commercial Land', 'Hospitality', 'Pre-Leased', null],
+      enum: [...COMMERCIAL_ASSET_CLASSES, null],
     },
     propertyType: { type: ['string', 'null'] },
     subType: { type: ['string', 'null'] },
@@ -155,7 +156,7 @@ function resolveTab(
   if (tx === 'Pre-Leased Sale' || assetClass === 'Pre-Leased') {
     return InventoryTab.PRE_LEASED;
   }
-  const isRetail = assetClass === 'Shop' || assetClass === 'Showroom';
+  const isRetail = assetClass === 'Shop' || assetClass === 'Showroom' || assetClass === 'Food & Beverage';
   if (tx === 'Lease') {
     return isRetail ? InventoryTab.SHOP_LEASE : InventoryTab.OFFICE_LEASE;
   }
@@ -228,13 +229,31 @@ function detectAssetClass(text: string): {
   if (/\b(?:hotel|hospitality|resort|guest\s*house|banquet|service\s*apartment)\b|होटल|हॉस्पिटॅलिटी/i.test(text)) {
     return { assetClass: 'Hospitality', propertyType: 'Hospitality' };
   }
+  if (/\b(?:co-?working|flexible\s*workspace|managed\s*office|flex\s*space|hot\s*desk|private\s*cabin)\b|को-?वर्किंग/i.test(text)) {
+    return { assetClass: 'Coworking', propertyType: 'Coworking / Flexible Workspace' };
+  }
+  if (/\b(?:food\s*(?:&|and)?\s*beverage|f\s*&\s*b|restaurant|cafe|cloud\s*kitchen|qsr|bakery|bar|pub|lounge)\b|रेस्टॉरंट|कॅफे|हॉटेल/i.test(lower)) {
+    return { assetClass: 'Food & Beverage', propertyType: 'Food & Beverage' };
+  }
+  if (/\b(?:healthcare|wellness|clinic|hospital|diagnostic|pathology|dental|pharma|salon|spa)\b|क्लिनिक|हॉस्पिटल|दवाखाना/i.test(lower)) {
+    return { assetClass: 'Healthcare / Wellness', propertyType: 'Healthcare / Wellness' };
+  }
+  if (/\b(?:education|institutional|school|college|coaching|training\s*cent(?:re|er)|academy|university)\b|शाळा|महाविद्यालय|क्लासेस/i.test(lower)) {
+    return { assetClass: 'Education / Institutional', propertyType: 'Education / Institutional' };
+  }
+  if (/\b(?:data\s*cent(?:re|er)|r\s*&\s*d\s*lab|studio|gym|fitness|cold\s*chain|specialized\s*commercial)\b/i.test(lower)) {
+    return { assetClass: 'Specialized Commercial', propertyType: 'Specialized Commercial' };
+  }
+  if (/\b(?:entire\s*building|full\s*building|standalone\s*building|commercial\s*(?:building|development|tower|complex)|bts\s*building)\b/i.test(lower)) {
+    return { assetClass: 'Commercial Building', propertyType: 'Commercial Building' };
+  }
   if (/\b(?:showroom|corner\s*retail|automobile\s*display)\b|शोरूम/i.test(text)) {
     return { assetClass: 'Showroom', propertyType: 'Showroom' };
   }
-  if (/\b(?:shop|retail|store|outlet|boutique|salon|cafe|restaurant)\b|दुकान/i.test(lower)) {
+  if (/\b(?:shop|retail|store|outlet|boutique)\b|दुकान/i.test(lower)) {
     return { assetClass: 'Shop', propertyType: 'Retail Shop' };
   }
-  if (/\b(?:office|workstation|it\s*park|commercial\s*space|co-?working)\b|ऑफिस|कार्यालय/i.test(text)) {
+  if (/\b(?:office|workstation|it\s*park|commercial\s*space)\b|ऑफिस|कार्यालय/i.test(text)) {
     return { assetClass: 'Office', propertyType: 'Office' };
   }
   return { assetClass: null, propertyType: null };
@@ -645,16 +664,7 @@ function normalizeModelExtractedData(raw: Record<string, unknown>, rawWorkingTex
   data: ExtractedPropertyData;
   detectedLanguage: SupportedLanguage;
 } {
-  const validAssetClasses = new Set<CommercialAssetClass>([
-    'Office',
-    'Shop',
-    'Showroom',
-    'Warehouse',
-    'Industrial',
-    'Commercial Land',
-    'Hospitality',
-    'Pre-Leased',
-  ]);
+  const validAssetClasses = new Set<CommercialAssetClass>(COMMERCIAL_ASSET_CLASSES);
   const validTx = new Set(['Lease', 'Sale', 'Pre-Leased Sale']);
   const validFurnishing = new Set<string>(Object.values(FurnishingType));
   const validGrades = new Set(['Grade A+', 'Grade A', 'Grade B', 'Boutique']);
