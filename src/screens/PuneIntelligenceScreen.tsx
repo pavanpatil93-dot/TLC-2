@@ -11,6 +11,7 @@ import {
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
 import { TlcMarketingGeneratorPanel } from '../components/TlcMarketingGeneratorPanel';
+import { isPricePrivate } from '../utils/publicPrice';
 import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import {
   summarizeCategoryBenchmarks,
@@ -35,7 +36,7 @@ function eligibleInventory(property: PropertyItem): boolean {
     property.availabilityStatus === AvailabilityStatus.AVAILABLE &&
     property.archiveStatus === ArchiveStatus.ACTIVE &&
     !property.sourceMissingFromMasterSheet &&
-    (property.priceMode === 'public' || property.priceMode === undefined);
+    !isPricePrivate(property);
 }
 
 function askingRate(property: PropertyItem): number | null {
