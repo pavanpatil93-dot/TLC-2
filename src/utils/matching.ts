@@ -237,7 +237,10 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
   }
 
   let portfolio: 'Commercial' | 'Residential' | 'Any' = 'Any';
-  if (/\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park|coworking|co-working|warehouse|godown|logistics|industrial|gala|factory|shed|midc|land|plot|hospitality|hotel|resort|clinic|hospital|wellness|education|school|college|coaching|institute|restaurant|cafe|data center|studio|lab)\b|ऑफिस|कार्यालय|दुकान|गोदाम/.test(lower)) {
+  if (
+    transaction === 'Pre-Leased' ||
+    /\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park|coworking|co-working|warehouse|godown|logistics|industrial|gala|factory|shed|midc|land|plot|hospitality|hotel|resort|clinic|hospital|wellness|education|school|college|coaching|institute|restaurant|cafe|data center|studio|lab)\b|ऑफिस|कार्यालय|दुकान|गोदाम/.test(lower)
+  ) {
     portfolio = 'Commercial';
   } else if (/\b(bhk|flat|apartment|villa|bungalow|residential|penthouse)\b/.test(lower)) {
     portfolio = 'Residential';
@@ -271,7 +274,7 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
     }
   }
 
-  // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000, लाख, करोड़, कोटी)
+  // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000, ₹75,000, लाख, करोड़, कोटी)
   let targetBudget: number | null = null;
   const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)\b/);
   if (budgetMatch) {
@@ -280,16 +283,22 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
       .replace(/करोड़|कोटी/, 'cr');
     targetBudget = parseCurrencyInput(`${budgetMatch[1]} ${unit}`);
   } else {
-    const rawNumMatch = lower.match(/(?:budget|under|upto|up to|max)\s*(?:rs\.?|inr|₹)?\s*(\d{5,9})/);
+    const rawNumMatch = lower.match(/(?:budget|under|upto|up to|max)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]{3,11})\b/);
     if (rawNumMatch) {
-      targetBudget = Number(rawNumMatch[1]);
+      const parsedRaw = Number(rawNumMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(parsedRaw) && parsedRaw >= 5000) {
+        targetBudget = parsedRaw;
+      }
     }
   }
 
   let furnishingHint: string | null = null;
-  if (lower.includes('furnished') && !lower.includes('unfurnished')) furnishingHint = 'Furnished';
-  else if (lower.includes('bare shell')) furnishingHint = 'Bare Shell';
-  else if (lower.includes('warm shell')) furnishingHint = 'Warm Shell';
+  if (/\bplug\s*(?:&|and)\s*play\b/.test(lower)) furnishingHint = 'Plug & Play';
+  else if (/\bsemi[\s-]*furnished\b/.test(lower)) furnishingHint = 'Semi-Furnished';
+  else if (/\bunfurnished\b/.test(lower)) furnishingHint = 'Unfurnished';
+  else if (/\bbare\s*shell\b/.test(lower)) furnishingHint = 'Bare Shell';
+  else if (/\bwarm\s*shell\b/.test(lower)) furnishingHint = 'Warm Shell';
+  else if (/\bfurnished\b/.test(lower)) furnishingHint = 'Furnished';
 
   return {
     rawText: text,
