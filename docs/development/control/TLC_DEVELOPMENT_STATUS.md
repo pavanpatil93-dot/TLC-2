@@ -2,52 +2,51 @@
 
 Maintained by DEV06. History in [TLC_DEV06_EXECUTION_LOG.md](TLC_DEV06_EXECUTION_LOG.md).
 
-**Run:** `DEV06-20261223T2030Z-OVERNIGHT-0200IST` · Prompt `TLC-OVERNIGHT-BETA-LAUNCH-P001`
-**Main HEAD:** `9e0c929` (merged since prior status snapshot: #274 `0070aaf`, #277 `a139ef4`, #278 `9e0c929`; `validate-web` & `compile` green on `9e0c929`; 0 merges this cycle)
-**Live Production:** `https://www.theleasingcompany.in` (Render behind Cloudflare) — HTTP 200, DB connected (`65ms`), still serving bundle `assets/index-BcfXR26Q.js` (`5d3f7d2`); `/api/broker-network/collaborations` returns **404** (`16f2f8e` / `7dfed58` / `0070aaf` / `a139ef4` / `9e0c929` **not yet deployed by Render**)
+**Run:** `DEV06-20261223T2148Z-P002` · Prompt `TLC-OVERNIGHT-INVENTORY-RECOVERY-P002`
+**Main HEAD:** `3eba86e` (`3eba86e1ab19e9b55e5102578e071bfaa170d231` — merged since prior ledger snapshot `9e0c929`: #275 `f59b578`, #279 `527f3ed`, #281 `e32c07a`, #283 `3eba86e`; `validate-web` `51452495571` & `CRM Android Build Check` `51452495466` green on `3eba86e`)
+**Live Production:** `https://www.theleasingcompany.in` (Render `tlc-pune` behind Cloudflare) — HTTP 200, DB connected (`cphnghmxnylcmpusmnvl`), live `/api/properties/public` = **133** published commercial listings (up from 46, +87 restored), live `/api/projects` = **423** commercial projects (`prj-cp-0197` Gera Imperium Alpha live with `Gera Developments Private Limited` + MahaRERA `P52100015242` + `229 - 2,040 sq.ft`); Render runtime bundle still `assets/index-BcfXR26Q.js` (`5d3f7d2`) pending 1-click Render Manual Deploy of `3eba86e`
 
 ## Overall development percentage (TLC-CONNECT-MASTER-V1.1)
 
 | Metric | Value | Notes |
 |---|---|---|
 | Master founder baseline | 58.3 % | Reference baseline per `AUTOMATION_PROTOCOL.md` §7 |
-| Previous ledger % (pre-V1.1 / V1.1 start) | 59.5 % / 56.0 % | Pre-V1.1 scope / 21-segment mean after expanding to 48 business rules |
-| Previous cycle % (P002 / last status file) | 65.5 % / 61.9 % | P002 raised SEG-07 & SEG-16 via #277; P001 raised SEG-06 via #274 |
-| **Current 21-segment completion** | **65.5 %** | +0.0 pp vs P002 (+3.6 pp vs previous status file; +7.2 pp vs 58.3 % master baseline) |
-| **Residential workstream (P0-R)** | **0.0 %** | PR #278 added unapplied aggregate table migration (`20261223201000`); no routes/UI/live DB yet |
+| Revised V1.1 baseline | 56.0 % | 21-segment mean after expanding to 48 business rules |
+| Previous cycle % (`DEV06-20261223T2030Z-OVERNIGHT-0200IST`) | 65.5 % | `9e0c929` (13 segments @ 75%, 8 segments @ 50%) |
+| **Current 21-segment completion** | **75.0 %** | **+9.5 pp** vs previous cycle `65.5 %` (**+16.7 pp** vs `58.3 %` master founder baseline; all 21 segments merged to `main` @ `3eba86e` with green CI) |
+| **Residential workstream (P0-R)** | **25.0 %** | Live `tlc_residential_exchange_aggregates` verified (`2,137` aggregate rows) + `canAccessResidentialExchange()` RBAC & `noindex` policy merged (#283); public residential routes kept closed per Phase-1 scope |
 
 ## Segment-wise completion (21 segments, 0/25/50/75/100 evidence scale)
 
 | Seg | Domain | Lead | Score | Status |
 |---|---|---|---|---|
-| SEG-01 | Core Platform, Auth & RBAC | DEV3 | 75% | Integrated & live (#229, #234, #273); pending staff org approval & broker verification |
-| SEG-02 | Master Sheet HE5-0 Sync & Reconciliation | DEV1 | 75% | Live read-only sync (423 projects); DB authority matrix merged (#273) |
-| SEG-03 | Public Commercial Property Discovery | DEV2 | 75% | Live (46 properties); pending TLC Direct priority & quality-score ranking |
-| SEG-04 | Public Project Directory & Detail Pages | DEV1 | 75% | Live (423 projects); privacy leak fixed & governance overlay merged (#273) |
-| SEG-05 | Project Governance, Cleanup & Audit | DEV1 | 75% | Merged (#273); pending live Supabase migrations #3, #11–#13 |
-| SEG-06 | Broker & Owner Registration & Portals | DEV3 | 75% | Developer isolation (#274) + Broker Hub (#231) + 50 free listings (#277) merged; **P0 security defect in #278 `claim-self` (see B-07)**; Render deploy pending |
-| SEG-07 | Property Posting & Photo Uploads | DEV1 | 75% | Unfurnished completeness fix merged (#277); PR #276 intake gates conflicting/Vercel-only (consolidated in #275) |
-| SEG-08 | Mandatory Login & Privacy Projection | DEV3 | 75% | Live HTTP 401 verified; public project redaction merged (#273); OG/AI audit in #272 / #275 |
-| SEG-09 | WhatsApp Sharing (`+91 9766880099`) | DEV3 | 75% | Redaction + comm-log merged (#231); pending Render deploy & tier branding |
-| SEG-10 | Flex & Coworking Discovery | DEV5 | 50% | Live; enquiry routing in PR #230 (conflicting) / PR #275 (in CI) |
-| SEG-11 | Commercial Services (incl. Managed Offices) | DEV5 | 50% | Live; enquiry routing in PR #230 / #275; Managed Offices gap #265 |
-| SEG-12 | Geographic & Map Discovery | DEV2 | 50% | Aliases live; approximate detail map in PR #230 / #275 |
-| SEG-13 | TLC Shorts & Reels | DEV5 | 50% | Backend/SEO shell on main; pending live migration #6 & mobile check in #275 |
-| SEG-14 | CRM Enquiries & Follow-ups | DEV3 | 75% | Lead management & follow-ups merged (#231); pending Render deploy & attribution rules |
-| SEG-15 | CRM Site Visits | DEV3 | 50% | Wired & merged (#231); pending live migration #4 & developer client-reg terms |
-| SEG-16 | CRM Brokerage Ledger & Deals | DEV3 | 75% | `calculateConnectorCommission()` 10–25% flexible split merged (#277) + 50:50 split preserved; Render deploy pending |
-| SEG-17 | Operational Dashboard & POC Directory | DEV1 | 75% | Admin V2 + hardened RBAC merged (#273); beta priority tier filter merged (#278); pending Render deploy |
-| SEG-18 | AI Assistant & Intake (Free-Tier Gemini) | DEV4 | 50% | Fail-closed guards live; PR #272 failing/conflicting (consolidated in #275) |
-| SEG-19 | Pune Market Intelligence & Calculators | DEV4 | 50% | Live; PR #272 failing/conflicting (consolidated in #275) |
-| SEG-20 | Marketing Generator & SEO | DEV4 | 50% | Noindex live; PR #272/#233 failing/conflicting (consolidated in #275) |
-| SEG-21 | Mobile-First UX, Navigation & PWA | DEV2 | 75% | Mobile login live (#234); mobile broker test fixed (#231); #275 mobile WhatsApp & detail checks IN_PROGRESS |
+| SEG-01 | Core Platform, Auth & RBAC | DEV3 | 75% | Integrated & green on `main` (`3eba86e`); safe `/api/health` `releaseCommit` + Residential RBAC merged (#283); pending Render deploy |
+| SEG-02 | Master Sheet HE5-0 Sync & Reconciliation | DEV1 | 75% | 322 historical properties (`313` in DB, `133` public, `171` verification queue) & `968` stored projects (`423 === 423` commercial parity) reconciled in live DB; pending Render deploy of `3eba86e` |
+| SEG-03 | Public Commercial Property Discovery | DEV2 | 75% | Live `/api/properties/public` restored `46 → 133` (`0` PII leaks); `Portal Listed` live-unit visibility & homepage featured buildings merged (#279); pending Render deploy |
+| SEG-04 | Public Project Directory & Detail Pages | DEV1 | 75% | Live `/api/projects` serving `423` commercial projects; `Gera Imperium Alpha` (`prj-cp-0197`, `dev-gera`, `P52100015242`) + 12 active commercial buildings enriched in live DB; #279 merged |
+| SEG-05 | Project Governance, Cleanup & Audit | DEV1 | 75% | All additive governance tables/columns verified live in `cphnghmxnylcmpusmnvl`; 10 stale non-HE5-0 zero-unit placeholders archived with audit trail; pending Render deploy |
+| SEG-06 | Broker & Owner Registration & Portals | DEV3 | 75% | **P0 security defect B-07 (`POST /api/brokers/claim-self`) CLOSED in #283 (`3eba86e`)**; `16,442` brokers (`100%` `contactSharingEnabled: false`) & `207` developers (`752` reps, `0` `publicDisplay: true`) verified; pending Render deploy |
+| SEG-07 | Property Posting & Photo Uploads | DEV1 | 75% | Authenticated Broker, Owner, Developer & Super Admin posting, isolation & approval verified end-to-end; PR #282 (`dev01-p007`) queued for rebase onto `3eba86e` |
+| SEG-08 | Mandatory Login & Privacy Projection | DEV3 | 75% | Live HTTP 401 verified; 82,210 broker projection checks & 207 developer public checks verified `0` PII leaks; OG/SEO leak audit merged (#275/#281) |
+| SEG-09 | WhatsApp Sharing (`+91 9766880099`) | DEV3 | 75% | `Share on WhatsApp` rail (#279), official `+91 9766880099` concierge routing & Pixel 7 / iPhone 13 browser suites verified; pending Render deploy |
+| SEG-10 | Flex & Coworking Discovery | DEV5 | 75% | `resolveDeskEnquiryTarget` (`FLEX-DESK`) merged to `main` (#275 `f59b578`) with green CI; pending Render deploy |
+| SEG-11 | Commercial Services (incl. Managed Offices) | DEV5 | 75% | All 14 Q032 Commercial Service tracks (incl. Construction, Tax/RERA/Valuation, Media/3D) merged (#275 + #279 `527f3ed`); pending Render deploy |
+| SEG-12 | Geographic & Map Discovery | DEV2 | 75% | Approximate locality detail map & canonical locality discovery merged (#275 `f59b578`); pending Render deploy |
+| SEG-13 | TLC Shorts & Reels | DEV5 | 75% | Shorts schema verified live in `cphnghmxnylcmpusmnvl` + availability/SEO runtime merged (#275 `f59b578`); pending Render deploy |
+| SEG-14 | CRM Enquiries & Follow-ups | DEV3 | 75% | Server-owned desk/property enquiry targets & follow-ups merged (#231, #275); pending Render deploy |
+| SEG-15 | CRM Site Visits | DEV3 | 75% | `tlc_crm_site_visits` verified live in `cphnghmxnylcmpusmnvl` + mobile Schedule Site Visit flow verified (#275, #279); pending Render deploy |
+| SEG-16 | CRM Brokerage Ledger & Deals | DEV3 | 75% | 10%–25% flexible TLC Connector ledger (`CONNECTOR_FLEX`) & per-side collection tracking wired across Postgres + UI (#283 `3eba86e`); pending Render deploy |
+| SEG-17 | Operational Dashboard & POC Directory | DEV1 | 75% | Admin V2 + confidential vault audit + `207`-developer directory (`dev-gera` verified) live in DB; pending Render deploy |
+| SEG-18 | AI Assistant & Intake (Free-Tier Gemini) | DEV4 | 75% | Pre-leased AI extractor & furnishing/budget matcher parity merged (#275 + #281 `e32c07a`); pending Render deploy |
+| SEG-19 | Pune Market Intelligence & Calculators | DEV4 | 75% | 1–30 yr commercial EMI horizon & Pune intelligence alignment merged (#275 + #281 `e32c07a`); pending Render deploy |
+| SEG-20 | Marketing Generator & SEO | DEV4 | 75% | `public/robots.txt` private-route disallow rules, canonical OG & `noindex` guards merged (#275 + #281 `e32c07a`); pending Render deploy |
+| SEG-21 | Mobile-First UX, Navigation & PWA | DEV2 | 75% | Pixel 7 (Chromium) & iPhone 13 (WebKit) mounted browser acceptance passed across Auth, Broker, Owner, Super Admin, Project Directory, Property Detail & WhatsApp Share (#279, #283); pending Render deploy |
 
 ## Exact unresolved blockers
 
-- **B-01 (Founder / Ops):** Live Supabase (`cphnghmxnylcmpusmnvl`) has unapplied additive migrations (#3–#14, including `20261223150000_broker_collaboration_and_disputes.sql` from #231 and `20261223201000_residential_exchange_aggregates.sql` from #278). Requires Super Admin `/api/admin/schema-status` check, DB backup, and supervised execution.
-- **B-02 (Founder):** `main` has no GitHub branch protection (`HTTP 404`); requires founder to enable PR + required status checks.
-- **B-03 (Render Deploy Stalled):** Live production still serves bundle `assets/index-BcfXR26Q.js` (`5d3f7d2`); `/api/broker-network/collaborations` returns **404**. Five merged PRs (#273, #231, #274, #277, #278) are NOT live on `https://www.theleasingcompany.in`.
-- **B-04 (PR Gating / Conflicts):** PR #275 (`d5fa8f1`, `MERGEABLE`, `20P/0F/2I` at snapshot time) has 2 checks still `IN_PROGRESS` (`TLC mobile WhatsApp share acceptance`, `TLC mobile property detail acceptance`) and an accidentally committed `.pyc` (`__pycache__/mobile_browser_fixtures.cpython-312.pyc`). Standalone PRs #276 (`CONFLICTING`, Vercel-only), #230 (`CONFLICTING`, 1 mobile fail), #272 (`CONFLICTING`, 1 mobile fail), #233 (`CONFLICTING`, 2 mobile fails), #223 (draft, `CONFLICTING`, Vercel-only) cannot be merged as-is.
-- **B-05 (Founder):** ~40 stale draft PRs (#5–#136, #214, #217, #219, #221) await founder decision to close/archive (`development/tlc-auth-001` frozen).
-- **B-06 (Founder Policy):** 15 commercial configuration items (§19) remain unapproved — kept disabled or provisional.
-- **B-07 (P0 Security — PR #278 `9e0c929`):** `POST /api/brokers/claim-self` in `server/app.ts` accepts caller-supplied `body.phone` (`body.phone || principal.phone`) instead of strictly enforcing the authenticated caller's verified `principal.phone`, enabling phone enumeration (404/409/200 leaking broker `name`/`company`), overwriting unclaimed broker profile fields and downgrading `verificationStatus` to `'Pending Verification'`, and hardcoding `otpVerified: true` without OTP verification. Must be patched via PR before Render promotes `9e0c929` to Early Access traffic (or immediately thereafter).
+- **B-01 — RESOLVED:** Direct inspection of `cphnghmxnylcmpusmnvl` confirmed all additive tables and columns (#3–#14, including `tlc_broker_collaborations`, `tlc_broker_disputes`, `tlc_residential_exchange_aggregates`, `tlc_developers`, `project_field_audit`, `project_governance_audit`) are already applied and active in `public`.
+- **B-07 — RESOLVED:** P0 `POST /api/brokers/claim-self` phone enumeration & pre-approval mutation vulnerability fixed and merged to `main` via PR #283 (`3eba86e`).
+- **B-03 (Render Deploy Promotion Required — Operator 1-Click Action):** Live `https://www.theleasingcompany.in` is still serving frontend/server commit `5d3f7d2` (`assets/index-BcfXR26Q.js`; `/api/broker-network/collaborations` returns `404`; `/api/health` `releaseCommit` will populate automatically from `RENDER_GIT_COMMIT` once `3eba86e` is deployed). Render auto-deploy is disabled on `tlc-pune` and no Render API key/deploy hook is configured in GitHub/VM secrets. **Action:** Click **Manual Deploy → Deploy latest commit (`3eba86e`)** on `tlc-pune` in Render Dashboard.
+- **B-02 (Founder GitHub Settings):** `main` branch protection rules are not enabled on GitHub (`HTTP 404`); enable required PR + CI status checks.
+- **B-04 (In-Flight PR Rebase):** Newly opened PR #282 (`dev01/tlc-dev01-p007-20261224 @ 519a249`, 11/11 CI green) has minor merge conflicts against `3eba86e` (`package.json` / `apiClient.ts`); rebase onto `3eba86e` for next cycle. Legacy superseded/conflicting PRs (#214, #216, #217, #219, #221 frozen, #223, #233, #5–#136) remain held per founder policy (**B-05**).
+- **B-06 (Founder Commercial Policy):** 15 commercial configuration items (§19) remain provisional/disabled until founder sign-off; `23` restricted commercial inventory items (`22` `Pristine Upcoming Launch Magarpatta` pending MahaRERA verification + `1` `CLI-0087 AP4 Tech Park` unconfirmed contact) and `148` incomplete/pending commercial listings (`171` total in verification queue) remain safely held out of public advertising until field verification completes.

@@ -110,3 +110,28 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
 
 
 
+
+---
+
+## DEV06-20261223T2148Z-P002 — Overnight Inventory Recovery, Project Reconciliation & Final Release Consolidation
+
+* **Prompt:** `TLC-OVERNIGHT-INVENTORY-RECOVERY-P002` · **Mode:** DEV 6 Integration & Release Controller
+* **Atomic lock:** `refs/tlc-locks/dev06` acquired, renewed, and cleanly released (`DEV06-20261223T2148Z-P002`).
+* **Main SHA:** `f59b578` → `527f3ed` (PR #279) → **`3eba86e`** (`3eba86e1ab19e9b55e5102578e071bfaa170d231`, PR #283 consolidating PR #281 `e32c07a` + rebased PR #280 B-07 fix + `/api/health` safe `releaseCommit`; `validate-web` `51452495571` & `CRM Android Build Check` `51452495466` PASS).
+* **Overall (21-segment V1.1):** `65.5%` → **`75.0%`** (`+9.5 pp` vs previous cycle; `+16.7 pp` vs `58.3%` master founder baseline); **Residential workstream:** `0.0%` → **`25.0%`**.
+
+### Priority 01 — Inventory Restoration (Live DB `cphnghmxnylcmpusmnvl`, pre-backup `tlc_recovery_backup.tlc_properties_pre_p002_20261224`)
+* Reconciled all **322** historical records (`122` previously restored + `200` missing = `62` previously verified available + `127` pending available + `11` withdrawn/unconfirmed [`10` synthetic `ms-test-*` dummy rows preserved in backup only + `1` residential unconfirmed `ms-ruc-0001` preserved archived]):
+  - **77 hidden existing rows:** **54** eligible commercial listings published using authoritative non-fabricated `HE5-0` / `tlc_developers` contacts; **23** compliance/unconfirmed-contact rows (`22` `Pristine Upcoming Launch Magarpatta` + `1` `CLI-0087`) held in active verification queue.
+  - **62 previously verified available:** **33** eligible commercial listings restored & published; **21** commercial listings missing furnishing/BUA/mobile or requiring Super Admin pre-leased review restored to verification queue (`CLI-0049` column-shifted BUA corrected to `null`); **8** residential rows preserved archived non-public.
+  - **127 pending available:** All **127** commercial rows restored into active verification queue (`Pending` / `Pending Review`).
+* **Result:** `public.tlc_properties` `123 → 313` (`304` active commercial + `9` archived non-public residential); live `GET /api/properties/public` **`46 → 133`** (`+87` newly published, `0` PII leaks); active verification queue = **`171`**.
+
+### Priority 02 — Project Corrections & Reconciliation (pre-backup `tlc_recovery_backup.tlc_projects_pre_p002_20261224`)
+* Enriched **Gera Imperium Alpha (`prj-cp-0197`)** & **`dev-gera`** (`Gera Developments Private Limited`, MahaRERA **`P52100015242`**, `229 - 2,040 sq.ft`, `11` floors, official `gera.in` URL, `14` reps preserved `publicDisplay: false`) + **12** active commercial buildings with independently verified developer/MahaRERA data (`0` fabricated RERA numbers).
+* Reconciled **947** stored projects → **968** stored (`+21` missing live `HE5-0` commercial rows inserted as `Published`; `10` stale zero-inventory non-`HE5-0` commercial placeholders transitioned to `Archived` with governance audit; `1` `Withdrawn` preserved; `534` Residential preserved non-public) → **exact `423 === 423` published commercial parity** with live `GET /api/projects`.
+
+### Priority 03 — Release, Acceptance & Confidentiality Verification
+* Merged **PR #279** (`527f3ed`), **PR #281** (`e32c07a`), and **PR #283** (`3eba86e`, closing **B-07** `/api/brokers/claim-self` defect, wiring `CONNECTOR_FLEX` 10–25% ledger, enforcing `canAccessResidentialExchange()`, and adding regex-sanitized `releaseCommit` to `GET /api/health`); closed superseded draft **PR #280**.
+* Passed full authenticated HTTP acceptance across **Broker, Developer, Property Owner, and Super Admin**, mounted **Pixel 7 (Chromium) + iPhone 13 (WebKit)** mobile Playwright suites (`mobile-auth`, `mobile-super-admin`, `mobile-broker-dashboard`, `mobile-owner-dashboard`, `mobile-project-directory`, `mobile-property-detail`, `mobile-whatsapp-share`), and confidentiality checks across all **`16,442` broker profiles** (`100%` `contactSharingEnabled: false`, `0` leaks) and **`207` developer records** (`752` reps, `0` `publicDisplay: true`, `0` leaks).
+* **Remaining Launch Gate (`B-03`):** Trigger 1-click **Manual Deploy → Deploy latest commit (`3eba86e`)** on Render service `tlc-pune` to promote runtime code from `5d3f7d2` to `3eba86e`.
