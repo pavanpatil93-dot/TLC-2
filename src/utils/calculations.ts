@@ -228,10 +228,18 @@ export function calculateEscalatedRent(
   return rent;
 }
 
+export const MAX_PROPERTY_PHOTOS = 20;
+export const MIN_SUBMISSION_COMPLETENESS_PERCENT = 80;
+
 export interface CompletenessBreakdown {
   percent: number;
   completedFields: string[];
   missingFields: string[];
+}
+
+export interface SubmissionCompletenessResult extends CompletenessBreakdown {
+  minPercent: number;
+  ok: boolean;
 }
 
 export function computeDetailedCompleteness(property: PropertyItem): CompletenessBreakdown {
@@ -243,35 +251,54 @@ export function computeDetailedCompleteness(property: PropertyItem): Completenes
     else missing.push(name);
   };
 
-  evaluate('Project / Building', Boolean(property.projectName.trim()));
-  evaluate('Location', Boolean(property.location.trim()));
-  evaluate('Carpet Area', property.carpetAreaSqFt > 0);
-  evaluate('Unit Number', Boolean(property.unitNumber.trim() && property.unitNumber.trim() !== '-'));
-  evaluate('Photos', !!property.mediaItems?.length || property.images.length > 0);
+  const isPlotOrLand = /\b(?:plot|land)\b/i.test(property.propertyType ?? '');
 
-  const stdTx = resolveStandardTransactionType(property.transactionType, property.tab);
+  evaluate('Project / Building', Boolean((property.projectName ?? '').trim()));
+  evaluate('Location', Boolean((property.location ?? '').trim()));
+  evaluate('Carpet Area', (property.carpetAreaSqFt ?? 0) > 0);
+  if (!isPlotOrLand) {
+    const unitNum = (property.unitNumber ?? '').trim();
+    evaluate('Unit Number', Boolean(unitNum && unitNum !== '-'));
+  }
+  evaluate('Photos', Boolean(property.mediaItems?.length) || (property.images?.length ?? 0) > 0);
+
+  const stdTx = resolveStandardTransactionType(property.transactionType ?? '', property.tab);
   if (stdTx === StandardTransactionType.LEASE) {
-    evaluate('Monthly Rent', (property.rent ?? 0) > 0 || property.priceOrRent > 0);
-    evaluate('Deposit', (property.deposit ?? 0) > 0 || Boolean(property.depositText?.trim()));
+    evaluate('Monthly Rent', (property.rent ?? 0) > 0 || (property.priceOrRent ?? 0) > 0);
+    evaluate('Deposit', (property.deposit ?? 0) > 0 || Boolean((property.depositText ?? '').trim()));
   } else {
-    evaluate('Asking Price', (property.priceSale ?? 0) > 0 || property.priceOrRent > 0);
+    evaluate('Asking Price', (property.priceSale ?? 0) > 0 || (property.priceOrRent ?? 0) > 0);
   }
 
   if (property.tab === InventoryTab.PRE_LEASED) {
     evaluate('ROI %', (property.roiPercent ?? 0) > 0);
-    evaluate('Tenant Name', Boolean(property.tenantName?.trim()));
+    evaluate('Tenant Name', Boolean((property.tenantName ?? '').trim()));
   }
 
   if (property.portfolio === 'Commercial') {
-    evaluate('Property Type', Boolean(property.propertyType.trim()));
-    evaluate('Furnishing', property.furnishing !== FurnishingType.UNFURNISHED);
+    evaluate('Property Type', Boolean((property.propertyType ?? '').trim()));
+    if (!isPlotOrLand) {
+      evaluate('Furnishing', Boolean(property.furnishing) && property.furnishing !== FurnishingType.UNFURNISHED);
+    }
   } else {
-    evaluate('BHK Configuration', Boolean(property.bhk?.trim()));
+    evaluate('BHK Configuration', Boolean((property.bhk ?? '').trim()));
   }
 
   const total = completed.length + missing.length;
   const percent = total > 0 ? Math.round((completed.length * 100) / total) : 0;
   return { percent, completedFields: completed, missingFields: missing };
+}
+
+export function evaluateSubmissionCompleteness(
+  property: PropertyItem,
+  minPercent = MIN_SUBMISSION_COMPLETENESS_PERCENT
+): SubmissionCompletenessResult {
+  const breakdown = computeDetailedCompleteness(property);
+  return {
+    ...breakdown,
+    minPercent,
+    ok: breakdown.percent >= minPercent,
+  };
 }
 
 export function hasValidPhoneDigits(raw: string | undefined): boolean {

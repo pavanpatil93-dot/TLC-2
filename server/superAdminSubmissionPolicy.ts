@@ -3,6 +3,11 @@ import {
   AvailabilityStatus, FurnishingType, InventoryTab, StandardTransactionType,
   type PropertyItem, type PropertyMediaItem, type MediaCategory, type UserRole,
 } from '../src/types/tlc.js';
+import { MAX_PROPERTY_PHOTOS } from '../src/utils/calculations.js';
+
+export function validatePhotoCountLimit(mediaItems: unknown): boolean {
+  return !Array.isArray(mediaItems) || mediaItems.length <= MAX_PROPERTY_PHOTOS;
+}
 
 type Input = Record<string, unknown>;
 type Context = {
@@ -143,7 +148,7 @@ export function sanitizeNonAdminPropertyPayload(raw:unknown,ctx:Context):Result 
     requestedPropertyCode=ctx.mode==='create'?raw.propertyCode.trim()||undefined:undefined;used.add('propertyCode');
   }
   if(own(raw,'mediaItems')) {
-    if(!Array.isArray(raw.mediaItems) || raw.mediaItems.length>50) return {ok:false,field:'mediaItems'};
+    if(!Array.isArray(raw.mediaItems) || raw.mediaItems.length>MAX_PROPERTY_PHOTOS) return {ok:false,field:'mediaItems'};
     const media:PropertyMediaItem[]=[];const seen=new Set<string>();
     const trusted=new Map((ctx.existing?.mediaItems??[]).map(m=>[m.id,m]));
     for(const [index,item] of raw.mediaItems.entries()) {
