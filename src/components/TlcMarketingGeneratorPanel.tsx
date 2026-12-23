@@ -21,6 +21,7 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
   const [aiConfigured, setAiConfigured] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiDraftText, setAiDraftText] = useState<string | null>(null);
+  const [editedText, setEditedText] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [approvedCopy, setApprovedCopy] = useState('');
 
@@ -66,6 +67,7 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
   const handleSelectProperty = (propId: string) => {
     setSelectedPropertyId(propId);
     setAiDraftText(null);
+    setEditedText(null);
     setAiError(null);
     setApprovedCopy('');
     const p = prefillInventory.find((item) => item.id === propId);
@@ -75,7 +77,7 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
     setAssetType(p.propertyType || 'Commercial Office');
     const area = p.builtUpAreaSqFt && p.builtUpAreaSqFt > 0 ? p.builtUpAreaSqFt : p.carpetAreaSqFt;
     setAreaSqFt(area > 0 ? String(Math.round(area)) : '');
-    if (p.workstations && p.workstations > 0) setSeats(String(p.workstations));
+    setSeats(p.workstations && p.workstations > 0 ? String(p.workstations) : '');
     if (isPricePrivate(p)) {
       setPriceLabel('Price on Request');
     } else {
@@ -100,9 +102,11 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
   }, [mode, projectName, location, assetType, areaSqFt, seats, priceLabel]);
 
   const templateText = `${generated.title}\n\n${generated.caption}\n\n${generated.cta}\n${generated.hashtags}`;
-  const text = aiDraftText ?? templateText;
+  const generatedText = aiDraftText ?? templateText;
+  const text = editedText ?? generatedText;
   const ready = Boolean(
     aiDraftText ||
+      editedText?.trim() ||
       (projectName.trim() &&
         location.trim() &&
         (mode === 'shorts'
@@ -114,20 +118,23 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
     if (!canUseStaffAi || !aiConfigured || aiBusy || !location.trim()) return;
     setAiBusy(true);
     setAiError(null);
+    setEditedText(null);
     setApprovedCopy('');
     const p = selectedProperty;
-    const isPrivate = p ? isPricePrivate(p) : /on[\s-]*request/i.test(priceLabel);
+    const isPrivate = p ? isPricePrivate(p) || /on[\s-]*request/i.test(priceLabel) : /on[\s-]*request/i.test(priceLabel);
     const areaVal = Number(areaSqFt);
+    const hasCustomArea = Number.isFinite(areaVal) && areaVal > 0;
+    const seatsVal = Number(seats);
     const payload = {
       projectName: projectName.trim() || undefined,
       location: location.trim(),
       assetClass: assetType.trim() || (mode === 'flex' ? 'Coworking' : 'Office'),
       transactionType: p?.transactionType || 'Lease',
-      builtUpAreaSqFt: p?.builtUpAreaSqFt ?? (Number.isFinite(areaVal) && areaVal > 0 ? areaVal : undefined),
+      builtUpAreaSqFt: hasCustomArea ? areaVal : p?.builtUpAreaSqFt ?? undefined,
       carpetAreaSqFt: p?.carpetAreaSqFt ?? undefined,
       priceMode: isPrivate ? 'on-request' : 'public',
       priceOrRent: !isPrivate && p ? primaryAmountForProperty(p) : undefined,
-      workstations: Number.isSafeInteger(Number(seats)) && Number(seats) > 0 ? Number(seats) : p?.workstations,
+      workstations: Number.isSafeInteger(seatsVal) && seatsVal > 0 ? seatsVal : p?.workstations,
       furnishing: p?.furnishing,
       buildingGrade: p?.buildingGrade,
       targetLanguage,
@@ -169,7 +176,7 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
         <div className="flex items-center gap-1 bg-[#F4F2EE] dark:bg-[#121619] p-1 rounded-lg">
           <button
             type="button"
-            onClick={() => { setMode('shorts'); setAiDraftText(null); setApprovedCopy(''); }}
+            onClick={() => { setMode('shorts'); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }}
             aria-pressed={mode === 'shorts'}
             className={`min-h-11 px-3 py-1 rounded-md font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${mode === 'shorts' ? 'bg-[#B84514] text-white' : 'text-[#646D72] dark:text-[#9AA3A8]'}`}
           >
@@ -177,7 +184,7 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => { setMode('flex'); setAiDraftText(null); setApprovedCopy(''); }}
+            onClick={() => { setMode('flex'); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }}
             aria-pressed={mode === 'flex'}
             className={`min-h-11 px-3 py-1 rounded-md font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${mode === 'flex' ? 'bg-[#B84514] text-white' : 'text-[#646D72] dark:text-[#9AA3A8]'}`}
           >
@@ -209,16 +216,16 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-        <input value={projectName} onChange={(e) => { setProjectName(e.target.value); setAiDraftText(null); }} aria-label="Project Name" placeholder="Project Name" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
-        <input value={location} onChange={(e) => { setLocation(e.target.value); setAiDraftText(null); }} aria-label="Location" placeholder="Location" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
-        <input value={priceLabel} onChange={(e) => { setPriceLabel(e.target.value); setAiDraftText(null); }} aria-label="Price / Rent" placeholder="Price / Rent (leave blank if confidential)" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+        <input value={projectName} onChange={(e) => { setProjectName(e.target.value); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }} aria-label="Project Name" placeholder="Project Name" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+        <input value={location} onChange={(e) => { setLocation(e.target.value); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }} aria-label="Location" placeholder="Location" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+        <input value={priceLabel} onChange={(e) => { setPriceLabel(e.target.value); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }} aria-label="Price / Rent" placeholder="Price / Rent (leave blank if confidential)" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
         {mode === 'shorts' ? (
           <>
-            <input value={assetType} onChange={(e) => { setAssetType(e.target.value); setAiDraftText(null); }} aria-label="Asset Type" placeholder="Asset Type" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
-            <input value={areaSqFt} onChange={(e) => { setAreaSqFt(e.target.value); setAiDraftText(null); }} aria-label="Area (sq.ft)" placeholder="Area (sq.ft)" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+            <input value={assetType} onChange={(e) => { setAssetType(e.target.value); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }} aria-label="Asset Type" placeholder="Asset Type" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+            <input type="number" min="1" inputMode="numeric" value={areaSqFt} onChange={(e) => { setAreaSqFt(e.target.value); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }} aria-label="Area (sq.ft)" placeholder="Area (sq.ft)" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
           </>
         ) : (
-          <input value={seats} onChange={(e) => { setSeats(e.target.value); setAiDraftText(null); }} aria-label="Seats" placeholder="Seats" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
+          <input type="number" min="1" inputMode="numeric" value={seats} onChange={(e) => { setSeats(e.target.value); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }} aria-label="Seats" placeholder="Seats" className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#E96932]" />
         )}
       </div>
 
@@ -243,11 +250,11 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
             <Sparkles className="w-3.5 h-3.5" />
             <span>{aiBusy ? 'Generating Draft…' : 'Draft with Gemini'}</span>
           </button>
-          {aiDraftText && (
+          {(aiDraftText || editedText !== null) && (
             <button
               type="button"
-              onClick={() => { setAiDraftText(null); setApprovedCopy(''); }}
-              className="min-h-11 px-2 text-[#646D72] hover:underline"
+              onClick={() => { setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }}
+              className="min-h-11 px-2 text-[#646D72] dark:text-[#9AA3A8] hover:underline"
             >
               Revert to Template
             </button>
@@ -257,17 +264,17 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
       {aiError && <p role="status" className="text-[#B84514] dark:text-[#F48A5D]">{aiError}</p>}
 
       {ready && (
-        <div className="rounded-lg bg-[#FAF8F5] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-1.5 whitespace-pre-line">
-          {aiDraftText ? (
-            <div className="text-[#202629] dark:text-[#F5F5F2]">{aiDraftText}</div>
-          ) : (
-            <>
-              <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{generated.title}</div>
-              <p className="text-[#646D72] dark:text-[#D1D5DB]">{generated.caption}</p>
-              <p className="font-medium text-[#B84514] dark:text-[#F48A5D]">{generated.cta}</p>
-              <p className="text-[11px] text-[#646D72]">{generated.hashtags}</p>
-            </>
-          )}
+        <div className="rounded-lg bg-[#FAF8F5] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
+          <label className="block space-y-1">
+            <span className="text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8]">Editable Marketing Draft (review before sharing)</span>
+            <textarea
+              aria-label="Editable Marketing Draft"
+              rows={5}
+              value={text}
+              onChange={(e) => { setEditedText(e.target.value); setApprovedCopy(''); }}
+              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] p-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+            />
+          </label>
         </div>
       )}
       <label className="flex items-center gap-2 min-h-11 cursor-pointer"><input type="checkbox" disabled={!ready} checked={ready && approvedCopy === text} onChange={e => setApprovedCopy(e.target.checked ? text : '')} className="accent-[#E96932]" /> I confirmed the details and any price shown may be shared publicly.</label>

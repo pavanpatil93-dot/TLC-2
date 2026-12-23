@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { extractCommercialPropertyFromText } from '../server/ai/propertyExtractor.js';
+import { loadGeminiConfig } from '../server/ai/config.js';
+import { buildOgMetadataForRoutePath } from '../server/og.js';
+import type { TlcDataRepository } from '../server/db.js';
+import type { MasterSheetClient } from '../server/masterSheet.js';
+import {
+  ArchiveStatus,
+  AvailabilityStatus,
+  FurnishingType,
+  InventoryTab,
+  VerificationStatus,
+  type DirectoryProject,
+  type PropertyItem,
+} from '../src/types/tlc.js';
+
+const mockReq = {} as Parameters<typeof buildOgMetadataForRoutePath>[1];
+const mockConfig = {} as Parameters<typeof buildOgMetadataForRoutePath>[2];
+const mockMasterSheet = {
+  isConfigured: () => false,
+  isAuthorizedSheet: () => false,
+} as unknown as MasterSheetClient;
+
+test('deterministic property extractor captures lease tenure, lock-in, rent-free days, and maintenance, and flags conflicting built-up areas', async () => {
+  const noKeyConfig = loadGeminiConfig({ GEMINI_API_KEY: '' });
+  const parsed = await extractCommercialPropertyFromText(
+    'Furnished Office for lease at WTC Pune, Kharadi. Carpet 1,200 sq ft, Built-up 1,650 sq ft, Rent ₹1.25 Lac/mo, Lease tenure: 5 years, Lock-in: 36 months, Rent-free: 45 days, Maintenance: ₹12/sq.ft.',
+    { config: noKeyConfig }
+  );
+
+  assert.equal(parsed.usedFallback, true);
+  assert.equal(parsed.extracted.leaseTenureMonths, 60);
+  assert.equal(parsed.extracted.lockInMonths, 36);
+  assert.equal(parsed.extracted.rentFreeDays, 45);
+  assert.equal(parsed.extracted.maintenanceText, '₹12/sq.ft.');
+
+  const conflict = await extractCommercialPropertyFromText(
+    'Office for lease in Kharadi. Built-up 1500 sq ft or Built-up 1800 sq ft, Rent ₹1 Lac/mo.',
+    { config: noKeyConfig }
+  );
+  assert.equal(conflict.extracted.builtUpAreaSqFt, null);
+  assert.ok(conflict.conflicts.some((c) => c.field === 'builtUpAreaSqFt'));
+});
+
+test('SEO OG builder enforces isPricePrivate guard and scrubs accidental phone/email leaks from public titles/descriptions', async () => {
+  const dirtyProp: PropertyItem = {
+    id: 'prop-priv-mode',
+    propertyCode: 'CP-PRIV-9',
+    dateAdded: '2026-12-23',
+    tab: InventoryTab.OFFICE_LEASE,
+    portfolio: 'Commercial',
+    transactionType: 'Lease',
+    projectName: 'Panchshil Tech Park +91 9822012345',
+    location: 'Yerawada',
+    unitNumber: '801',
+    floor: '8',
+    propertyType: 'Office',
+    subType: 'IT Park Office',
+    carpetAreaSqFt: 1500,
+    builtUpAreaSqFt: 2000,
+    priceMode: 'private' as unknown as PropertyItem['priceMode'],
+    priceOrRent: 180000,
+    askingPriceUnit: 'INR',
+    priceSale: null,
+    rent: 180000,
+    deposit: 900000,
+    roiPercent: null,
+    possession: 'Immediate',
+    furnishing: FurnishingType.FURNISHED,
+    availabilityStatus: AvailabilityStatus.AVAILABLE,
+    verificationStatus: VerificationStatus.VERIFIED,
+    archiveStatus: ArchiveStatus.ACTIVE,
+    approvalStatus: 'Approved',
+    lastVerifiedDate: '2026-12-23',
+    verifiedBy: 'Admin',
+    ownerName: 'Confidential Owner',
+    ownerPhone: '9822012345',
+    source: 'Owner',
+    remarks: '',
+    images: [],
+    lastUpdated: '2026-12-23',
+  };
+
+  const dirtyProj = {
+    id: 'prj-clean-1',
+    officialName: 'Solitaire Business Hub info@example.com',
+    locality: 'Baner',
+    division: 'Commercial',
+    verificationStatus: 'Verified',
+    priceRange: 'Call 9822012345',
+  } as DirectoryProject;
+
+  const mockDb = {
+    isConfigured: () => true,
+    getPropertyByIdOrCode: async () => dirtyProp,
+    listProjects: async () => [dirtyProj],
+  } as unknown as TlcDataRepository;
+
+  const propMeta = await buildOgMetadataForRoutePath('/properties/CP-PRIV-9', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.ok(propMeta && !propMeta.noIndex);
+  assert.ok(propMeta.description.includes('Price on Request'));
+  assert.equal((propMeta.structuredData as Record<string, unknown>)?.offers, undefined);
+  assert.ok(!JSON.stringify(propMeta).includes('9822012345'));
+  assert.ok(!JSON.stringify(propMeta).includes('180000'));
+
+  const projMeta = await buildOgMetadataForRoutePath('/projects/prj-clean-1', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.ok(projMeta && !projMeta.noIndex);
+  assert.ok(!JSON.stringify(projMeta).includes('info@example.com'));
+  assert.ok(!JSON.stringify(projMeta).includes('9822012345'));
+});
+
+test('DEV04 P003 UI contracts expose intelligence/calculators to brokers and keep editable marketing/ROI controls accessible', () => {
+  const shell = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AppShell.tsx'), 'utf8');
+  assert.match(shell, /Market Intelligence & Copy/);
+  assert.match(shell, /Commercial Calculators/);
+  assert.match(shell, /Requirement Matcher/);
+
+  const marketing = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TlcMarketingGeneratorPanel.tsx'), 'utf8');
+  assert.match(marketing, /Editable Marketing Draft/);
+  assert.match(marketing, /setSeats\(p\.workstations && p\.workstations > 0 \? String\(p\.workstations\) : ''\)/);
+
+  const intel = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/PuneIntelligenceScreen.tsx'), 'utf8');
+  assert.match(intel, /htmlFor="pune-intel-roi-price"/);
+  assert.match(intel, /htmlFor="pune-intel-roi-esc"/);
+});

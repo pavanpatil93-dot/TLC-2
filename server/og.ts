@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Request } from 'express';
 import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc.js';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../src/utils/calculations.js';
+import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/projectMedia.js';
 import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
@@ -151,6 +152,14 @@ export function findProjectBySlugOrId(
         slugifyText(p.officialName) === strippedPrj
     ) ?? null
   );
+}
+
+function scrubPublicSeoText(value: string): string {
+  return String(value || '')
+    .replace(/(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}/g, '')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 export function escapeHtmlAttr(str: string): string {
@@ -344,12 +353,13 @@ export async function buildOgMetadataForRoutePath(
         ? await db.getPropertyByIdOrCode(codeOrId).catch(() => null)
         : null;
       if (prop && isVerifiedPublicAvailable(prop)) {
+        const pricePrivate = isPricePrivate(prop);
         const isRental = isRentalTab(prop.tab);
         const amount = primaryAmountForProperty(projectPublicProperty(prop));
-        const priceLabel = amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
+        const priceLabel = !pricePrivate && amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
         const areaText = prop.carpetAreaSqFt > 0 ? `${formatNumber(prop.carpetAreaSqFt)} sq.ft Carpet` : '';
-        const title = `${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`;
-        const desc = [
+        const title = scrubPublicSeoText(`${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`);
+        const desc = scrubPublicSeoText([
           `${prop.location}, Pune`,
           prop.transactionType,
           areaText,
@@ -358,7 +368,7 @@ export async function buildOgMetadataForRoutePath(
           prop.verificationStatus === 'Verified' ? 'TLC Verified Listing' : 'Availability subject to confirmation',
         ]
           .filter(Boolean)
-          .join(' · ');
+          .join(' · '));
         const publicCode = encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase());
         const canonicalPropUrl = `${origin}/properties/${publicCode}`;
         const propImageUrl = `${origin}/api/og/image/property/${publicCode}`;
@@ -381,7 +391,7 @@ export async function buildOgMetadataForRoutePath(
               addressRegion: 'Maharashtra',
               addressCountry: 'IN',
             },
-            ...(amount > 0 && prop.priceMode !== 'on-request'
+            ...(amount > 0 && !pricePrivate
               ? {
                   offers: {
                     '@type': 'Offer',
@@ -424,9 +434,10 @@ export async function buildOgMetadataForRoutePath(
       if (prj) {
         const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
         const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
-        const projDesc = [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · ');
+        const projTitle = scrubPublicSeoText(`${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`);
+        const projDesc = scrubPublicSeoText([prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '));
         return {
-          title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
+          title: projTitle,
           description: projDesc,
           imageUrl: projImageUrl,
           canonicalUrl: canonicalProjUrl,
@@ -434,7 +445,7 @@ export async function buildOgMetadataForRoutePath(
           structuredData: {
             '@context': 'https://schema.org',
             '@type': 'Place',
-            name: prj.officialName,
+            name: scrubPublicSeoText(prj.officialName),
             description: projDesc,
             url: canonicalProjUrl,
             image: projImageUrl,

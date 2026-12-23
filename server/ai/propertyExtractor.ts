@@ -404,6 +404,46 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const location = detectLocationFromText(text);
   const tab = resolveTab(assetClass, transactionType);
 
+  const tenureMatch = text.match(
+    /(?:lease\s*(?:tenure|term|period)|tenure)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)|(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)\s*(?:lease\s*(?:tenure|term|period)?)/i
+  );
+  let leaseTenureMonths: number | null = null;
+  if (tenureMatch) {
+    const val = Number(tenureMatch[1] || tenureMatch[3]);
+    const unit = (tenureMatch[2] || tenureMatch[4] || '').toLowerCase();
+    if (Number.isFinite(val) && val > 0) {
+      leaseTenureMonths = /^y/.test(unit) ? Math.round(val * 12) : Math.round(val);
+    }
+  }
+
+  const lockInMatch = text.match(
+    /(?:lock[-\s]?in(?:\s*period)?)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)|(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)\s*lock[-\s]?in/i
+  );
+  let lockInMonths: number | null = null;
+  if (lockInMatch) {
+    const val = Number(lockInMatch[1] || lockInMatch[3]);
+    const unit = (lockInMatch[2] || lockInMatch[4] || '').toLowerCase();
+    if (Number.isFinite(val) && val >= 0) {
+      lockInMonths = /^y/.test(unit) ? Math.round(val * 12) : Math.round(val);
+    }
+  }
+
+  const rentFreeMatch = text.match(
+    /(?:rent[-\s]?free(?:\s*(?:period|fit[-\s]?out))?|fit[-\s]?out\s*(?:period|rent[-\s]?free))\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(days?|months?|mths?)|(\d+(?:\.\d+)?)\s*(days?|months?|mths?)\s*(?:rent[-\s]?free|fit[-\s]?out)/i
+  );
+  let rentFreeDays: number | null = null;
+  if (rentFreeMatch) {
+    const val = Number(rentFreeMatch[1] || rentFreeMatch[3]);
+    const unit = (rentFreeMatch[2] || rentFreeMatch[4] || '').toLowerCase();
+    if (Number.isFinite(val) && val >= 0) {
+      rentFreeDays = /^m/.test(unit) ? Math.round(val * 30) : Math.round(val);
+    }
+  }
+
+  const maintenanceMatch = text.match(
+    /(?:maintenance|cam(?:\s*charges?)?)\s*[:=@-]?\s*([^\n,;]{2,60})/i
+  );
+
   return {
     tab,
     portfolio: 'Commercial',
@@ -437,11 +477,11 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     roadWidthFt: roadMatch ? Number(roadMatch[1]) : null,
     powerLoadKw: powerMatch ? Number(powerMatch[1]) : null,
     ceilingHeightFt: heightMatch ? Number(heightMatch[1]) : null,
-    leaseTenureMonths: null,
-    lockInMonths: null,
-    rentFreeDays: null,
+    leaseTenureMonths,
+    lockInMonths,
+    rentFreeDays,
     escalationText: text.match(/(\d+%\s*(?:annual\s*)?escalation[^\n,;]*)/i)?.[1]?.trim() || null,
-    maintenanceText: null,
+    maintenanceText: maintenanceMatch?.[1]?.trim() || null,
     tenantName: tenantMatch?.[1]?.trim() || null,
     zoningType: /commercial\s*zone|i-?zone|industrial\s*zone|yellow\s*zone/i.test(text)
       ? text.match(/(commercial\s*zone|i-?zone|industrial\s*zone|yellow\s*zone)/i)?.[1] ?? null
@@ -472,6 +512,24 @@ function detectConflicts(rawWorkingText: string, data: ExtractedPropertyData): F
       values: uniqueCarpet,
       resolution: 'held_null',
       note: 'Multiple conflicting carpet area figures detected in source input; held null for human verification.',
+    });
+  }
+
+  // Check conflicting built-up figures explicitly labeled as built-up in source text
+  const builtUpMatches = Array.from(
+    normalized.matchAll(/(?:(\d[\d,]{2,})\s*(?:sq\.?\s*ft\.?|sqft|sft)?\s*(?:built[-\s]?up|bua|बिल्ट[\s-]?अप)|(?:built[-\s]?up(?:\s*area)?|bua|बिल्ट[\s-]?अप)\s*[:=-]?\s*(\d[\d,]{2,}))/gi)
+  )
+    .map((m) => Number((m[1] || m[2]).replace(/,/g, '')))
+    .filter((n) => Number.isFinite(n) && n > 10);
+
+  const uniqueBuiltUp = Array.from(new Set(builtUpMatches));
+  if (uniqueBuiltUp.length > 1) {
+    data.builtUpAreaSqFt = null;
+    conflicts.push({
+      field: 'builtUpAreaSqFt',
+      values: uniqueBuiltUp,
+      resolution: 'held_null',
+      note: 'Multiple conflicting built-up area figures detected in source input; held null for human verification.',
     });
   }
 

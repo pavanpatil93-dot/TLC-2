@@ -65,15 +65,22 @@ const proj = (id: string, overrides: Partial<DirectoryProject> = {}): DirectoryP
   ...overrides,
 } as DirectoryProject);
 
+const mockReq = {} as Parameters<typeof buildOgMetadataForRoutePath>[1];
+const mockConfig = {} as Parameters<typeof buildOgMetadataForRoutePath>[2];
+
 const mockMasterSheet = {
   isConfigured: () => false,
   isAuthorizedSheet: () => false,
 } as unknown as MasterSheetClient;
 
 test('T-006: OG metadata never leaks POR prices, unitNumber, owner contacts, or unapproved/residential listings', async () => {
+  const pubProp = prop('TLC-PUB-1');
   const porProp = prop('TLC-POR-1', { priceMode: 'on-request', priceOrRent: 456789, rent: 456789 });
   const resiProp = prop('TLC-RESI-1', { portfolio: 'Residential', projectName: 'Secret Villa', priceOrRent: 999999 });
+  const pubProj = proj('PRJ-PUB-1');
+  const draftProj = proj('TLC-PRJ-DRAFT-2', { officialName: 'Secret Draft Park', verificationStatus: 'Needs Review' });
   const map = new Map<string, PropertyItem>([
+    ['tlc-pub-1', pubProp],
     ['tlc-por-1', porProp],
     ['tlc-resi-1', resiProp],
   ]);
@@ -81,20 +88,45 @@ test('T-006: OG metadata never leaks POR prices, unitNumber, owner contacts, or 
   const mockDb = {
     isConfigured: () => true,
     getPropertyByIdOrCode: async (code: string) => map.get(code.toLowerCase()) ?? null,
-    listProjects: async () => [],
+    listProjects: async () => [pubProj, draftProj],
   } as unknown as TlcDataRepository;
 
-  const porMeta = await buildOgMetadataForRoutePath('/properties/TLC-POR-1', mockDb, mockMasterSheet);
-  assert.ok(!porMeta.description.includes('456789'));
-  assert.ok(!porMeta.description.includes('4.57'));
-  assert.ok(!porMeta.title.includes('Unit-Secret-404'));
-  assert.ok(!porMeta.description.includes('9876543210'));
-  assert.ok(!porMeta.description.includes('Secret Owner Name'));
+  const pubMeta = await buildOgMetadataForRoutePath('/properties/TLC-PUB-1', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.ok(pubMeta && !pubMeta.noIndex);
+  assert.equal((pubMeta.structuredData as { offers?: { price?: number } })?.offers?.price, 150000);
+  const pubSerialized = JSON.stringify(pubMeta);
+  assert.ok(!pubSerialized.includes('Unit-Secret-404'));
+  assert.ok(!pubSerialized.includes('9876543210'));
+  assert.ok(!pubSerialized.includes('Secret Owner Name'));
+  assert.ok(!pubSerialized.includes('Internal remark'));
 
-  const resiMeta = await buildOgMetadataForRoutePath('/properties/TLC-RESI-1', mockDb, mockMasterSheet);
-  assert.equal(resiMeta.noIndex, true);
-  assert.ok(!resiMeta.title.includes('Secret Villa'));
-  assert.ok(!resiMeta.description.includes('999999'));
+  const porMeta = await buildOgMetadataForRoutePath('/properties/TLC-POR-1', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.ok(porMeta && !porMeta.noIndex);
+  assert.ok(porMeta.description.includes('Price on Request'));
+  assert.equal((porMeta.structuredData as Record<string, unknown>)?.offers, undefined);
+  const porSerialized = JSON.stringify(porMeta);
+  assert.ok(!porSerialized.includes('456789'));
+  assert.ok(!porSerialized.includes('4.57'));
+  assert.ok(!porSerialized.includes('Unit-Secret-404'));
+  assert.ok(!porSerialized.includes('9876543210'));
+  assert.ok(!porSerialized.includes('Secret Owner Name'));
+  assert.ok(!porSerialized.includes('Internal remark'));
+
+  const resiMeta = await buildOgMetadataForRoutePath('/properties/TLC-RESI-1', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.equal(resiMeta?.noIndex, true);
+  assert.ok(!resiMeta?.title.includes('Secret Villa'));
+  assert.ok(!resiMeta?.description.includes('999999'));
+
+  const projMeta = await buildOgMetadataForRoutePath('/projects/PRJ-PUB-1', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.ok(projMeta && !projMeta.noIndex);
+  const projSerialized = JSON.stringify(projMeta);
+  assert.ok(projSerialized.includes('EON Free Zone'));
+  assert.ok(!projSerialized.includes('Secret Tower A'));
+  assert.ok(!projSerialized.includes('Secret Tower B'));
+
+  const draftProjMeta = await buildOgMetadataForRoutePath('/projects/TLC-PRJ-DRAFT-2', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.equal(draftProjMeta?.noIndex, true);
+  assert.ok(!JSON.stringify(draftProjMeta).includes('Secret Draft Park'));
 });
 
 test('T-006: Sitemap excludes residential, archived, unapproved properties and private project drafts', async () => {
@@ -128,16 +160,16 @@ test('T-006: AI sanitization & description generator redact owner phones/emails 
   assert.ok(!sanitized.modelSafePromptText.includes('owner@example.com'));
 
   const desc = await generateCommercialPropertyDescription({
-    propertyCode: 'TLC-POR-1',
     projectName: 'EON Free Zone',
     location: 'Kharadi',
+    assetClass: 'Office',
     propertyType: 'Office',
     transactionType: 'Lease',
     carpetAreaSqFt: 1500,
     builtUpAreaSqFt: 2100,
     priceMode: 'on-request',
     priceOrRent: 500000,
-    language: 'en',
+    targetLanguage: 'en',
   });
   const combined = JSON.stringify(desc);
   assert.ok(!combined.includes('500000'));

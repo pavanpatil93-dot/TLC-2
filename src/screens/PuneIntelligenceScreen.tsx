@@ -224,53 +224,57 @@ export const PuneIntelligenceScreen: React.FC = () => {
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Enter your own assumptions, including 0 for no expenses or escalation. Illustrative calculations, not inventory statistics or guaranteed returns.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-medium mb-1">Acquisition Price (INR)</label>
+                <label htmlFor="pune-intel-roi-price" className="block font-medium mb-1">Acquisition Price (INR)</label>
                 <input
+                  id="pune-intel-roi-price"
                   type="number"
                   min="0"
                   step="any"
                   value={purchasePrice}
                   onChange={(e) => setPurchasePrice(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
-                <div className="mt-1 text-[#646D72] font-mono-num">
+                <div className="mt-1 text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
                   {purchasePrice.trim() && priceNum > 0 ? formatIndianCurrency(priceNum) : 'Enter price'}
                 </div>
               </div>
               <div>
-                <label className="block font-medium mb-1">Monthly Rent (INR)</label>
+                <label htmlFor="pune-intel-roi-rent" className="block font-medium mb-1">Monthly Rent (INR)</label>
                 <input
+                  id="pune-intel-roi-rent"
                   type="number"
                   min="0"
                   step="any"
                   value={monthlyRent}
                   onChange={(e) => setMonthlyRent(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
-                <div className="mt-1 text-[#646D72] font-mono-num">
+                <div className="mt-1 text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
                   {monthlyRent.trim() && rentNum > 0 ? formatIndianCurrency(rentNum, true) : 'Enter rent'}
                 </div>
               </div>
               <div>
-                <label className="block font-medium mb-1">Owner Monthly Expenses (INR)</label>
+                <label htmlFor="pune-intel-roi-maint" className="block font-medium mb-1">Owner Monthly Expenses (INR)</label>
                 <input
+                  id="pune-intel-roi-maint"
                   type="number"
                   min="0"
                   step="any"
                   value={monthlyMaint}
                   onChange={(e) => setMonthlyMaint(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Escalation % (per 3-yr block)</label>
+                <label htmlFor="pune-intel-roi-esc" className="block font-medium mb-1">Escalation % (per 3-yr block)</label>
                 <input
+                  id="pune-intel-roi-esc"
                   type="number"
                   min="0"
                   step="any"
                   value={escalationPct}
                   onChange={(e) => setEscalationPct(e.target.value)}
-                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
               </div>
             </div>
@@ -327,7 +331,7 @@ export const PuneIntelligenceScreen: React.FC = () => {
             <h3 className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
               Verified Asking-Price Benchmarks & Supply
             </h3>
-            <p className="text-xs text-[#646D72]">
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
               Based on verified commercial asking inventory only (not completed transaction prices). Samples &lt; 3 and confidential/conflicting records are suppressed. CRM demand is not connected; no demand estimate is shown.
             </p>
           </div>
