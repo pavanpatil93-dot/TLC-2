@@ -67,6 +67,19 @@ import {
 } from '../utils/projectMedia';
 import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminPanel';
 import { useTlcStore } from '../store/useTlcStore';
+import {
+  COMMERCIAL_ASSET_CATEGORIES,
+  type CommercialAssetCategory,
+  resolveCommercialAssetCategory,
+  validateCommercialSubtypeSelection,
+} from '../utils/commercialCategories';
+
+export {
+  COMMERCIAL_ASSET_CATEGORIES,
+  type CommercialAssetCategory,
+  resolveCommercialAssetCategory,
+  validateCommercialSubtypeSelection,
+};
 
 function Choices({label,options,value,choose}:{label:string;options:readonly string[];value:string;choose:(choice:string)=>void}){
   return <div role="group" aria-label={label} className="flex flex-wrap gap-2">{options.map(o=>
@@ -76,107 +89,6 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
 }
 // Launch safety: re-enable only after multilingual intake acceptance.
 const ENABLE_WHATSAPP_INTAKE = false;
-
-export const COMMERCIAL_ASSET_CATEGORIES = [
-  'Office',
-  'Retail',
-  'Coworking / Flexible Workspace',
-  'Industrial',
-  'Warehouse / Logistics',
-  'Commercial Land',
-  'Hospitality',
-  'Food & Beverage',
-  'Healthcare / Wellness',
-  'Education / Institutional',
-  'Specialized Commercial',
-  'Commercial Building / Development',
-] as const;
-
-export type CommercialAssetCategory = (typeof COMMERCIAL_ASSET_CATEGORIES)[number];
-
-const COMMERCIAL_CATEGORY_ALIASES: Record<string, CommercialAssetCategory> = {
-  'office': 'Office',
-  'office space': 'Office',
-  'pre-leased office': 'Office',
-  'it park office': 'Office',
-  'corporate office': 'Office',
-  'retail': 'Retail',
-  'shop': 'Retail',
-  'showroom': 'Retail',
-  'showroom / retail shop': 'Retail',
-  'retail shop': 'Retail',
-  'coworking': 'Coworking / Flexible Workspace',
-  'co-working': 'Coworking / Flexible Workspace',
-  'flexible workspace': 'Coworking / Flexible Workspace',
-  'coworking / flexible workspace': 'Coworking / Flexible Workspace',
-  'industrial': 'Industrial',
-  'factory': 'Industrial',
-  'manufacturing': 'Industrial',
-  'warehouse': 'Warehouse / Logistics',
-  'logistics': 'Warehouse / Logistics',
-  'godown': 'Warehouse / Logistics',
-  'warehouse / logistics': 'Warehouse / Logistics',
-  'commercial land': 'Commercial Land',
-  'commercial plot': 'Commercial Land',
-  'land': 'Commercial Land',
-  'plot': 'Commercial Land',
-  'hospitality': 'Hospitality',
-  'hotel': 'Hospitality',
-  'resort': 'Hospitality',
-  'food & beverage': 'Food & Beverage',
-  'f&b': 'Food & Beverage',
-  'restaurant': 'Food & Beverage',
-  'cafe': 'Food & Beverage',
-  'healthcare': 'Healthcare / Wellness',
-  'healthcare / wellness': 'Healthcare / Wellness',
-  'clinic': 'Healthcare / Wellness',
-  'hospital': 'Healthcare / Wellness',
-  'education': 'Education / Institutional',
-  'education / institutional': 'Education / Institutional',
-  'institutional': 'Education / Institutional',
-  'school': 'Education / Institutional',
-  'college': 'Education / Institutional',
-  'specialized commercial': 'Specialized Commercial',
-  'commercial building / development': 'Commercial Building / Development',
-  'commercial building': 'Commercial Building / Development',
-  'development': 'Commercial Building / Development',
-};
-
-export function resolveCommercialAssetCategory(raw: string): CommercialAssetCategory | null {
-  const clean = raw.trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!clean) return null;
-  const exact = COMMERCIAL_ASSET_CATEGORIES.find((c) => c.toLowerCase() === clean);
-  if (exact) return exact;
-  return COMMERCIAL_CATEGORY_ALIASES[clean] ?? null;
-}
-
-export function validateCommercialSubtypeSelection(input: {
-  portfolio: 'Commercial' | 'Residential';
-  propertyType: string;
-  tab: InventoryTab;
-}): { valid: boolean; normalizedCategory?: CommercialAssetCategory; error?: string } {
-  if (input.portfolio !== 'Commercial') {
-    return { valid: false, error: 'Only Commercial properties are supported in this upload studio.' };
-  }
-  const commercialTabs = new Set<InventoryTab>([
-    InventoryTab.OFFICE_LEASE,
-    InventoryTab.OFFICE_OUTRIGHT,
-    InventoryTab.SHOP_LEASE,
-    InventoryTab.SHOP_OUTRIGHT,
-    InventoryTab.PRE_LEASED,
-  ]);
-  if (!commercialTabs.has(input.tab)) {
-    return { valid: false, error: 'Select a Commercial transaction category (Lease, Sale, or Pre-Leased).' };
-  }
-  const normalized = resolveCommercialAssetCategory(input.propertyType);
-  if (!normalized) {
-    return {
-      valid: false,
-      error: 'Select one of the 12 approved commercial asset categories before saving.',
-    };
-  }
-  return { valid: true, normalizedCategory: normalized };
-}
 
 type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
 
