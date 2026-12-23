@@ -71,5 +71,42 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
 * **PR #275 (`dev5/master-integration-20261224 @ 2367f8f`):** Diagnosed single failure (`tests/mobile-project-directory-browser.test.py:75` missing `Open <project> project page` `aria-label` in `ProjectDirectoryScreen.tsx`); queued for 02:00 IST overnight cycle after rebase onto `a139ef4`.
 * **Live Supabase DDL:** Blocked locally (no `.env` / DB credentials on host; zero destructive ops).
 
+---
+
+## DEV06-20261223T2030Z-OVERNIGHT-0200IST — Overnight Beta Launch Cycle (02:00 IST)
+
+* **Prompt:** `TLC-OVERNIGHT-BETA-LAUNCH-P001` · **Mode:** Overnight Beta Launch Controller (bounded read/gate/probe/ledger cycle)
+* **Window check:** `2026-12-24T02:00:29+05:30` (before `2026-12-24T07:30:00+05:30` deadline); `overnight_launch_completed = false`; `cycle.status = idle`; `refs/tlc-locks/*` empty.
+* **Fast-forwarded ledger:** `960ad70` → `4d4bf41` (MASTER-P004 progress methodology & coexistence rule).
+* **Main HEAD:** `9e0c929` (PR #278 `feat/golive-p003-broker-developer-onboarding` merged externally at `2026-12-23T20:10:49Z`; `validate-web` & `compile` green on `9e0c929`).
+* **Overall (21-segment):** `65.5%` → **`65.5%`** (`+0.0 pp` vs P002; `+7.2 pp` vs `58.3%` master baseline); **Residential workstream:** `0.0%`.
+
+### PR & CI gate summary (0 merges this cycle)
+* **PR #275 (`dev5/master-integration-20261224 @ d5fa8f1`):** `MERGEABLE`, `20P/0F/2I` in snapshot (`TLC mobile WhatsApp share acceptance` & `TLC mobile property detail acceptance` still `IN_PROGRESS` at snapshot time). Not merged: pending checks not confirmed 100% PASS (also note `d5fa8f1` accidentally committed `__pycache__/mobile_browser_fixtures.cpython-312.pyc`). Deferred to 04:00 IST cycle for re-check and full diff review.
+* **PR #276 (`6226930`):** `CONFLICTING/DIRTY`, Vercel-only (2/2 checks; missing GH Actions CI). Consolidated inside #275.
+* **PR #230 (`b5f1a89`):** `CONFLICTING/DIRTY`, `19P/1F` (`TLC mobile project directory acceptance` FAIL). Consolidated inside #275.
+* **PR #272 (`8094b43`):** `CONFLICTING/DIRTY`, `17P/1F` (`TLC mobile WhatsApp share acceptance` FAIL). Consolidated inside #275.
+* **PR #233 (`083c559`):** `CONFLICTING/DIRTY`, `16P/2F` (superseded by #272).
+* **PR #223 (`8c8d19f`):** `draft=true`, `CONFLICTING/DIRTY`, Vercel-only.
+* **PR #221 (`48acaa5`):** `CONFLICTING/DIRTY`, frozen (`protected_branches`: `development/tlc-auth-001`).
+* **PR #232 (`4d4bf41`):** `draft=true` control ledger — NEVER merge.
+
+### Security finding (merged PR #278 `9e0c929`)
+* **B-07 (P0):** `POST /api/brokers/claim-self` in `server/app.ts` uses `body.phone || principal.phone` instead of strictly enforcing verified `principal.phone`, enabling phone enumeration (`404`/`409`/`200` returning broker `name`/`company`), mutating unclaimed broker fields and downgrading `verificationStatus` to `'Pending Verification'`, and hardcoding `otpVerified: true` without OTP verification. Flagged for immediate fix PR before Early Access traffic reaches `9e0c929`.
+
+### Live production probe (`https://www.theleasingcompany.in`)
+* `GET /` → **200** (`2551` bytes, bundle **`assets/index-BcfXR26Q.js`** — still serving `5d3f7d2`).
+* `GET /api/health` → **200** (`databaseConnected: true`, `databaseSelect1Ok: true`, `databaseLatencyMs: 65`, `supabaseProjectRef: cphnghmxnylcmpusmnvl`, `supabaseProjectMatchesExpected: true`, `masterSheetAuthorized: true`, `masterApprovalWritesEnabled: false`, `wildcardCorsBlocked: true`).
+* `GET /api/properties/public` → **200**, **46** properties.
+* `GET /api/projects` → **200**, **423** projects (`has_towers=False`, `has_dq=False`).
+* `GET /api/public/properties/TLC-4D35BCB5-F303-4061-AE43-E385F3CB89F0` → **401** (`UNAUTHORIZED`).
+* `GET /api/broker-network/collaborations` → **404** (`API_ROUTE_NOT_FOUND`) — **Render has NOT yet deployed `16f2f8e` / `7dfed58` / `0070aaf` / `a139ef4` / `9e0c929`.**
+
+### Next run must (04:00 IST)
+1. Re-fetch `origin`, inspect PR #275 CI checks (`d5fa8f1` or newer head); verify 100% PASS + diff safety + `.pyc` cleanup before any merge.
+2. Check whether a security-fix PR exists for B-07 (`POST /api/brokers/claim-self` in `9e0c929`).
+3. Re-probe `https://www.theleasingcompany.in` to confirm whether Render has promoted latest `main`.
+4. Leave `overnight_launch_completed = false` until the 07:00 IST final Morning Launch Report.
+
 
 
