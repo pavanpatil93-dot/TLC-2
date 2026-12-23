@@ -48,6 +48,7 @@ import { createPostgresShortsService, ShortsServiceError } from './tlcShortsPost
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
+import { resolveDeskEnquiryTarget } from '../src/utils/deskEnquiryTargets.js';
 import { canReceivePartnerLead, enquiryRetryIdentity, validRetryKey, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { createPartnerOffer, deliveryFromOffer, StalePartnerConsent } from './enquiryPartnerOffer.js';
 import { validateProjectShortlist } from './projectShortlist.js';
@@ -3863,17 +3864,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(400).json({ ok: false, message: 'A property or project ID and message are required.' });
         return;
       }
-      const resolvedProperty = body.propertyId?.trim()
+      const deskTarget = body.propertyId?.trim()
+        ? resolveDeskEnquiryTarget(body.propertyId, body.propertyCode, body.location)
+        : null;
+      const resolvedProperty = !deskTarget && body.propertyId?.trim()
         ? await publicDb.getPropertyByIdOrCode(body.propertyId.trim())
         : null;
-      if (body.propertyId?.trim() && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
+      if (body.propertyId?.trim() && !deskTarget && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
         res.status(404).json({ ok: false, message: 'Property unavailable for enquiries.' });
         return;
       }
-      const resolvedProject = !resolvedProperty && body.projectId?.trim()
+      const resolvedProject = !deskTarget && !resolvedProperty && body.projectId?.trim()
         ? await currentEnquiryProject(body.projectId.trim())
         : null;
-      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
+      if (!deskTarget && !resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
@@ -3899,11 +3903,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         contactConsentVersion: TLC_ENQUIRY_CONTACT_CONSENT_VERSION,
         id: `ENQ-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         kind: body.kind || 'Property Enquiry',
-        propertyId: resolvedProperty?.id,
-        propertyCode: resolvedProperty?.propertyCode,
+        propertyId: deskTarget?.propertyId ?? resolvedProperty?.id,
+        propertyCode: deskTarget?.propertyCode ?? resolvedProperty?.propertyCode,
         projectId: resolvedProperty?.projectId || resolvedProject?.id,
-        projectName: resolvedProperty?.projectName || resolvedProject?.officialName || '',
-        location: resolvedProperty?.location || resolvedProject?.locality || '',
+        projectName: deskTarget?.projectName ?? (resolvedProperty?.projectName || resolvedProject?.officialName || ''),
+        location: deskTarget?.location ?? (resolvedProperty?.location || resolvedProject?.locality || ''),
         requesterId: principal.id,
         requesterName: principal.name,
         requesterRole: principal.role,

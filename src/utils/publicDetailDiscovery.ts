@@ -3,6 +3,7 @@ import {CANONICAL_PUNE_LOCATIONS,canonicalizeLocation} from './matching.js';
 import {canonicalShortlistCode,uniqueShortlistInventory,isVisitCandidate} from './publicShortlist.js';
 import {isPublicDiscoveryRow} from './publicPropertySearch.js';
 import {buildPublicGeography} from './publicGeography.js';
+import {buildApproximateMapUrl} from './geoMap.js';
 
 const markets=new Set<string>(CANONICAL_PUNE_LOCATIONS);
 const marketOf=(p:PropertyItem)=>{const m=canonicalizeLocation(p.location);return markets.has(m)?m:null;};
@@ -39,7 +40,8 @@ export function publicDetailMap(current:PropertyItem|null,inventory:readonly Pro
   const match=candidates.length===1&&candidates[0].id===current.id&&codeOf(candidates[0])===codeOf(current)&&isPublicDiscoveryRow(candidates[0]);
   if(match){
     const group=buildPublicGeography([current],inventory,[]).groups[0];
-    if(group?.locationStatus==='recorded'&&group.mapUrl)return {kind:'recorded',url:group.mapUrl,label:'Recorded location — not independently verified'};
+    const approxUrl=group?buildApproximateMapUrl(group):null;
+    if(approxUrl)return {kind:'recorded',url:approxUrl,label:'Approximate micro-market zone (~500m) — exact building shared after approved enquiry'};
   }
   return {kind:'micro-market',url:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(market+' Pune'),label:'Search micro-market in Google Maps (not building location)'};
 }

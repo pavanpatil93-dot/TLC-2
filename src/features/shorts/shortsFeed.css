@@ -41,3 +41,5 @@
 /* Mobile-first usability: horizontal category chips, clear typography and safe-area breathing room. */
 @media(max-width:640px){.tlc-shorts{padding:1rem .75rem calc(1rem + env(safe-area-inset-bottom,0px));border-radius:1rem}.tlc-shorts__filters{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding-bottom:.4rem}.tlc-shorts__filters button{flex-shrink:0}.tlc-shorts__card{box-shadow:0 3px 14px rgba(24,31,36,.07)}.tlc-shorts__details{padding:1rem}.tlc-shorts__poster{min-height:260px}.tlc-shorts__list{scroll-padding-top:.5rem}}
 @media(forced-colors:active){.tlc-shorts button[aria-pressed=true],.tlc-shorts__cta{border:2px solid Highlight}}
+.dark .tlc-shorts{--shorts-bg:#171c20;--shorts-card:#1c2226;--shorts-ink:#f5f5f2;--shorts-muted:#9aa3a8;border-color:#272e34}
+.dark .tlc-shorts button:not([aria-pressed=true]),.dark .tlc-shorts__notice,.dark .tlc-shorts__card{border-color:#2f373d;background:#121619}
