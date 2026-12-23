@@ -9,7 +9,95 @@ export class BrokerageReceiptConflictError extends Error {
   }
 }
 
-export const BROKER_FREE_ACTIVE_LISTING_LIMIT = 10;
+export const BROKER_FREE_ACTIVE_LISTING_LIMIT = 50;
+
+export const TLC_CONNECTOR_MIN_PERCENT = 10;
+export const TLC_CONNECTOR_MAX_PERCENT = 25;
+
+export type BrokerageCollectionMode = 'INDIVIDUAL_BROKER' | 'TLC_CENTRALIZED';
+
+export interface ConnectorCommissionInput {
+  listingBrokerBrokerageInr: number;
+  cooperatingBrokerBrokerageInr: number;
+  agreedTlcPercent: number;
+  collectionMode: BrokerageCollectionMode;
+  isClosedWon?: boolean;
+  listingBrokerCollected?: boolean;
+  cooperatingBrokerCollected?: boolean;
+}
+
+export interface ConnectorCommissionResult {
+  agreedTlcPercent: number;
+  collectionMode: BrokerageCollectionMode;
+  listingBrokerReceivableInr: number;
+  cooperatingBrokerReceivableInr: number;
+  totalTlcReceivableInr: number;
+  settlementWindowWorkingDays: number;
+  listingBrokerDue: boolean;
+  cooperatingBrokerDue: boolean;
+}
+
+/**
+ * TLC-CONNECT-MASTER-V1.1 Rules 03, 04, 15, 16:
+ * - Flexible TLC Connector commission between 10% and 25%, explicitly agreed per transaction.
+ * - Both participating brokers contribute the agreed TLC % from their respective brokerage earnings
+ *   as separate receivables.
+ * - Supports INDIVIDUAL_BROKER and TLC_CENTRALIZED collection modes.
+ * - Payable within 7 working days after the respective broker receives brokerage; zero penalties.
+ * - Preserves existing calculateJointDealSplit() for previously agreed 50:50 joint-deal transactions.
+ */
+export function calculateConnectorCommission(input: ConnectorCommissionInput): ConnectorCommissionResult {
+  const {
+    listingBrokerBrokerageInr,
+    cooperatingBrokerBrokerageInr,
+    agreedTlcPercent,
+    collectionMode,
+    isClosedWon = true,
+    listingBrokerCollected = false,
+    cooperatingBrokerCollected = false,
+  } = input;
+
+  if (!Number.isFinite(agreedTlcPercent) || agreedTlcPercent < TLC_CONNECTOR_MIN_PERCENT || agreedTlcPercent > TLC_CONNECTOR_MAX_PERCENT) {
+    throw new Error(`agreedTlcPercent must be explicitly agreed between ${TLC_CONNECTOR_MIN_PERCENT}% and ${TLC_CONNECTOR_MAX_PERCENT}%.`);
+  }
+  if (!Number.isFinite(listingBrokerBrokerageInr) || listingBrokerBrokerageInr < 0) {
+    throw new Error('listingBrokerBrokerageInr must be a finite non-negative amount.');
+  }
+  if (!Number.isFinite(cooperatingBrokerBrokerageInr) || cooperatingBrokerBrokerageInr < 0) {
+    throw new Error('cooperatingBrokerBrokerageInr must be a finite non-negative amount.');
+  }
+  if (collectionMode !== 'INDIVIDUAL_BROKER' && collectionMode !== 'TLC_CENTRALIZED') {
+    throw new Error('collectionMode must be INDIVIDUAL_BROKER or TLC_CENTRALIZED.');
+  }
+
+  if (!isClosedWon) {
+    return {
+      agreedTlcPercent,
+      collectionMode,
+      listingBrokerReceivableInr: 0,
+      cooperatingBrokerReceivableInr: 0,
+      totalTlcReceivableInr: 0,
+      settlementWindowWorkingDays: 7,
+      listingBrokerDue: false,
+      cooperatingBrokerDue: false,
+    };
+  }
+
+  const rate = agreedTlcPercent / 100;
+  const listingReceivablePaise = Math.round(toPaise(listingBrokerBrokerageInr) * rate);
+  const cooperatingReceivablePaise = Math.round(toPaise(cooperatingBrokerBrokerageInr) * rate);
+
+  return {
+    agreedTlcPercent,
+    collectionMode,
+    listingBrokerReceivableInr: toRupees(listingReceivablePaise),
+    cooperatingBrokerReceivableInr: toRupees(cooperatingReceivablePaise),
+    totalTlcReceivableInr: toRupees(listingReceivablePaise + cooperatingReceivablePaise),
+    settlementWindowWorkingDays: 7,
+    listingBrokerDue: listingBrokerCollected && listingReceivablePaise > 0,
+    cooperatingBrokerDue: cooperatingBrokerCollected && cooperatingReceivablePaise > 0,
+  };
+}
 
 export interface BrokerFreeListingQuotaResult {
   limit: number;

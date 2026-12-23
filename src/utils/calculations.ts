@@ -264,7 +264,7 @@ export function computeDetailedCompleteness(property: PropertyItem): Completenes
 
   if (property.portfolio === 'Commercial') {
     evaluate('Property Type', Boolean(property.propertyType.trim()));
-    evaluate('Furnishing', property.furnishing !== FurnishingType.UNFURNISHED);
+    evaluate('Furnishing', Boolean(property.furnishing));
   } else {
     evaluate('BHK Configuration', Boolean(property.bhk?.trim()));
   }

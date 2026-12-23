@@ -190,7 +190,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
             ].includes(p.availabilityStatus),
         ).length;
         const activeSlots = ownListingQuota ? ownListingQuota.activeCount : localActiveSlots;
-        const limit = ownListingQuota ? ownListingQuota.freeLimit : 10;
+        const limit = ownListingQuota ? ownListingQuota.freeLimit : 50;
         const remaining = ownListingQuota ? ownListingQuota.remaining : Math.max(0, limit - activeSlots);
         return (
           <div role="status" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
