@@ -37,6 +37,10 @@ import {
   maskPhoneNumber,
 } from '../utils/calculations';
 import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
+import {
+  sanitizePublicDeveloperName,
+  sanitizePublicReraNumber,
+} from '../utils/projectDirectoryClassifier';
 import { getCanonicalPropertyUrl } from '../utils/whatsapp';
 import { selectPublicDetailResponse, selectRelatedPublicProperties, publicDetailMap } from '../utils/publicDetailDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
@@ -315,8 +319,11 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   if (property.frontageFt != null && property.frontageFt > 0) {
     specRows.push({ label: 'Frontage', value: `${property.frontageFt} ft` });
   }
+  const safeDeveloperName = sanitizePublicDeveloperName(property.developerName);
+  const safeParentDeveloper = parentProject ? sanitizePublicDeveloperName(parentProject.developerName) : null;
+  const safeParentRera = parentProject ? sanitizePublicReraNumber(parentProject.reraNumber) : null;
   if (property.buildingGrade) specRows.push({ label: 'Building Grade', value: property.buildingGrade });
-  if (property.developerName) specRows.push({ label: 'Developer', value: property.developerName });
+  if (safeDeveloperName) specRows.push({ label: 'Developer', value: safeDeveloperName });
   if (computedYield != null && computedYield > 0) {
     specRows.push({ label: 'Gross ROI / Yield', value: `${computedYield.toFixed(2)}% p.a.` });
   }
@@ -641,9 +648,9 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   {parentProject.officialName}
                 </h3>
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                  {parentProject.developerName} · {parentProject.locality} ·{' '}
-                  {parentProject.constructionStatus}
-                  {parentProject.reraNumber ? ` · RERA ${parentProject.reraNumber}` : ''}
+                  {[safeParentDeveloper, parentProject.locality, parentProject.constructionStatus, safeParentRera ? `RERA ${safeParentRera}` : '']
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               </div>
               <button

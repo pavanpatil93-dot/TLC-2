@@ -4,11 +4,14 @@ import {
   Bookmark,
   Building2,
   Briefcase,
+  Calculator,
   Calendar,
   Compass,
   Eye,
+  GitCompare,
   LayoutDashboard,
   Home,
+  LineChart,
   UserRound,
   Handshake,
   ListChecks,
@@ -215,6 +218,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               },
             ],
           },
+          {
+            label: 'Tools & Insights',
+            items: [
+              { id: 'compare', label: 'Compare Properties', icon: GitCompare },
+              { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
+              { id: 'pune-intel', label: 'Market Intelligence', icon: LineChart },
+            ],
+          },
         ];
 
       case 'broker':
@@ -244,6 +255,16 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 icon: MessageSquare,
                 badge: roleEnquiryCount || undefined,
               },
+            ],
+          },
+          {
+            label: 'Discovery & Tools',
+            items: [
+              { id: 'projects', label: 'Projects', icon: Building2 },
+              { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
+              { id: 'compare', label: 'Compare Properties', icon: GitCompare },
+              { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
+              { id: 'pune-intel', label: 'Market Intelligence', icon: LineChart },
             ],
           },
         ];
@@ -322,6 +343,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'shorts', label: 'TLC Reels', icon: Compass },
               { id: 'services', label: 'Commercial Services', icon: Briefcase },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
+            ],
+          },
+          {
+            label: 'Tools & Insights',
+            items: [
+              { id: 'compare', label: 'Compare Properties', icon: GitCompare },
+              { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
+              { id: 'pune-intel', label: 'Market Intelligence', icon: LineChart },
             ],
           },
         ];

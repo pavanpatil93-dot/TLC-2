@@ -49,6 +49,7 @@ import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
 import { matchesPublicSearch } from '../utils/publicPropertySearch';
+import { makePublicSearchSnapshot, serializePublicSearch } from '../utils/publicSearchUrl';
 import { deriveCascade, EMPTY_CASCADE, chooseType, chooseTransaction, chooseLocation, publicAvailableRows, type Cascade, type PropertyType, type Transaction, type FitOut } from '../utils/homeSearchCascade';
 
 const HOME_BATCH_SIZE = 12;
@@ -103,6 +104,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     filter,
     setRoute,
     setFilter,
+    resetFilter,
     compareIds,
     shortlistIds,
     toggleCompare,
@@ -373,6 +375,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     resetHomeFilters();
     setQuickSearch(location);
     focusResults();
+  };
+
+  const openExploreTransactionShortcut = (transaction: 'Lease' | 'Sale' | 'Pre-Leased') => {
+    resetFilter();
+    const isPreLeased = transaction === 'Pre-Leased';
+    setFilter((f) => ({
+      ...f,
+      portfolio: 'Commercial',
+      tab: isPreLeased ? InventoryTab.PRE_LEASED : 'All',
+    }));
+    setRoute('explore');
+    if (typeof window !== 'undefined') {
+      const hash = serializePublicSearch(
+        makePublicSearchSnapshot(
+          { tab: isPreLeased ? InventoryTab.PRE_LEASED : 'All' },
+          'All',
+          isPreLeased ? 'All' : transaction
+        )
+      );
+      try {
+        window.history.replaceState(
+          window.history.state,
+          '',
+          window.location.pathname + window.location.search + hash
+        );
+      } catch {
+        /* history may be restricted */
+      }
+    }
   };
 
   const budgetPresets =
@@ -716,6 +747,29 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
 
       </header>
+      <nav aria-label="Quick discovery shortcuts" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {(
+          [
+            { label: 'For Lease', hint: 'Offices & retail', onClick: () => openExploreTransactionShortcut('Lease') },
+            { label: 'For Sale', hint: 'Outright commercial', onClick: () => openExploreTransactionShortcut('Sale') },
+            { label: 'Pre-Leased', hint: 'Yield investments', onClick: () => openExploreTransactionShortcut('Pre-Leased') },
+            { label: 'Coworking & Flex', hint: 'Managed seats & cabins', onClick: () => setRoute('flex') },
+          ] as const
+        ).map((shortcut) => (
+          <button
+            key={shortcut.label}
+            type="button"
+            onClick={shortcut.onClick}
+            className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 py-2 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="min-w-0">
+              <span className="block text-xs sm:text-sm font-bold text-[#202629] dark:text-[#F5F5F2] truncate">{shortcut.label}</span>
+              <span className="block text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">{shortcut.hint}</span>
+            </span>
+            <ArrowRight className="w-4 h-4 shrink-0 text-[#E96932]" aria-hidden="true" />
+          </button>
+        ))}
+      </nav>
       {/* Public commercial discovery: no internal status controls */}
       <section aria-label="Property search and filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-4 space-y-2 shadow-sm">
         <form onSubmit={e => { e.preventDefault(); focusResults(); }} className="flex gap-2 items-center rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-1.5">
@@ -975,6 +1029,39 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       <section aria-label="List or find commercial property" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Have a commercial property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit your office, shop or showroom for TLC review.</p><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#E96932] px-4 text-sm font-semibold text-[#121619]"><Upload className="w-4 h-4"/>Post property</button></div>
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Looking for a commercial space?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Tell TLC your preferred location, area and budget.</p><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#166534] px-4 text-sm font-semibold text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC]"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a></div>
+      </section>
+      <section aria-label="Frequently asked questions" className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">
+        <div>
+          <h2 className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">Frequently asked questions</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">How commercial discovery, verification and enquiries work on TLC.</p>
+        </div>
+        <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] text-xs sm:text-sm">
+          {[
+            {
+              q: 'How are commercial listings verified on TLC?',
+              a: 'Every public listing goes through TLC verification checks for building identity, built-up/carpet area basis and availability before publication. Owner contacts and exact unit numbers remain protected until an approved enquiry.',
+            },
+            {
+              q: 'Why do public maps show approximate zones?',
+              a: 'Public maps show an approximate ~500m micro-market zone to protect owner and tenant confidentiality. Exact building floor and unit details are shared after a TLC-confirmed enquiry or site visit.',
+            },
+            {
+              q: 'What is TLC’s brokerage and beta listing model?',
+              a: 'Discovery and site visits are free for buyers and tenants. Direct developer primary sales carry zero buyer brokerage; resale and pre-leased transactions carry standard 2% brokerage, and standard commercial leases carry one month rent. Paid services remain disabled during beta.',
+            },
+            {
+              q: 'Does TLC support coworking and post-lease fit-out services?',
+              a: 'Yes. Use Flex & Coworking to request managed suites or cabins, and Commercial Services to connect with vetted interiors, legal, IT, security and facility partners.',
+            },
+          ].map((faq) => (
+            <details key={faq.q} className="py-2.5 group">
+              <summary className="cursor-pointer min-h-11 flex items-center justify-between gap-2 font-semibold text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded">
+                <span>{faq.q}</span>
+              </summary>
+              <p className="mt-1.5 pb-1 text-xs leading-relaxed text-[#525A5F] dark:text-[#A5AEB4]">{faq.a}</p>
+            </details>
+          ))}
+        </div>
       </section>
       <footer className="rounded-2xl bg-[#202629] text-[#F5F5F2] overflow-hidden">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 p-5 sm:p-8">

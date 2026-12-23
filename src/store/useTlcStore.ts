@@ -174,7 +174,11 @@ function parseBrowserLocationState(): {
                   ? 'compare'
                   : page === '/saved'
                     ? 'saved'
-                    : 'dashboard';
+                    : page === '/calculators'
+                      ? 'brokerage-calc'
+                      : page === '/intelligence'
+                        ? 'pune-intel'
+                        : 'dashboard';
   return { route, propertySlug: null, projectSlug: null, urlRef };
 }
 
@@ -792,7 +796,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects|shorts|flex|services|compare|saved)(?:\/|$)/i.test(window.location.pathname)) {
+    if (/^\/(properties|projects|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname)) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -879,7 +883,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         nextRoute === 'flex' ||
         nextRoute === 'services' ||
         nextRoute === 'compare' ||
-        nextRoute === 'saved'
+        nextRoute === 'saved' ||
+        nextRoute === 'brokerage-calc' ||
+        nextRoute === 'pune-intel'
       ) {
         const path =
           nextRoute === 'explore'
@@ -894,9 +900,13 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     ? '/compare'
                     : nextRoute === 'saved'
                       ? '/saved'
-                      : nextRoute === 'project-admin'
-                        ? '/project-admin'
-                        : '/projects';
+                      : nextRoute === 'brokerage-calc'
+                        ? '/calculators'
+                        : nextRoute === 'pune-intel'
+                          ? '/intelligence'
+                          : nextRoute === 'project-admin'
+                            ? '/project-admin'
+                            : '/projects';
         const ref = activeReferral?.refToken;
         if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));

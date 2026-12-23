@@ -29,6 +29,10 @@ import {
 } from '../utils/calculations';
 import { getCanonicalPropertyUrl } from '../utils/whatsapp';
 import { matchProjectForProperty, resolvePropertyMedia } from '../utils/projectMedia';
+import {
+  sanitizePublicDeveloperName,
+  sanitizePublicReraNumber,
+} from '../utils/projectDirectoryClassifier';
 import { publicDetailMap } from '../utils/publicDetailDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
 import { canApprovePublish } from '../utils/permissions';
@@ -196,8 +200,11 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
   if (property.frontageFt != null && property.frontageFt > 0) {
     specRows.push({ label: 'Frontage', value: `${property.frontageFt} ft` });
   }
+  const safeDeveloperName = sanitizePublicDeveloperName(property.developerName);
+  const safeParentDeveloper = matchedProject ? sanitizePublicDeveloperName(matchedProject.developerName) : null;
+  const safeParentRera = matchedProject ? sanitizePublicReraNumber(matchedProject.reraNumber) : null;
   if (property.buildingGrade) specRows.push({ label: 'Building Grade', value: property.buildingGrade });
-  if (property.developerName) specRows.push({ label: 'Developer', value: property.developerName });
+  if (safeDeveloperName) specRows.push({ label: 'Developer', value: safeDeveloperName });
   if (computedYield != null && computedYield > 0) {
     specRows.push({ label: 'Gross ROI / Yield', value: `${computedYield.toFixed(2)}% p.a.` });
   }
@@ -556,11 +563,11 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
                         {matchedProject.officialName}
                       </div>
                       <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                        {matchedProject.developerName} · {matchedProject.locality}
+                        {[safeParentDeveloper, matchedProject.locality].filter(Boolean).join(' · ')}
                       </div>
-                      {matchedProject.reraNumber && (
+                      {safeParentRera && (
                         <div className="mt-1 font-mono-num text-[11px] text-[#525A5F] dark:text-[#B4BDC2]">
-                          MahaRERA: {matchedProject.reraNumber}
+                          MahaRERA: {safeParentRera}
                         </div>
                       )}
                     </div>

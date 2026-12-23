@@ -120,3 +120,50 @@
 2. **Render Production Smoke (`www.theleasingcompany.in`):** After merge/deploy, verify live homepage, `/properties`, `/projects`, `/flex`, `/services`, `/compare`, `/saved`, and PWA installability to promote `75% -> 100%`.
 3. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial video seed.
 4. **Post-P0 Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+
+
+---
+
+## Run `TLC-DEV02-P005` — 2026-12-23 IST
+
+- **Run ID:** `TLC-DEV02-P005-20261223`
+- **Base `main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`)
+- **Branch:** `dev02/tlc-dev02-p002-20261223` (PR `#230`, Issue `#258`)
+- **Status:** Implemented remaining Blueprint V1.0 P0/P1 UI/UX, mobile sticky CTA, privacy sanitization, grouped navigation, and direct URL routing gaps across Homepage, Property/Project pages, Drawer, and AppShell; verified locally across build and regression suites and pushed to PR `#230`.
+
+### Completed Work
+1. **Sanitized Developer & RERA Public Metadata on Property Detail & Quick-View Drawer (`src/screens/PropertyDetailPage.tsx`, `src/components/PropertyDetailDrawer.tsx`):**
+   - Applied `sanitizePublicDeveloperName` and `sanitizePublicReraNumber` from `src/utils/projectDirectoryClassifier.ts` to both `property.developerName` spec rows and parent project cards (`parentProject` / `matchedProject`) so placeholder values (`N/A`, `Unknown Developer`, `Private Developer`, `Verification Pending`, etc.) never surface on public property pages or drawers.
+2. **Added Sticky Mobile Contact Bar on Project Detail Page (`src/screens/ProjectDetailPage.tsx`):**
+   - Added a `lg:hidden` sticky bottom bar (`Call TLC`, `WhatsApp`, `Site Visit` -> `#tlc-project-enquiry`) above the mobile bottom navigation (`bottom-16`), respecting verified referral contact phone when `contactSharingEnabled` is true and adding outer `pb-24 lg:pb-0` clearance so bottom content stays unobstructed.
+3. **Homepage Quick Discovery Shortcuts & Factual FAQs (`src/screens/DashboardScreen.tsx`):**
+   - Added a 4-card `Quick discovery shortcuts` bar (`For Lease`, `For Sale`, `Pre-Leased`, `Coworking & Flex`) below the homepage header, wired via `makePublicSearchSnapshot` + `serializePublicSearch` so `ExploreScreen` restores the exact transaction filter on arrival.
+   - Added an accessible `<details>`/`<summary>` `Frequently asked questions` section above the homepage footer covering listing verification, ~500m approximate zone maps, brokerage/beta pricing policy, and Flex/Services desk (no fabricated metrics or testimonials).
+4. **Grouped Drawer Navigation & Direct `/calculators` + `/intelligence` URLs (`src/components/AppShell.tsx`, `src/store/useTlcStore.ts`):**
+   - Added grouped `Tools & Insights` (`guest`, `client`) and `Discovery & Tools` (`broker` including `Projects`, `Shortlist`, `Compare Properties`, `Commercial Calculators`, `Market Intelligence`) sections to the navigation drawer without altering any existing item labels.
+   - Added `/calculators` (`brokerage-calc`) and `/intelligence` (`pune-intel`) direct URL parsing, history updates, and root reset handling in `src/store/useTlcStore.ts`.
+5. **Regression Coverage (`tests/dev02-p005.test.ts`, `package.json`):**
+   - Added `tests/dev02-p005.test.ts` covering placeholder developer/RERA sanitization, `ProjectDetailPage` sticky mobile bar & clearance, Homepage shortcuts & FAQs, and `AppShell`/`useTlcStore` navigation/URL routes; wired into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 63/63, `test:ai` 25/25, `test:dev-handoff` 22/22, `tsc --noEmit`, `vite build` 32.10s): **144/144 passed**, `0` failures.
+- `tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/gia-backend.test.ts`: **155/155 passed**, `0` failures.
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): not executed locally (WindowsApps Python sandbox restriction); verified via GitHub Actions on PR `#230`.
+
+### Segment-Wise Status (`TLC-DEV02-P005`)
+| Segment / Area | Baseline | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (shortcuts, FAQs, drawer & deep links) | Homepage Lease/Sale/Pre-Leased/Flex shortcuts, FAQs, grouped drawer tools, `/calculators` & `/intelligence` URLs implemented & tested; awaiting PR `#230` CI & merge (`75%`) + live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier (URL preset wiring) | `DashboardScreen` transaction shortcuts hydrate `ExploreScreen` via `publicSearchUrl` fragment; awaiting PR `#230` merge & live smoke |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (privacy sanitization & project sticky bar) | Sanitized developer/RERA metadata on `PropertyDetailPage` + `PropertyDetailDrawer`; added sticky mobile CTA bar on `ProjectDetailPage`; awaiting PR `#230` merge & live acceptance |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier (verified locally) | PWA foundation + mobile clearances/tap targets verified locally; awaiting PR `#230` GitHub Actions mobile checks & physical-device PWA install check |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on founder-approved Supabase migration `20261219100000_tlc_shorts_persistence.sql` + rights-cleared videos |
+| 14 Flex Coworking | 50% | 50% | +0% tier | Homepage shortcut wired; awaiting PR `#230` merge (`75%`) & live acceptance (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 50% | 50% | +0% tier | Approximate-pin privacy intact across Drawer, Detail & Geography; P3 heatmap/transit layers pending |
+| 20 Services Marketplace | 50% | 50% | +0% tier | `POST /api/enquiries` `TLC-SERVICE` routing & 11 tracks intact; awaiting PR `#230` merge (`75%`) & live acceptance (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Verify PR `#230` CI & Merge (DEV06/DEV5):** Confirm all checks on PR `#230` complete green on the new `TLC-DEV02-P005` head, close superseded PR `#217` (`dev2/auto-cycle`), and merge PR `#230` cleanly.
+2. **Issue `#267` Mobile Dashboard Baseline:** Determine pre-existing vs PR-introduced status for `mobile-client-dashboard` / `mobile-broker-dashboard` / `mobile-owner-dashboard` on `main` (Note: `TLC mobile owner dashboard acceptance` already passed on PR `#230`).
+3. **Render Production Smoke (`www.theleasingcompany.in`):** After merge/deploy, verify live homepage, `/properties`, `/projects`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
+4. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
