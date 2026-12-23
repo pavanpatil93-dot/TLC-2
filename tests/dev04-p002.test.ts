@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  extractCommercialPropertyFromText,
+  matchCommercialInventory,
+} from '../server/ai/index.js';
+import {
   matchPropertiesForRequirement,
   parseClientRequirementText,
 } from '../src/utils/matching.js';
@@ -119,4 +123,42 @@ test('DEV04 P002 UI, SEO robots.txt, and calculator surface contracts are presen
   assert.match(robotsTxt, /Disallow: \/admin/);
   assert.match(robotsTxt, /Allow: \/api\/og\//);
   assert.match(robotsTxt, /Sitemap: https:\/\/www\.theleasingcompany\.in\/sitemap\.xml/);
+});
+
+test('DEV04 P003: deterministic lease-term extraction, 12-category matcher synonyms, and Broker workspace wiring', async () => {
+  const extracted = await extractCommercialPropertyFromText(
+    'Office for lease at EON IT Park, Kharadi. 2500 sq ft carpet, 3200 sq ft built-up, Rent Rs 2.2 Lac/month, Lease tenure: 60 months, Lock-in: 24 months, 45 days rent-free.'
+  );
+  assert.equal(extracted.extracted.leaseTenureMonths, 60);
+  assert.equal(extracted.extracted.lockInMonths, 24);
+  assert.equal(extracted.extracted.rentFreeDays, 45);
+
+  const landPlot = baseProp('plot-1', {
+    tab: InventoryTab.OFFICE_OUTRIGHT,
+    transactionType: 'Sale',
+    propertyType: 'Commercial Plot',
+    subType: 'NA FSI 2.5',
+    priceOrRent: 80_000_000,
+    priceSale: 80_000_000,
+    rent: null,
+  });
+  const landMatch = await matchCommercialInventory({
+    queryText: 'Looking to buy commercial land plot in Kharadi under 10 Cr',
+    inventory: [landPlot],
+  });
+  assert.equal(landMatch.matches.length, 1);
+  assert.ok(landMatch.matches[0].reasons.some((r) => r.includes('Commercial Land')));
+  assert.ok(!landMatch.matches[0].mismatchNotes.some((n) => n.includes('Asset type')));
+
+  const appTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appTsx, /activeAccount\.role === UserRole\.BROKER && activeAccount\.status === 'Active'/);
+  assert.match(appTsx, /canUseBrokerOrStaffMatcher/);
+
+  const appShell = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AppShell.tsx'), 'utf8');
+  assert.match(appShell, /id:\s*'matcher',\s*label:\s*'Client Matcher'/);
+  assert.match(appShell, /id:\s*'pune-intel',\s*label:\s*'Market Intelligence'/);
+  assert.match(appShell, /id:\s*'brokerage-calc',\s*label:\s*'Commercial Calculators'/);
+
+  const intelScreen = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/PuneIntelligenceScreen.tsx'), 'utf8');
+  assert.match(intelScreen, /row\.location\.toLowerCase\(\)\.includes\(q\)/);
 });

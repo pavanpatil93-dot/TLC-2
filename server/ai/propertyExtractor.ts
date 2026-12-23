@@ -401,6 +401,27 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     possession = 'Immediate';
   }
 
+  const tenureMatch =
+    text.match(/(?:lease\s*tenure|tenure|lease\s*term|करार\s*कालावधी)\s*[:=-]?\s*(\d{1,3})\s*(years?|yrs?|months?|mos?|mths?)/i) ||
+    text.match(/\b(\d{1,3})\s*(years?|yrs?|months?|mos?|mths?)\s*(?:lease\s*tenure|lease\s*term|tenure)\b/i);
+  const leaseTenureMonths = tenureMatch
+    ? Math.min(600, Number(tenureMatch[1]) * (/^(?:y|yr)/i.test(tenureMatch[2]) ? 12 : 1))
+    : null;
+
+  const lockInMatch =
+    text.match(/(?:lock[\s-]*in(?:\s*period)?|लॉक[\s-]*इन)\s*[:=-]?\s*(\d{1,3})\s*(years?|yrs?|months?|mos?|mths?)/i) ||
+    text.match(/\b(\d{1,3})\s*(years?|yrs?|months?|mos?|mths?)\s*lock[\s-]*in\b/i);
+  const lockInMonths = lockInMatch
+    ? Math.min(600, Number(lockInMatch[1]) * (/^(?:y|yr)/i.test(lockInMatch[2]) ? 12 : 1))
+    : null;
+
+  const rentFreeMatch =
+    text.match(/(?:rent[\s-]*free(?:\s*period)?|fit[\s-]*out(?:\s*period)?|भाडेमुक्त)\s*[:=-]?\s*(\d{1,3})\s*(days?|months?|mths?)/i) ||
+    text.match(/\b(\d{1,3})\s*(days?|months?|mths?)\s*(?:rent[\s-]*free|fit[\s-]*out)\b/i);
+  const rentFreeDays = rentFreeMatch
+    ? Math.min(365, Number(rentFreeMatch[1]) * (/^m/i.test(rentFreeMatch[2]) ? 30 : 1))
+    : null;
+
   const location = detectLocationFromText(text);
   const tab = resolveTab(assetClass, transactionType);
 
@@ -437,9 +458,9 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     roadWidthFt: roadMatch ? Number(roadMatch[1]) : null,
     powerLoadKw: powerMatch ? Number(powerMatch[1]) : null,
     ceilingHeightFt: heightMatch ? Number(heightMatch[1]) : null,
-    leaseTenureMonths: null,
-    lockInMonths: null,
-    rentFreeDays: null,
+    leaseTenureMonths: Number.isFinite(leaseTenureMonths) && (leaseTenureMonths ?? 0) > 0 ? leaseTenureMonths : null,
+    lockInMonths: Number.isFinite(lockInMonths) && (lockInMonths ?? 0) > 0 ? lockInMonths : null,
+    rentFreeDays: Number.isFinite(rentFreeDays) && (rentFreeDays ?? 0) > 0 ? rentFreeDays : null,
     escalationText: text.match(/(\d+%\s*(?:annual\s*)?escalation[^\n,;]*)/i)?.[1]?.trim() || null,
     maintenanceText: null,
     tenantName: tenantMatch?.[1]?.trim() || null,

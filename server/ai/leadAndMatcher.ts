@@ -572,8 +572,13 @@ export async function matchCommercialInventory(
       const assetMatch =
         propTypeLower.includes(targetLower) ||
         (targetLower === 'pre-leased' && stdTx === StandardTransactionType.PRE_LEASED_SALE) ||
+        (targetLower === 'office' && /office|it\s*park|corporate/.test(propTypeLower)) ||
         (targetLower === 'shop' && (prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
         (targetLower === 'coworking' && /cowork|co-work|managed|flex/.test(propTypeLower)) ||
+        (targetLower === 'warehouse' && /warehouse|godown|logistics|cold\s*storage/.test(propTypeLower)) ||
+        (targetLower === 'industrial' && /industrial|gala|factory|shed|midc/.test(propTypeLower)) ||
+        (targetLower === 'commercial land' && /land|plot|fsi/.test(propTypeLower)) ||
+        (targetLower === 'hospitality' && /hospitality|hotel|resort|guest\s*house/.test(propTypeLower)) ||
         (targetLower === 'food & beverage' && /food|beverage|f&b|restaurant|cafe|kitchen/.test(propTypeLower)) ||
         (targetLower === 'healthcare / wellness' && /health|clinic|hospital|wellness|medical|dental/.test(propTypeLower)) ||
         (targetLower === 'education / institutional' && /educat|institut|school|college|academy|coaching/.test(propTypeLower)) ||

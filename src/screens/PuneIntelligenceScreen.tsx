@@ -337,9 +337,12 @@ export const PuneIntelligenceScreen: React.FC = () => {
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
             <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Locality-Wise Benchmarks</div>
             {(() => {
-              const rows = summarizeLocalityBenchmarks(evidenceInventory).slice(0, 6);
+              const q = marketSearch.trim().toLowerCase();
+              const rows = summarizeLocalityBenchmarks(evidenceInventory)
+                .filter((row) => (transaction === 'All' || row.transaction === transaction) && (!q || row.location.toLowerCase().includes(q)))
+                .slice(0, 6);
               if (rows.length === 0) {
-                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified locality benchmarks with public built-up rates yet.</p>;
+                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified locality benchmarks with public built-up rates match the current filters.</p>;
               }
               return rows.map((row) => (
                 <div key={`${row.location}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] dark:border-[#232A30] last:border-0">
@@ -357,9 +360,12 @@ export const PuneIntelligenceScreen: React.FC = () => {
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
             <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Building-Wise Benchmarks</div>
             {(() => {
-              const rows = summarizeVerifiedAskingMarkets(evidenceInventory).slice(0, 5);
+              const q = marketSearch.trim().toLowerCase();
+              const rows = summarizeVerifiedAskingMarkets(evidenceInventory)
+                .filter((row) => (transaction === 'All' || row.transaction === transaction) && (!q || row.location.toLowerCase().includes(q) || row.projectName.toLowerCase().includes(q)))
+                .slice(0, 5);
               if (rows.length === 0) {
-                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified building benchmarks with public built-up rates yet.</p>;
+                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified building benchmarks with public built-up rates match the current filters.</p>;
               }
               return rows.map((row) => (
                 <div key={`${row.location}-${row.projectName}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] dark:border-[#232A30] last:border-0">
@@ -377,9 +383,13 @@ export const PuneIntelligenceScreen: React.FC = () => {
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
             <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Category-Wise Benchmarks</div>
             {(() => {
-              const rows = summarizeCategoryBenchmarks(evidenceInventory).slice(0, 5);
+              const q = marketSearch.trim().toLowerCase();
+              const filtered = evidenceInventory.filter((item) => !q || item.location.toLowerCase().includes(q) || item.projectName.toLowerCase().includes(q));
+              const rows = summarizeCategoryBenchmarks(filtered)
+                .filter((row) => transaction === 'All' || row.transaction === transaction)
+                .slice(0, 5);
               if (rows.length === 0) {
-                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified category benchmarks with public built-up rates yet.</p>;
+                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified category benchmarks with public built-up rates match the current filters.</p>;
               }
               return rows.map((row) => (
                 <div key={`${row.category}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] dark:border-[#232A30] last:border-0">
@@ -397,9 +407,12 @@ export const PuneIntelligenceScreen: React.FC = () => {
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3 space-y-2">
             <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Locality Supply</div>
             {(() => {
-              const rows = summarizeSupplyDemand(evidenceInventory, []).slice(0, 5);
+              const q = marketSearch.trim().toLowerCase();
+              const rows = summarizeSupplyDemand(evidenceInventory, [])
+                .filter((row) => (transaction === 'All' || row.transaction === transaction) && (!q || row.location.toLowerCase().includes(q)))
+                .slice(0, 5);
               if (rows.length === 0) {
-                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified commercial supply groups available yet.</p>;
+                return <p className="text-[#646D72] dark:text-[#9AA3A8]">No verified commercial supply groups match the current filters.</p>;
               }
               return rows.map((row) => (
                 <div key={`${row.location}-${row.transaction}`} className="flex justify-between gap-2 py-1 border-b border-[#F4F2EE] dark:border-[#232A30] last:border-0">
