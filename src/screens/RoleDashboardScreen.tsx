@@ -79,6 +79,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const {
     activeAccount,
     ownListingSummaries = [],
+    ownListingQuota = null,
     ownListingSummaryStatus = 'loading',
     refreshOwnListingSummaries,
     properties,
@@ -127,11 +128,19 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [editPocPhone, setEditPocPhone] = useState('');
   const [editPocEmail, setEditPocEmail] = useState('');
   const [devClaims, setDevClaims] = useState<Array<{ id: string; projectId: string; projectName: string; type: 'Claim' | 'Correction'; status: string; note: string; createdAt: string }>>([]);
+  const [claimProjectQuery, setClaimProjectQuery] = useState('');
   const [claimProjectId, setClaimProjectId] = useState('');
   const [claimType, setClaimType] = useState<'Claim' | 'Correction'>('Claim');
   const [claimNote, setClaimNote] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [devMonetization, setDevMonetization] = useState<{ freeLeadThreshold: number; uniqueLeadsUsed: number; freeLeadsRemaining: number; planLabel: string } | null>(null);
+
+  const sortedClaimProjects = useMemo(() => {
+    const q = claimProjectQuery.trim().toLowerCase();
+    return [...projects]
+      .filter((p) => !q || `${p.officialName} ${p.locality} ${p.developerName ?? ''}`.toLowerCase().includes(q))
+      .sort((a, b) => a.officialName.localeCompare(b.officialName));
+  }, [projects, claimProjectQuery]);
 
   const devAssociatedProjects = useMemo(() => {
     if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
@@ -543,6 +552,23 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     const ownRequirements = brokerRequirements.filter(r => r.postedByAccountId === activeAccount.id && r.segment !== 'Residential' && r.status === 'Active');
     const activeEnquiries = roleEnquiries.filter(e => e.status !== 'Closed');
     const ownListings = myListings;
+    const localActiveBrokerSlots = ownListings.filter(
+      (p) =>
+        p.portfolio === 'Commercial' &&
+        p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+        p.approvalStatus !== 'Draft' &&
+        ![
+          AvailabilityStatus.SOLD,
+          AvailabilityStatus.LEASED,
+          AvailabilityStatus.NOT_AVAILABLE,
+          AvailabilityStatus.WITHDRAWN,
+        ].includes(p.availabilityStatus),
+    ).length;
+    const brokerActiveSlots = ownListingQuota ? ownListingQuota.activeCount : localActiveBrokerSlots;
+    const brokerFreeLimit = ownListingQuota ? ownListingQuota.freeLimit : 10;
+    const brokerRemainingSlots = ownListingQuota
+      ? ownListingQuota.remaining
+      : Math.max(0, brokerFreeLimit - brokerActiveSlots);
     return (
       <div className="space-y-3 sm:space-y-6">
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
@@ -578,6 +604,15 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
         <div aria-label="Broker quick actions" className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{label:"Explore inventory",route:"explore",Icon:Compass},{label:"Client requirements",route:"tlc-connect",Icon:Users},{label:"My listings",route:"my-listings",Icon:Building2},{label:"Lead management",route:"enquiries",Icon:MessageSquare}].map(({label,route,Icon})=><button key={label} type="button" onClick={()=>setRoute(route as Parameters<typeof setRoute>[0])} className="flex min-h-12 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold"><Icon className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</div>
         {ownListingSummaryStatus==='error' && <div role="status" className="rounded-lg border p-3 text-xs">Your posted listings could not be loaded.<button type="button" onClick={()=>void refreshOwnListingSummaries?.()} className="ml-2 min-h-11 px-2 font-semibold text-[#B84514]">Retry</button></div>}
+        <div role="status" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Broker Free Quota:</strong> {brokerActiveSlots} / {brokerFreeLimit} active free listings used
+            {brokerRemainingSlots === 0
+              ? ' (free limit reached — save new entries as Draft or close older listings)'
+              : ` (${brokerRemainingSlots} remaining)`}.
+          </span>
+          <span className="text-[#646D72] dark:text-[#9AA3A8]">50:50 net joint-deal split · Beta free access</span>
+        </div>
         {/* 4-column KPI strip */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
           {[
@@ -711,6 +746,14 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             )}
           </section>
         </div>
+
+        <BetaIntakeAndFeedbackPanel
+          activeRole={activeAccount.role}
+          activeStatus={activeAccount.status}
+          showQuickActions={false}
+          onPostProperty={() => startUploadProperty(null)}
+          onImportWhatsApp={() => setRoute('upload')}
+        />
       </div>
     );
   }
@@ -1227,7 +1270,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                const targetProjectId = claimProjectId || projects[0]?.id;
+                const targetProjectId = claimProjectId || sortedClaimProjects[0]?.id;
                 if (!targetProjectId || !claimNote.trim()) return;
                 const proj = projects.find((p) => p.id === targetProjectId);
                 setClaimBusy(true);
@@ -1243,18 +1286,31 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   setClaimNote('');
                 }
               }}
-              className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+              className="grid grid-cols-1 sm:grid-cols-5 gap-2"
             >
+              <input
+                type="search"
+                aria-label="Filter projects for claim or correction"
+                placeholder="Filter projects..."
+                value={claimProjectQuery}
+                onChange={(e) => setClaimProjectQuery(e.target.value)}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
+              />
               <select
-                value={claimProjectId || projects[0]?.id || ''}
+                aria-label="Select project for claim or correction"
+                value={claimProjectId || sortedClaimProjects[0]?.id || ''}
                 onChange={(e) => setClaimProjectId(e.target.value)}
                 className="min-h-10 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
               >
-                {projects.slice(0, 50).map((proj) => (
-                  <option key={proj.id} value={proj.id}>
-                    {proj.officialName} ({proj.locality})
-                  </option>
-                ))}
+                {sortedClaimProjects.length === 0 ? (
+                  <option value="">No matching commercial projects</option>
+                ) : (
+                  sortedClaimProjects.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.officialName} ({proj.locality})
+                    </option>
+                  ))
+                )}
               </select>
               <select
                 value={claimType}

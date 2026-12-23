@@ -95,9 +95,10 @@ const STAGES: CrmDealStage[] = [
   'Brokerage Billed',
   'Commission Collected',
 ];
+const ALL_STAGES: CrmDealStage[] = [...STAGES, 'Closed Won', 'Closed Lost'];
 
 export const DealPipelineScreen: React.FC = () => {
-  const { deals, updateDealStage, upsertDeal, currentEmployee } = useTlcStore();
+  const { deals, upsertDeal, currentEmployee } = useTlcStore();
 
   const [loiDeal, setLoiDeal] = useState<PipelineDeal | null>(null);
   const [receiptDealId, setReceiptDealId] = useState<string | null>(null);
@@ -179,10 +180,24 @@ export const DealPipelineScreen: React.FC = () => {
 
   const handleCreateDeal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clientName.trim() || !projectName.trim()) return;
+    if (!clientName.trim() || !projectName.trim()) {
+      setLedgerError('Client name and project / building are required.');
+      return;
+    }
     const val = Number(dealValue);
     const brok = Number(brokerageAmount);
-    if (!dealValue.trim() || !brokerageAmount.trim() || !Number.isFinite(val) || val <= 0 || !Number.isFinite(brok) || brok <= 0 || !closeDate) return;
+    if (!dealValue.trim() || !Number.isFinite(val) || val <= 0) {
+      setLedgerError('Enter a positive deal value.');
+      return;
+    }
+    if (!brokerageAmount.trim() || !Number.isFinite(brok) || brok <= 0) {
+      setLedgerError('Enter a positive agreed brokerage amount.');
+      return;
+    }
+    if (!closeDate) {
+      setLedgerError('Select an expected close date.');
+      return;
+    }
     const expensesNum = approvedExpenses.trim() ? Number(approvedExpenses) : 0;
     if (!Number.isFinite(expensesNum) || expensesNum < 0 || expensesNum > brok) {
       setLedgerError('Approved expenses must be between 0 and agreed brokerage.');
@@ -274,7 +289,7 @@ export const DealPipelineScreen: React.FC = () => {
         </div>
       )}
       <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] no-print">Receipts are manually entered records, not independently bank-verified. Outstanding: {formatIndianCurrency(ledger.outstanding)}. Unreconciled legacy deals: {ledger.unreconciledDeals}. Stage changes do not record receipts.</p>
-      <div className="flex flex-wrap gap-2 no-print"><input aria-label="Search deals" type="search" placeholder="Client, project, property code, assignee" value={search} onChange={(e) => setSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]" /><select aria-label="Filter deal stage" value={stageFilter} onChange={(e) => setStageFilter(e.target.value as typeof stageFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs focus-visible:outline-2 focus-visible:outline-[#E96932]"><option value="All">All stages</option>{STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select><span role="status" className="self-center text-xs">{visibleDeals.length} deals</span></div>
+      <div className="flex flex-wrap gap-2 no-print"><input aria-label="Search deals" type="search" placeholder="Client, project, property code, assignee" value={search} onChange={(e) => setSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]" /><select aria-label="Filter deal stage" value={stageFilter} onChange={(e) => setStageFilter(e.target.value as typeof stageFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs focus-visible:outline-2 focus-visible:outline-[#E96932]"><option value="All">All stages</option>{ALL_STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select><span role="status" className="self-center text-xs">{visibleDeals.length} deals</span></div>
       {/* 5-Stage Pipeline Columns */}
       <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-5 gap-3 no-print">
         {STAGES.filter((stage) => stageFilter === 'All' || stage === stageFilter).map((stage) => {
@@ -335,7 +350,7 @@ export const DealPipelineScreen: React.FC = () => {
                         <div>{split.eligibleForSettlement ? 'Settlement eligible (7 working days)' : 'Settlement pending full collection & closure'}</div>
                       </div>
                     )}
-                    <button type="button" onClick={() => openReceiptModal(d)} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932]">Record brokerage receipt</button>
+                    <button type="button" disabled={String(d.stage) === 'Closed Lost'} onClick={() => openReceiptModal(d)} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932] disabled:opacity-50">{String(d.stage) === 'Closed Lost' ? 'Receipts locked (Closed Lost)' : 'Record brokerage receipt'}</button>
                     <select
                       value={d.stage}
                       onChange={async (e) => {
@@ -355,7 +370,7 @@ export const DealPipelineScreen: React.FC = () => {
                       aria-label={`Change stage for ${d.clientName}`}
                       className="w-full min-h-11 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px] focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     >
-                      {STAGES.map((s) => (
+                      {ALL_STAGES.map((s) => (
                         <option key={s} value={s}>
                           Move to: {s}
                         </option>
@@ -378,6 +393,77 @@ export const DealPipelineScreen: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Closed Deal Outcomes (Closed Won & Closed Lost) */}
+      {visibleDeals.some((d) => d.stage === 'Closed Won' || d.stage === 'Closed Lost') && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F4F2EE]/60 dark:bg-[#14191D] p-3 space-y-2.5 no-print">
+          <div className="flex items-center justify-between text-xs pb-2 border-b border-[#E6E3DD] dark:border-[#272E34]">
+            <span className="font-semibold">Closed Deal Outcomes (Closed Won / Closed Lost)</span>
+            <span className="font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
+              {visibleDeals.filter((d) => d.stage === 'Closed Won' || d.stage === 'Closed Lost').length}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {visibleDeals
+              .filter((d) => d.stage === 'Closed Won' || d.stage === 'Closed Lost')
+              .map((d) => {
+                const split = resolveDealSplit(d);
+                const isLost = d.stage === 'Closed Lost';
+                return (
+                  <div
+                    key={d.id}
+                    className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between font-mono-num text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      <span>{d.propertyCode} · {d.transaction}</span>
+                      <span className={`font-semibold ${isLost ? 'text-[#B84514] dark:text-[#F48A5D]' : 'text-[#16A34A]'}`}>
+                        {isLost ? 'Closed Lost · No Commission' : 'Closed Won'}
+                      </span>
+                    </div>
+                    <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{d.clientName}</div>
+                    <div className="text-[#525A5F] dark:text-[#A5AEB4]">{d.projectName} · {d.location}</div>
+                    <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      {isLost
+                        ? 'Unsuccessful closure — zero commission and receipts locked.'
+                        : `Net: ${formatIndianCurrency(split.netDistributableInr)} · ${split.eligibleForSettlement ? 'Settlement eligible (7 working days)' : 'Settlement pending full collection'}`}
+                    </div>
+                    <select
+                      value={d.stage}
+                      onChange={async (e) => {
+                        const nextStage = e.target.value as CrmDealStage;
+                        try {
+                          const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
+                          if (res.ok && res.data?.deal) {
+                            setLedgerError('');
+                            upsertDeal(res.data.deal);
+                          } else {
+                            setLedgerError(res.message || 'Stage update was not saved on server.');
+                          }
+                        } catch {
+                          setLedgerError('Network error: stage update was not saved.');
+                        }
+                      }}
+                      aria-label={`Change stage for ${d.clientName}`}
+                      className="w-full min-h-11 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
+                    >
+                      {ALL_STAGES.map((s) => (
+                        <option key={s} value={s}>Move to: {s}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setLoiDeal(d)}
+                      className="w-full min-h-11 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-medium"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>LOI / Deal Sheet</span>
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+        </section>
+      )}
 
       {receiptDeal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 no-print">
@@ -503,6 +589,8 @@ export const DealPipelineScreen: React.FC = () => {
                     {split.hasExternalReferral && (
                       <div className="flex justify-between"><span>External Referral (20% of TLC share)</span><span className="font-mono-num">{formatIndianCurrencyFull(split.externalReferralInr)}</span></div>
                     )}
+                    <div className="flex justify-between font-semibold"><span>TLC Net Retained</span><span className="font-mono-num">{formatIndianCurrencyFull(split.tlcNetAfterReferralInr)}</span></div>
+                    <div className="flex justify-between"><span>Settlement Gate</span><span>{split.eligibleForSettlement ? 'Eligible (within 7 working days)' : 'Pending full collection & closure'}</span></div>
                   </div>
                 );
               })()}
