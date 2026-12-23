@@ -54,7 +54,7 @@ with sync_playwright() as p:
                     route.fulfill(json=projects)
                 elif route.request.method == 'GET' and path.endswith('/api/developers'):
                     route.fulfill(json={'ok': True, 'developers': []})
-                elif route.request.method == 'GET' and (path.startswith('/api/intake/') or path.endswith('/api/beta/feedback') or path.endswith('/api/brokers')):
+                elif route.request.method == 'GET' and ('/api/intake/' in path or path.endswith('/api/beta/feedback') or path.endswith('/api/brokers')):
                     route.fulfill(json={'ok': True, 'data': {'items': []}, 'items': [], 'count': 0})
                 else:
                     route.fulfill(status=401, json={'ok': False})
