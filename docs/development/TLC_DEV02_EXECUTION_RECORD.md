@@ -214,3 +214,51 @@
 2. **Render Production Smoke (`www.theleasingcompany.in`):** After merge/deploy, verify live homepage, `/properties`, `/projects`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
 3. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
 4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+
+---
+
+## Run `TLC-DEV02-P007` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P007-20261224`
+- **Base `main` SHA:** `9e0c929` (`feat(golive): add beta priority tier filter, self-claim broker onboarding, and Residential Exchange migration (TLC-MASTER-DATA-GOLIVE-P003) (#278)`, including merged PRs `#273`, `#231`, `#274`, `#277`, `#278`)
+- **Branch:** `dev02/tlc-dev02-p002-20261223` (PR `#230`, Issue `#258`)
+- **Status:** Reconciled PR `#230` cleanly with `origin/main` (`9e0c929`), fixed the root P0 commercial project suppression bug hiding live-inventory `Portal Listed` projects (including `Gera Imperium Alpha` `prj-cp-0197` with 29 units) from both the Project Directory and Homepage `featuredProjects`, expanded Q032 Commercial Services tracks to 14 categories, and aligned `StickyEnquiryBookingRail` + Playwright mobile acceptance suites.
+
+### Completed Work
+1. **Reconciled PR `#230` with `origin/main` (`9e0c929`, Merge Commit `e6b4b6d`):**
+   - Merged `origin/main` (`#273`, `#231`, `#274`, `#277`, `#278`) into `dev02/tlc-dev02-p002-20261223` without force-pushing, resolving `package.json` `test:dev-handoff` to run both DEV02 (`dev02-p002/003/005/006/007`) and DEV03 (`dev3-sprint24-site-visits`, `dev3-p003-closure`, `dev3-broker-connect-p001`) suites while preserving `server/app.ts` and `src/store/useTlcStore.ts` changes from both streams.
+2. **Fixed Live-Inventory `Portal Listed` Project Suppression & Empty Homepage Featured Projects (`src/utils/projectDirectoryClassifier.ts`, `src/screens/DashboardScreen.tsx`):**
+   - Audited live `/api/projects` (`423` projects) + `/api/properties/public` (`46` properties) and verified `Developer Verified count === 0` in live data while `10` `Portal Listed` commercial projects hold all `46` verified public units. Previously, `classifyDirectoryProjects()` suppressed `Gera Imperium Alpha` (`prj-cp-0197`, 29 units), `Riverdale Grand` (`prj-cp-0371`, 1 unit), and `Santiago Skyworld` (`prj-cp-0412`, 1 unit) due to generic Master Sheet `developerName` (`Pune Real Estate Developer`), and `DashboardScreen.tsx` `featuredProjects` returned `0` projects because it required `verificationStatus === 'Developer Verified'`.
+   - Scoped `invalidDev && proj.verificationStatus !== 'Developer Verified'` suppression in `classifyDirectoryProjects()` to zero-inventory records (`linkedCount === 0`), preserving Cycle 3 placeholder/junk/duplicate/review suppression and `safeDeveloperName: null` / `safeReraNumber: null` sanitization while restoring all `10` live-inventory commercial projects (`0` suppressed live-unit projects).
+   - Updated `DashboardScreen.tsx` `featuredProjects` to reuse `buildPublicDirectoryEntries(projects, browsableProps, centralMediaLibrary, false).availableProjects` instead of filtering on `Developer Verified` only.
+3. **Completed Blueprint Q032 Commercial Services Categories (`src/utils/deskEnquiryTargets.ts`, `tests/dev02-p002.test.ts`):**
+   - Added explicit Q032 service tracks and categories for `Construction & Base-Build` (`track-construction`), `Tax, RERA & Valuation` (`track-tax`), and `Media & 3D Walkthroughs` (`track-media`), bringing `SERVICE_TRACKS` to `14` server-allowlisted tracks under `resolveDeskEnquiryTarget` (`TLC-SERVICE`).
+4. **Aligned `Share on WhatsApp` Rail Label & Mobile Browser Acceptance (`src/components/StickyEnquiryBookingRail.tsx`, `tests/mobile-project-directory-browser.test.py`, `tests/mobile-whatsapp-share-browser.test.py`):**
+   - Updated `StickyEnquiryBookingRail.tsx` share button text from `Share Pitch` to `Share on WhatsApp` (matching `PropertyDetailPage` and `tests/mobile-whatsapp-share-browser.test.py`).
+   - Updated `tests/mobile-project-directory-browser.test.py` to target `.first` on the hero `Schedule Site Visit` CTA (preceding the enquiry rail mode tab) and updated `tests/mobile-whatsapp-share-browser.test.py` to match the `AuthModal` v2 login flow (`Welcome to TLC` -> `Continue with email` -> `Enter your password`) and `/api/developers` endpoint.
+5. **Regression Coverage (`tests/dev02-p007.test.ts`, `package.json`):**
+   - Added `tests/dev02-p007.test.ts` covering `Portal Listed` live-inventory project eligibility vs zero-unit generic suppression, `DashboardScreen` `buildPublicDirectoryEntries` integration, Q032 tracks `track-construction`/`track-tax`/`track-media`, and `StickyEnquiryBookingRail`/mobile test alignment; wired into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 70/70, `test:ai` 25/25, `test:dev-handoff` 36/36, `tsc --noEmit`, `vite build` 40.17s): **165/165 passed**, `0` failures.
+- Extended P0/PWA/Shorts/a11y/DEV02 suites (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/gia-backend.test.ts`, `tests/dev06-v11-reconciliation.test.ts`): **159/159 passed**, `0` failures.
+- Live read-only snapshot check against `https://tlc-pune.onrender.com/api/projects` + `/api/properties/public` via `buildPublicDirectoryEntries`: `423` commercial projects, `100` public eligible, `10` available projects (`prj-cp-0197` eligible with `29` units, `safeDev: null`, `safeRera: null`), `0` suppressed projects with live units.
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): not runnable locally (WindowsApps Python/Playwright sandbox restriction); queued for GitHub Actions CI on PR `#230`.
+
+### Segment-Wise Status (`TLC-DEV02-P007`)
+| Segment / Area | Baseline | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (fixed live `featuredProjects`) | Homepage `Commercial projects in Pune` now renders live `availableProjects` via `buildPublicDirectoryEntries` instead of 0 projects; awaiting PR `#230` merge (`75%`) & Render deploy/live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier (reconciled on `main`) | `ExploreScreen`, `ProjectDirectoryScreen`, and Pune/PCMC aliases verified against `main` `9e0c929`; awaiting PR `#230` merge & live smoke |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (restored 31 units' projects + WhatsApp label) | Restored `Gera Imperium Alpha` (`29` units), `Riverdale Grand`, `Santiago Skyworld` to public directory + aligned `Share on WhatsApp`; awaiting PR `#230` CI & merge |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier (mobile acceptance fixes) | PWA 72/72 green; `mobile-project-directory` & `mobile-whatsapp-share` browser tests aligned; awaiting PR `#230` GitHub Actions green & physical-device install check |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` + rights-cleared commercial videos |
+| 14 Flex Coworking | 50% | 50% | +0% tier (reconciled on `main`) | `TLC-FLEX` enquiry routing + furnishing/seat filtering reconciled with `9e0c929`; awaiting PR `#230` merge (`75%`) & live acceptance (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 50% | 50% | +0% tier | Approximate-pin privacy intact across Drawer, Detail & Geography; P3 heatmap/transit layers pending |
+| 20 Services Marketplace | 50% | 50% | +0% tier (14 Q032 tracks) | Added Construction, Tax/RERA/Valuation, and Media/3D Walkthroughs (`14` `TLC-SERVICE` allowlisted tracks); awaiting PR `#230` merge (`75%`) & live acceptance (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Verify PR `#230` CI & Merge via DEV5/Operator:** Confirm all PR `#230` checks (especially `TLC mobile project directory acceptance` and `TLC mobile WhatsApp share acceptance`) turn green on `TLC-DEV02-P007`, close superseded PR `#217` (`dev2/auto-cycle`), and merge PR `#230` (or reconcile PR `#275` with `TLC-DEV02-P007`).
+2. **Render Production Smoke (`www.theleasingcompany.in`):** After merge/deploy, verify live Homepage `featuredProjects`, `/projects` (confirming `Gera Imperium Alpha` appears), `/properties`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
+3. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
+4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.

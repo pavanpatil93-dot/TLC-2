@@ -95,7 +95,8 @@ with sync_playwright() as p:
         expect(lease).to_have_attribute('aria-selected','true')
         matrix.get_by_role('button', name='Clear filters', exact=True).click()
         expect(matrix.get_by_role('status')).to_contain_text('matching verified listing')
-        page.get_by_role('button', name='Schedule Site Visit', exact=True).click()
+        # Hero CTA precedes the enquiry rail's same-named mode toggle in DOM order; target the CTA.
+        page.get_by_role('button', name='Schedule Site Visit', exact=True).first.click()
         expect(page.locator('#tlc-project-enquiry').get_by_role('heading', name='Enquire or Schedule Project Visit')).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Project detail overflow'
         page.set_viewport_size({'width':320,'height':720})

@@ -520,7 +520,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
                 className="min-h-11 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <WhatsAppIcon className="w-3.5 h-3.5 text-[#25D366]" />
-                <span>Share Pitch</span>
+                <span>Share on WhatsApp</span>
               </button>
             )}
             {mapsUrl && <a

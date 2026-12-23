@@ -1,7 +1,9 @@
 export type ServiceCategory =
   | 'Fit-Out & Interiors'
   | 'Architecture & Turnkey Design'
+  | 'Construction & Base-Build'
   | 'Legal & Due Diligence'
+  | 'Tax, RERA & Valuation'
   | 'Facility Management'
   | 'IT & Networking'
   | 'MEP & HVAC'
@@ -9,6 +11,7 @@ export type ServiceCategory =
   | 'Relocation & Movers'
   | 'Furniture & Office Equipment'
   | 'Signage & Branding'
+  | 'Media & 3D Walkthroughs'
   | 'Commercial Property Maintenance';
 
 export interface ServiceTrack {
@@ -35,11 +38,25 @@ export const SERVICE_TRACKS: readonly ServiceTrack[] = Object.freeze([
     deliverables: ['Test-Fit Floor Plans', 'BOQ Estimation', 'Material Moodboards', 'Approval Drawings'],
   },
   {
+    id: 'track-construction',
+    category: 'Construction & Base-Build',
+    title: 'Commercial Construction & Base-Build',
+    description: 'Warm-shell civil works, partition framing, mezzanine strengthening, and statutory completion.',
+    deliverables: ['Civil & Structural Works', 'Mezzanine & Slabs', 'Fire NOC Execution', 'OC Readiness'],
+  },
+  {
     id: 'track-legal',
     category: 'Legal & Due Diligence',
     title: 'Commercial Lease Legal & Due Diligence',
     description: 'Leave & License drafting, title due diligence, RERA checks, and stamp duty registration.',
     deliverables: ['Title Search Report', 'Lease Redlining', 'Stamp Duty & Registration', 'Lock-in Audit'],
+  },
+  {
+    id: 'track-tax',
+    category: 'Tax, RERA & Valuation',
+    title: 'Commercial Tax, RERA & Valuation Advisory',
+    description: 'GST input structuring, TDS compliance, MahaRERA verification, and commercial asset valuation.',
+    deliverables: ['GST Lease Structuring', 'RERA Compliance Check', 'Asset Valuation', 'TDS & Stamp Advisory'],
   },
   {
     id: 'track-fm',
@@ -91,6 +108,13 @@ export const SERVICE_TRACKS: readonly ServiceTrack[] = Object.freeze([
     deliverables: ['Facade Mockups', 'Wayfinding System', 'LED Fabrication', 'Site Installation'],
   },
   {
+    id: 'track-media',
+    category: 'Media & 3D Walkthroughs',
+    title: 'Commercial Photography & 3D Walkthroughs',
+    description: 'Architectural photography, drone campus shoots, and interactive virtual tours for listings.',
+    deliverables: ['Architectural Stills', 'Drone Exterior Shoot', '3D Virtual Tour', 'Floor Plan Visuals'],
+  },
+  {
     id: 'track-maintenance',
     category: 'Commercial Property Maintenance',
     title: 'Commercial Property Maintenance',
@@ -103,7 +127,9 @@ export const SERVICE_CATEGORIES: readonly ('All' | ServiceCategory)[] = Object.f
   'All',
   'Fit-Out & Interiors',
   'Architecture & Turnkey Design',
+  'Construction & Base-Build',
   'Legal & Due Diligence',
+  'Tax, RERA & Valuation',
   'Facility Management',
   'IT & Networking',
   'MEP & HVAC',
@@ -111,6 +137,7 @@ export const SERVICE_CATEGORIES: readonly ('All' | ServiceCategory)[] = Object.f
   'Relocation & Movers',
   'Furniture & Office Equipment',
   'Signage & Branding',
+  'Media & 3D Walkthroughs',
   'Commercial Property Maintenance',
 ]);
 
