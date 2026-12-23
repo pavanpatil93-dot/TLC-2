@@ -50,6 +50,8 @@ with sync_playwright() as p:
                     authorized = route.request.headers.get('authorization') == 'Bearer synthetic-only'
                     detail_calls.append(authorized)
                     route.fulfill(status=200 if authorized else 401, json=detail if authorized else {'ok':False})
+                elif route.request.method == 'GET' and path.endswith('/api/developers'):
+                    route.fulfill(json={'ok': True, 'developers': []})
                 else:
                     route.fulfill(status=401, json={'ok': False})
             elif route.request.url.startswith(LOCAL + '/'):
@@ -62,10 +64,12 @@ with sync_playwright() as p:
         expect(page.get_by_role('heading', name='Verified Specifications & Commercial Terms')).to_have_count(0)
         assert not detail_calls, 'Guest unexpectedly requested full property detail'
         page.get_by_role('button',name='Sign in to view details',exact=True).click()
-        modal=page.get_by_role('dialog',name='Sign In to The Leasing Company')
-        modal.get_by_label('Email Address',exact=True).fill('fixture@example.invalid')
+        modal=page.get_by_role('dialog',name='Welcome to TLC')
+        modal.get_by_label('Email address',exact=True).fill('fixture@example.invalid')
+        modal.get_by_role('button',name='Continue with email',exact=True).click()
+        modal=page.get_by_role('dialog',name='Enter your password')
         modal.get_by_label('Password',exact=True).fill('fixture-only-password')
-        modal.locator('form').get_by_role('button',name='Sign In',exact=True).click()
+        modal.locator('form').get_by_role('button',name='Sign in',exact=True).click()
         expect(page.get_by_role('heading', name='Gera Imperium Alpha', exact=True).first).to_be_visible(timeout=20000)
         assert detail_calls and all(detail_calls), 'Full detail request lacked verified-session authorization'
         expect(page.get_by_text('Monthly asking rent', exact=True).first).to_be_visible()

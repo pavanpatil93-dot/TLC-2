@@ -14,6 +14,7 @@ export interface AuthenticatedPrincipal {
   reraNumber?: string;
   division: 'All Businesses' | 'Commercial' | 'Residential' | 'External Portal';
   authProvider: 'email' | 'otp' | 'google' | 'staff';
+  needsOnboarding?: boolean;
   tokenVerified: true;
 }
 

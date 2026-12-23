@@ -124,6 +124,7 @@ export interface TlcDataRepository {
     patch: { role?: string; status?: AccountStatus }
   ): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
+  completeUserOnboarding?(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
   listProperties(): Promise<PropertyItem[]>;
   listDatabasePublicationRows?(): Promise<RecoveryPublicationRow[]>;
   findPublicPropertyCandidates?(key: string): Promise<PropertyItem[]>;
@@ -688,6 +689,59 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           ]
         );
         return profile;
+      } catch {
+        return null;
+      }
+    },
+
+    async completeUserOnboarding(profile: UserProfileRecord): Promise<UserProfileRecord | null> {
+      if (!pool) return null;
+      try {
+        const rows = await safeQuery<{
+          user_id: string;
+          email: string;
+          name: string;
+          phone: string;
+          role: string;
+          status: AccountStatus;
+          company: string | null;
+          rera_number: string | null;
+        }>(
+          `UPDATE tlc_user_profiles
+           SET name = $2,
+               phone = $3,
+               role = $4,
+               status = $5,
+               company = NULLIF($6, ''),
+               rera_number = NULLIF($7, ''),
+               updated_at = NOW()
+           WHERE user_id = $1
+             AND role = 'Registered Client'
+             AND status = 'Active'
+             AND COALESCE(phone, '') = ''
+           RETURNING user_id, email, name, phone, role, status, company, rera_number`,
+          [
+            profile.userId,
+            profile.name,
+            profile.phone,
+            profile.role,
+            profile.status,
+            profile.company ?? '',
+            profile.reraNumber ?? '',
+          ]
+        );
+        const r = rows[0];
+        if (!r) return null;
+        return {
+          userId: r.user_id,
+          email: r.email,
+          name: r.name,
+          phone: r.phone || '',
+          role: r.role,
+          status: r.status,
+          company: r.company ?? undefined,
+          reraNumber: r.rera_number ?? undefined,
+        };
       } catch {
         return null;
       }

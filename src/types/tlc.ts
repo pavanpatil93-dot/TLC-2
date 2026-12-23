@@ -182,6 +182,7 @@ export interface UserAccount {
   passwordOrPin: string;
   status: AccountStatus;
   authProvider: 'email' | 'otp' | 'google' | 'staff';
+  needsOnboarding?: boolean;
   createdAt: string;
   lastLoginAt?: string;
 }
