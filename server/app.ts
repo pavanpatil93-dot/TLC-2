@@ -12,6 +12,8 @@ import { createDeveloperPortalRouter, createInMemoryDeveloperPortalStore } from 
 import { createPostgresDeveloperPortalStore } from './developerPortalPostgres.js';
 import { createWhatsAppCommRouter, createInMemoryWhatsAppCommStore } from './whatsappCommRoute.js';
 import { createPostgresWhatsAppCommStore } from './whatsappCommPostgres.js';
+import { createBrokerCollaborationRouter, createInMemoryBrokerCollaborationStore } from './brokerCollaborationRoute.js';
+import { createPostgresBrokerCollaborationStore } from './brokerCollaborationPostgres.js';
 import { evaluateBrokerListingQuota, isCountableActiveBrokerListing } from './brokerQuota.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
@@ -4824,6 +4826,40 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: false,
         code: 'WHATSAPP_COMM_DB_REQUIRED',
         message: 'Persistent PostgreSQL CRM communication store is required in production.',
+      });
+    });
+  }
+
+  const brokerCollabStore = crmPgPool
+    ? createPostgresBrokerCollaborationStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryBrokerCollaborationStore();
+
+  if (brokerCollabStore) {
+    app.use(
+      '/api/broker-network',
+      createBrokerCollaborationRouter({
+        store: brokerCollabStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                name: req.principal.name,
+                company: req.principal.company,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/broker-network', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'BROKER_COLLAB_DB_REQUIRED',
+        message: 'Persistent PostgreSQL broker collaboration store is required in production.',
       });
     });
   }

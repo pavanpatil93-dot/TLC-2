@@ -75,7 +75,7 @@ function summarizeMarkets(properties: PropertyItem[], transaction: MarketTransac
 }
 
 export const PuneIntelligenceScreen: React.FC = () => {
-  const { properties, metroStations, inventoryLoadError, isStaffSession, portalView } = useTlcStore();
+  const { properties, metroStations, inventoryLoadError, isStaffSession, portalView, activeAccount } = useTlcStore();
 
   const [tab, setTab] = useState<'markets' | 'metro' | 'roi'>('markets');
   const [marketSearch, setMarketSearch] = useState('');
@@ -390,7 +390,9 @@ export const PuneIntelligenceScreen: React.FC = () => {
           </div>
         </div>
       </section>}
-      {isStaffSession && portalView === 'admin' && <TlcMarketingGeneratorPanel />}
+      {((isStaffSession && portalView === 'admin') || activeAccount?.role === 'Broker') && (
+        <TlcMarketingGeneratorPanel />
+      )}
     </div>
   );
 };

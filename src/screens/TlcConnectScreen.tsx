@@ -7,6 +7,7 @@ import {
   Edit3,
   FileSpreadsheet,
   GitMerge,
+  Handshake,
   Lock,
   Phone,
   Plus,
@@ -69,13 +70,14 @@ import {
   PostRequirementModal,
   ShareRequirementWhatsAppModal,
 } from '../components/BrokerNetworkModals';
+import { BrokerCollaborationHub } from '../components/BrokerCollaborationHub';
 
 interface TlcConnectScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
   onShareProperties: (list: PropertyItem[]) => void;
 }
 
-type ConnectTab = 'directory' | 'properties' | 'requirements' | 'admin';
+type ConnectTab = 'directory' | 'properties' | 'requirements' | 'collaborations' | 'admin';
 
 const normalizeMatchText = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -715,6 +717,20 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         >
           <ClipboardList className="w-3.5 h-3.5" />
           <span>Active Requirements ({activeReqCount})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('collaborations')}
+          aria-pressed={activeTab === 'collaborations'}
+          className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'collaborations'
+              ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+          }`}
+        >
+          <Handshake className="w-3.5 h-3.5" />
+          <span>Collaborations & Disputes</span>
         </button>
 
         {isAdmin && (
@@ -1529,6 +1545,18 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {activeTab === 'collaborations' && (
+        <BrokerCollaborationHub
+          activeAccountId={activeAccount.id}
+          isAdmin={isAdmin}
+          brokerOptions={brokerProfiles.map((b) => ({
+            id: b.claimedByAccountId || b.id,
+            name: b.name || b.company || b.id,
+            company: b.company,
+          }))}
+        />
       )}
 
       {/* ===================================================================== */}
