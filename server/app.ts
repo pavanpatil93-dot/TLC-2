@@ -531,8 +531,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/users',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'User account management is restricted to authorized TLC Admins and Managers.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'User account management is restricted to active authorized TLC Admins and Managers.'
     ),
     async (_req, res) => {
       try {
@@ -1420,7 +1420,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           });
           return;
         }
-        if (payload.propertyType !== undefined) {
+        if (payload.propertyType !== undefined || (req.get('X-TLC-Enforce-Completeness') === '1' && payload.approvalStatus !== 'Draft')) {
           if (typeof payload.propertyType !== 'string') {
             res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
             return;
@@ -3569,8 +3569,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/claim',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can approve or reject broker profile claims.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can approve or reject broker profile claims.'
     ),
     async (req, res) => {
       try {
@@ -3617,7 +3617,6 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                 verificationStatus: existing.claimedByAccountId ? existing.verificationStatus : 'Unclaimed',
                 claimStatus: 'Rejected',
                 claimRequest: undefined,
-                bio: reason?.trim() ? existing.bio : existing.bio,
                 updatedAt: today,
               };
 
@@ -3629,7 +3628,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           action: decision === 'Approved' ? 'ADMIN_APPROVE_BROKER_CLAIM' : 'ADMIN_REJECT_BROKER_CLAIM',
           resourceType: 'broker_profile',
           resourceId: saved.id,
-          metadata: { decision, name: saved.name },
+          metadata: {
+            decision,
+            name: saved.name,
+            ...(decision === 'Rejected' && typeof reason === 'string' && reason.trim()
+              ? { reason: reason.trim().slice(0, 300) }
+              : {}),
+          },
         });
         res.json({ ok: true, profile: projectBrokerProfile(saved, principal) });
       } catch (err) {
@@ -3641,8 +3646,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/governance',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can update broker verification and governance controls.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can update broker verification and governance controls.'
     ),
     async (req, res) => {
       try {
@@ -3658,6 +3663,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           accessStatus?: BrokerProfile['accessStatus'];
           contactSharingEnabled?: boolean;
         };
+        const allowedVerification = new Set(['Verified', 'Pending Verification', 'Unclaimed', 'Suspended']);
+        const allowedAccess = new Set(['Active', 'Restricted', 'Suspended']);
+        if (patch.verificationStatus !== undefined && !allowedVerification.has(patch.verificationStatus)) {
+          res.status(400).json({ ok: false, code: 'INVALID_VERIFICATION_STATUS', message: 'Invalid broker verificationStatus.' });
+          return;
+        }
+        if (patch.accessStatus !== undefined && !allowedAccess.has(patch.accessStatus)) {
+          res.status(400).json({ ok: false, code: 'INVALID_ACCESS_STATUS', message: 'Invalid broker accessStatus.' });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
         const nextVerification = patch.verificationStatus ?? existing.verificationStatus;
         const updated: BrokerProfile = {
@@ -3668,8 +3683,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             patch.contactSharingEnabled !== undefined
               ? Boolean(patch.contactSharingEnabled)
               : existing.contactSharingEnabled,
-          verifiedAt: nextVerification === 'Verified' ? existing.verifiedAt || today : existing.verifiedAt,
-          verifiedBy: nextVerification === 'Verified' ? existing.verifiedBy || principal.name : existing.verifiedBy,
+          verifiedAt: nextVerification === 'Verified' ? existing.verifiedAt || today : undefined,
+          verifiedBy: nextVerification === 'Verified' ? existing.verifiedBy || principal.name : undefined,
           updatedAt: today,
         };
         const saved = await db.upsertBrokerProfile(updated);
@@ -3696,8 +3711,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/brokers/merge',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can merge duplicate broker profiles.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can merge duplicate broker profiles.'
     ),
     async (req, res) => {
       try {
@@ -3718,7 +3733,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Broker profile not found for merge.' });
           return;
         }
+        if (
+          primary.claimedByAccountId &&
+          dup.claimedByAccountId &&
+          primary.claimedByAccountId !== dup.claimedByAccountId
+        ) {
+          res.status(409).json({
+            ok: false,
+            code: 'CLAIM_CONFLICT',
+            message: 'Cannot merge two broker profiles claimed by different user accounts.',
+          });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
+        const adoptDupClaim = !primary.claimedByAccountId && Boolean(dup.claimedByAccountId);
         const merged: BrokerProfile = {
           ...primary,
           company: primary.company || dup.company,
@@ -3727,6 +3755,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           email: primary.email || dup.email,
           reraNumber: primary.reraNumber || dup.reraNumber,
           bio: primary.bio || dup.bio,
+          claimedByAccountId: primary.claimedByAccountId || dup.claimedByAccountId,
+          claimStatus: adoptDupClaim ? dup.claimStatus : primary.claimStatus,
+          verificationStatus:
+            primary.verificationStatus === 'Verified' || dup.verificationStatus === 'Verified'
+              ? 'Verified'
+              : adoptDupClaim
+                ? dup.verificationStatus
+                : primary.verificationStatus,
+          verifiedAt: primary.verifiedAt || dup.verifiedAt,
+          verifiedBy: primary.verifiedBy || dup.verifiedBy,
           segments: Array.from(new Set([...primary.segments, ...dup.segments])),
           workingLocations: Array.from(new Set([...primary.workingLocations, ...dup.workingLocations])),
           specializations: Array.from(new Set([...primary.specializations, ...dup.specializations])),
@@ -3754,13 +3792,27 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.delete(
     '/api/admin/brokers/:id',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can remove broker records.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can remove broker records.'
     ),
     async (req, res) => {
       try {
         const principal = req.principal!;
         const id = String(req.params.id || '').trim();
+        const existing = await db.getBrokerProfile(id);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Broker profile not found.' });
+          return;
+        }
+        const confirmClaimedDelete = req.query.confirmClaimedDelete === '1';
+        if ((existing.claimedByAccountId || existing.verificationStatus === 'Verified') && !confirmClaimedDelete) {
+          res.status(409).json({
+            ok: false,
+            code: 'CLAIMED_BROKER_DELETE_BLOCKED',
+            message: 'Claimed or verified broker profiles cannot be deleted without explicit confirmation (confirmClaimedDelete=1).',
+          });
+          return;
+        }
         const deleted = await db.deleteBrokerProfile(id);
         if (!deleted) {
           res.status(404).json({ ok: false, message: 'Broker profile not found.' });
