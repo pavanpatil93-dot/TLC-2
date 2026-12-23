@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractCommercialPropertyFromText } from '../server/ai/propertyExtractor.js';
+import { matchCommercialInventory } from '../server/ai/leadAndMatcher.js';
 import { loadGeminiConfig } from '../server/ai/config.js';
 import { buildOgMetadataForRoutePath } from '../server/og.js';
+import { parseClientRequirementText } from '../src/utils/matching.js';
 import type { TlcDataRepository } from '../server/db.js';
 import type { MasterSheetClient } from '../server/masterSheet.js';
 import {
@@ -125,4 +127,91 @@ test('DEV04 P003 UI contracts expose intelligence/calculators to brokers and kee
   const intel = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/PuneIntelligenceScreen.tsx'), 'utf8');
   assert.match(intel, /htmlFor="pune-intel-roi-price"/);
   assert.match(intel, /htmlFor="pune-intel-roi-esc"/);
+  assert.match(intel, /summarizeLocalityBenchmarks\(evidenceInventory\)\s*\.filter/);
+  assert.match(intel, /summarizeVerifiedAskingMarkets\(evidenceInventory\)\s*\.filter/);
+  assert.match(intel, /summarizeCategoryBenchmarks\(filtered\)\s*\.filter/);
+  assert.match(intel, /summarizeSupplyDemand\(evidenceInventory,\s*\[\]\)\s*\.filter/);
+
+  const appTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appTsx, /canUseBrokerOrStaffMatcher/);
+  assert.match(appTsx, /UserRole\.BROKER/);
+});
+
+test('DEV04 P004 12-category commercial AI matching and client requirement portfolio detection', async () => {
+  const noKeyConfig = loadGeminiConfig({ GEMINI_API_KEY: '' });
+  const plotItem: PropertyItem = {
+    id: 'prop-plot-1',
+    propertyCode: 'CP-PLOT-1',
+    dateAdded: '2026-12-23',
+    tab: InventoryTab.OFFICE_OUTRIGHT,
+    portfolio: 'Commercial',
+    transactionType: 'Sale',
+    projectName: 'Kharadi Business Plot',
+    location: 'Kharadi',
+    unitNumber: 'P1',
+    floor: 'Ground',
+    propertyType: 'Commercial Plot',
+    subType: 'FSI Land Parcel',
+    carpetAreaSqFt: 10000,
+    builtUpAreaSqFt: 10000,
+    priceMode: 'public',
+    priceOrRent: 80_000_000,
+    askingPriceUnit: 'INR',
+    priceSale: 80_000_000,
+    rent: null,
+    deposit: null,
+    roiPercent: null,
+    possession: 'Immediate',
+    furnishing: FurnishingType.BARE_SHELL,
+    availabilityStatus: AvailabilityStatus.AVAILABLE,
+    verificationStatus: VerificationStatus.VERIFIED,
+    archiveStatus: ArchiveStatus.ACTIVE,
+    approvalStatus: 'Approved',
+    lastVerifiedDate: '2026-12-23',
+    verifiedBy: 'Admin',
+    ownerName: 'Owner',
+    ownerPhone: '9800000000',
+    source: 'Owner',
+    remarks: '',
+    images: [],
+    lastUpdated: '2026-12-23',
+  };
+
+  const landMatch = await matchCommercialInventory({
+    queryText: 'Need commercial land plot for sale in Kharadi under ₹10 Cr',
+    inventory: [plotItem],
+    config: noKeyConfig,
+  });
+  assert.equal(landMatch.matches.length, 1);
+  assert.ok(landMatch.matches[0].reasons.some((r) => /Matches Commercial Land requirement/i.test(r)));
+
+  const industrialItem: PropertyItem = {
+    ...plotItem,
+    id: 'prop-ind-1',
+    propertyCode: 'CP-IND-1',
+    propertyType: 'MIDC Gala',
+    subType: 'Industrial Shed',
+    tab: InventoryTab.OFFICE_LEASE,
+    transactionType: 'Lease',
+    priceOrRent: 200_000,
+    priceSale: null,
+    rent: 200_000,
+  };
+  const indMatch = await matchCommercialInventory({
+    queryText: 'Need industrial shed or gala for lease in Kharadi under ₹3 Lac/mo',
+    inventory: [industrialItem],
+    config: noKeyConfig,
+  });
+  assert.equal(indMatch.matches.length, 1);
+  assert.ok(indMatch.matches[0].reasons.some((r) => /Matches Industrial requirement/i.test(r)));
+
+  for (const sample of [
+    'Need logistics godown 5000 sq ft in Wagholi',
+    'Looking for hospital wellness clinic in Baner',
+    'Boutique hotel property for lease in Koregaon Park',
+    'Commercial plot for sale in Hinjewadi',
+    'Coaching institute space in Shivajinagar',
+  ]) {
+    assert.equal(parseClientRequirementText(sample).portfolio, 'Commercial', sample);
+  }
 });

@@ -80,3 +80,40 @@
 2. Verify live `https://www.theleasingcompany.in/sitemap.xml`, `/robots.txt`, `/properties/:code` JSON-LD, and `/api/ai/assistant/status` in production after Render deploy.
 3. Wire live CRM active requirement demand summary into `summarizeSupplyDemand` on `PuneIntelligenceScreen` once live CRM leads API & Supabase migrations are applied.
 4. Optional P3 follow-up: dedicated UI triggers in `PropertyUploadScreen` / `CrmWorkspaceScreen` for `/api/ai/assistant/extract-whatsapp`, `/extract-document`, `/extract-brochure`, and `/classify-photo` once free-tier `GEMINI_API_KEY` is active on Render and PR `#223` / `#231` settle.
+
+---
+
+## Run `TLC-DEV04-P004` — 2026-12-23 IST
+
+- **Run ID:** `TLC-DEV04-P004-20261223`
+- **Base `main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`)
+- **Branch / PR:** `dev04/tlc-dev04-p003-20261223` (PR `#272`, starting from `cc9ce90`; supersedes PR `#233` `083c559`)
+- **Status:** Consolidated missing `083c559` Broker Matcher, 12-category AI matching, and interactive Market Intelligence filters onto `dev04/tlc-dev04-p003-20261223`, expanded `tests/dev04-p003.test.ts`, passed full `npm run build` + `gia-backend` + `release-http-gate` + `pwa-foundation`, committed, and updated PR `#272` without merging or deploying.
+
+### Completed Work
+1. **Fixed P0 Broker Beta `Requirement Matcher` Routing (`src/App.tsx`):**
+   - Consolidated `083c559`'s `src/App.tsx` fix onto `dev04/tlc-dev04-p003-20261223` so active `UserRole.BROKER` accounts clicking `Requirement Matcher` in the Broker sidebar (`AppShell.tsx`) route to `ClientMatcherScreen` (using public-safe `advisorEligibleInventory`, `isPricePrivate` masking, and WhatsApp top-5 sharing) instead of falling back to the Guest `PublicRequirementRecommendations` view.
+2. **Completed 12-Category Commercial AI & Client Matching (`server/ai/leadAndMatcher.ts`, `src/utils/matching.ts`):**
+   - Consolidated `083c559`'s expanded `matchCommercialInventory` asset-class matching for `Office`, `Warehouse`, `Industrial`, `Commercial Land`, and `Hospitality` (`Commercial Plot`, `godown`, `logistics`, `gala`, `factory`, `shed`, `midc`, `hotel`, `resort`).
+   - Expanded `parseClientRequirementText` in `src/utils/matching.ts` to classify all 12 Q021 commercial categories (`godown`, `logistics`, `gala`, `factory`, `shed`, `midc`, `land`, `plot`, `hospitality`, `hotel`, `resort`, `hospital`, `wellness`, `education`, `school`, `college`, `coaching`, `institute`, `data center`, `studio`, `lab`) as `Commercial`.
+3. **Unified Interactive Market Intelligence Filtering (`src/screens/PuneIntelligenceScreen.tsx`):**
+   - Merged `083c559`'s `marketSearch` + `transaction` filtering across `Locality-Wise Benchmarks`, `Building-Wise Benchmarks`, `Category-Wise Benchmarks`, and `Locality Supply` cards while preserving `cc9ce90`'s ROI calculator `htmlFor`/`id` labels, `min-h-11` targets, `#E96932` focus rings, and dark-mode disclaimer contrast.
+4. **Consolidated Regression Coverage (`tests/dev04-p003.test.ts`):**
+   - Added assertions for `src/App.tsx` Broker matcher routing, `PuneIntelligenceScreen.tsx` 4-card filtering, `matchCommercialInventory` `Commercial Land` & `Industrial` synonym matching, and `parseClientRequirementText` 12-category commercial classification.
+
+### Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 63/63, `test:ai` 36/36, `test:dev-handoff` 9/9, `tsc --noEmit` 0 errors, `vite build` succeeded): **142/142 passed**, `0` failures.
+- `node --import tsx --test tests/gia-backend.test.ts tests/release-http-gate.test.mjs tests/pwa-foundation.test.mjs`: **117/117 passed**, `0` failures.
+
+### Segment-Wise Status (`TLC-DEV04-P004`)
+| Segment / Area | Baseline | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 11 Marketing, SEO & AI Integration (SEG-20) | 75% | 75% | +0 pp tier (consolidated & verified) | OG/JSON-LD `isPricePrivate` & contact scrubbing, `/sitemap.xml`, `robots.txt`, broker marketing draft & T-006 audit green in PR `#272`; awaiting DEV5/DEV06 merge & live Render smoke (`75% -> 100%`) |
+| 15 Market Intelligence (SEG-19) | 75% | 75% | +0 pp tier (4-card filter + ROI a11y unified) | Interactive locality/building/category/supply filtering + ROI a11y unified on PR `#272`; live CRM demand feed pending CRM migrations |
+| 18 Commercial Calculators (SEG-19) | 75% | 75% | +0 pp tier (verified) | 18/18 deterministic calculators accessible in Broker & Admin sidebars; awaiting PR `#272` merge & live acceptance |
+| 21 AI Advisor & Matching (SEG-18) | 75% | 75% | +0 pp tier (Broker route + 12-cat matching fixed) | Fixed Broker `ClientMatcherScreen` routing in `src/App.tsx`, 12-category matching in `leadAndMatcher.ts` & `matching.ts`, and lease/conflict extraction; awaiting PR `#272` merge & live `GEMINI_API_KEY` check |
+
+### Exact Blockers & Next Action
+1. **PR `#272` Review/Merge & PR `#233` Closure (DEV05/DEV06):** Merge PR `#272` (`dev04/tlc-dev04-p003-20261223`, note `src/components/AppShell.tsx` minor sidebar group merge coordination with PR `#230` and `src/screens/PuneIntelligenceScreen.tsx` with PR `#231`) and close superseded PR `#233` (`dev04/tlc-dev04-p002-20261223`). Note pre-existing CI failure `TLC mobile WhatsApp share acceptance` (`https://tlc-pune.onrender.com/api/public/properties/cli-0068` returning `401`) is repo-wide and unrelated to DEV04.
+2. **Live Production & Free-Tier Gemini Acceptance (Post-Deploy):** Once PR `#272` is merged and deployed to Render (`https://www.theleasingcompany.in`), verify `/sitemap.xml`, `/robots.txt`, `/properties/:code` JSON-LD, and `GET /api/ai/assistant/status` (`GEMINI_API_KEY` / `GEMINI_MODEL`) to advance DEV04 segments `75% -> 100%`.
+3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` shows `demand unavailable` until DEV01/DEV03/DEV06 apply CRM migrations to live Supabase and expose an active requirement summary feed.

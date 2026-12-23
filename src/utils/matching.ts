@@ -194,7 +194,7 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
   }
 
   let portfolio: 'Commercial' | 'Residential' | 'Any' = 'Any';
-  if (/\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park|coworking|co-working|warehouse|industrial|clinic|restaurant|cafe)\b|ऑफिस|कार्यालय|दुकान|गोदाम/.test(lower)) {
+  if (/\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park|coworking|co-working|warehouse|godown|logistics|industrial|gala|factory|shed|midc|land|plot|hospitality|hotel|resort|clinic|hospital|wellness|education|school|college|coaching|institute|restaurant|cafe|data center|studio|lab)\b|ऑफिस|कार्यालय|दुकान|गोदाम/.test(lower)) {
     portfolio = 'Commercial';
   } else if (/\b(bhk|flat|apartment|villa|bungalow|residential|penthouse)\b/.test(lower)) {
     portfolio = 'Residential';
