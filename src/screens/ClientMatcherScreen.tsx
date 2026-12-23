@@ -264,7 +264,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
                     onClick={() => onOpenProperty(p)}
                     className="mt-1 text-left font-semibold text-[15px] hover:text-[#B84514] dark:hover:text-[#F48A5D]"
                   >
-                    {p.projectName} {p.unitNumber ? `(${p.unitNumber})` : ''}
+                    {p.projectName} {isStaffSession && portalView === 'admin' && p.unitNumber ? `(${p.unitNumber})` : ''}
                   </button>
 
                   <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2 text-xs">

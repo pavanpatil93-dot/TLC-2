@@ -87,16 +87,18 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
   };
 
   const generated = useMemo(() => {
+    const locationTag =
+      location.split(',')[0].replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '') || 'PuneCommercial';
     if (mode === 'shorts') {
       const title = `${assetType} in ${location} | ${projectName}`;
       const caption = `${areaSqFt} sq.ft ${assetType.toLowerCase()} at ${projectName}, ${location}${priceLabel.trim() ? ` (${priceLabel.trim()})` : ''}. Contact The Leasing Company for current availability.`;
-      const hashtags = `#TheLeasingCompany #PuneCommercialRealEstate #${location.split(',')[0].replace(/\s+/g, '')} #OfficeSpace #TLCShorts`;
+      const hashtags = `#TheLeasingCompany #PuneCommercialRealEstate #${locationTag} #OfficeSpace #TLCShorts`;
       const cta = 'DM or book a verified site visit with The Leasing Company.';
       return { title, caption, hashtags, cta };
     }
     const title = `TLC Flex Managed Workspace | ${seats} Seats in ${location}`;
     const caption = `${seats}-seat managed office at ${projectName}, ${location}${priceLabel.trim() ? ` (${priceLabel.trim()})` : ''}. Contact The Leasing Company for workspace terms and availability.`;
-    const hashtags = `#TLCFlex #CoworkingPune #ManagedOffice #${location.split(',')[0].replace(/\s+/g, '')} #TheLeasingCompany`;
+    const hashtags = `#TLCFlex #CoworkingPune #ManagedOffice #${locationTag} #TheLeasingCompany`;
     const cta = 'Schedule a TLC Flex tour today.';
     return { title, caption, hashtags, cta };
   }, [mode, projectName, location, assetType, areaSqFt, seats, priceLabel]);
@@ -121,7 +123,8 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
     setEditedText(null);
     setApprovedCopy('');
     const p = selectedProperty;
-    const isPrivate = p ? isPricePrivate(p) || /on[\s-]*request/i.test(priceLabel) : /on[\s-]*request/i.test(priceLabel);
+    const blankOrOnRequest = !priceLabel.trim() || /on[\s-]*request/i.test(priceLabel);
+    const isPrivate = p ? isPricePrivate(p) || blankOrOnRequest : blankOrOnRequest;
     const areaVal = Number(areaSqFt);
     const hasCustomArea = Number.isFinite(areaVal) && areaVal > 0;
     const seatsVal = Number(seats);

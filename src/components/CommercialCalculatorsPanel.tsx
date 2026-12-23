@@ -183,9 +183,19 @@ export const CommercialCalculatorsPanel: React.FC = () => {
       }
       case 'escalation': {
         const res = leaseEscalationSchedule(num(monthlyRent), num(escalationPct), num(intervalMonths), num(leaseMonths));
-        return res.valid
-          ? { ok: true, primary: formatIndianCurrencyFull(Math.round(res.totalLeaseRentInr)), detail: `${res.schedule.length} escalation interval(s) over ${leaseMonths} months.` }
-          : { ok: false, error: res.reason };
+        if (!res.valid) return { ok: false, error: res.reason };
+        return {
+          ok: true,
+          primary: formatIndianCurrencyFull(Math.round(res.totalLeaseRentInr)),
+          detail: `${res.schedule.length} escalation interval(s) over ${leaseMonths} months.`,
+          tableHeaders: ['Interval', 'Months', 'Monthly Rent', 'Interval Total'],
+          tableRows: res.schedule.map((row) => [
+            `#${row.intervalIndex + 1}`,
+            `M${row.startMonth}–M${row.endMonth}`,
+            formatIndianCurrencyFull(Math.round(row.monthlyRentInr)),
+            formatIndianCurrencyFull(Math.round(row.intervalTotalInr)),
+          ]),
+        };
       }
       case 'occupancy': {
         const rentVal = num(monthlyRent);

@@ -202,3 +202,46 @@
 1. **Render Auto-Deploy Verification for Merged `main` (`f59b578`):** `PR #275` (containing `PR #272`) is merged on `main`, but `https://www.theleasingcompany.in` is still serving the pre-`#275` bundle (`/sitemap.xml` 240 B, `/calculators` `noindex`). Once Render completes deployment, verify `/sitemap.xml`, `/robots.txt`, `/calculators`, `/intelligence`, `/properties/:code` JSON-LD, and authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` configured on Render) to advance DEV04 segments `75% -> 100%`.
 2. **Merge DEV04-P006 PR (`dev04/tlc-dev04-p006-20261224`) & Close Superseded PR `#233`:** Authorized DEV05/DEV06 operator reviews/merges the new `TLC-DEV04-P006` PR and closes superseded PR `#233` (`dev04/tlc-dev04-p002-20261223`).
 3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until live Supabase CRM migrations (`#3–#14`) are applied and an aggregated public-safe requirement demand feed is exposed.
+
+---
+
+## Run `TLC-DEV04-P007` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV04-P007-20261224`
+- **Base `main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224`, following merged DEV04 PR `#281` `e32c07a`)
+- **Branch:** `dev04/tlc-dev04-p007-20261224` (isolated worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev04-p007`)
+- **Status:** Verified no other active `TLC AI Intelligence` execution (`507c76ad` is CRM Portal DEV03 only); audited `origin/main` (`3eba86e`) and live production (`https://www.theleasingcompany.in`); implemented targeted DEV04 P007 fixes for client matching word-boundary aliases (`kp`), unprefixed INR rent parsing, `subType` 12-category ranking, `ClientMatcherScreen` `unitNumber` privacy defense-in-depth, `extractUnitSpecs` `kVA` + count-unit parsing, `propertyExtractor` `Office/Shop <area>` vs `unitNumber` collision fix, blank-price confidential guard & hashtag sanitization in `TlcMarketingGeneratorPanel`, and escalation schedule table in `CommercialCalculatorsPanel`; verified full `npm run build` + extended regression suites (`321/321` local tests PASS).
+
+### Completed Work
+1. **Client Matcher Precision & Privacy Hardening (`src/utils/matching.ts`, `src/screens/ClientMatcherScreen.tsx`):**
+   - Replaced bare `.includes(alias)` with word-boundary ASCII alias matching (`matchesLocationAlias`) in `canonicalizeLocation` and `parseClientRequirementText` so `'kp'` (`'Koregaon Park'`) never false-matches words like `'workplace'`.
+   - Added unprefixed INR rent/price parsing in `parseClientRequirementText` (`rent ₹1,50,000/mo`, `₹75,000`) while excluding `sq ft`/`sqft`/`sft` area numbers.
+   - Updated `matchPropertiesForRequirement` 12-category ranking to match either `prop.subType` or `prop.propertyType` via `resolveCommercialAssetCategory`.
+   - Gated `unitNumber` display in `ClientMatcherScreen.tsx` behind `isStaffSession && portalView === 'admin'`.
+2. **AI Property & Spec Extraction Hardening (`src/utils/extractUnitSpecs.ts`, `server/ai/propertyExtractor.ts`):**
+   - Added `kVA` support and optional count unit labels (`seats`, `cabins`, `washrooms`) in `src/utils/extractUnitSpecs.ts`.
+   - Fixed `unitMatch` in `server/ai/propertyExtractor.ts` so `"Office 1200 sq ft"` or `"Shop 850 sqft"` never populates `unitNumber` while explicit `"Office No. 402"` / `"Unit B-301"` continues extracting cleanly.
+3. **Marketing Automation & Calculators (`src/components/TlcMarketingGeneratorPanel.tsx`, `src/components/CommercialCalculatorsPanel.tsx`):**
+   - Fixed `generateWithGemini()` in `TlcMarketingGeneratorPanel.tsx` so clearing `priceLabel` to blank omits `priceOrRent` and sends `priceMode: 'on-request'`, and sanitized generated hashtags against slashes/punctuation.
+   - Wired the step-by-step escalation schedule table (`Interval`, `Months`, `Monthly Rent`, `Interval Total`) into `5. Escalation Schedule` in `CommercialCalculatorsPanel.tsx`.
+4. **Regression Coverage (`tests/dev04-p007.test.ts`, `package.json`):**
+   - Added `tests/dev04-p007.test.ts` (`4` test cases) and wired it into `npm run test:ai`.
+
+### Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 74/74, `test:ai` 45/45, `test:dev-handoff` 42/42, `tsc --noEmit` 0 errors, `vite build` 1746 modules): **195/195 passed**, `0` failures.
+- `node --import tsx --test tests/gia-backend.test.ts tests/release-http-gate.test.mjs tests/pwa-foundation.test.mjs tests/p0-recovery.test.mjs tests/dev06-v11-reconciliation.test.ts`: **126/126 passed**, `0` failures.
+- **Total locally verified:** **321/321 tests PASS** + `tsc --noEmit` + `vite build`.
+- **Live Production Read-Only Probe (`https://www.theleasingcompany.in`):** `GET /api/health` -> `200 OK` (`databaseConnected: true`, `masterSheetAuthorized: true`); `/sitemap.xml` (`200`, `240` B), `/robots.txt` (`200`, `78` B), and `/calculators` (`noindex: true`) confirm Render has not yet rolled out merged `main` `e32c07a`/`3eba86e` (pre-`#275`/`#283` bundle still active).
+
+### Segment-Wise Status (`TLC-DEV04-P007`, Blueprint §10 Scale)
+| Segment / Area | Baseline (`main` `3eba86e`) | Post-Cycle (`dev04/tlc-dev04-p007-20261224`) | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 11 Marketing, SEO & AI Integration (SEG-20) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) / 50% new delta on branch | +0 pp live tier (`blank-price` & hashtag fix on branch) | `PR #281` merged to `main` (`e32c07a`); awaiting Render deploy of `main` + live `/sitemap.xml`, `/robots.txt`, `/calculators`, `/intelligence`, `/properties/:code` JSON-LD smoke (`75% -> 100%`) |
+| 15 Market Intelligence (SEG-19) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) | +0 pp live tier | `isPricePrivate` parity & 4-card benchmarks merged on `main`; live CRM demand feed pending CRM migrations |
+| 18 Commercial Calculators (SEG-19) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) / 50% escalation schedule table on branch | +0 pp live tier | 18/18 tools + escalation schedule table verified locally; awaiting Render deploy & PR merge for `100%` |
+| 21 AI Advisor & Matching (SEG-18) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) / 50% matcher & extractor delta on branch | +0 pp live tier | `kp` boundary, unprefixed INR rent, `subType` 12-cat match, `unitNumber` privacy & `kVA`/area collision fixes verified locally; awaiting Render deploy & authenticated `GEMINI_API_KEY` check |
+
+### Exact Blockers & Next Action
+1. **Render Auto-Deploy Verification for Merged `main` (`3eba86e`):** Render is still serving the pre-`#275`/`#283` bundle (`/sitemap.xml` `240` B, `/calculators` `noindex`, `/api/health` missing `releaseCommit`). Once Render deploys `main`, verify `/api/health`, `/sitemap.xml`, `/robots.txt`, `/calculators`, `/intelligence`, `/properties/:code` JSON-LD, and authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` free-tier active) to advance DEV04 segments `75% -> 100%`.
+2. **Merge `TLC-DEV04-P007` PR (`dev04/tlc-dev04-p007-20261224`) & Close Superseded PR `#233`:** Authorized DEV05/DEV06 operator reviews/merges the `TLC-DEV04-P007` PR and closes superseded PR `#233` (`dev04/tlc-dev04-p002-20261223`).
+3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until live Supabase CRM migrations (`#3–#14`) are applied and an aggregated public-safe requirement demand feed is exposed.

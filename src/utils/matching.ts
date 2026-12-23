@@ -105,14 +105,21 @@ const ADJACENCY_MAP: Record<string, string[]> = {
   NIBM: ['Hadapsar', 'Camp', 'Magarpatta'],
 };
 
+function matchesLocationAlias(lowerText: string, alias: string): boolean {
+  if (/^[a-z0-9\s]+$/.test(alias)) {
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(lowerText);
+  }
+  return lowerText.includes(alias);
+}
+
 export function canonicalizeLocation(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
   if (LOCATION_ALIASES[lower]) return LOCATION_ALIASES[lower];
-  const locationsSet = new Set<string>();
   for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
-    if (lower.includes(alias)) return canonical;
+    if (matchesLocationAlias(lower, alias)) return canonical;
   }
   return trimmed;
 }
@@ -252,7 +259,7 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
   }
   const locationsSet = new Set<string>();
   for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
-    if (lower.includes(alias)) {
+    if (matchesLocationAlias(lower, alias)) {
       locationsSet.add(canonical);
     }
   }
@@ -283,7 +290,9 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
       .replace(/करोड़|कोटी/, 'cr');
     targetBudget = parseCurrencyInput(`${budgetMatch[1]} ${unit}`);
   } else {
-    const rawNumMatch = lower.match(/(?:budget|under|upto|up to|max)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]{3,11})\b/);
+    const rawNumMatch =
+      lower.match(/(?:budget|under|upto|up to|max|rent|rental|price)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]{3,11})\b/) ??
+      lower.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]{3,11})(?!\s*(?:sq\.?\s*ft|sqft|sft))/);
     if (rawNumMatch) {
       const parsedRaw = Number(rawNumMatch[1].replace(/,/g, ''));
       if (Number.isFinite(parsedRaw) && parsedRaw >= 5000) {
@@ -426,11 +435,12 @@ export function matchPropertiesForRequirement(
 
     // 6. Commercial Asset Category fit (Q021 12-category alignment)
     if (req.assetClass) {
-      const propCategory =
-        resolveCommercialAssetCategory(prop.propertyType || '') ??
-        resolveCommercialAssetCategory(prop.subType || '') ??
-        (prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT ? 'Retail' : null);
-      if (propCategory === req.assetClass) {
+      const subCategory = resolveCommercialAssetCategory(prop.subType || '');
+      const typeCategory = resolveCommercialAssetCategory(prop.propertyType || '');
+      const tabCategory =
+        prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT ? 'Retail' : null;
+      const propCategory = subCategory ?? typeCategory ?? tabCategory;
+      if (subCategory === req.assetClass || typeCategory === req.assetClass || tabCategory === req.assetClass) {
         score += 5;
         reasons.push(`Matches ${req.assetClass}`);
       } else if (propCategory !== null) {

@@ -391,7 +391,9 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const heightMatch = text.match(/(?:ceiling\s*height|clear\s*height|height)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|mtr)?/i);
   const powerMatch = text.match(/(?:power(?:\s*load)?)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(?:kw|kva|hp)/i);
   const roadMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|mtr)?\s*(?:wide\s*road|road\s*width)/i);
-  const unitMatch = text.match(/(?:unit|office|shop|gala|plot)\s*(?:no\.?|number|#)?\s*[:=-]?\s*([A-Z]?\d{2,4}[A-Z]?|[A-Z]-\d{2,4})/i);
+  const unitMatch = text.match(
+    /(?:unit\s*(?:no\.?|number|#)?|(?:office|shop|gala|plot)\s*(?:no\.?|number|#))\s*[:=-]?\s*([A-Z]?\d{1,4}[A-Z]?|[A-Z]-\d{1,4})(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|acre|guntha|seat|ws\b|lac|lakh|cr|k\b))/i
+  );
   const floorMatch = text.match(/(\d+(?:st|nd|rd|th)?\s*floor|ground\s*floor|gf\b|mezzanine)/i);
   const projectMatch = text.match(/(?:project|building|park|tower|बिल्डिंग|प्रकल्प)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,45})/i);
   const tenantMatch = text.match(/(?:tenant|leased\s*to|rented\s*to)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,40})/i);
