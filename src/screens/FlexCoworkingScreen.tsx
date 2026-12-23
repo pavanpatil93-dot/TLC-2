@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Calendar,
@@ -20,6 +20,7 @@ import {
   buildFlexWhatsAppUrl,
   normalizeIndianMobileDigits,
 } from '../utils/flexServiceEnquiry';
+import { accessibleField } from '../utils/formAccessibility';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 
 const WORKSPACE_TYPES = [
@@ -65,6 +66,11 @@ export const FlexCoworkingScreen: React.FC = () => {
   const [contactConsent, setContactConsent] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const attempt = useRef(createEnquiryAttempt());
+  const modalScope = useId();
+  const nameField = accessibleField(modalScope, 'flex-name', { required: true });
+  const phoneField = accessibleField(modalScope, 'flex-phone', { required: true });
+  const seatsField = accessibleField(modalScope, 'flex-seats');
+  const dateField = accessibleField(modalScope, 'flex-date');
 
   const mayEnquire = canStartEnquiry(isAuthenticated, activeAccount.status, activeAccount.role);
 
@@ -145,6 +151,17 @@ export const FlexCoworkingScreen: React.FC = () => {
     setModalError(null);
     setContactConsent(false);
   };
+
+  useEffect(() => {
+    if (!bookingSpace && !customRequestOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bookingSpace, customRequestOpen]);
 
   const flexWhatsAppUrl = buildFlexWhatsAppUrl({
     space: bookingSpace,
@@ -599,10 +616,11 @@ export const FlexCoworkingScreen: React.FC = () => {
 
             <form onSubmit={handleBookSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...nameField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Full Name
                 </label>
                 <input
+                  {...nameField.controlProps}
                   type="text"
                   required
                   value={bookingName}
@@ -612,10 +630,11 @@ export const FlexCoworkingScreen: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...phoneField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Phone / WhatsApp
                 </label>
                 <input
+                  {...phoneField.controlProps}
                   type="tel"
                   required
                   value={bookingPhone}
@@ -626,10 +645,11 @@ export const FlexCoworkingScreen: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                  <label {...seatsField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                     Seats Needed
                   </label>
                   <input
+                    {...seatsField.controlProps}
                     type="number"
                     min={1}
                     value={bookingSeats}
@@ -638,10 +658,11 @@ export const FlexCoworkingScreen: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                  <label {...dateField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                     Preferred Date
                   </label>
                   <input
+                    {...dateField.controlProps}
                     type="date"
                     value={bookingDate}
                     onChange={(e) => setBookingDate(e.target.value)}

@@ -46,6 +46,7 @@ import {
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
+import { InstallAppButton } from '../components/InstallAppButton';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
 import { matchesPublicSearch } from '../utils/publicPropertySearch';
@@ -1072,6 +1073,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
           <div className="space-y-1"><h3 className="font-bold text-sm text-[#F48A5D]">Discover</h3>
             <button type="button" onClick={() => setRoute('explore')} className="block min-h-11 text-left text-sm hover:underline">Explore properties</button>
+            <button type="button" onClick={() => openExploreTransactionShortcut('Pre-Leased')} className="block min-h-11 text-left text-sm hover:underline">Pre-leased investments</button>
             <button type="button" onClick={() => setRoute('projects')} className="block min-h-11 text-left text-sm hover:underline">Commercial projects</button>
             <button type="button" onClick={() => setRoute('flex')} className="block min-h-11 text-left text-sm hover:underline">Flex coworking</button>
             <button type="button" onClick={() => setRoute('shorts')} className="block min-h-11 text-left text-sm hover:underline">TLC Shorts &amp; Reels</button>
@@ -1087,7 +1089,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
           <div className="col-span-2 lg:col-span-1 space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Connect with TLC</h3>
             <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">WhatsApp enquiries</a>
+            <button type="button" onClick={() => openAuthModal('signin')} className="block min-h-11 text-left text-sm hover:underline">Partner &amp; Broker sign in</button>
             <button type="button" onClick={() => openAuthModal('team')} className="block min-h-11 text-left text-sm hover:underline">Team Portal</button>
+            <div className="pt-1 text-[#202629] dark:text-[#F5F5F2] [&_button]:bg-white/10 [&_button]:text-[#F5F5F2] [&_button]:border-white/25 [&_button]:hover:bg-white/20 [&_p]:text-[#C8CFD3]">
+              <InstallAppButton />
+            </div>
           </div>
         </div>
         <div className="border-t border-white/15 px-5 py-4 text-xs text-[#C8CFD3] flex flex-wrap justify-between gap-2"><span>© {new Date().getFullYear()} The Leasing Company</span><span>theleasingcompany.in · Pune, India</span></div>

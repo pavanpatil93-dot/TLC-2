@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
@@ -23,6 +23,7 @@ import {
   buildServiceWhatsAppUrl,
   normalizeIndianMobileDigits,
 } from '../utils/flexServiceEnquiry';
+import { accessibleField } from '../utils/formAccessibility';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 
 const FOCUS_RING =
@@ -64,6 +65,11 @@ export const CommercialServicesScreen: React.FC = () => {
   const [associatedPropertyId, setAssociatedPropertyId] = useState('');
   const [contactConsent, setContactConsent] = useState(false);
   const attempt = useRef(createEnquiryAttempt());
+  const modalScope = useId();
+  const companyField = accessibleField(modalScope, 'service-company', { required: true });
+  const phoneField = accessibleField(modalScope, 'service-phone', { required: true });
+  const areaField = accessibleField(modalScope, 'service-area');
+  const propertyField = accessibleField(modalScope, 'service-property');
 
   const mayEnquire = canStartEnquiry(isAuthenticated, activeAccount.status, activeAccount.role);
 
@@ -103,6 +109,17 @@ export const CommercialServicesScreen: React.FC = () => {
     setModalError(null);
     setContactConsent(false);
   };
+
+  useEffect(() => {
+    if (!selectedTrack) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeQuoteModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedTrack]);
 
   const serviceWhatsAppUrl = selectedTrack
     ? buildServiceWhatsAppUrl({
@@ -397,10 +414,11 @@ export const CommercialServicesScreen: React.FC = () => {
 
             <form onSubmit={handleQuoteSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...companyField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Company Name
                 </label>
                 <input
+                  {...companyField.controlProps}
                   type="text"
                   required
                   value={companyName}
@@ -410,10 +428,11 @@ export const CommercialServicesScreen: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...phoneField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Phone / WhatsApp
                 </label>
                 <input
+                  {...phoneField.controlProps}
                   type="tel"
                   required
                   value={contactPhone}
@@ -423,10 +442,11 @@ export const CommercialServicesScreen: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...areaField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Office Area (sq.ft.)
                 </label>
                 <input
+                  {...areaField.controlProps}
                   type="number"
                   min={200}
                   value={areaSqft}
@@ -436,10 +456,11 @@ export const CommercialServicesScreen: React.FC = () => {
               </div>
               {linkableProperties.length > 0 && (
                 <div>
-                  <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                  <label {...propertyField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                     Linked Commercial Property (optional)
                   </label>
                   <select
+                    {...propertyField.controlProps}
                     value={associatedPropertyId}
                     onChange={(e) => setAssociatedPropertyId(e.target.value)}
                     className={`w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] ${FOCUS_RING}`}

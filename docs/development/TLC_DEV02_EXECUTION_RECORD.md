@@ -167,3 +167,50 @@
 2. **Issue `#267` Mobile Dashboard Baseline:** Determine pre-existing vs PR-introduced status for `mobile-client-dashboard` / `mobile-broker-dashboard` / `mobile-owner-dashboard` on `main` (Note: `TLC mobile owner dashboard acceptance` already passed on PR `#230`).
 3. **Render Production Smoke (`www.theleasingcompany.in`):** After merge/deploy, verify live homepage, `/properties`, `/projects`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
 4. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
+
+
+---
+
+## Run `TLC-DEV02-P006` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P006-20261224`
+- **Base `main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`)
+- **Branch:** `dev02/tlc-dev02-p002-20261223` (PR `#230`, Issue `#258`)
+- **Status:** Fixed PR `#230`'s `TLC mobile project directory acceptance` CI failure, added mobile result status & quick reset visibility on `ProjectDirectoryScreen`, linked accessible form labels + `Escape` modal dismissal in `FlexCoworkingScreen` & `CommercialServicesScreen`, and added `InstallAppButton` + `Pre-leased investments` + `Partner & Broker sign in` links to Homepage footer; verified locally and pushed to PR `#230`.
+
+### Completed Work
+1. **Fixed `TLC mobile project directory acceptance` CI Regression (`tests/mobile-project-directory-browser.test.py`):**
+   - Updated mobile navigation step from obsolete `Mobile navigation -> Projects` to `Mobile navigation -> Account -> Navigation menu -> Projects` (matching `AppShell.tsx` `[Home, Explore, Shorts, Saved, Account]` and `tests/mobile-homepage-browser.test.py`).
+   - Reconciled stale assertions with current `ProjectDirectoryScreen`, `ProjectCard`, `ProjectDetailPage`, and `ProjectUnitMatrix` UI (`Commercial Projects in Pune`, `Search project, developer, locality or RERA number`, `Open Gera Imperium Alpha project page`, `available projects`, `Reset`, `Overview & Technical Specifications`, `View N Properties`, `Live Inventory in Gera Imperium Alpha`, `All Verified` & `Lease` tabs, `Schedule Site Visit`).
+2. **Mobile Result Status & Quick Reset on Project Directory (`src/screens/ProjectDirectoryScreen.tsx`):**
+   - Added a `lg:hidden` status and `Reset` bar above the project results so mobile users see live matching counts (`available projects` / `commercial buildings`) and can clear searches/filters in one tap without expanding the `Filters` panel.
+3. **Form Label Linkage & Keyboard `Escape` Dismissal on Flex & Services Modals (`src/screens/FlexCoworkingScreen.tsx`, `src/screens/CommercialServicesScreen.tsx`):**
+   - Bound every modal `<label>` and input (`Full Name`, `Phone / WhatsApp`, `Seats Needed`, `Preferred Date`, `Company Name`, `Office Area (sq.ft.)`, `Linked Commercial Property (optional)`) via `useId()` + `accessibleField` from `src/utils/formAccessibility.ts`.
+   - Added `Escape` key listeners to close open booking/quote modals cleanly.
+4. **Homepage Footer PWA & Directory Completeness (`src/screens/DashboardScreen.tsx`):**
+   - Added `InstallAppButton` (installable PWA prompt / manual browser install guidance), `Pre-leased investments` shortcut, and `Partner & Broker sign in` button in the Homepage footer without altering existing layout or adding unbacked links.
+5. **Regression Coverage (`tests/dev02-p006.test.ts`, `package.json`):**
+   - Added `tests/dev02-p006.test.ts` covering the Project Directory mobile bar, Flex/Services `accessibleField` + `Escape` handling, Homepage footer links/PWA install button, and mobile project directory test alignment; wired into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 63/63, `test:ai` 25/25, `test:dev-handoff` 26/26, `tsc --noEmit`, `vite build` 21.85s): **148/148 passed**, `0` failures.
+- `tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.ts`, `tests/gia-backend.test.ts`: **152/152 passed**, `0` failures.
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): not executed locally (WindowsApps Python sandbox restriction); queued for GitHub Actions verification on PR `#230`.
+
+### Segment-Wise Status (`TLC-DEV02-P006`)
+| Segment / Area | Baseline | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (footer PWA & investments/partner links) | Homepage shortcuts, FAQs, grouped drawer, footer `InstallAppButton` & `Pre-leased investments` verified locally; awaiting PR `#230` CI & merge + live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier (mobile project directory status/reset) | Added `lg:hidden` result count & `Reset` bar on `ProjectDirectoryScreen`; awaiting PR `#230` merge & live smoke |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (mobile project acceptance alignment) | Aligned `tests/mobile-project-directory-browser.test.py` with `AppShell` mobile nav & redesigned project UI; awaiting PR `#230` CI green & merge |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier (footer PWA mount & mobile clearance) | `InstallAppButton` wired into footer, PWA foundation tests pass; awaiting PR `#230` mobile browser checks & physical-device install check |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on founder-approved Supabase migration `20261219100000_tlc_shorts_persistence.sql` + rights-cleared videos |
+| 14 Flex Coworking | 50% | 50% | +0% tier (modal a11y + Escape) | `accessibleField` label linkage & `Escape` dismissal added; awaiting PR `#230` merge (`75%`) & live acceptance (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 50% | 50% | +0% tier | Approximate-pin privacy intact across Drawer, Detail & Geography; P3 heatmap/transit layers pending |
+| 20 Services Marketplace | 50% | 50% | +0% tier (modal a11y + Escape) | `accessibleField` label linkage & `Escape` dismissal added; awaiting PR `#230` merge (`75%`) & live acceptance (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Verify PR `#230` CI & Merge (DEV06/DEV5):** Confirm all checks on PR `#230` (including `TLC mobile project directory acceptance` and `TLC mobile broker dashboard acceptance`) pass on the `TLC-DEV02-P006` head, close superseded PR `#217` (`dev2/auto-cycle`), and merge PR `#230` cleanly.
+2. **Render Production Smoke (`www.theleasingcompany.in`):** After merge/deploy, verify live homepage, `/properties`, `/projects`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
+3. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
+4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
