@@ -87,7 +87,7 @@
    - Added `tests/dev02-p003.test.ts` covering expanded Pune/PCMC aliases, `Coworking / Flex` URL/Explore filter support, homepage `matchesPublicSearch` + tool shortcuts, and `PropertyDetailPage` sticky mobile Call/WhatsApp/Site Visit actions; wired into `npm run test:dev-handoff`.
 
 ### Local Verification Results (Post-Final Edit)
-- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 63/63, `test:ai` 25/25, `test:dev-handoff` 14/14, `tsc --noEmit`, `vite build`): **136/136 passed**, `0` failures.
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 63/63, `test:ai` 25/25, `test:dev-handoff` 18/18, `tsc --noEmit`, `vite build`): **140/140 passed**, `0` failures.
 - `tests/dev02-p002.test.ts` + `tests/dev02-p003.test.ts`: **9/9 passed**, `0` failures.
 - `TLC P0 consolidated recovery` (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`): **51/51 passed**, `0` failures (reconciles the prior `PR #230` `p0` CI failure).
 - DEV02 PWA/Search/Accessibility/Shorts/P002 suite (`tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/dev02-p002.test.ts`): **91/91 passed**, `0` failures.
