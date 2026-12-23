@@ -168,6 +168,10 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
           </span>
           <span aria-hidden="true">·</span>
           <span>
+            Asset Type: <strong className="text-[#202629] dark:text-[#F5F5F2]">{parsed.assetClass ?? 'Any commercial'}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
             Transaction: <strong className="text-[#202629] dark:text-[#F5F5F2]">{parsed.transaction}</strong>
           </span>
           <span aria-hidden="true">·</span>

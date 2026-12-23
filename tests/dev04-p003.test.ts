@@ -6,7 +6,9 @@ import { extractCommercialPropertyFromText } from '../server/ai/propertyExtracto
 import { matchCommercialInventory } from '../server/ai/leadAndMatcher.js';
 import { loadGeminiConfig } from '../server/ai/config.js';
 import { buildOgMetadataForRoutePath } from '../server/og.js';
-import { parseClientRequirementText } from '../src/utils/matching.js';
+import { sitemap } from '../server/searchPages.js';
+import { summarizeLocalityBenchmarks, summarizeVerifiedAskingMarkets } from '../server/market/verifiedAskingBenchmarks.js';
+import { matchPropertiesForRequirement, parseClientRequirementText } from '../src/utils/matching.js';
 import type { TlcDataRepository } from '../server/db.js';
 import type { MasterSheetClient } from '../server/masterSheet.js';
 import {
@@ -214,4 +216,145 @@ test('DEV04 P004 12-category commercial AI matching and client requirement portf
   ]) {
     assert.equal(parseClientRequirementText(sample).portfolio, 'Commercial', sample);
   }
+});
+
+test('DEV04 P005 client matcher extracts 12-category assetClass and ranks matching commercial categories higher', () => {
+  const req = parseClientRequirementText('Need warehouse godown 5000 sq ft in Kharadi under ₹5 Lac/mo');
+  assert.equal(req.assetClass, 'Warehouse / Logistics');
+  assert.equal(req.portfolio, 'Commercial');
+
+  const officeProp: PropertyItem = {
+    id: 'prop-off-cat',
+    propertyCode: 'CP-OFF-1',
+    dateAdded: '2026-12-23',
+    tab: InventoryTab.OFFICE_LEASE,
+    portfolio: 'Commercial',
+    transactionType: 'Lease',
+    projectName: 'WTC Kharadi',
+    location: 'Kharadi',
+    unitNumber: '501',
+    floor: '5',
+    propertyType: 'Office',
+    subType: 'IT Park Office',
+    carpetAreaSqFt: 5000,
+    builtUpAreaSqFt: 6500,
+    priceMode: 'public',
+    priceOrRent: 350_000,
+    askingPriceUnit: 'INR',
+    priceSale: null,
+    rent: 350_000,
+    deposit: null,
+    roiPercent: null,
+    possession: 'Immediate',
+    furnishing: FurnishingType.FURNISHED,
+    availabilityStatus: AvailabilityStatus.AVAILABLE,
+    verificationStatus: VerificationStatus.VERIFIED,
+    archiveStatus: ArchiveStatus.ACTIVE,
+    approvalStatus: 'Approved',
+    lastVerifiedDate: '2026-12-23',
+    verifiedBy: 'Admin',
+    ownerName: 'Owner',
+    ownerPhone: '9800000000',
+    source: 'Owner',
+    remarks: '',
+    images: [],
+    lastUpdated: '2026-12-23',
+  };
+  const warehouseProp: PropertyItem = {
+    ...officeProp,
+    id: 'prop-wh-cat',
+    propertyCode: 'CP-WH-1',
+    propertyType: 'Warehouse / Logistics',
+    subType: 'Logistics Park',
+  };
+
+  const ranked = matchPropertiesForRequirement([officeProp, warehouseProp], req);
+  assert.equal(ranked[0].property.id, 'prop-wh-cat');
+  assert.ok(ranked[0].score > ranked[1].score);
+  assert.ok(ranked[0].reasons.includes('Matches Warehouse / Logistics'));
+  assert.ok(ranked[1].mismatchNotes.some((n) => n.includes('Category is Office vs requested Warehouse / Logistics')));
+
+  const matcherUi = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/ClientMatcherScreen.tsx'), 'utf8');
+  assert.match(matcherUi, /Asset Type:/);
+});
+
+test('DEV04 P005 SEO marks public discovery routes indexable, scrubs placeholder developers, and excludes private priceMode from benchmarks', async () => {
+  const placeholderProj = {
+    id: 'prj-clean-dev',
+    officialName: 'Gera Imperium Alpha',
+    developerName: 'Unknown Developer',
+    locality: 'Kharadi',
+    division: 'Commercial',
+    verificationStatus: 'Verified',
+  } as DirectoryProject;
+
+  const mockDb = {
+    isConfigured: () => true,
+    listProperties: async () => [],
+    listProjects: async () => [placeholderProj],
+  } as unknown as TlcDataRepository;
+
+  const projMeta = await buildOgMetadataForRoutePath('/projects/prj-clean-dev', mockReq, mockConfig, mockDb, mockMasterSheet);
+  assert.ok(projMeta && !projMeta.noIndex);
+  assert.doesNotMatch(JSON.stringify(projMeta), /Unknown Developer/);
+
+  for (const publicRoute of ['/flex', '/services', '/calculators', '/intelligence']) {
+    const meta = await buildOgMetadataForRoutePath(publicRoute, mockReq, mockConfig, mockDb, mockMasterSheet);
+    assert.ok(meta && !meta.noIndex, `${publicRoute} should be indexable`);
+    assert.equal(meta.canonicalUrl, `https://www.theleasingcompany.in${publicRoute}`);
+  }
+
+  const xml = await sitemap(mockDb);
+  for (const publicRoute of ['/flex', '/services', '/calculators', '/intelligence']) {
+    assert.ok(xml.includes(`https://www.theleasingcompany.in${publicRoute}`), `sitemap missing ${publicRoute}`);
+  }
+
+  const mkProp = (id: string, priceMode: string): PropertyItem => ({
+    id,
+    propertyCode: id,
+    dateAdded: '2026-12-23',
+    tab: InventoryTab.OFFICE_LEASE,
+    portfolio: 'Commercial',
+    transactionType: 'Lease',
+    projectName: 'EON Park',
+    location: 'Kharadi',
+    unitNumber: id,
+    floor: '4',
+    propertyType: 'Office',
+    subType: 'IT Park',
+    carpetAreaSqFt: 1000,
+    builtUpAreaSqFt: 1200,
+    priceMode: priceMode as PropertyItem['priceMode'],
+    priceOrRent: 120000,
+    askingPriceUnit: 'INR',
+    priceSale: null,
+    rent: 120000,
+    deposit: null,
+    roiPercent: null,
+    possession: 'Immediate',
+    furnishing: FurnishingType.FURNISHED,
+    availabilityStatus: AvailabilityStatus.AVAILABLE,
+    verificationStatus: VerificationStatus.VERIFIED,
+    archiveStatus: ArchiveStatus.ACTIVE,
+    approvalStatus: 'Approved',
+    lastVerifiedDate: '2026-12-23',
+    verifiedBy: 'Admin',
+    ownerName: 'Owner',
+    ownerPhone: '9800000000',
+    source: 'Owner',
+    remarks: '',
+    images: [],
+    lastUpdated: '2026-12-23',
+  });
+
+  const rows = [
+    mkProp('P-1', 'public'),
+    mkProp('P-2', 'public'),
+    mkProp('P-3', 'public'),
+    mkProp('P-PRIV', 'private'),
+  ];
+  const buildingSummary = summarizeVerifiedAskingMarkets(rows);
+  assert.equal(buildingSummary[0]?.eligibleListingCount, 3);
+  const localitySummary = summarizeLocalityBenchmarks(rows);
+  assert.equal(localitySummary[0]?.eligibleListingCount, 3);
 });
