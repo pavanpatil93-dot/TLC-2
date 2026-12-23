@@ -809,7 +809,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
         <div aria-label="Broker workspace modules" className="flex flex-wrap gap-2">
           {[
-            { label: `My Listings (${ownListingSummaryStatus === 'ready' ? ownListings.length : '—'})`, route: 'my-listings' as const },
+            { label: 'My listings', route: 'my-listings' as const },
             { label: `My Requirements (${ownRequirements.length})`, route: 'tlc-connect' as const },
             { label: 'Broker Network', route: 'tlc-connect' as const },
             { label: `Site Visits & Enquiries (${activeEnquiries.length})`, route: 'enquiries' as const },
