@@ -998,6 +998,10 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         res.status(403).json({ ok: false, code: 'PROJECT_NOT_ASSIGNED', message: 'You can only propose edits for assigned projects.' });
         return;
       }
+      if (resolveProjectPublicationState(project) === 'Archived') {
+        res.status(403).json({ ok: false, code: 'PROJECT_ARCHIVED', message: 'Archived projects cannot receive developer proposals.' });
+        return;
+      }
 
       const nowIso = new Date().toISOString();
       const proposal = {

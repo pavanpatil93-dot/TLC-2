@@ -4780,6 +4780,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             officialName: target.officialName,
             division: target.division,
             developerStockStatus: target.developerStockStatus,
+            developerId: target.developerId,
+            publicationState: target.publicationState,
             submittedById: target.submittedById,
             authorizedAccountIds: target.authorizedAccountIds,
           };
