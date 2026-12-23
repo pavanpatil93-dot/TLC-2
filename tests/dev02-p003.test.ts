@@ -59,4 +59,5 @@ test('DEV02 P003 ExploreScreen includes Coworking / Flex category pill and Prope
   assert.match(propertyDetailSource, /href=\{callHref\}/);
   assert.match(propertyDetailSource, /href=\{deskLink\}/);
   assert.match(propertyDetailSource, /href="#tlc-property-enquiry"/);
+  assert.match(propertyDetailSource, /!isStaff \? ' pb-24 lg:pb-0' : ''/);
 });

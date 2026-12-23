@@ -357,7 +357,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-3 sm:space-y-5">
+    <div className={`max-w-6xl mx-auto space-y-3 sm:space-y-5${!isStaff ? ' pb-24 lg:pb-0' : ''}`}>
       {/* Top Navigation & Share Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-xs sm:w-auto sm:gap-2">
@@ -732,7 +732,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             mapsLabel={mapsLabel}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 pb-24 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
+          <p className="px-2 pb-2 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">Availability and visit timing are subject to confirmation.</p>
         </div>
       </div>
       {!isStaff && (
