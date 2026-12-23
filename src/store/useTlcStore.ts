@@ -1871,11 +1871,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const publish = item.approvalStatus === 'Approved' && item.verificationStatus === VerificationStatus.VERIFIED;
+    const enforceNonDraftGates = item.approvalStatus !== 'Draft';
     const res = exists
-      ? await tlcApi.updateProperty(item.id, item, publish)
+      ? await tlcApi.updateProperty(item.id, item, publish, {
+          confirmDistinctUnit: adminConfirmedDistinct,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
+        })
       : await tlcApi.createProperty(item, publish, {
           confirmDistinctUnit: adminConfirmedDistinct,
-          enforceDuplicateCheck: true,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
         });
     if (!listingSessionCurrent()) return null;
     const persisted = res.data?.item;
