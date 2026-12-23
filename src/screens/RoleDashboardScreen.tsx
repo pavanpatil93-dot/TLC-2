@@ -110,8 +110,12 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     inventoryLoadError,
     authHydrating = false,
     refreshLiveWorkspace,
+    updateOwnProfile,
   } = useTlcStore();
 
+  const [devCompanyInput, setDevCompanyInput] = useState('');
+  const [devCompanyBusy, setDevCompanyBusy] = useState(false);
+  const [devCompanyFeedback, setDevCompanyFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [devPocs, setDevPocs] = useState<Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>>([]);
   const [pocName, setPocName] = useState('');
   const [pocRole, setPocRole] = useState<'Sourcing manager' | 'Sales' | 'Director'>('Sourcing manager');
@@ -1100,7 +1104,50 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               </p>
               <ol className="list-decimal list-inside space-y-1 text-[#444D52] dark:text-[#B4BDC2]">
                 {!activeAccount.company && (
-                  <li>Share your developer company name with TLC Administration so your profile can be verified.</li>
+                  <li className="space-y-2">
+                    <span>Add your developer company name so TLC Administration can verify your profile.</span>
+                    <form
+                      className="flex flex-col sm:flex-row gap-2 pt-1"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const cleaned = devCompanyInput.trim();
+                        if (cleaned.length < 2 || devCompanyBusy) return;
+                        setDevCompanyBusy(true);
+                        setDevCompanyFeedback(null);
+                        const res = await updateOwnProfile({ company: cleaned });
+                        setDevCompanyBusy(false);
+                        setDevCompanyFeedback({
+                          type: res.ok ? 'ok' : 'err',
+                          text: res.ok ? 'Company name saved.' : res.message,
+                        });
+                      }}
+                    >
+                      <input
+                        type="text"
+                        aria-label="Developer company name"
+                        placeholder="Developer / Company name"
+                        value={devCompanyInput}
+                        onChange={(e) => setDevCompanyInput(e.target.value)}
+                        className="min-h-11 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-base sm:text-sm text-[#202629] dark:text-[#F5F5F2]"
+                        required
+                      />
+                      <button
+                        type="submit"
+                        disabled={devCompanyBusy || devCompanyInput.trim().length < 2}
+                        className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] disabled:opacity-60"
+                      >
+                        {devCompanyBusy ? 'Saving...' : 'Save Company'}
+                      </button>
+                    </form>
+                    {devCompanyFeedback && (
+                      <div
+                        role={devCompanyFeedback.type === 'err' ? 'alert' : 'status'}
+                        className={devCompanyFeedback.type === 'err' ? 'text-[#B91C1C] dark:text-[#FCA5A5]' : 'text-[#166534] dark:text-[#86EFAC]'}
+                      >
+                        {devCompanyFeedback.text}
+                      </div>
+                    )}
+                  </li>
                 )}
                 <li>Submit a <strong>Project Claim</strong> below to link your official commercial projects.</li>
                 <li>Once linked, add Sales, Director, or Sourcing Manager POCs and publish unit stock.</li>

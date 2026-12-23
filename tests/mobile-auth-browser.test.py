@@ -25,19 +25,44 @@ with sync_playwright() as p:
         ctx = browser.new_context(**p.devices[device], service_workers='block')
         page = ctx.new_page()
         principal = {'id':'fixture-client','email':'fixture@example.invalid','name':'Synthetic Client','phone':'9999999999','role':'Registered Client','status':'Active','division':'Commercial','authProvider':'email','tokenVerified':True}
-        session = {'active':False,'refreshes':0,'registration':None}
+        new_principal = {'id':'fixture-new','email':'new@example.invalid','name':'new','phone':'','role':'Registered Client','status':'Active','division':'External Portal','authProvider':'email','needsOnboarding':True,'tokenVerified':True}
+        session = {'active':False,'refreshes':0,'registration':None,'resends':0,'onboarding':None,'fail_register':True,'current':principal}
         def intercept(route):
             path = route.request.url.split('?')[0]
             if '/api/' in path:
                 if path.endswith('/api/auth/register'):
                     session['registration'] = route.request.post_data_json
-                    route.fulfill(json={'ok':True,'message':'Check your email to confirm your account.'})
+                    if session['fail_register']:
+                        session['fail_register'] = False
+                        route.fulfill(status=400, json={'ok':False,'message':'Registration rejected for test.'})
+                    else:
+                        route.fulfill(status=201, json={'ok':True,'message':'Check your email to confirm your account.'})
+                elif path.endswith('/api/auth/resend-verification'):
+                    session['resends'] += 1
+                    route.fulfill(json={'ok':True,'message':'Verification email resent.'})
+                elif path.endswith('/api/auth/onboarding'):
+                    body = route.request.post_data_json
+                    session['onboarding'] = body
+                    updated = {
+                        **new_principal,
+                        'name': body['name'],
+                        'phone': body['phone'],
+                        'role': body['role'],
+                        'status': 'Pending Approval' if body['role'] != 'Registered Client' else 'Active',
+                        'company': body.get('company'),
+                        'reraNumber': body.get('reraNumber'),
+                        'needsOnboarding': False,
+                    }
+                    session['current'] = updated
+                    route.fulfill(json={'ok':True,'message':'Profile saved.','data':{'principal':updated}})
                 elif path.endswith('/api/auth/login'):
+                    body = route.request.post_data_json or {}
                     session['active'] = True
-                    route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':principal}})
+                    session['current'] = new_principal if body.get('email') == 'new@example.invalid' else principal
+                    route.fulfill(json={'ok':True,'data':{'accessToken':'synthetic-only','principal':session['current']}})
                 elif path.endswith('/api/auth/refresh'):
                     session['refreshes'] += 1
-                    route.fulfill(status=200 if session['active'] else 401,json={'ok':True,'data':{'accessToken':'synthetic-restored','principal':principal}} if session['active'] else {'ok':False})
+                    route.fulfill(status=200 if session['active'] else 401,json={'ok':True,'data':{'accessToken':'synthetic-restored','principal':session['current']}} if session['active'] else {'ok':False})
                 elif path.endswith('/api/auth/logout'):
                     session['active'] = False
                     route.fulfill(json={'ok':True})
@@ -61,36 +86,67 @@ with sync_playwright() as p:
         page.goto(LOCAL, wait_until='domcontentloaded')
         page.get_by_role('navigation', name='Mobile navigation').get_by_role('button', name='Account', exact=True).click()
         page.get_by_role('dialog', name='Navigation menu').get_by_role('button', name='Sign In', exact=True).click()
-        modal = page.get_by_role('dialog', name='Sign In to The Leasing Company')
+        # Screen 01: unified email entry (no OTP, no role selection, no extra fields)
+        modal = page.get_by_role('dialog', name='Welcome to TLC')
         expect(modal).to_be_visible()
-        modal.get_by_role('button', name='Create Account', exact=True).click()
-        modal = page.get_by_role('dialog', name='Create Your Account')
-        broker = modal.get_by_role('button', name='Channel Broker', exact=True)
-        broker.click()
-        expect(broker).to_have_attribute('aria-pressed','true')
-        modal.get_by_label('MahaRERA Registration No.').fill('A52100012345')
-        owner = modal.get_by_role('button', name='Property Owner', exact=True)
-        owner.click()
-        expect(owner).to_have_attribute('aria-pressed','true')
-        expect(modal.get_by_label('MahaRERA Registration No.')).to_have_count(0)
-        modal.get_by_label('Full Name *').fill('Synthetic Owner')
-        modal.get_by_label('Mobile Number *').fill('9999999999')
-        modal.get_by_label('Email Address *').fill('fixture@example.invalid')
-        modal.get_by_label('Create Password *').fill('fixture-only-password')
+        expect(modal.get_by_text('Mobile OTP')).to_have_count(0)
+        expect(modal.get_by_label('Full name *')).to_have_count(0)
+        modal.get_by_label('Email address', exact=True).fill('new@example.invalid')
+        modal.get_by_role('button', name='Continue with email', exact=True).click()
+        # Screen 01b: password step -> switch to Create account -> failed request stays on error
+        modal = page.get_by_role('dialog', name='Enter your password')
+        modal.get_by_role('button', name='New to TLC? Create account', exact=True).click()
+        modal = page.get_by_role('dialog', name='Create your password')
+        modal.get_by_label('Create password', exact=True).fill('fixture-only-password')
         modal.get_by_role('button', name='Show password', exact=True).click()
-        expect(modal.get_by_label('Create Password *')).to_have_attribute('type','text')
+        expect(modal.get_by_label('Create password', exact=True)).to_have_attribute('type','text')
         modal.get_by_role('button', name='Hide password', exact=True).click()
-        expect(modal.get_by_label('Create Password *')).to_have_attribute('type','password')
-        modal.locator('form').get_by_role('button', name='Create Account', exact=True).click()
-        expect(modal.get_by_role('status')).to_contain_text('Check your email')
-        assert session['registration']['role']=='Property Owner'
-        assert not session['registration'].get('reraNumber')
+        expect(modal.get_by_label('Create password', exact=True)).to_have_attribute('type','password')
+        modal.get_by_role('button', name='Create account', exact=True).click()
+        expect(modal.get_by_role('alert')).to_contain_text('Registration rejected for test.')
+        expect(page.get_by_role('heading', name='Check your email')).to_have_count(0)
+        # Valid deferred registration transitions immediately to Screen 02
+        modal.get_by_role('button', name='Create account', exact=True).click()
+        modal = page.get_by_role('dialog', name='Check your email')
+        expect(modal).to_be_visible()
+        expect(modal.get_by_text('new@example.invalid', exact=True)).to_be_visible()
+        expect(modal.get_by_text('spam or junk folder', exact=False)).to_be_visible()
+        expect(modal.get_by_role('button', name='Resend email (60s)')).to_be_disabled()
+        assert session['registration'].get('deferredOnboarding') is True
+        assert 'role' not in session['registration'] or not session['registration'].get('role')
         assert not session['active']
-        modal.get_by_role('button', name='Sign In', exact=True).click()
-        modal = page.get_by_role('dialog', name='Sign In to The Leasing Company')
-        modal.get_by_label('Email Address', exact=True).fill('fixture@example.invalid')
+        # After verifying email, sign in triggers Screen 03 onboarding for new user
+        modal.get_by_role('button', name='Back to sign in', exact=True).click()
+        modal = page.get_by_role('dialog', name='Enter your password')
         modal.get_by_label('Password', exact=True).fill('fixture-only-password')
-        modal.locator('form').get_by_role('button', name='Sign In', exact=True).click()
+        modal.get_by_role('button', name='Sign in', exact=True).click()
+        modal = page.get_by_role('dialog', name='Set up your profile')
+        expect(modal).to_be_visible(timeout=20000)
+        broker = modal.get_by_role('button', name='Broker / Channel Partner')
+        broker.click()
+        expect(broker).to_have_attribute('aria-pressed', 'true')
+        modal.get_by_label('MahaRERA No. (Optional)').fill('A52100012345')
+        owner = modal.get_by_role('button', name='Property Owner')
+        owner.click()
+        expect(owner).to_have_attribute('aria-pressed', 'true')
+        expect(modal.get_by_label('MahaRERA No. (Optional)')).to_have_count(0)
+        modal.get_by_label('Full name *').fill('Synthetic Owner')
+        modal.get_by_label('Mobile number *').fill('9999999999')
+        modal.get_by_role('button', name='Complete setup', exact=True).click()
+        expect(modal).not_to_be_visible(timeout=20000)
+        assert session['onboarding']['role'] == 'Property Owner'
+        assert not session['onboarding'].get('reraNumber')
+        # Logout then existing user login bypasses onboarding (Screen 04)
+        page.get_by_role('button', name='Open menu', exact=True).click()
+        page.get_by_role('dialog', name='Navigation menu').get_by_role('button', name='Sign out', exact=True).click()
+        page.get_by_role('navigation', name='Mobile navigation').get_by_role('button', name='Account', exact=True).click()
+        page.get_by_role('dialog', name='Navigation menu').get_by_role('button', name='Sign In', exact=True).click()
+        modal = page.get_by_role('dialog', name='Welcome to TLC')
+        modal.get_by_label('Email address', exact=True).fill('fixture@example.invalid')
+        modal.get_by_role('button', name='Continue with email', exact=True).click()
+        modal = page.get_by_role('dialog', name='Enter your password')
+        modal.get_by_label('Password', exact=True).fill('fixture-only-password')
+        modal.get_by_role('button', name='Sign in', exact=True).click()
         expect(modal).not_to_be_visible(timeout=20000)
         before = session['refreshes']
         page.reload(wait_until='domcontentloaded')
@@ -103,5 +159,5 @@ with sync_playwright() as p:
         page.get_by_role('navigation', name='Mobile navigation').get_by_role('button', name='Account', exact=True).click()
         expect(drawer.get_by_role('button', name='Sign In', exact=True)).to_be_visible(timeout=20000)
         assert not session['active']
-        print(device, 'mobile registration, sign-in, simulated session restore and logout passed')
+        print(device, 'redesigned mobile login, verify screen, onboarding, existing bypass, session restore and logout passed')
         browser.close()
