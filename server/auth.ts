@@ -59,7 +59,10 @@ export interface AuthService {
     password: string;
     company?: string;
     reraNumber?: string;
+    deferredOnboarding?: boolean;
+    redirectOrigin?: string;
   }): Promise<AuthServiceResult<Partial<SessionPayload>>>;
+  resendVerificationEmail?(email: string, redirectOrigin?: string): Promise<AuthServiceResult>;
   sendPhoneOtp(phone: string): Promise<AuthServiceResult>;
   verifyPhoneOtp(phone: string, token: string): Promise<AuthServiceResult<SessionPayload>>;
   requestPasswordReset(email: string, redirectOrigin?: string): Promise<AuthServiceResult>;
@@ -126,6 +129,13 @@ export async function buildPrincipalFromSupabaseUser(
         ? 'google'
         : 'email';
 
+  const needsOnboarding =
+    !isStaffRole(authoritativeRole) &&
+    authoritativeRole === UserRole.CLIENT &&
+    status === 'Active' &&
+    !phoneDigits &&
+    userMeta.needs_onboarding === true;
+
   return {
     id: user.id,
     email: email || `user.${phoneDigits || user.id.slice(0, 6)}@otp.theleasingcompany.local`,
@@ -142,6 +152,7 @@ export async function buildPrincipalFromSupabaseUser(
       (typeof userMeta.rera_number === 'string' ? userMeta.rera_number : undefined),
     division: isStaffRole(authoritativeRole) ? 'All Businesses' : 'External Portal',
     authProvider,
+    ...(needsOnboarding ? { needsOnboarding: true } : {}),
     tokenVerified: true,
   };
 }
@@ -286,9 +297,84 @@ export function createSupabaseAuthService(
 
     async registerUser(payload) {
       const cleanEmail = payload.email.trim().toLowerCase();
+      const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
+      const client = createStatelessClient();
+
+      if (payload.deferredOnboarding) {
+        if (!emailValid || payload.password.length < 8 || payload.password.length > 128) {
+          return {
+            ok: false,
+            statusCode: 400,
+            message: 'Enter a valid email address and a password between 8 and 128 characters.',
+          };
+        }
+        if (!client) return notConfiguredResult();
+
+        const placeholderName = (cleanEmail.split('@')[0] || 'TLC Member').slice(0, 80);
+        const emailRedirectTo = authCallbackUrl(config, 'verify', payload.redirectOrigin) || undefined;
+        const { data, error } = await client.auth.signUp({
+          email: cleanEmail,
+          password: payload.password,
+          options: {
+            ...(emailRedirectTo ? { emailRedirectTo } : {}),
+            data: {
+              full_name: placeholderName,
+              phone: '',
+              role: UserRole.CLIENT,
+              account_status: 'Active',
+              needs_onboarding: true,
+            },
+          },
+        });
+
+        if (error || !data.user) {
+          const isRateLimited = error?.status === 429;
+          return {
+            ok: false,
+            statusCode: isRateLimited ? 429 : 400,
+            ...(isRateLimited ? { code: 'RATE_LIMITED' } : {}),
+            message: isRateLimited
+              ? 'Too many requests. Please wait a moment before trying again.'
+              : error?.message || 'Unable to create account with Supabase Auth.',
+          };
+        }
+
+        // Supabase returns an empty identities array for obfuscated duplicate signups.
+        // Do not overwrite an existing profile or reveal whether the email exists.
+        if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          return {
+            ok: true,
+            statusCode: 201,
+            message: 'Check your email to confirm your account.',
+          };
+        }
+
+        const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+        if (!data.session) {
+          return {
+            ok: true,
+            statusCode: 201,
+            message: 'Check your email to confirm your account.',
+            data: { principal },
+          };
+        }
+
+        return {
+          ok: true,
+          statusCode: 201,
+          message: 'Account created. Complete your profile to get started.',
+          data: {
+            accessToken: data.session.access_token,
+            refreshToken: data.session.refresh_token,
+            expiresAt: data.session.expires_at,
+            principal,
+          },
+        };
+      }
+
       const phoneInfo = normalizeIndianPhoneE164(payload.phone);
 
-      if (!payload.name.trim() || !cleanEmail || !phoneInfo || payload.password.length < 8) {
+      if (!payload.name.trim() || !emailValid || !phoneInfo || payload.password.length < 8) {
         return {
           ok: false,
           statusCode: 400,
@@ -306,18 +392,19 @@ export function createSupabaseAuthService(
         };
       }
 
-      const client = createStatelessClient();
       if (!client) return notConfiguredResult();
 
       const needsApproval =
         payload.role === UserRole.BROKER ||
         payload.role === UserRole.OWNER ||
         payload.role === UserRole.DEVELOPER;
+      const emailRedirectTo = authCallbackUrl(config, 'verify', payload.redirectOrigin) || undefined;
 
       const { data, error } = await client.auth.signUp({
         email: cleanEmail,
         password: payload.password,
         options: {
+          ...(emailRedirectTo ? { emailRedirectTo } : {}),
           data: {
             full_name: payload.name.trim(),
             phone: phoneInfo.digits,
@@ -361,6 +448,44 @@ export function createSupabaseAuthService(
           expiresAt: data.session.expires_at,
           principal,
         },
+      };
+    },
+
+    async resendVerificationEmail(email: string, redirectOrigin?: string) {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return {
+          ok: false,
+          statusCode: 400,
+          code: 'INVALID_EMAIL',
+          message: 'Enter a valid email address.',
+        };
+      }
+
+      const client = createStatelessClient();
+      if (!client) return notConfiguredResult();
+
+      const emailRedirectTo = authCallbackUrl(config, 'verify', redirectOrigin) || undefined;
+      const { error } = await client.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        ...(emailRedirectTo ? { options: { emailRedirectTo } } : {}),
+      });
+
+      if (error?.status === 429) {
+        return {
+          ok: false,
+          statusCode: 429,
+          code: 'RATE_LIMITED',
+          message: 'Please wait a moment before requesting another verification email.',
+        };
+      }
+
+      // Always return a generic message to avoid account enumeration.
+      return {
+        ok: true,
+        statusCode: 200,
+        message: 'If an unverified account exists for that email, a verification link has been sent.',
       };
     },
 
@@ -465,10 +590,14 @@ export function createSupabaseAuthService(
       const { error } = await client.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
 
       if (error) {
+        const isRateLimited = error.status === 429;
         return {
           ok: false,
-          statusCode: 400,
-          message: error.message || 'Unable to dispatch password reset email.',
+          statusCode: isRateLimited ? 429 : 400,
+          ...(isRateLimited ? { code: 'RATE_LIMITED' } : {}),
+          message: isRateLimited
+            ? 'Please wait a moment before requesting another password reset link.'
+            : error.message || 'Unable to dispatch password reset email.',
         };
       }
 
