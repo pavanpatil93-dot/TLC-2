@@ -722,13 +722,13 @@ test('price visibility is controlled by approval staff and defaults to private o
 });
 
 
-test('broker quota denies eleventh active listing and paired posting with one slot left',async()=>{
-  const active=Array.from({length:10},(_,i)=>({...fixture,id:'quota-'+i,propertyCode:'QUOTA-'+i,submittedById:'actor-fixture'}));
+test('broker quota denies fifty-first active listing and paired posting with one slot left',async()=>{
+  const active=Array.from({length:50},(_,i)=>({...fixture,id:'quota-'+i,propertyCode:'QUOTA-'+i,submittedById:'actor-fixture'}));
   const input={...fixture,rent:40000,priceSale:null};
   const denied=await inventoryMutationHttp('POST','/api/properties',input,UserRole.BROKER,'Active',fixture,false,active);
   assert.equal(denied.status,403);assert.equal(denied.body.code,'BROKER_FREE_LISTING_LIMIT_REACHED');assert.equal(denied.writes,0);
-  const paired=await inventoryMutationHttp('POST','/api/properties',{...input,secondListing:{amount:8500000,negotiable:'Yes'}},UserRole.BROKER,'Active',fixture,false,active.slice(0,9));
+  const paired=await inventoryMutationHttp('POST','/api/properties',{...input,secondListing:{amount:8500000,negotiable:'Yes'}},UserRole.BROKER,'Active',fixture,false,active.slice(0,49));
   assert.equal(paired.status,403);assert.equal(paired.writes,0);
-  const allowed=await inventoryMutationHttp('POST','/api/properties',input,UserRole.BROKER,'Active',fixture,false,active.slice(0,9));
+  const allowed=await inventoryMutationHttp('POST','/api/properties',input,UserRole.BROKER,'Active',fixture,false,active.slice(0,49));
   assert.equal(allowed.status,201);assert.equal(allowed.writes,1);
 });

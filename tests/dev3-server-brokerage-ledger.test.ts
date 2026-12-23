@@ -210,33 +210,33 @@ test('ledger database failure is sanitized and only returned to verified active 
   } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
 
-test('10-free-listing broker limit enforces free quota and paid-entitlement boundary', () => {
-  assert.equal(BROKER_FREE_ACTIVE_LISTING_LIMIT, 10);
+test('50-free-listing broker limit enforces free quota and paid-entitlement boundary', () => {
+  assert.equal(BROKER_FREE_ACTIVE_LISTING_LIMIT, 50);
   assert.deepEqual(evaluateBrokerFreeListingLimit(0), {
-    limit: 10,
+    limit: 50,
     activeCount: 0,
-    remainingFree: 10,
+    remainingFree: 50,
     withinFreeQuota: true,
     canPublishFreeListing: true,
     requiresPaidEntitlement: false,
   });
-  assert.deepEqual(evaluateBrokerFreeListingLimit(9), {
-    limit: 10,
-    activeCount: 9,
+  assert.deepEqual(evaluateBrokerFreeListingLimit(49), {
+    limit: 50,
+    activeCount: 49,
     remainingFree: 1,
     withinFreeQuota: true,
     canPublishFreeListing: true,
     requiresPaidEntitlement: false,
   });
-  assert.deepEqual(evaluateBrokerFreeListingLimit(10), {
-    limit: 10,
-    activeCount: 10,
+  assert.deepEqual(evaluateBrokerFreeListingLimit(50), {
+    limit: 50,
+    activeCount: 50,
     remainingFree: 0,
     withinFreeQuota: false,
     canPublishFreeListing: false,
     requiresPaidEntitlement: true,
   });
-  assert.equal(evaluateBrokerFreeListingLimit(14).remainingFree, 0);
+  assert.equal(evaluateBrokerFreeListingLimit(54).remainingFree, 0);
   assert.throws(() => evaluateBrokerFreeListingLimit(-1));
   assert.throws(() => evaluateBrokerFreeListingLimit(2.5));
 });
