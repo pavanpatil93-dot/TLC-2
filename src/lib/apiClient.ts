@@ -1703,9 +1703,11 @@ export const tlcApi = {
   },
 
   async getPublicDevelopers() {
-    return apiRequest<{ ok: boolean; developers: DeveloperProfile[] }>('/api/developers', {
-      cache: 'no-store',
-    });
+    return apiRequest<{ ok: boolean; developers: DeveloperProfile[] }>(
+      '/api/developers',
+      { cache: 'no-store' },
+      false
+    );
   },
 
   async getAdminDevelopers() {
