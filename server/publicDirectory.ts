@@ -19,7 +19,7 @@ export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
     'constructionStatus','expectedPossession','totalFloors','totalUnits','areaRange',
     'priceRange','configurationsSummary','officialUrl','developerStockStatus',
     'floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails',
-    'waterStpDetails','liftDetails','hvacDetails','towers','amenities',
+    'waterStpDetails','liftDetails','hvacDetails','amenities',
     'dataQualityFlagged','mergedIntoProjectId','updatedAt',
   ]), ...(row.id.startsWith("TLC-PRJ-DRAFT-") ? {publicationState:"Published"} : {})}));
 }

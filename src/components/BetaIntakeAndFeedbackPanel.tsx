@@ -53,15 +53,24 @@ export const BetaIntakeAndFeedbackPanel: React.FC<BetaIntakeAndFeedbackPanelProp
 
   useEffect(() => {
     let cancelled = false;
-    tlcApi.listSourcingIntake().then((res) => {
-      if (!cancelled && res.ok && res.data?.items) setSubmissions(res.data.items);
-    });
-    tlcApi.listIntakeInvitations().then((res) => {
-      if (!cancelled && res.ok && res.data?.items) setInvitations(res.data.items);
-    });
-    tlcApi.listBetaFeedback().then((res) => {
-      if (!cancelled && res.ok && res.data?.items) setFeedbackList(res.data.items);
-    });
+    tlcApi
+      .listSourcingIntake()
+      .then((res) => {
+        if (!cancelled && res.ok && Array.isArray(res.data?.items)) setSubmissions(res.data.items);
+      })
+      .catch(() => {});
+    tlcApi
+      .listIntakeInvitations()
+      .then((res) => {
+        if (!cancelled && res.ok && Array.isArray(res.data?.items)) setInvitations(res.data.items);
+      })
+      .catch(() => {});
+    tlcApi
+      .listBetaFeedback()
+      .then((res) => {
+        if (!cancelled && res.ok && Array.isArray(res.data?.items)) setFeedbackList(res.data.items);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };

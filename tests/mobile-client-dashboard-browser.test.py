@@ -34,6 +34,8 @@ with sync_playwright() as p:
                     route.fulfill(json=inventory)
                 elif route.request.method == 'GET' and path.endswith('/api/projects'):
                     route.fulfill(json=projects)
+                elif route.request.method == 'GET' and path.endswith('/api/developers'):
+                    route.fulfill(json={'ok': True, 'developers': []})
                 else:
                     route.fulfill(status=401, json={'ok': False})
             elif route.request.url.startswith(LOCAL + '/'):

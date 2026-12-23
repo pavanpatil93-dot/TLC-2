@@ -340,7 +340,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     guest: 'theleasingcompany.in',
     client: 'Client Portal',
     broker: 'Broker Portal',
-    owner: 'Owner Portal',
+    owner: activeAccount.role === UserRole.DEVELOPER ? 'Developer Portal' : 'Owner Portal',
     admin: 'Admin Console',
   };
 
@@ -351,7 +351,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         : effectiveRole === 'broker'
           ? 'Broker Dashboard'
           : effectiveRole === 'owner'
-            ? 'Owner Dashboard'
+            ? activeAccount.role === UserRole.DEVELOPER
+              ? 'Developer Dashboard'
+              : 'Owner Dashboard'
             : 'Client Dashboard',
     dashboard: 'Pune Commercial Inventory',
     explore: effectiveRole === 'broker' || isAdminView ? 'Confirmed Inventory' : 'Explore Properties',
