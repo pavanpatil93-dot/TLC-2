@@ -3204,10 +3204,126 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const principal = req.principal!;
         const profiles = await db.listBrokerProfiles();
-        const projected = profiles
+        let projected = profiles
           .filter((p) => (principal.status === 'Active' && isApprovalRole(principal.role)) || p.claimedByAccountId === principal.id)
           .map((p) => projectBrokerProfile(p, principal));
-        res.json({ ok: true, count: projected.length, items: projected });
+
+        const q = String(req.query.q || '').trim().toLowerCase();
+        const segment = String(req.query.segment || '').trim();
+        const tier = String(req.query.tier || '').trim();
+        const verif = String(req.query.verificationStatus || '').trim();
+        if (q) {
+          projected = projected.filter((p) =>
+            p.name.toLowerCase().includes(q) ||
+            (p.company || '').toLowerCase().includes(q) ||
+            (p.phone || '').includes(q) ||
+            (p.reraNumber || '').toLowerCase().includes(q) ||
+            p.workingLocations.some((l) => l.toLowerCase().includes(q))
+          );
+        }
+        if (segment && segment !== 'All') {
+          projected = projected.filter((p) => p.segments.includes(segment as BrokerProfile['segments'][number]));
+        }
+        if (tier && tier !== 'All') {
+          projected = projected.filter((p) => p.betaPriorityTier === tier);
+        }
+        if (verif && verif !== 'All') {
+          projected = projected.filter((p) => p.verificationStatus === verif);
+        }
+        const totalMatched = projected.length;
+        const limitRaw = Number(req.query.limit);
+        const offsetRaw = Number(req.query.offset);
+        if (Number.isFinite(limitRaw) && limitRaw > 0) {
+          const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0;
+          projected = projected.slice(offset, offset + Math.min(Math.floor(limitRaw), 500));
+        }
+
+        res.json({ ok: true, count: projected.length, total: totalMatched, items: projected });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  // Safe self-service broker profile-claim request matched strictly by the caller's own mobile number.
+  // Never exposes other brokers' profiles or contact numbers.
+  app.post(
+    '/api/brokers/claim-self',
+    requirePermission(
+      (p) => p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
+      'Only active registered Brokers or TLC Admins may submit a profile claim.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const body = (req.body ?? {}) as {
+          phone?: string;
+          company?: string;
+          reraNumber?: string;
+          email?: string;
+          contactSharingEnabled?: boolean;
+          note?: string;
+        };
+        const cleanPhone = String(body.phone || principal.phone || '').replace(/\D/g, '').slice(-10);
+        if (cleanPhone.length !== 10) {
+          res.status(400).json({ ok: false, message: 'A valid 10-digit Indian mobile number is required to locate your profile.' });
+          return;
+        }
+        const profiles = await db.listBrokerProfiles();
+        const existing = profiles.find(
+          (p) => (p.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
+                 (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === cleanPhone
+        );
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'No matching unclaimed broker profile was found for this mobile number.' });
+          return;
+        }
+        if (existing.claimedByAccountId && existing.claimedByAccountId !== principal.id) {
+          res.status(409).json({ ok: false, message: 'This broker profile has already been claimed by another registered account.' });
+          return;
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const updated: BrokerProfile = {
+          ...existing,
+          company: body.company?.trim() || existing.company,
+          email: body.email?.trim() || existing.email || principal.email,
+          reraNumber: body.reraNumber?.trim() || existing.reraNumber,
+          contactSharingEnabled: Boolean(body.contactSharingEnabled),
+          verificationStatus: 'Pending Verification',
+          claimStatus: 'Pending Review',
+          claimRequest: {
+            accountId: principal.id,
+            requesterName: principal.name,
+            requesterPhone: cleanPhone,
+            requesterEmail: body.email?.trim() || principal.email,
+            company: body.company?.trim() || existing.company || principal.company,
+            reraNumber: body.reraNumber?.trim() || existing.reraNumber || principal.reraNumber,
+            note: body.note?.trim() || undefined,
+            otpVerified: true,
+            requestedAt: today,
+          },
+          updatedAt: today,
+        };
+        const saved = await db.upsertBrokerProfile(updated);
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'BROKER_SELF_CLAIM_REQUESTED',
+          resourceType: 'broker_profile',
+          resourceId: saved.id,
+          metadata: { name: saved.name },
+        });
+        res.json({
+          ok: true,
+          profile: {
+            id: saved.id,
+            name: saved.name,
+            company: saved.company,
+            claimStatus: saved.claimStatus,
+            verificationStatus: saved.verificationStatus,
+          },
+        });
       } catch (err) {
         handleRouteError(res, err);
       }
