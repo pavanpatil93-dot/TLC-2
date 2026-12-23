@@ -24,6 +24,7 @@ export interface ServerPrincipal {
   reraNumber?: string;
   division: 'All Businesses' | 'Commercial' | 'Residential' | 'External Portal';
   authProvider: 'email' | 'otp' | 'google' | 'staff';
+  needsOnboarding?: boolean;
   tokenVerified: true;
 }
 
@@ -473,13 +474,14 @@ export const tlcApi = {
   },
 
   async register(payload: {
-    name: string;
+    name?: string;
     email: string;
-    phone: string;
-    role: UserRole;
+    phone?: string;
+    role?: UserRole;
     password: string;
     company?: string;
     reraNumber?: string;
+    deferredOnboarding?: boolean;
   }) {
     return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
@@ -504,6 +506,36 @@ export const tlcApi = {
         }
       }
       return res;
+    });
+  },
+
+  async resendVerification(email: string) {
+    return apiRequest<{
+      ok: boolean;
+      code?: string;
+      retryAfterSeconds?: number;
+      message: string;
+    }>('/api/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async completeOnboarding(payload: {
+    role: UserRole;
+    name: string;
+    phone: string;
+    company?: string;
+    reraNumber?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      code?: string;
+      message: string;
+      data?: { principal: ServerPrincipal };
+    }>('/api/auth/onboarding', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 
@@ -542,7 +574,7 @@ export const tlcApi = {
   },
 
   async requestPasswordReset(email: string) {
-    return apiRequest<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+    return apiRequest<{ ok: boolean; code?: string; message: string }>('/api/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify({ email }),
     });
