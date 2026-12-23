@@ -258,3 +258,51 @@
 2. **Render Production Smoke (`www.theleasingcompany.in`):** After Render deploys `main` (`f59b578` + `TLC-DEV02-P007`), verify live Homepage `featuredProjects`, `/projects` (confirming `Gera Imperium Alpha` appears), `/properties`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
 3. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
 4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+
+---
+
+## Run `TLC-DEV02-P008` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P008-20261224`
+- **Base `main` SHA:** `3eba86e` (`Merge pull request #283`, which includes merged `PR #279` `527f3ed` for `TLC-DEV02-P007` and `PR #281` `e32c07a`)
+- **Branch:** `dev02/tlc-dev02-p008-20261224` (Issue `#258`, Issue `#265`, Issue `#267`)
+- **Status:** Implemented Q025 desktop split list/map, advanced search filters with strict POR privacy gates, PII-safe recent searches, Managed Offices in Commercial Services (`15` CRM-routed tracks), Flex workspace card metadata + detail navigation, `/developers` URL & Developer Directory routing, and Broker Discovery nav parity; verified locally and pushed for PR review.
+
+### Completed Work
+1. **Desktop Split List/Map, Q025 Filter Families & PII-Safe Recent Searches (`src/screens/ExploreScreen.tsx`):**
+   - Upgraded public `viewMode === 'geography'` to a responsive split list + map (`xl:grid-cols-12`: paginated `PropertyCard` results alongside sticky `<GeographicDiscovery />` on desktop `>=1280px`; map-first + single-column cards on mobile).
+   - Added collapsed-by-default Q025 advanced filters inside `explore-advanced-filters`: Commercial Project selector, Building Grade selector, Availability Status filter (`All active`, `Available immediately`, `On Hold / Under Negotiation` — closed/sold/leased stay permanently excluded), Built-up Rate (₹/sq.ft.) filter (strictly gated via `isPricePrivate(p)` so POR rows never leak), Minimum Workstations (`10+`, `25+`, `50+`, `100+` seats), and Minimum Gross Yield % for Pre-Leased (`6%+`, `7%+`, `8%+`, strictly gated via `isPricePrivate(p)`), with removable active filter chips and full reset support.
+   - Added PII-safe recent search chips (`tlc.explore.recentQueries`, capped at 5 queries, rejecting emails/phone numbers).
+2. **Managed Offices in Commercial Services & Empty-State Recovery (`src/utils/deskEnquiryTargets.ts`, `src/screens/CommercialServicesScreen.tsx`):**
+   - Added `track-managed-offices` (`Managed Offices & Turnkey Suites`) to `SERVICE_TRACKS` & `SERVICE_CATEGORIES` (now `15` server-allowlisted `TLC-SERVICE` CRM tracks, addressing Issue `#265` / Q032).
+   - Added empty-state UI with `Clear Search & Filters` button when search matches 0 tracks, plus beta zero-online-fees notice.
+3. **Flex Coworking Card Metadata & Detail Navigation (`src/screens/FlexCoworkingScreen.tsx`):**
+   - Removed duplicate `space.location` display, surfaced `propertyType`, `furnishing`, `workstations` seats, `cabins`, `conferenceRooms`, and area pills, added `View Details` (`openPropertyPage(space)`), and added `Reset Filters` to the filtered empty state.
+4. **Property Compare Shortcut, Developer Directory Routing, Homepage Footer & Broker Nav (`src/screens/PropertyDetailPage.tsx`, `src/screens/DashboardScreen.tsx`, `src/screens/ProjectDirectoryScreen.tsx`, `src/store/useTlcStore.ts`, `src/components/AppShell.tsx`):**
+   - Added `Compare (N)` quick navigation button on `PropertyDetailPage.tsx` when `compareIds.length > 0`.
+   - Wired `/developers` direct URL parsing in `useTlcStore.ts` + initial tab hydration in `ProjectDirectoryScreen.tsx`, added `Developer directory` and `Brokerage & verification FAQs` links in `DashboardScreen.tsx` footer, removed dead `verificationMode` state, and added `Flex Coworking`, `TLC Reels`, and `Commercial Services` to Broker `Discovery & Tools` in `AppShell.tsx`.
+5. **Regression Coverage (`tests/dev02-p008.test.ts`, `tests/dev02-p002.test.ts`, `package.json`):**
+   - Updated `tests/dev02-p002.test.ts` for `15` service tracks and added `tests/dev02-p008.test.ts` covering `track-managed-offices` HTTP `POST /api/enquiries` (`201`), Commercial Services & Flex UX, Explore split list/map + POR-gated filters + PII-safe recent searches, and navigation/footer wiring; wired into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 74/74, `test:ai` 41/41, `test:dev-handoff` 46/46, `tsc --noEmit`, `vite build` 9.67s): **195/195 passed**, `0` failures.
+- `tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/gia-backend.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`: **155/155 passed**, `0` failures.
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): blocked locally (`python.exe` inaccessible in WindowsApps sandbox); queued for GitHub Actions CI on the `TLC-DEV02-P008` PR.
+
+### Segment-Wise Status (`TLC-DEV02-P008`)
+| Segment / Area | Baseline (`P007`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (footer & broker nav parity) | `P007` merged on `main` (`527f3ed`/`3eba86e`); `P008` adds Developer directory & FAQ links + Broker Flex/Reels/Services nav; awaiting Render deploy of `3eba86e` + P008 merge & live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier (Q025 split map, PSF/yield/project/grade filters, recent search) | `P007` merged on `main`; `P008` adds Q025 filters & PII-safe recent searches locally verified; awaiting P008 PR merge & live smoke (`100%`) |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (`/developers` + Compare shortcut) | `P007` merged on `main`; `P008` wires `/developers` tab & Property Detail `Compare (N)` shortcut; awaiting P008 PR merge & live smoke (`100%`) |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier (PWA 72/72 pass) | PWA & mobile suites pass; awaiting P008 GitHub Actions mobile checks (`client`/`broker`/`owner` baseline Issue `#267`) & physical device install check |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on rights-cleared commercial video seed (`Q033` 200-video target) + Render deploy |
+| 14 Flex Coworking | 75% | 75% | +0% tier (card metadata & detail routing) | `P007` merged on `main`; `P008` fixes duplicate location & adds seat/cabin/area pills + `View Details` + empty reset; awaiting P008 PR merge & live smoke (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 50% | 50% | +0% tier (desktop split list/map) | `P008` adds desktop split list/map on `ExploreScreen` with approximate ~500m pins; P3 transit/heatmap layers pending; awaiting P008 merge (`75%`) |
+| 20 Services Marketplace | 75% | 75% | +0% tier (`track-managed-offices` CRM + empty reset) | `P007` merged on `main`; `P008` adds `Managed Offices & Turnkey Suites` (`15` CRM tracks, Issue `#265`) + empty-state reset; awaiting P008 PR merge & live smoke (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Merge `TLC-DEV02-P008` PR via DEV5/DEV6:** Confirm all GitHub Actions checks (including mobile Playwright checks) pass on `dev02/tlc-dev02-p008-20261224` and merge cleanly into `main`. Close superseded open PR `#217` (`dev2/auto-cycle`).
+2. **Render Production Deploy & Live Smoke (`www.theleasingcompany.in`):** Live site is still serving pre-`3eba86e` bundle (`5d3f7d2`); once operator promotes `main` + `P008` on Render, verify live homepage, `/projects` (`Gera Imperium Alpha`), `/developers`, `/properties` (split map + Q025 filters), `/flex`, `/services`, `/compare`, `/saved`, and PWA installability (`75% -> 100%`).
+3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits rights-cleared commercial video seed (`Q033`).
+4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.

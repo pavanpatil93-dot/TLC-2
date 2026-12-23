@@ -416,6 +416,15 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             <GitCompare className="w-3.5 h-3.5" />
             <span>{isCompared ? 'In Compare' : 'Compare'}</span>
           </button>
+          {!isStaff && compareIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setRoute('compare')}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#E96932]/50 bg-[#FFF8F5] dark:bg-[#2B201B] text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:border-[#E96932]"
+            >
+              <span>Compare ({compareIds.length})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCopyCanonicalUrl}

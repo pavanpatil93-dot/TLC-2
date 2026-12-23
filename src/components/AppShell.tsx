@@ -263,6 +263,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Discovery & Tools',
             items: [
               { id: 'projects', label: 'Projects', icon: Building2 },
+              { id: 'flex', label: 'Flex Coworking', icon: Building2 },
+              { id: 'shorts', label: 'TLC Reels', icon: Compass },
+              { id: 'services', label: 'Commercial Services', icon: Briefcase },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
               { id: 'compare', label: 'Compare Properties', icon: GitCompare },
               { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },

@@ -160,7 +160,7 @@ function parseBrowserLocationState(): {
   const route =
     page === '/properties'
       ? 'explore'
-      : page === '/projects'
+      : page === '/projects' || page === '/developers'
         ? 'projects'
         : page === '/project-admin'
           ? 'project-admin'

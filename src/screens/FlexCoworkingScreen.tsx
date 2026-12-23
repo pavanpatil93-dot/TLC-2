@@ -47,6 +47,7 @@ export const FlexCoworkingScreen: React.FC = () => {
     isStaffSession,
     portalView,
     openAuthModal,
+    openPropertyPage,
     setRoute,
   } = useTlcStore();
   const isStaff = isStaffSession && portalView === 'admin';
@@ -335,6 +336,19 @@ export const FlexCoworkingScreen: React.FC = () => {
             requirement to receive a curated, verified shortlist directly from TLC&apos;s Flex Desk.
           </p>
           <div className="flex flex-wrap justify-center gap-2">
+            {(typeFilter !== 'All' || searchQuery.trim() !== '' || seatsNeeded > 1) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTypeFilter('All');
+                  setSearchQuery('');
+                  setSeatsNeeded(1);
+                }}
+                className={`min-h-11 px-4 py-2.5 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] ${FOCUS_RING}`}
+              >
+                Reset Filters
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openBookingModal(null)}
@@ -367,7 +381,8 @@ export const FlexCoworkingScreen: React.FC = () => {
               <div className="space-y-2 min-w-0">
                 <div className="flex items-center justify-between gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
                   <span className="font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
-                    {space.location}
+                    {space.propertyType || 'Flex Workspace'}
+                    {space.furnishing ? ` · ${space.furnishing}` : ''}
                   </span>
                   <span className="inline-flex items-center gap-1 font-semibold text-[#202629] dark:text-[#F5F5F2] shrink-0">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#E96932]" />
@@ -378,9 +393,31 @@ export const FlexCoworkingScreen: React.FC = () => {
                   {space.projectName || space.propertyCode}
                 </h2>
                 <p className="flex items-center gap-1 text-xs text-[#525A5F] dark:text-[#A5AEB4]">
-                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[#646D72] dark:text-[#9AA3A8]" />
+                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[#E96932]" />
                   <span className="truncate">{space.location}</span>
                 </p>
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">
+                  {space.workstations != null && space.workstations > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.workstations} seats
+                    </span>
+                  )}
+                  {space.cabins != null && space.cabins > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.cabins} {space.cabins === 1 ? 'cabin' : 'cabins'}
+                    </span>
+                  )}
+                  {space.conferenceRooms != null && space.conferenceRooms > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.conferenceRooms} meeting {space.conferenceRooms === 1 ? 'room' : 'rooms'}
+                    </span>
+                  )}
+                  {(space.builtUpAreaSqFt || space.carpetAreaSqFt > 0) && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {(space.builtUpAreaSqFt || space.carpetAreaSqFt).toLocaleString('en-IN')} sq.ft.
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="pt-3 border-t border-[#E6E3DD] dark:border-[#272E34] flex flex-wrap items-center justify-between gap-2.5">
                 <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
@@ -388,7 +425,14 @@ export const FlexCoworkingScreen: React.FC = () => {
                     ? `₹${space.priceOrRent.toLocaleString('en-IN')}/mo`
                     : 'Quote on request'}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openPropertyPage(space)}
+                    className={`min-h-11 px-3 py-2 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932] ${FOCUS_RING}`}
+                  >
+                    View Details
+                  </button>
                   <button
                     type="button"
                     aria-pressed={compareIds.includes(space.id)}
