@@ -7,6 +7,28 @@ function select<T extends object>(item: T, fields: readonly (keyof T)[]) {
   return Object.fromEntries(fields.filter(key => Object.prototype.hasOwnProperty.call(item, key)).map(key => [key, item[key]]));
 }
 
+/**
+ * Preserve DB-persisted governance, canonical identity, and merge markers when
+ * overlaying stored directory records onto live Master Sheet projects.
+ */
+export function overlayStoredProjectGovernance(
+  liveProject: DirectoryProject,
+  stored?: DirectoryProject | null
+): DirectoryProject {
+  if (!stored) return liveProject;
+  return {
+    ...liveProject,
+    ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
+    ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
+    ...(stored.returnReason !== undefined ? { returnReason: stored.returnReason } : {}),
+    ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
+    ...(stored.canonicalSlug !== undefined ? { canonicalSlug: stored.canonicalSlug } : {}),
+    ...(stored.identityLocked !== undefined ? { identityLocked: stored.identityLocked } : {}),
+    ...(stored.mergedIntoProjectId !== undefined ? { mergedIntoProjectId: stored.mergedIntoProjectId } : {}),
+    ...(stored.dataQualityFlagged !== undefined ? { dataQualityFlagged: stored.dataQualityFlagged } : {}),
+  };
+}
+
 export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
   const commercial = rows.filter(
     row =>
@@ -19,8 +41,7 @@ export function directoryProjects(rows: DirectoryProject[], staff: boolean) {
     'constructionStatus','expectedPossession','totalFloors','totalUnits','areaRange',
     'priceRange','configurationsSummary','officialUrl','developerStockStatus',
     'floorPlateDetails','parkingRatioDetails','visitorParkingDetails','powerBackupDetails',
-    'waterStpDetails','liftDetails','hvacDetails','amenities',
-    'dataQualityFlagged','mergedIntoProjectId','updatedAt',
+    'waterStpDetails','liftDetails','hvacDetails','amenities','updatedAt',
   ]), ...(row.id.startsWith("TLC-PRJ-DRAFT-") ? {publicationState:"Published"} : {})}));
 }
 
