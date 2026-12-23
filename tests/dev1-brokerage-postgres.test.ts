@@ -14,7 +14,7 @@ test('brokerage schema is private, persists receipt side and prevents cross-proc
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
     END $$;`);
-    const sql=await readFile(new URL('../supabase/migrations/20261219100000_crm_brokerage_ledger.sql',import.meta.url),'utf8');
+    const sql=await readFile(new URL('../supabase/migrations/20261219093000_crm_brokerage_ledger.sql',import.meta.url),'utf8');
     await pool1.query(sql);await pool1.query(sql);
     const security=await pool1.query(`SELECT c.relrowsecurity AS rls,
       has_table_privilege('anon',c.oid,'SELECT') AS anon_read,

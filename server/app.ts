@@ -1,4 +1,5 @@
 import { createAdminRevenueRouter, postgresRevenueTargets } from './adminRevenue.js';
+import { resolveCommercialAssetCategory } from '../src/utils/commercialCategories.js';
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
@@ -24,7 +25,7 @@ import { databasePublicRowsWithHistoricalRecovery } from './historicalRecoveryPu
 import { databasePublicationEnabled, databaseProjectAuthorityEnabled, databasePublicEligible, databasePublicationReady, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
 import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
-import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
+import { directoryProjects, directoryMedia, projectDirectoryMedia, overlayStoredProjectGovernance } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
@@ -455,8 +456,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/schema-status',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Database schema diagnostics are restricted to authorized TLC Admins.'
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Database schema diagnostics are restricted to authorized active TLC Admins.'
     ),
     async (_req, res) => {
       try {
@@ -471,8 +472,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/dashboard-summary',
     requirePermission(
-      (p) => isStaffRole(p.role),
-      'Admin operations dashboard summary is restricted to authorized TLC staff.'
+      (p) => p.status === 'Active' && isStaffRole(p.role),
+      'Admin operations dashboard summary is restricted to authorized active TLC staff.'
     ),
     async (_req, res) => {
       try {
@@ -1415,6 +1416,21 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           });
           return;
         }
+        if (payload.propertyType !== undefined) {
+          if (typeof payload.propertyType !== 'string') {
+            res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+            return;
+          }
+          const trimmedType = payload.propertyType.trim();
+          if (trimmedType || payload.approvalStatus !== 'Draft') {
+            const normalizedCategory = resolveCommercialAssetCategory(trimmedType);
+            if (!normalizedCategory) {
+              res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+              return;
+            }
+            payload.propertyType = normalizedCategory;
+          }
+        }
 
         const isAdmin = isApprovalRole(principal.role);
         if (isAdmin && payload.priceMode !== undefined && !['public','on-request'].includes(payload.priceMode)) {
@@ -1616,7 +1632,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         let patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
-        if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId)) {
+        // A never-published, unlinked draft may select its first verified commercial project.
+        const firstDraftProjectId =
+          databaseAuthority &&
+          !existing.projectId &&
+          existing.archiveStatus !== ArchiveStatus.ARCHIVED &&
+          !existing.databasePublicationApprovedAt &&
+          existing.approvalStatus === 'Draft' &&
+          typeof patch.projectId === 'string' &&
+          patch.projectId.trim()
+            ? patch.projectId.trim()
+            : undefined;
+        if (
+          (patch.id !== undefined && patch.id !== existing.id) ||
+          (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) ||
+          (patch.projectId !== undefined && patch.projectId !== existing.projectId && !firstDraftProjectId)
+        ) {
           res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
         }
         if (isAdmin && patch.priceMode !== undefined && !['public','on-request'].includes(patch.priceMode)) {
@@ -1642,10 +1673,41 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             (patch.tab!==undefined && patch.tab!==existing.tab) || (patch.transactionType!==undefined && patch.transactionType!==existing.transactionType)) {
           res.status(409).json({ok:false,message:'Commercial portfolio and transaction identity require dedicated review.'});return;
         }
+        let saveAsDraft = false;
         if (!isAdmin) {
           const clean=sanitizeNonAdminPropertyPayload(patch,{mode:'patch',existing,propertyId:existing.id,propertyCode:existing.propertyCode,actorName:principal.name,actorRole:principal.role,today});
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid edit field.',field:clean.field});return;}
+          saveAsDraft = existing.approvalStatus === 'Draft' && clean.draftRequested;
           patch=clean.patch;
+        }
+        if (firstDraftProjectId) {
+          const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+          const candidateName = patch.projectName ?? existing.projectName;
+          const candidateLoc = patch.location ?? existing.location;
+          const matches = (await db.listProjects()).filter(p => p.id === firstDraftProjectId &&
+            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const project = matches.length === 1 ? matches[0] : null;
+          if (!project || norm(project.officialName) !== norm(candidateName) ||
+              !norm(project.locality) || norm(project.locality) !== norm(candidateLoc)) {
+            res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'The selected project and building/location do not match the active commercial directory. Review your selection.'});return;
+          }
+          patch = applyServerProjectInheritance({ ...patch, projectId: project.id }, project);
+        }
+        if (Object.hasOwn(patch, 'propertyType') && patch.propertyType !== undefined) {
+          if (typeof patch.propertyType !== 'string') {
+            res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+            return;
+          }
+          const trimmedType = patch.propertyType.trim();
+          const stayingDraft = isAdmin ? (patch.approvalStatus ?? existing.approvalStatus) === 'Draft' : saveAsDraft;
+          if (trimmedType || !stayingDraft) {
+            const normalizedCategory = resolveCommercialAssetCategory(trimmedType);
+            if (!normalizedCategory) {
+              res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+              return;
+            }
+            patch.propertyType = normalizedCategory;
+          }
         }
         const patchTerms = validateCommercialTerms(patch as Record<string, unknown>, existing);
         if (!patchTerms.ok) {
@@ -1725,7 +1787,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             submittedByName: existing.submittedByName,
             submittedByRole: existing.submittedByRole,
             verificationStatus: availabilityOnly ? existing.verificationStatus : VerificationStatus.PENDING,
-            approvalStatus: availabilityOnly ? existing.approvalStatus : 'Pending Review',
+            approvalStatus: availabilityOnly ? existing.approvalStatus : saveAsDraft ? 'Draft' : 'Pending Review',
             lastUpdated: today,
           };
         }
@@ -1770,6 +1832,32 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(updated))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
+        }
+        const identityEdited =
+          updated.unitNumber !== existing.unitNumber ||
+          updated.towerName !== existing.towerName ||
+          updated.floor !== existing.floor ||
+          updated.projectName !== existing.projectName ||
+          updated.location !== existing.location ||
+          updated.projectId !== existing.projectId;
+        if (
+          (databaseAuthority || req.get('X-TLC-Enforce-Duplicate-Check') === '1') &&
+          updated.approvalStatus !== 'Draft' &&
+          (existing.approvalStatus === 'Draft' || identityEdited) &&
+          typeof db.listProperties === 'function'
+        ) {
+          const duplicateMatches = detectDuplicatePropertyListing(updated, await db.listProperties());
+          const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
+          const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
+          if (unitDup && !adminConfirmedDistinct) {
+            res.status(409).json({
+              ok: false,
+              code: 'DUPLICATE_UNIT_LISTING',
+              message: 'An active commercial listing already exists for this project, unit, and transaction type.',
+              matches: duplicateMatches.filter((m) => m.severity === 'blocking'),
+            });
+            return;
+          }
         }
         if (
           principal.role === UserRole.BROKER &&
@@ -2468,16 +2556,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const live = await masterSheet.fetchActiveProjects(forceRefresh);
 
           const dbById = new Map(dbProjects.map((p) => [p.id, p]));
-          const liveWithGovernance = live.projects.map((lp) => {
-            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
-            if (!stored) return lp;
-            return {
-              ...lp,
-              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            } as DirectoryProject;
-          });
+          const liveWithGovernance = live.projects.map((lp) =>
+            overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+          );
           const customProjects = dbProjects.filter((p) => !p.id.startsWith('prj-'));
           const directory = (
             customProjects.length > 0
@@ -2886,16 +2967,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) {
           const dbById = new Map(dbStored.map((p) => [p.id, p]));
-          const mergedLive = live.projects.map((lp) => {
-            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
-            if (!stored) return lp;
-            return {
-              ...lp,
-              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            } as DirectoryProject;
-          });
+          const mergedLive = live.projects.map((lp) =>
+            overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+          );
           projects = [...mergedLive, ...dbStored.filter((p) => !p.id.startsWith('prj-'))];
         }
       }
