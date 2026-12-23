@@ -772,6 +772,47 @@ export type BrokerDataSource =
   | 'Broker Registration'
   | 'Admin Added';
 
+export type BrokerVerificationEvidenceType =
+  | 'MahaRERA Certificate'
+  | 'Visiting Card'
+  | 'GST Registration'
+  | 'Developer Empanelment';
+
+export interface BrokerVerificationEvidence {
+  evidenceType: BrokerVerificationEvidenceType;
+  evidenceReference: string;
+  gstNumber?: string;
+  documentName?: string;
+  documentUrl?: string;
+  submittedAt: string;
+}
+
+export type BrokerMembershipTier = 'Free' | 'Basic' | 'Pro';
+
+export interface BrokerCreditLedgerEntry {
+  id: string;
+  entryType: 'Grant' | 'Tier Allocation' | 'Adjustment' | 'Debit';
+  deltaCredits: number;
+  balanceAfter: number;
+  reason: string;
+  actorId: string;
+  actorName: string;
+  actorRole: UserRole;
+  createdAt: string;
+}
+
+export interface BrokerMembershipRequest {
+  requestedTier: Exclude<BrokerMembershipTier, 'Free'>;
+  requestedByAccountId: string;
+  requestedByName: string;
+  note?: string;
+  status: 'Pending Admin Approval' | 'Approved' | 'Rejected';
+  requestedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  reviewNote?: string;
+}
+
 export interface BrokerClaimRequest {
   accountId: string;
   requesterName: string;
@@ -779,8 +820,10 @@ export interface BrokerClaimRequest {
   requesterEmail?: string;
   company?: string;
   reraNumber?: string;
+  gstNumber?: string;
   contactSharingEnabled?: boolean;
   note?: string;
+  verificationEvidence?: BrokerVerificationEvidence;
   otpVerified: boolean;
   requestedAt: string;
 }
@@ -793,6 +836,7 @@ export interface BrokerProfile {
   whatsappPhone?: string;
   email?: string;
   reraNumber?: string;
+  gstNumber?: string;
   segments: BrokerSegment[];
   directorySheet: BrokerDirectorySheet;
   workingLocations: string[];
@@ -805,6 +849,12 @@ export interface BrokerProfile {
   claimedByAccountId?: string;
   claimStatus: 'None' | 'Pending Review' | 'Approved' | 'Rejected';
   claimRequest?: BrokerClaimRequest;
+  claimRejectionReason?: string;
+  verificationEvidence?: BrokerVerificationEvidence;
+  membershipTier?: BrokerMembershipTier;
+  contactCreditsBalance?: number;
+  membershipRequest?: BrokerMembershipRequest;
+  creditLedger?: BrokerCreditLedgerEntry[];
   dataSource: BrokerDataSource;
   sourceRef?: string;
   betaPriorityTier?: 'P1 - Commercial & Hybrid' | 'P2 - Residential' | 'P3 - Enrichment Queue';

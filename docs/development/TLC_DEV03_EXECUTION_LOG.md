@@ -1,5 +1,45 @@
 # TLC DEV03 Execution Log
 
+## Run: `DEV03-20261223T2250Z` (`TLC-DEV03-P007`) — 2026-12-24 04:20–04:36 IST
+
+- **Baseline `origin/main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224` — consolidated `DEV03-P006` `B-07`, `P1-02` Connector ledger, `R-01` Residential RBAC, and `/api/health` `releaseCommit`)
+- **Dedicated DEV03 Branch & Worktree:** `dev03/tlc-dev03-p007-20261224` at `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p007`
+- **Active Execution Check:** Confirmed `refs/tlc-locks/dev06` in `released` state (`DEV06-20261223T2148Z-P002`), `TLC_CONTROL_LOCK.json` (`dev06/control-ledger`) in `idle` state, no `refs/tlc-locks/dev03*`, and zero active local DEV03 processes.
+
+### Completed Work
+1. **Implemented P0 Broker Self-Claim & Professional Verification Evidence Workflow (`P0-07`, Rule 11) (`server/app.ts`, `server/brokerMembership.ts`, `server/projections.ts`, `src/types/tlc.ts`, `src/lib/apiClient.ts`, `src/store/useTlcStore.ts`, `src/components/BrokerNetworkModals.tsx`, `src/screens/RoleDashboardScreen.tsx`, `src/screens/TlcConnectScreen.tsx`):**
+   - Fixed broken broker UI claim routing in `useTlcStore.ts` (`submitBrokerClaimRequest`) so non-admin Brokers call `tlcApi.claimSelfBroker` (`POST /api/brokers/claim-self`) instead of the admin-only `POST /api/brokers/:id/claim` endpoint (which previously failed with `403`).
+   - Added validated `BrokerVerificationEvidence` (`MahaRERA Certificate`, `Visiting Card`, `GST Registration`, `Developer Empanelment`, reference, optional `gstNumber`, and safe `https://` or `<= 1 MB` PNG/JPEG/WEBP/PDF attachment) across `validateVerificationEvidence()`, `POST /api/brokers/claim-self`, `POST /api/brokers/me/verification`, `GET /api/brokers/me`, and `PATCH /api/admin/brokers/:id/claim` (promoting evidence on approval and persisting `claimRejectionReason` on rejection).
+   - Wired verification status, rejection notes, and evidence submission directly into the Broker Dashboard (`RoleDashboardScreen.tsx`), `ClaimBrokerProfileModal` (`BrokerNetworkModals.tsx`, supporting authenticated mobile-matched beta submission without SMS OTP lockouts), and Admin Governance Queue (`TlcConnectScreen.tsx`).
+2. **Implemented P1 Broker Memberships & Approve-Only Contact-Credit Ledger (`P1-01`, Rules 5–6) (`src/utils/brokerMembership.ts`, `server/brokerMembership.ts`, `server/app.ts`, `server/projections.ts`, `src/lib/apiClient.ts`, `src/screens/RoleDashboardScreen.tsx`, `src/screens/TlcConnectScreen.tsx`):**
+   - Defined canonical membership plans (`Free`: ₹0 / 50 active listings / 0 credits; `Basic`: ₹999/mo / 100 active listings / 20 credits; `Pro`: ₹2,499/mo / 250 active listings / 60 credits) with `paidActivationEnabled: false` during beta.
+   - Added `GET /api/brokers/membership/me`, `POST /api/brokers/membership/request` (verified brokers only, creates `Pending Admin Approval` without self-activation), and `POST /api/admin/brokers/:id/membership` (strictly `SUPER_ADMIN` / `ADMIN` approve-only tier & credit ledger mutations with audit log and `400 INSUFFICIENT_CONTACT_CREDITS` non-negative guard).
+   - Stripped private `verificationEvidence`, `claimRejectionReason`, `membershipTier`, `contactCreditsBalance`, `membershipRequest`, and `creditLedger` from unrelated callers in `projectBrokerProfile()`.
+3. **Added Reusable Private Residential Exchange RBAC Middleware (`R-01`, Rules 35–37) (`server/roles.ts`):**
+   - Added `createResidentialExchangeMiddleware()` setting `X-Robots-Tag: noindex, nofollow, noarchive` and failing closed (`401`/`403`) before handler execution.
+4. **Regression Test Coverage (`tests/dev03-p007-verification-membership-rbac.test.ts`, `package.json`):**
+   - Added 4 end-to-end HTTP, middleware, projection, and UI-contract tests for `P0-07`, `P1-01`, and `R-01` and wired them into `npm run test:dev-handoff`.
+
+### Verification Results (Post-Final Edit)
+- `npm.cmd run build`: **PASS (exit 0)** — `test:auth` **34/34**, `test:projects` **74/74**, `test:ai` **41/41**, `test:dev-handoff` **46/46** (**195/195 PASS**), `tsc --noEmit` **PASS**, `vite build` **PASS** (`8.40s`).
+- Extended DEV03 & P0 suite (`tests/dev3-*.test.ts`, `tests/dev03-*.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`): **178 passed, 0 failed, 1 skipped** (`tests/dev3-neon-real-pg.test.ts` skipped locally because `TEST_DATABASE_URL` is unset).
+
+### Segment-Wise Status (Blueprint §10 / V1.1: `0/25/50/75/100` Evidence Scale)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (`+0 pp` on `main`; `R-01` `createResidentialExchangeMiddleware` implemented on branch; awaiting Render deploy of `3eba86e` + PR merge)
+- `SEG-06` Broker & Owner Portals (+ Developer): `75%` -> `75%` (`+0 pp` on `main`; `P0-07` broker verification evidence + self-claim UI fix + `P1-01` memberships/credits implemented on branch; awaiting PR CI & merge)
+- `SEG-08` Mandatory Login & Privacy Projection: `75%` -> `75%` (`+0 pp`; `projectBrokerProfile` strips private evidence & credit ledger from non-owners)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `75%` -> `75%` (`+0 pp`; merged on `main`, awaiting Render deploy)
+- `SEG-14` CRM Enquiries & Follow-ups: `75%` -> `75%` (`+0 pp`; merged on `main`, awaiting Render deploy)
+- `SEG-15` CRM Site Visits: `75%` -> `75%` (`+0 pp`; merged on `main`, awaiting Render deploy)
+- `SEG-16` CRM Brokerage Ledger & Deals: `75%` -> `75%` (`+0 pp`; `CONNECTOR_FLEX` merged in `3eba86e`, awaiting Render deploy)
+
+### Exact Blockers & Next Action
+- **Blocker 1 (PR Review & Merge Authority):** `dev03/tlc-dev03-p007-20261224` PR requires GitHub Actions CI green + DEV06/founder merge (never merged or deployed independently).
+- **Blocker 2 (Render Deployment Lag — `B-03`):** Live `https://www.theleasingcompany.in` awaits manual Render deploy promotion of `3eba86e` (and this PR once merged) for `75% -> 100%` live verification.
+- **Blocker 3 (Unimplemented P1 DEV03 Items):** `P1-03` (Developer progressive >90% contact-access engine + 30-day reconfirmation) and `P1-04` (Developer CP brokerage offers, empanelment, and client registration terms) remain for the next DEV03 cycle.
+
+---
+
 ## Run: `DEV03-20261223T2055Z` (`TLC-DEV03-P006`) — 2026-12-24 02:20–02:40 IST
 
 - **Baseline `origin/main` SHA:** `9e0c929` (`feat(golive): add beta priority tier filter, self-claim broker onboarding, and Residential Exchange migration (TLC-MASTER-DATA-GOLIVE-P003) (#278)`)

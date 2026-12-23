@@ -16,6 +16,13 @@ import { createPostgresWhatsAppCommStore } from './whatsappCommPostgres.js';
 import { createBrokerCollaborationRouter, createInMemoryBrokerCollaborationStore } from './brokerCollaborationRoute.js';
 import { createPostgresBrokerCollaborationStore } from './brokerCollaborationPostgres.js';
 import { evaluateBrokerListingQuota, isCountableActiveBrokerListing } from './brokerQuota.js';
+import {
+  applyBrokerMembershipDecision,
+  canApproveBrokerMembership,
+  requestBrokerMembershipUpgrade,
+  validateVerificationEvidence,
+} from './brokerMembership.js';
+import { resolveBrokerMembershipSummary } from '../src/utils/brokerMembership.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { createAiRouter } from './ai/routes.js';
@@ -3296,6 +3303,194 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  app.get(
+    '/api/brokers/me',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
+      'Only active registered Brokers or TLC Admins may view their broker workspace profile.'
+    ),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const [profiles, allProps] = await Promise.all([
+          db.listBrokerProfiles(),
+          db.listProperties().catch(() => [] as PropertyItem[]),
+        ]);
+        const owned = profiles.find((p) => p.claimedByAccountId === principal.id) ?? null;
+        const pending =
+          owned ??
+          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
+          null;
+        const activeCount = allProps.filter(
+          (p) => p.submittedById === principal.id && isCountableActiveBrokerListing(p)
+        ).length;
+        const quota = evaluateBrokerListingQuota(allProps, principal.id, 0);
+        const membership = resolveBrokerMembershipSummary(owned ?? pending, activeCount, quota.freeLimit);
+        res.json({
+          ok: true,
+          profile: owned ? projectBrokerProfile(owned, principal) : null,
+          pendingClaim: pending
+            ? {
+                id: pending.id,
+                name: pending.name,
+                company: pending.company,
+                claimStatus: pending.claimStatus,
+                verificationStatus: pending.verificationStatus,
+                claimRejectionReason: pending.claimRejectionReason,
+                claimRequest: pending.claimRequest,
+                verificationEvidence: pending.verificationEvidence,
+              }
+            : null,
+          membership,
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/brokers/me/verification',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
+      'Only active registered Brokers or TLC Admins may submit verification evidence.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const body = (req.body ?? {}) as {
+          company?: string;
+          reraNumber?: string;
+          gstNumber?: string;
+          email?: string;
+          phone?: string;
+          contactSharingEnabled?: boolean;
+          note?: string;
+          verificationEvidence?: unknown;
+        };
+        const evidenceCheck = validateVerificationEvidence(body.verificationEvidence ?? body);
+        if (!evidenceCheck.ok) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_VERIFICATION_EVIDENCE',
+            message: evidenceCheck.message,
+          });
+          return;
+        }
+        const principalPhone = String(principal.phone || '').replace(/\D/g, '').slice(-10);
+        const suppliedPhone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '').slice(-10) : '';
+        if (suppliedPhone && principalPhone && suppliedPhone !== principalPhone) {
+          res.status(403).json({
+            ok: false,
+            code: 'PHONE_MISMATCH',
+            message: 'Verification submission must match your own verified account mobile number.',
+          });
+          return;
+        }
+        const cleanPhone = /^[6-9]\d{9}$/.test(principalPhone)
+          ? principalPhone
+          : /^[6-9]\d{9}$/.test(suppliedPhone)
+            ? suppliedPhone
+            : '';
+
+        const profiles = await db.listBrokerProfiles();
+        const existing =
+          profiles.find((p) => p.claimedByAccountId === principal.id) ??
+          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
+          (cleanPhone
+            ? profiles.find(
+                (p) =>
+                  ((p.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
+                    (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === cleanPhone) &&
+                  (!p.claimedByAccountId || p.claimedByAccountId === principal.id)
+              )
+            : undefined);
+
+        const today = new Date().toISOString().slice(0, 10);
+        const otpVerified = principal.authProvider === 'otp';
+        const nextClaimRequest = {
+          accountId: principal.id,
+          requesterName: principal.name,
+          requesterPhone: cleanPhone || existing?.phone || '',
+          requesterEmail: body.email?.trim() || principal.email,
+          company: body.company?.trim() || existing?.company || principal.company,
+          reraNumber: body.reraNumber?.trim() || existing?.reraNumber || principal.reraNumber,
+          gstNumber:
+            evidenceCheck.evidence.gstNumber ||
+            (typeof body.gstNumber === 'string' ? body.gstNumber.trim().toUpperCase() : undefined) ||
+            existing?.gstNumber,
+          contactSharingEnabled:
+            body.contactSharingEnabled !== undefined
+              ? Boolean(body.contactSharingEnabled)
+              : existing?.contactSharingEnabled ?? false,
+          note: body.note?.trim() || undefined,
+          verificationEvidence: evidenceCheck.evidence,
+          otpVerified,
+          requestedAt: today,
+        };
+
+        const target: BrokerProfile = existing
+          ? {
+              ...existing,
+              verificationStatus:
+                existing.verificationStatus === 'Verified' ? 'Verified' : 'Pending Verification',
+              claimStatus: 'Pending Review',
+              claimRejectionReason: undefined,
+              claimRequest: nextClaimRequest,
+              updatedAt: today,
+            }
+          : {
+              id: `BRK-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+              name: principal.name,
+              company: body.company?.trim() || principal.company || '',
+              phone: cleanPhone || undefined,
+              whatsappPhone: cleanPhone || undefined,
+              email: body.email?.trim() || principal.email,
+              reraNumber: body.reraNumber?.trim() || principal.reraNumber,
+              gstNumber: nextClaimRequest.gstNumber,
+              segments: ['Commercial'],
+              directorySheet: 'Commercial Brokers',
+              workingLocations: [],
+              specializations: [],
+              associatedProjects: [],
+              claimedByAccountId: principal.id,
+              verificationStatus: 'Pending Verification',
+              accessStatus: 'Active',
+              claimStatus: 'Pending Review',
+              claimRequest: nextClaimRequest,
+              verificationEvidence: evidenceCheck.evidence,
+              contactSharingEnabled: Boolean(body.contactSharingEnabled),
+              dataSource: 'Broker Registration',
+              createdAt: today,
+              updatedAt: today,
+            };
+
+        const saved = await db.upsertBrokerProfile(target);
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'BROKER_VERIFICATION_EVIDENCE_SUBMITTED',
+          resourceType: 'broker_profile',
+          resourceId: saved.id,
+          metadata: { evidenceType: evidenceCheck.evidence.evidenceType, otpVerified },
+        });
+        res.json({
+          ok: true,
+          profile: {
+            id: saved.id,
+            claimStatus: saved.claimStatus,
+            verificationStatus: saved.verificationStatus,
+            verificationEvidence: saved.claimRequest?.verificationEvidence ?? saved.verificationEvidence,
+          },
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
   // Safe self-service broker profile-claim request matched strictly by the caller's own verified mobile number.
   // Never exposes other brokers' profiles or contact numbers, and never mutates live fields before Admin review.
   app.post(
@@ -3311,9 +3506,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           phone?: string;
           company?: string;
           reraNumber?: string;
+          gstNumber?: string;
           email?: string;
           contactSharingEnabled?: boolean;
           note?: string;
+          verificationEvidence?: unknown;
         };
         const principalPhone = String(principal.phone || '').replace(/\D/g, '').slice(-10);
         if (!/^[6-9]\d{9}$/.test(principalPhone)) {
@@ -3333,12 +3530,27 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           });
           return;
         }
+        let validatedEvidence: ReturnType<typeof validateVerificationEvidence> | null = null;
+        if (body.verificationEvidence !== undefined) {
+          validatedEvidence = validateVerificationEvidence(body.verificationEvidence);
+          if (!validatedEvidence.ok) {
+            res.status(400).json({
+              ok: false,
+              code: 'INVALID_VERIFICATION_EVIDENCE',
+              message: validatedEvidence.message,
+            });
+            return;
+          }
+        }
         const cleanPhone = principalPhone;
         const profiles = await db.listBrokerProfiles();
-        const existing = profiles.find(
-          (p) => (p.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
-                 (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === cleanPhone
-        );
+        const existing =
+          profiles.find(
+            (p) =>
+              (p.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
+              (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === cleanPhone
+          ) ??
+          profiles.find((p) => p.claimedByAccountId === principal.id);
         if (!existing) {
           res.status(404).json({ ok: false, message: 'No matching unclaimed broker profile was found for your account mobile number.' });
           return;
@@ -3357,11 +3569,18 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         const today = new Date().toISOString().slice(0, 10);
         const otpVerified = principal.authProvider === 'otp';
+        const cleanGst =
+          validatedEvidence?.ok && validatedEvidence.evidence.gstNumber
+            ? validatedEvidence.evidence.gstNumber
+            : typeof body.gstNumber === 'string' && body.gstNumber.trim()
+              ? body.gstNumber.trim().toUpperCase()
+              : existing.gstNumber;
         const updated: BrokerProfile = {
           ...existing,
           verificationStatus:
             existing.verificationStatus === 'Verified' ? 'Verified' : 'Pending Verification',
           claimStatus: 'Pending Review',
+          claimRejectionReason: undefined,
           claimRequest: {
             accountId: principal.id,
             requesterName: principal.name,
@@ -3369,11 +3588,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             requesterEmail: body.email?.trim() || principal.email,
             company: body.company?.trim() || existing.company || principal.company,
             reraNumber: body.reraNumber?.trim() || existing.reraNumber || principal.reraNumber,
+            ...(cleanGst ? { gstNumber: cleanGst } : {}),
             contactSharingEnabled:
               body.contactSharingEnabled !== undefined
                 ? Boolean(body.contactSharingEnabled)
                 : existing.contactSharingEnabled,
             note: body.note?.trim() || undefined,
+            ...(validatedEvidence?.ok ? { verificationEvidence: validatedEvidence.evidence } : {}),
             otpVerified,
             requestedAt: today,
           },
@@ -3387,7 +3608,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           action: 'BROKER_SELF_CLAIM_REQUESTED',
           resourceType: 'broker_profile',
           resourceId: saved.id,
-          metadata: { otpVerified },
+          metadata: {
+            otpVerified,
+            evidenceType: validatedEvidence?.ok ? validatedEvidence.evidence.evidenceType : undefined,
+          },
         });
         res.json({
           ok: true,
@@ -3591,6 +3815,159 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
+  // =========================================================================
+  // 6B. BROKER MEMBERSHIPS & APPROVE-ONLY CONTACT-CREDIT LEDGER (P1-01, Rules 5-6)
+  // =========================================================================
+  app.get(
+    '/api/brokers/membership/me',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && (p.role === UserRole.BROKER || isStaffRole(p.role)),
+      'Only active registered Brokers or TLC staff can inspect membership and contact credits.'
+    ),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const [profiles, allProps] = await Promise.all([
+          db.listBrokerProfiles(),
+          db.listProperties().catch(() => [] as PropertyItem[]),
+        ]);
+        const owned =
+          profiles.find((p) => p.claimedByAccountId === principal.id) ??
+          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
+          null;
+        const activeCount = allProps.filter(
+          (p) => p.submittedById === principal.id && isCountableActiveBrokerListing(p)
+        ).length;
+        const quota = evaluateBrokerListingQuota(allProps, principal.id, 0);
+        const membership = resolveBrokerMembershipSummary(owned, activeCount, quota.freeLimit);
+        res.json({
+          ok: true,
+          profileId: owned?.id ?? null,
+          membership,
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/brokers/membership/request',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && p.role === UserRole.BROKER,
+      'Only active registered Brokers can request a membership tier upgrade.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const profiles = await db.listBrokerProfiles();
+        const owned = profiles.find((p) => p.claimedByAccountId === principal.id);
+        if (!owned) {
+          res.status(400).json({
+            ok: false,
+            code: 'BROKER_PROFILE_REQUIRED',
+            message: 'Claim and verify your broker profile before requesting a paid membership tier.',
+          });
+          return;
+        }
+        const result = requestBrokerMembershipUpgrade(
+          owned,
+          { id: principal.id, name: principal.name },
+          (req.body ?? {}) as { tier?: unknown; note?: unknown },
+        );
+        if (!result.ok) {
+          res.status(result.statusCode).json({
+            ok: false,
+            code: result.code,
+            message: result.message,
+          });
+          return;
+        }
+        const saved = await db.upsertBrokerProfile(result.profile);
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'BROKER_MEMBERSHIP_REQUESTED',
+          resourceType: 'broker_profile',
+          resourceId: saved.id,
+          metadata: { requestedTier: saved.membershipRequest?.requestedTier },
+        });
+        res.status(201).json({
+          ok: true,
+          profileId: saved.id,
+          membershipRequest: saved.membershipRequest,
+          paidActivationEnabled: false,
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/brokers/:id/membership',
+    requirePermission(
+      (p) => p.tokenVerified === true && canApproveBrokerMembership(p.role, p.status),
+      'Only active TLC Super Admin, Admin, or Finance staff can approve broker memberships and contact credits.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const id = String(req.params.id || '').trim();
+        const existing = await db.getBrokerProfile(id);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Broker profile not found.' });
+          return;
+        }
+        const body = (req.body ?? {}) as {
+          decision?: 'Approved' | 'Rejected';
+          tier?: 'Free' | 'Basic' | 'Pro';
+          deltaCredits?: number;
+          entryType?: 'Grant' | 'Tier Allocation' | 'Adjustment' | 'Debit';
+          reason?: string;
+        };
+        const result = applyBrokerMembershipDecision(
+          existing,
+          { id: principal.id, name: principal.name, role: principal.role },
+          body,
+        );
+        if (!result.ok) {
+          res.status(result.statusCode).json({
+            ok: false,
+            code: result.code,
+            message: result.message,
+          });
+          return;
+        }
+        const saved = await db.upsertBrokerProfile(result.profile);
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'ADMIN_BROKER_MEMBERSHIP_UPDATED',
+          resourceType: 'broker_profile',
+          resourceId: saved.id,
+          metadata: {
+            decision: body.decision,
+            membershipTier: saved.membershipTier ?? 'Free',
+            contactCreditsBalance: saved.contactCreditsBalance ?? 0,
+            entryId: result.entry?.id,
+            reason: body.reason,
+          },
+        });
+        res.json({
+          ok: true,
+          profile: projectBrokerProfile(saved, principal),
+          entry: result.entry,
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
   app.patch(
     '/api/admin/brokers/:id/claim',
     requirePermission(
@@ -3621,6 +3998,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                 ...existing,
                 company: existing.claimRequest?.company?.trim() || existing.company,
                 reraNumber: existing.claimRequest?.reraNumber?.trim() || existing.reraNumber,
+                gstNumber:
+                  existing.claimRequest?.gstNumber?.trim() ||
+                  existing.claimRequest?.verificationEvidence?.gstNumber ||
+                  existing.gstNumber,
                 phone:
                   existing.claimRequest?.requesterPhone?.replace(/\D/g, '').slice(-10) ||
                   existing.phone,
@@ -3632,11 +4013,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                   typeof existing.claimRequest?.contactSharingEnabled === 'boolean'
                     ? existing.claimRequest.contactSharingEnabled
                     : existing.contactSharingEnabled,
+                verificationEvidence:
+                  existing.claimRequest?.verificationEvidence || existing.verificationEvidence,
                 claimedByAccountId:
                   existing.claimRequest?.accountId || existing.claimedByAccountId,
                 verificationStatus: 'Verified',
                 accessStatus: 'Active',
                 claimStatus: 'Approved',
+                claimRejectionReason: undefined,
                 verifiedAt: today,
                 verifiedBy: principal.name,
                 updatedAt: today,
@@ -3645,6 +4029,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                 ...existing,
                 verificationStatus: existing.claimedByAccountId ? existing.verificationStatus : 'Unclaimed',
                 claimStatus: 'Rejected',
+                claimRejectionReason: reason?.trim() || 'Verification details could not be confirmed.',
                 claimRequest: undefined,
                 bio: reason?.trim() ? existing.bio : existing.bio,
                 updatedAt: today,
