@@ -48,6 +48,7 @@ import { createPostgresShortsService, ShortsServiceError } from './tlcShortsPost
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
+import { resolveDeskEnquiryTarget } from '../src/utils/deskEnquiryTargets.js';
 import { canReceivePartnerLead, enquiryRetryIdentity, validRetryKey, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { createPartnerOffer, deliveryFromOffer, StalePartnerConsent } from './enquiryPartnerOffer.js';
 import { validateProjectShortlist } from './projectShortlist.js';
@@ -92,7 +93,8 @@ import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
 import { bindPropertyMedia } from './propertyMediaBinding.js';
-import { sanitizeNonAdminPropertyPayload } from './superAdminSubmissionPolicy.js';
+import { sanitizeNonAdminPropertyPayload, validatePhotoCountLimit } from './superAdminSubmissionPolicy.js';
+import { MAX_PROPERTY_PHOTOS, evaluateSubmissionCompleteness } from '../src/utils/calculations.js';
 import { validateCommercialTerms } from './propertyTermsPolicy.js';
 import { detectDuplicatePropertyListing } from './propertyDuplicatePolicy.js';
 import { applyServerProjectInheritance } from '../src/utils/projectInheritance.js';
@@ -1458,6 +1460,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid submission field.',field:clean.field});return;}
           payload=clean.patch;
         }
+        if (!validatePhotoCountLimit(payload.mediaItems)) {
+          res.status(400).json({
+            ok: false,
+            code: 'MAX_PHOTOS_EXCEEDED',
+            field: 'mediaItems',
+            message: `A property listing can include at most ${MAX_PROPERTY_PHOTOS} photos.`,
+          });
+          return;
+        }
         const termsCheck = validateCommercialTerms(payload as Record<string, unknown>);
         if (!termsCheck.ok) {
           res.status(400).json({ ok: false, message: termsCheck.message, field: termsCheck.field });
@@ -1517,6 +1528,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const mapped = bindPropertyMedia(sanitizedItem.mediaItems, sanitizedItem, principal, undefined, req.body?.propertyCode);
           if (!mapped) {res.status(422).json({ok:false,code:'MEDIA_IDENTITY_REVIEW_REQUIRED',message:'Review photo ownership, scope and sharing approval.'});return;}
           sanitizedItem.mediaItems = mapped;
+        }
+        if (req.get('X-TLC-Enforce-Completeness') === '1' && sanitizedItem.approvalStatus !== 'Draft') {
+          const completeness = evaluateSubmissionCompleteness(sanitizedItem);
+          if (!completeness.ok) {
+            res.status(422).json({
+              ok: false,
+              code: 'COMPLETENESS_BELOW_THRESHOLD',
+              completenessPercent: completeness.percent,
+              minPercent: completeness.minPercent,
+              missingFields: completeness.missingFields,
+              message: `Complete at least ${completeness.minPercent}% of applicable listing details before submitting (currently ${completeness.percent}%).`,
+            });
+            return;
+          }
         }
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(sanitizedItem))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
@@ -1711,6 +1736,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             patch.propertyType = normalizedCategory;
           }
         }
+        if (!validatePhotoCountLimit(patch.mediaItems)) {
+          res.status(400).json({
+            ok: false,
+            code: 'MAX_PHOTOS_EXCEEDED',
+            field: 'mediaItems',
+            message: `A property listing can include at most ${MAX_PROPERTY_PHOTOS} photos.`,
+          });
+          return;
+        }
         const patchTerms = validateCommercialTerms(patch as Record<string, unknown>, existing);
         if (!patchTerms.ok) {
           res.status(400).json({ ok: false, message: patchTerms.message, field: patchTerms.field });
@@ -1808,6 +1842,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const mapped = bindPropertyMedia(updated.mediaItems, updated, principal, existing.id, existing.propertyCode);
           if (!mapped) {res.status(422).json({ok:false,code:'MEDIA_IDENTITY_REVIEW_REQUIRED',message:'Review photo ownership, scope and sharing approval.'});return;}
           updated.mediaItems = mapped;
+        }
+        if (req.get('X-TLC-Enforce-Completeness') === '1' && updated.approvalStatus !== 'Draft') {
+          const completeness = evaluateSubmissionCompleteness(updated);
+          if (!completeness.ok) {
+            res.status(422).json({
+              ok: false,
+              code: 'COMPLETENESS_BELOW_THRESHOLD',
+              completenessPercent: completeness.percent,
+              minPercent: completeness.minPercent,
+              missingFields: completeness.missingFields,
+              message: `Complete at least ${completeness.minPercent}% of applicable listing details before submitting (currently ${completeness.percent}%).`,
+            });
+            return;
+          }
         }
         if (!isAdmin && !isVerifiedPublicAvailable(existing) && isVerifiedPublicAvailable(updated)) {
           updated.verificationStatus=VerificationStatus.PENDING;updated.approvalStatus='Pending Review';
@@ -3083,7 +3131,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
-  app.get('/api/sitemap.xml', async (_req, res) => {
+  app.get(['/sitemap.xml', '/api/sitemap.xml'], async (_req, res) => {
     try {
       const xml = await sitemap(publicDb);
       res.type('application/xml').set('Cache-Control', 'public, max-age=300').send(xml);
@@ -3932,17 +3980,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(400).json({ ok: false, message: 'A property or project ID and message are required.' });
         return;
       }
-      const resolvedProperty = body.propertyId?.trim()
+      const deskTarget = body.propertyId?.trim()
+        ? resolveDeskEnquiryTarget(body.propertyId, body.propertyCode, body.location)
+        : null;
+      const resolvedProperty = !deskTarget && body.propertyId?.trim()
         ? await publicDb.getPropertyByIdOrCode(body.propertyId.trim())
         : null;
-      if (body.propertyId?.trim() && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
+      if (body.propertyId?.trim() && !deskTarget && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
         res.status(404).json({ ok: false, message: 'Property unavailable for enquiries.' });
         return;
       }
-      const resolvedProject = !resolvedProperty && body.projectId?.trim()
+      const resolvedProject = !deskTarget && !resolvedProperty && body.projectId?.trim()
         ? await currentEnquiryProject(body.projectId.trim())
         : null;
-      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
+      if (!deskTarget && !resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
@@ -3968,11 +4019,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         contactConsentVersion: TLC_ENQUIRY_CONTACT_CONSENT_VERSION,
         id: `ENQ-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         kind: body.kind || 'Property Enquiry',
-        propertyId: resolvedProperty?.id,
-        propertyCode: resolvedProperty?.propertyCode,
+        propertyId: deskTarget?.propertyId ?? resolvedProperty?.id,
+        propertyCode: deskTarget?.propertyCode ?? resolvedProperty?.propertyCode,
         projectId: resolvedProperty?.projectId || resolvedProject?.id,
-        projectName: resolvedProperty?.projectName || resolvedProject?.officialName || '',
-        location: resolvedProperty?.location || resolvedProject?.locality || '',
+        projectName: deskTarget?.projectName ?? (resolvedProperty?.projectName || resolvedProject?.officialName || ''),
+        location: deskTarget?.location ?? (resolvedProperty?.location || resolvedProject?.locality || ''),
         requesterId: principal.id,
         requesterName: principal.name,
         requesterRole: principal.role,

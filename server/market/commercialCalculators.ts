@@ -255,3 +255,193 @@ export function coworkingVsConventionalComparison(input: {
     monthlySavingsWithCoworkingInr: conventionalMonthlyTotalInr - coworkingMonthlyTotalInr,
   };
 }
+
+export function commercialGstCalculation(
+  baseAmountInr: number,
+  gstRatePercent = 18,
+): { valid: true; baseAmountInr: number; gstRatePercent: number; gstAmountInr: number; totalWithGstInr: number } | { valid: false; reason: string } {
+  if (!validNumbers([baseAmountInr], true) || !Number.isFinite(gstRatePercent) || gstRatePercent < 0 || gstRatePercent > 50) {
+    return { valid: false, reason: 'Provide nonnegative base INR amount and GST rate between 0% and 50%.' };
+  }
+  const gstAmountInr = (baseAmountInr * gstRatePercent) / 100;
+  return {
+    valid: true,
+    baseAmountInr,
+    gstRatePercent,
+    gstAmountInr,
+    totalWithGstInr: baseAmountInr + gstAmountInr,
+  };
+}
+
+export function loanInterestOverHorizon(
+  principalInr: number,
+  annualInterestRatePercent: number,
+  tenureMonths: number,
+  monthsElapsed: number,
+): { valid: true; interestPaidInr: number; remainingPrincipalInr: number; monthlyEmiInr: number } | { valid: false; reason: string } {
+  if (principalInr === 0) {
+    return { valid: true, interestPaidInr: 0, remainingPrincipalInr: 0, monthlyEmiInr: 0 };
+  }
+  const emi = emiAndFinancingScenario(principalInr, annualInterestRatePercent, tenureMonths);
+  if (!emi.valid) return emi;
+  if (!Number.isSafeInteger(monthsElapsed) || monthsElapsed < 0 || monthsElapsed > 600) {
+    return { valid: false, reason: 'Horizon months must be an integer between 0 and 600.' };
+  }
+  const cappedMonths = Math.min(monthsElapsed, tenureMonths);
+  if (cappedMonths === 0 || annualInterestRatePercent === 0) {
+    const paidPrincipal = emi.monthlyEmiInr * cappedMonths;
+    return {
+      valid: true,
+      interestPaidInr: 0,
+      remainingPrincipalInr: Math.max(0, principalInr - paidPrincipal),
+      monthlyEmiInr: emi.monthlyEmiInr,
+    };
+  }
+  const monthlyRate = annualInterestRatePercent / 12 / 100;
+  let balance = principalInr;
+  let totalInterest = 0;
+  for (let m = 0; m < cappedMonths; m += 1) {
+    const interest = balance * monthlyRate;
+    const principalPaid = Math.min(balance, emi.monthlyEmiInr - interest);
+    totalInterest += interest;
+    balance = Math.max(0, balance - principalPaid);
+  }
+  return {
+    valid: true,
+    interestPaidInr: totalInterest,
+    remainingPrincipalInr: balance,
+    monthlyEmiInr: emi.monthlyEmiInr,
+  };
+}
+
+export interface AnnualCashFlowRow {
+  year: number;
+  grossRentInr: number;
+  operatingExpensesInr: number;
+  netOperatingIncomeInr: number;
+  debtServiceInr: number;
+  netCashFlowInr: number;
+  cumulativeCashFlowInr: number;
+}
+
+export function annualCashFlowProjection(input: {
+  initialAnnualGrossRentInr: number;
+  annualOperatingExpensesInr: number;
+  annualRentEscalationPercent: number;
+  escalationIntervalYears: number;
+  holdingYears: number;
+  annualDebtServiceInr?: number;
+  initialEquityOutflowInr?: number;
+}): { valid: true; rows: AnnualCashFlowRow[]; totalNetCashFlowInr: number } | { valid: false; reason: string } {
+  const {
+    initialAnnualGrossRentInr,
+    annualOperatingExpensesInr,
+    annualRentEscalationPercent,
+    escalationIntervalYears,
+    holdingYears,
+    annualDebtServiceInr = 0,
+    initialEquityOutflowInr = 0,
+  } = input;
+  if (
+    !validNumbers([initialAnnualGrossRentInr]) ||
+    !validNumbers([annualOperatingExpensesInr, annualDebtServiceInr, initialEquityOutflowInr], true) ||
+    !Number.isFinite(annualRentEscalationPercent) ||
+    annualRentEscalationPercent < -50 ||
+    annualRentEscalationPercent > 200 ||
+    !Number.isSafeInteger(escalationIntervalYears) ||
+    escalationIntervalYears < 1 ||
+    escalationIntervalYears > 20 ||
+    !Number.isSafeInteger(holdingYears) ||
+    holdingYears < 1 ||
+    holdingYears > 30
+  ) {
+    return {
+      valid: false,
+      reason: 'Provide positive annual rent, nonnegative expenses/debt, escalation (-50% to 200%), interval (1-20y), and holding horizon (1-30y).',
+    };
+  }
+  const rows: AnnualCashFlowRow[] = [];
+  let cumulative = -initialEquityOutflowInr;
+  let totalNetCashFlowInr = 0;
+  for (let year = 1; year <= holdingYears; year += 1) {
+    const step = Math.floor((year - 1) / escalationIntervalYears);
+    const grossRentInr = initialAnnualGrossRentInr * Math.pow(1 + annualRentEscalationPercent / 100, step);
+    const netOperatingIncomeInr = grossRentInr - annualOperatingExpensesInr;
+    const netCashFlowInr = netOperatingIncomeInr - annualDebtServiceInr;
+    totalNetCashFlowInr += netCashFlowInr;
+    cumulative += netCashFlowInr;
+    rows.push({
+      year,
+      grossRentInr,
+      operatingExpensesInr: annualOperatingExpensesInr,
+      netOperatingIncomeInr,
+      debtServiceInr: annualDebtServiceInr,
+      netCashFlowInr,
+      cumulativeCashFlowInr: cumulative,
+    });
+  }
+  return { valid: true, rows, totalNetCashFlowInr };
+}
+
+export function investmentIrrAndNpv(input: {
+  initialOutflowInr: number;
+  annualCashFlowsInr: number[];
+  exitProceedsInr: number;
+  discountRatePercent: number;
+}): { valid: true; irrPercent: number | null; npvInr: number; totalNetProfitInr: number } | { valid: false; reason: string } {
+  const { initialOutflowInr, annualCashFlowsInr, exitProceedsInr, discountRatePercent } = input;
+  if (
+    !validNumbers([initialOutflowInr]) ||
+    !Array.isArray(annualCashFlowsInr) ||
+    annualCashFlowsInr.length < 1 ||
+    annualCashFlowsInr.length > 30 ||
+    annualCashFlowsInr.some((cf) => !Number.isFinite(cf)) ||
+    !Number.isFinite(exitProceedsInr) ||
+    exitProceedsInr < 0 ||
+    !Number.isFinite(discountRatePercent) ||
+    discountRatePercent < 0 ||
+    discountRatePercent > 100
+  ) {
+    return {
+      valid: false,
+      reason: 'Provide positive initial outflow, 1-30 finite annual cash flows, nonnegative exit proceeds, and discount rate (0-100%).',
+    };
+  }
+  const flows = [-initialOutflowInr, ...annualCashFlowsInr];
+  flows[flows.length - 1] += exitProceedsInr;
+
+  const npvAt = (rate: number) =>
+    flows.reduce((sum, cf, t) => sum + cf / Math.pow(1 + rate, t), 0);
+
+  const npvInr = npvAt(discountRatePercent / 100);
+  const totalNetProfitInr = flows.reduce((a, b) => a + b, 0);
+
+  const hasPositive = flows.some((f) => f > 0);
+  const hasNegative = flows.some((f) => f < 0);
+  if (!hasPositive || !hasNegative) {
+    return { valid: true, irrPercent: null, npvInr, totalNetProfitInr };
+  }
+
+  let low = -0.95;
+  let high = 5.0;
+  let npvLow = npvAt(low);
+  let npvHigh = npvAt(high);
+  if (!Number.isFinite(npvLow) || !Number.isFinite(npvHigh) || npvLow * npvHigh > 0) {
+    return { valid: true, irrPercent: null, npvInr, totalNetProfitInr };
+  }
+  for (let i = 0; i < 80; i += 1) {
+    const mid = (low + high) / 2;
+    const npvMid = npvAt(mid);
+    if (Math.abs(npvMid) < 1e-6) {
+      return { valid: true, irrPercent: mid * 100, npvInr, totalNetProfitInr };
+    }
+    if ((npvLow > 0 && npvMid > 0) || (npvLow < 0 && npvMid < 0)) {
+      low = mid;
+      npvLow = npvMid;
+    } else {
+      high = mid;
+      npvHigh = npvMid;
+    }
+  }
+  return { valid: true, irrPercent: ((low + high) / 2) * 100, npvInr, totalNetProfitInr };
+}

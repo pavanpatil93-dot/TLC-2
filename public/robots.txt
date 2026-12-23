@@ -1,4 +1,16 @@
 User-agent: *
 Allow: /
+Allow: /api/og/
+Allow: /api/sitemap.xml
+Disallow: /api/
+Disallow: /admin
+Disallow: /crm
+Disallow: /pipeline
+Disallow: /my-listings
+Disallow: /upload
+Disallow: /settings
+Disallow: /daily-ops
+Disallow: /calls
+Disallow: /tenants
 
 Sitemap: https://www.theleasingcompany.in/sitemap.xml

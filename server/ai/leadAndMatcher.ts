@@ -33,6 +33,7 @@ import {
 } from './security.js';
 import {
   AiModuleError,
+  COMMERCIAL_ASSET_CLASSES,
   type CommercialAssetClass,
   type ConfidenceLevel,
   type ExtractedLeadBrief,
@@ -52,7 +53,7 @@ const LEAD_EXTRACTION_SCHEMA: Record<string, unknown> = {
     clientTypeHint: { type: ['string', 'null'], enum: ['Direct Client', 'Broker / CP', 'Owner', null] },
     assetClass: {
       type: ['string', 'null'],
-      enum: ['Office', 'Shop', 'Showroom', 'Warehouse', 'Industrial', 'Commercial Land', 'Hospitality', 'Pre-Leased', null],
+      enum: [...COMMERCIAL_ASSET_CLASSES, null],
     },
     propertyType: { type: ['string', 'null'] },
     transaction: { type: ['string', 'null'], enum: ['Lease', 'Sale', 'Pre-Leased', null] },
@@ -166,10 +167,28 @@ function deterministicExtractLead(rawWorkingText: string): {
   } else if (/hotel|hospitality|guest\s*house/i.test(normalized)) {
     assetClass = 'Hospitality';
     propertyType = 'Hospitality';
+  } else if (/co-?working|managed\s*office|flexible\s*workspace|flex\s*space/i.test(normalized)) {
+    assetClass = 'Coworking';
+    propertyType = 'Coworking / Flexible Workspace';
+  } else if (/food\s*(?:&|and)?\s*beverage|f\s*&\s*b|restaurant|cafe|cloud\s*kitchen|qsr/i.test(normalized)) {
+    assetClass = 'Food & Beverage';
+    propertyType = 'Food & Beverage';
+  } else if (/healthcare|wellness|clinic|hospital|diagnostic|dental|pharma/i.test(normalized)) {
+    assetClass = 'Healthcare / Wellness';
+    propertyType = 'Healthcare / Wellness';
+  } else if (/education|institutional|school|college|coaching|training\s*cent(?:re|er)/i.test(normalized)) {
+    assetClass = 'Education / Institutional';
+    propertyType = 'Education / Institutional';
+  } else if (/data\s*cent(?:re|er)|studio|r\s*&\s*d\s*lab|specialized\s*commercial/i.test(normalized)) {
+    assetClass = 'Specialized Commercial';
+    propertyType = 'Specialized Commercial';
+  } else if (/entire\s*building|standalone\s*building|commercial\s*building|commercial\s*tower/i.test(normalized)) {
+    assetClass = 'Commercial Building';
+    propertyType = 'Commercial Building';
   } else if (/showroom|शोरूम/i.test(normalized)) {
     assetClass = 'Showroom';
     propertyType = 'Showroom';
-  } else if (/shop|retail|cafe|restaurant|दुकान/i.test(normalized)) {
+  } else if (/shop|retail|दुकान/i.test(normalized)) {
     assetClass = 'Shop';
     propertyType = 'Retail Shop';
   } else if (/office|workstation|it\s*space|ऑफिस|कार्यालय/i.test(normalized)) {
@@ -332,9 +351,7 @@ export async function extractClientRequirementAndLead(
     });
 
     const r = res.data;
-    const validAssets = new Set<CommercialAssetClass>([
-      'Office', 'Shop', 'Showroom', 'Warehouse', 'Industrial', 'Commercial Land', 'Hospitality', 'Pre-Leased',
-    ]);
+    const validAssets = new Set<CommercialAssetClass>(COMMERCIAL_ASSET_CLASSES);
     const validTx = new Set(['Lease', 'Sale', 'Pre-Leased']);
     const validFurn = new Set<string>(Object.values(FurnishingType));
     const validUrgency = new Set(['Immediate', 'Within 30 Days', 'Within 90 Days', 'Flexible']);
@@ -555,7 +572,18 @@ export async function matchCommercialInventory(
       const assetMatch =
         propTypeLower.includes(targetLower) ||
         (targetLower === 'pre-leased' && stdTx === StandardTransactionType.PRE_LEASED_SALE) ||
+        (targetLower === 'office' && /office|it\s*park|corporate/.test(propTypeLower)) ||
         (targetLower === 'shop' && (prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
+        (targetLower === 'coworking' && /cowork|co-work|managed|flex/.test(propTypeLower)) ||
+        (targetLower === 'warehouse' && /warehouse|godown|logistics|cold\s*storage/.test(propTypeLower)) ||
+        (targetLower === 'industrial' && /industrial|gala|factory|shed|midc/.test(propTypeLower)) ||
+        (targetLower === 'commercial land' && /land|plot|fsi/.test(propTypeLower)) ||
+        (targetLower === 'hospitality' && /hospitality|hotel|resort|guest\s*house/.test(propTypeLower)) ||
+        (targetLower === 'food & beverage' && /food|beverage|f&b|restaurant|cafe|kitchen/.test(propTypeLower)) ||
+        (targetLower === 'healthcare / wellness' && /health|clinic|hospital|wellness|medical|dental/.test(propTypeLower)) ||
+        (targetLower === 'education / institutional' && /educat|institut|school|college|academy|coaching/.test(propTypeLower)) ||
+        (targetLower === 'specialized commercial' && /special|data\s*cent|studio|lab/.test(propTypeLower)) ||
+        (targetLower === 'commercial building' && /building|tower|complex|development/.test(propTypeLower)) ||
         (targetLower === 'showroom' && propTypeLower.includes('showroom'));
       if (assetMatch) {
         score += 15;

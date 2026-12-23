@@ -166,7 +166,19 @@ function parseBrowserLocationState(): {
           ? 'project-admin'
           : page === '/shorts'
             ? 'shorts'
-            : 'dashboard';
+            : page === '/flex'
+              ? 'flex'
+              : page === '/services'
+                ? 'services'
+                : page === '/compare'
+                  ? 'compare'
+                  : page === '/saved'
+                    ? 'saved'
+                    : page === '/calculators'
+                      ? 'brokerage-calc'
+                      : page === '/intelligence'
+                        ? 'pune-intel'
+                        : 'dashboard';
   return { route, propertySlug: null, projectSlug: null, urlRef };
 }
 
@@ -802,7 +814,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects|shorts)(?:\/|$)/i.test(window.location.pathname)) {
+    if (/^\/(properties|projects|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname)) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -885,16 +897,34 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         nextRoute === 'explore' ||
         nextRoute === 'projects' ||
         nextRoute === 'project-admin' ||
-        nextRoute === 'shorts'
+        nextRoute === 'shorts' ||
+        nextRoute === 'flex' ||
+        nextRoute === 'services' ||
+        nextRoute === 'compare' ||
+        nextRoute === 'saved' ||
+        nextRoute === 'brokerage-calc' ||
+        nextRoute === 'pune-intel'
       ) {
         const path =
           nextRoute === 'explore'
             ? '/properties'
             : nextRoute === 'shorts'
               ? '/shorts'
-              : nextRoute === 'project-admin'
-                ? '/project-admin'
-                : '/projects';
+              : nextRoute === 'flex'
+                ? '/flex'
+                : nextRoute === 'services'
+                  ? '/services'
+                  : nextRoute === 'compare'
+                    ? '/compare'
+                    : nextRoute === 'saved'
+                      ? '/saved'
+                      : nextRoute === 'brokerage-calc'
+                        ? '/calculators'
+                        : nextRoute === 'pune-intel'
+                          ? '/intelligence'
+                          : nextRoute === 'project-admin'
+                            ? '/project-admin'
+                            : '/projects';
         const ref = activeReferral?.refToken;
         if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));

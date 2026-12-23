@@ -1,5 +1,6 @@
 import { ArchiveStatus, AvailabilityStatus, VerificationStatus, type PropertyItem } from '../../src/types/tlc.js';
 import { primaryAmountForProperty, resolveStandardTransactionType } from '../../src/utils/calculations.js';
+import { isPricePrivate } from '../../src/utils/publicPrice.js';
 
 export interface MarketEvidenceRow {
   location: string;
@@ -31,7 +32,7 @@ export function summarizeVerifiedAskingMarkets(
       property.availabilityStatus !== AvailabilityStatus.AVAILABLE ||
       property.archiveStatus !== ArchiveStatus.ACTIVE ||
       property.sourceMissingFromMasterSheet ||
-      property.priceMode === 'on-request'
+      isPricePrivate(property)
     ) continue;
     const identity = property.propertyCode.trim().toLowerCase() || property.id.trim().toLowerCase();
     if (!identity) continue;
@@ -89,7 +90,7 @@ function isEligiblePublicCommercial(property: PropertyItem): boolean {
     property.availabilityStatus === AvailabilityStatus.AVAILABLE &&
     property.archiveStatus === ArchiveStatus.ACTIVE &&
     !property.sourceMissingFromMasterSheet &&
-    property.priceMode !== 'on-request'
+    !isPricePrivate(property)
   );
 }
 

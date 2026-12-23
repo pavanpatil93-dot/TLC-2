@@ -215,7 +215,10 @@ test('Broker Connect UI preserves TLC Net Retained privacy, Marketing Studio acc
   assert.match(dealPipeline, /canViewTlcNetRevenue\s*\?\s*` · TLC Net:/);
 
   const intelScreen = fs.readFileSync(path.join(root, 'src/screens/PuneIntelligenceScreen.tsx'), 'utf8');
-  assert.match(intelScreen, /activeAccount\?\.role === 'Broker'[\s\S]*<TlcMarketingGeneratorPanel \/>/);
+  assert.match(
+    intelScreen,
+    /(?:activeAccount\?\.role === 'Broker'|isAuthenticated && activeAccount\.role === UserRole\.BROKER && activeAccount\.status === 'Active')[\s\S]*<TlcMarketingGeneratorPanel \/>/,
+  );
 
   const roleDashboard = fs.readFileSync(path.join(root, 'src/screens/RoleDashboardScreen.tsx'), 'utf8');
   assert.match(roleDashboard, /Welcome to TLC Broker Connect/);

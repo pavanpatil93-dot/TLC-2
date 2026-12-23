@@ -14,6 +14,8 @@ import {
   Sparkles,
   Upload,
   Users,
+  Video,
+  Briefcase,
 } from 'lucide-react';
 import {
   ArchiveStatus,
@@ -38,13 +40,17 @@ import {
   CANONICAL_PUNE_LOCATIONS,
   LEASE_BUDGET_PRESETS,
   SALE_BUDGET_PRESETS,
+  canonicalizeLocation,
   classifyLocationMatch,
 } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
 import { PropertyCard } from '../components/PropertyCard';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
+import { InstallAppButton } from '../components/InstallAppButton';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
+import { matchesPublicSearch } from '../utils/publicPropertySearch';
+import { makePublicSearchSnapshot, serializePublicSearch } from '../utils/publicSearchUrl';
 import { deriveCascade, EMPTY_CASCADE, chooseType, chooseTransaction, chooseLocation, publicAvailableRows, type Cascade, type PropertyType, type Transaction, type FitOut } from '../utils/homeSearchCascade';
 
 const HOME_BATCH_SIZE = 12;
@@ -99,6 +105,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     filter,
     setRoute,
     setFilter,
+    resetFilter,
     compareIds,
     shortlistIds,
     toggleCompare,
@@ -254,18 +261,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       if (maxBudget != null && (!Number.isFinite(amt) || amt <= 0 || amt > maxBudget)) return false;
 
       if (q) {
-        const haystack = [
+        const matched = matchesPublicSearch(q, [
           p.propertyCode,
           p.projectName,
           p.location,
+          canonicalizeLocation(p.location),
           p.propertyType,
+          p.subType || '',
           p.tab,
           p.bhk || '',
           p.furnishing || '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!q.split(/\s+/).every(term => haystack.includes(term))) return false;
+        ]);
+        if (!matched) return false;
       }
 
       return true;
@@ -369,6 +376,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     resetHomeFilters();
     setQuickSearch(location);
     focusResults();
+  };
+
+  const openExploreTransactionShortcut = (transaction: 'Lease' | 'Sale' | 'Pre-Leased') => {
+    resetFilter();
+    const isPreLeased = transaction === 'Pre-Leased';
+    setFilter((f) => ({
+      ...f,
+      portfolio: 'Commercial',
+      tab: isPreLeased ? InventoryTab.PRE_LEASED : 'All',
+    }));
+    setRoute('explore');
+    if (typeof window !== 'undefined') {
+      const hash = serializePublicSearch(
+        makePublicSearchSnapshot(
+          { tab: isPreLeased ? InventoryTab.PRE_LEASED : 'All' },
+          'All',
+          isPreLeased ? 'All' : transaction
+        )
+      );
+      try {
+        window.history.replaceState(
+          window.history.state,
+          '',
+          window.location.pathname + window.location.search + hash
+        );
+      } catch {
+        /* history may be restricted */
+      }
+    }
   };
 
   const budgetPresets =
@@ -712,6 +748,29 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
 
       </header>
+      <nav aria-label="Quick discovery shortcuts" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {(
+          [
+            { label: 'For Lease', hint: 'Offices & retail', onClick: () => openExploreTransactionShortcut('Lease') },
+            { label: 'For Sale', hint: 'Outright commercial', onClick: () => openExploreTransactionShortcut('Sale') },
+            { label: 'Pre-Leased', hint: 'Yield investments', onClick: () => openExploreTransactionShortcut('Pre-Leased') },
+            { label: 'Coworking & Flex', hint: 'Managed seats & cabins', onClick: () => setRoute('flex') },
+          ] as const
+        ).map((shortcut) => (
+          <button
+            key={shortcut.label}
+            type="button"
+            onClick={shortcut.onClick}
+            className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 py-2 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="min-w-0">
+              <span className="block text-xs sm:text-sm font-bold text-[#202629] dark:text-[#F5F5F2] truncate">{shortcut.label}</span>
+              <span className="block text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">{shortcut.hint}</span>
+            </span>
+            <ArrowRight className="w-4 h-4 shrink-0 text-[#E96932]" aria-hidden="true" />
+          </button>
+        ))}
+      </nav>
       {/* Public commercial discovery: no internal status controls */}
       <section aria-label="Property search and filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-4 space-y-2 shadow-sm">
         <form onSubmit={e => { e.preventDefault(); focusResults(); }} className="flex gap-2 items-center rounded-xl border border-[#E96932] bg-white dark:bg-[#121619] p-1.5">
@@ -893,9 +952,117 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div><strong className="block text-lg sm:text-xl font-bold">{browsableProps.filter(p=>p.tab===InventoryTab.PRE_LEASED).length}</strong><span className="text-xs">Pre-leased listings</span></div>
       </div>
 
+      <section aria-label="Commercial marketplace and tools" className="space-y-3">
+        <div className="px-1">
+          <h2 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">Commercial marketplace &amp; tools</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Explore flexible workspaces, video reels, post-lease services, and investment calculators.</p>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setRoute('flex')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Sparkles className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Flex &amp; Coworking
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Managed suites, cabins &amp; dedicated seats</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('shorts')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Video className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              TLC Shorts &amp; Reels
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Rights-verified property &amp; project videos</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('services')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Briefcase className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Commercial Services
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Fit-out, legal, IT, security &amp; facility desk</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('compare')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <MapPin className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Compare Properties{compareIds.length > 0 ? ` (${compareIds.length})` : ''}
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Side-by-side built-up PSF &amp; commercial terms</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('brokerage-calc')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Calculator className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Commercial Calculators
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Yield, lease-vs-buy, escalation &amp; occupancy cost</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('pune-intel')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <ClipboardList className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Market Intelligence
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Pune micro-market built-up PSF benchmarks</span>
+          </button>
+        </div>
+      </section>
+
       <section aria-label="List or find commercial property" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Have a commercial property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit your office, shop or showroom for TLC review.</p><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#E96932] px-4 text-sm font-semibold text-[#121619]"><Upload className="w-4 h-4"/>Post property</button></div>
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Looking for a commercial space?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Tell TLC your preferred location, area and budget.</p><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#166534] px-4 text-sm font-semibold text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC]"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a></div>
+      </section>
+      <section aria-label="Frequently asked questions" className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">
+        <div>
+          <h2 className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">Frequently asked questions</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">How commercial discovery, verification and enquiries work on TLC.</p>
+        </div>
+        <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] text-xs sm:text-sm">
+          {[
+            {
+              q: 'How are commercial listings verified on TLC?',
+              a: 'Every public listing goes through TLC verification checks for building identity, built-up/carpet area basis and availability before publication. Owner contacts and exact unit numbers remain protected until an approved enquiry.',
+            },
+            {
+              q: 'Why do public maps show approximate zones?',
+              a: 'Public maps show an approximate ~500m micro-market zone to protect owner and tenant confidentiality. Exact building floor and unit details are shared after a TLC-confirmed enquiry or site visit.',
+            },
+            {
+              q: 'What is TLC’s brokerage and beta listing model?',
+              a: 'Discovery and site visits are free for buyers and tenants. Direct developer primary sales carry zero buyer brokerage; resale and pre-leased transactions carry standard 2% brokerage, and standard commercial leases carry one month rent. Paid services remain disabled during beta.',
+            },
+            {
+              q: 'Does TLC support coworking and post-lease fit-out services?',
+              a: 'Yes. Use Flex & Coworking to request managed suites or cabins, and Commercial Services to connect with vetted interiors, legal, IT, security and facility partners.',
+            },
+          ].map((faq) => (
+            <details key={faq.q} className="py-2.5 group">
+              <summary className="cursor-pointer min-h-11 flex items-center justify-between gap-2 font-semibold text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded">
+                <span>{faq.q}</span>
+              </summary>
+              <p className="mt-1.5 pb-1 text-xs leading-relaxed text-[#525A5F] dark:text-[#A5AEB4]">{faq.a}</p>
+            </details>
+          ))}
+        </div>
       </section>
       <footer className="rounded-2xl bg-[#202629] text-[#F5F5F2] overflow-hidden">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 p-5 sm:p-8">
@@ -904,8 +1071,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <p className="text-sm text-[#C8CFD3] leading-relaxed">Pune's commercial property marketplace. Discover offices, shops and showrooms for lease and sale.</p>
             <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#166534] px-3 text-sm font-semibold text-white"><WhatsAppIcon className="w-4 h-4"/> +91 9766880099</a>
           </div>
-          <div className="space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Discover</h3>
+          <div className="space-y-1"><h3 className="font-bold text-sm text-[#F48A5D]">Discover</h3>
+            <button type="button" onClick={() => setRoute('explore')} className="block min-h-11 text-left text-sm hover:underline">Explore properties</button>
+            <button type="button" onClick={() => openExploreTransactionShortcut('Pre-Leased')} className="block min-h-11 text-left text-sm hover:underline">Pre-leased investments</button>
             <button type="button" onClick={() => setRoute('projects')} className="block min-h-11 text-left text-sm hover:underline">Commercial projects</button>
+            <button type="button" onClick={() => setRoute('flex')} className="block min-h-11 text-left text-sm hover:underline">Flex coworking</button>
+            <button type="button" onClick={() => setRoute('shorts')} className="block min-h-11 text-left text-sm hover:underline">TLC Shorts &amp; Reels</button>
+            <button type="button" onClick={() => setRoute('services')} className="block min-h-11 text-left text-sm hover:underline">Commercial services</button>
+            <button type="button" onClick={() => setRoute('compare')} className="block min-h-11 text-left text-sm hover:underline">Compare properties</button>
+            <button type="button" onClick={() => setRoute('brokerage-calc')} className="block min-h-11 text-left text-sm hover:underline">Calculators</button>
+            <button type="button" onClick={() => setRoute('pune-intel')} className="block min-h-11 text-left text-sm hover:underline">Market intelligence</button>
             <button type="button" onClick={() => startUploadProperty(null)} className="block min-h-11 text-left text-sm hover:underline">List property free</button>
             <a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">Send requirement</a>
           </div>
@@ -914,7 +1089,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
           <div className="col-span-2 lg:col-span-1 space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Connect with TLC</h3>
             <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">WhatsApp enquiries</a>
+            <button type="button" onClick={() => openAuthModal('signin')} className="block min-h-11 text-left text-sm hover:underline">Partner &amp; Broker sign in</button>
             <button type="button" onClick={() => openAuthModal('team')} className="block min-h-11 text-left text-sm hover:underline">Team Portal</button>
+            <div className="pt-1 text-[#202629] dark:text-[#F5F5F2] [&_button]:bg-white/10 [&_button]:text-[#F5F5F2] [&_button]:border-white/25 [&_button]:hover:bg-white/20 [&_p]:text-[#C8CFD3]">
+              <InstallAppButton />
+            </div>
           </div>
         </div>
         <div className="border-t border-white/15 px-5 py-4 text-xs text-[#C8CFD3] flex flex-wrap justify-between gap-2"><span>© {new Date().getFullYear()} The Leasing Company</span><span>theleasingcompany.in · Pune, India</span></div>

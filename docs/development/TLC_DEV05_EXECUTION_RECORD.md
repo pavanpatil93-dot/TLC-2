@@ -1,0 +1,192 @@
+﻿# TLC DEV05 Master Integration Execution Record
+
+**Repository:** `pavanpatil93-dot/TLC-2`  
+**Master Blueprint:** `docs/development/TLC_MASTER_BLUEPRINT_V1.md` (Version 1.0, Q001–Q040)  
+**Reporting Scale (Blueprint §10 / `AUTOMATION_PROTOCOL.md`):** `0%` not started · `25%` designed · `50%` implemented on branch · `75%` merged to `main` with green CI · `90%` deployed · `100%` verified live.
+
+---
+
+## Run `TLC-DEV05-INT-20261223T1930Z` — 2026-12-24 01:00 IST
+
+- **Run ID:** `TLC-DEV05-INT-20261223T1930Z`
+- **Active Execution Check:** Verified zero active `refs/tlc-locks/*` on `origin`, `TLC_CONTROL_LOCK.json` state `idle`, and zero conflicting local agent/build processes. Preserved primary workspace (`C:\Users\Prime\OneDrive\Desktop\TLC\TLC-2`, on `dev02/tlc-dev02-p002-20261223` @ `b5f1a89`) untouched and executed integration in isolated worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev05`.
+- **Observed `origin/main` Advancement:**
+  - Prior Cycle Baseline: `5d3f7d2` (`#234`)
+  - `PR #273` (`dev01/tlc-dev01-p003-20261223` @ `fb72524`) merged to `main` as `16f2f8e` (`2026-12-23T18:58:45Z`).
+  - `PR #231` (`dev03/tlc-dev03-p003-20261223` @ `7596049`, 14/14 CI green) merged to `main` as `7dfed58` (`2026-12-23T19:19:50Z`), with `TLC V2 Production Build & TypeCheck` (`51417336740`) and `CRM Android Build Check` (`51417336625`) passing on `7dfed58`.
+- **Integration Branch (Isolated Worktree `tlc-dev05`):** `dev5/master-integration-20261224` (branched cleanly from `origin/main` @ `7dfed58`)
+- **Live Production Baseline (Read-Only Verified):** `https://www.theleasingcompany.in`
+  - `GET /api/health` -> `200 OK` (`databaseConnected: true`, `databaseSelect1Ok: true`, `supabaseProjectRef: cphnghmxnylcmpusmnvl`, `masterSheetAuthorized: true`, `masterApprovalWritesEnabled: false`, `environment: production`)
+  - `GET /api/properties/public` -> `200 OK` (`46` verified public items)
+  - `GET /api/projects` -> `200 OK` (`423` projects)
+  - `GET /api/public/properties/cli-0068` (anonymous) -> `401 Unauthorized` (fail-closed privacy verified)
+  - `GET /sitemap.xml` -> `200 OK` (`application/xml`)
+- **Rollback Readiness:** Current `origin/main` rollback baseline is `7dfed58` (prior `16f2f8e`, `5d3f7d2`). Zero force pushes, zero direct pushes to `main`, and zero live Supabase DDL executed. Note: `gh pr merge 274 --merge` was denied by host permission policy, so no remote PR merges were executed by this automation.
+
+### 1. Inspected DEV1–4 Pull Requests & Branches (Against `main` @ `7dfed58`)
+
+| Stream | Branch / PR | Head SHA | CI Status (Exact Head) | Disposition | Security, DB & Blueprint Review |
+|---|---|---|---|---|---|
+| **DEV1 (Merged)** | `PR #273` (`dev01/tlc-dev01-p003-20261223`) | `fb72524` | **MERGED** (`16f2f8e`) | **Merged to `main`** | Closes `T-001` public project privacy (`dataQualityFlagged`, `mergedIntoProjectId`, `towers`), scopes `/api/projects/search` counts, enforces 12-category subtypes, hardens admin RBAC, removes duplicate `20261219100000_crm_brokerage_ledger.sql`, adds `TLC_DATABASE_AUTHORITY_MATRIX.md`. |
+| **DEV1 (New)** | `origin/dev01/tlc-dev01-p006-p0-intake-gates-20261223` (no PR opened yet) | `6226930` | Local only (no PR/CI yet) | **Integrated into `dev5/master-integration-20261224`** (`c7bdc95`) | Enforces Blueprint Q021–Q022 20-photo cap (`MAX_PROPERTY_PHOTOS = 20`, `400 MAX_PHOTOS_EXCEEDED`), 80% applicable-field completeness (`X-TLC-Enforce-Completeness: 1` -> `422 COMPLETENESS_BELOW_THRESHOLD`, Drafts unblocked), and `requireApprovalStaff` (`tokenVerified`) on project media approval (`server/projectManagementRoute.ts`). Zero migrations. |
+| **DEV2** | `PR #230` (`dev02/tlc-dev02-p002-20261223`) | `b5f1a89` | `17/18` PASS (incl. rerun `51411465411` `TLC mobile Explore acceptance`); **FAIL**: `TLC mobile project directory acceptance` (`51411465440`); `CONFLICTING` after `#231` (`package.json`) | **Integrated into `dev5/master-integration-20261224`** (`bdcd9ba`); **PR `#230` HELD** | Delivers `PropertyDetailPage` & `PropertyDetailDrawer` approximate map privacy, `resolveDeskEnquiryTarget` for Flex + 11 service tracks, `/flex`/`/services`/`/compare`/`/saved`/`/calculators`/`/intelligence` routes, `ProjectDirectoryScreen` mobile reset bar, `accessibleField` + `Escape` modal a11y, and footer `InstallAppButton`. Held on PR `#230` due to `package.json` conflict post-`#231` and `tests/mobile-project-directory-browser.test.py:75` failure (`waiting for Open Gera Imperium Alpha project page`). Zero migrations. |
+| **DEV3 (Merged)** | `PR #231` (`dev03/tlc-dev03-p003-20261223`) | `7596049` | **14/14 PASS — MERGED** (`7dfed58`) | **Merged to `main`** | Restored `Lead management` action in `RoleDashboardScreen.tsx`, added `ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM PUBLIC, anon, authenticated` to `supabase/migrations/20261223150000_broker_collaboration_and_disputes.sql`, delivered Broker Connect (`tlc-connect`), 10-free-listing quota UI, 414+ project claims, deal outcomes, 6-status site visits, and WhatsApp log. |
+| **DEV3 (Ready)** | `PR #274` (`dev03/tlc-dev03-p004-developer-isolation-20261223`) | `aa743ce` | **11/11 PASS** (incl. rerun `51414292231` `TLC mobile owner dashboard acceptance` after transient Render 502) & **`MERGEABLE`** | **Merge-ready on GitHub; integrated into `dev5/master-integration-20261224`** (`f90857a`) | Closes `#263` (`T-009` server-side developer project-access isolation): `isDeveloperAssociatedWithProject` ID-only scoping (`submittedById`, `developerId`, `authorizedAccountIds`), trimmed non-empty `principalId`, `403` on `Archived` projects, `Correction` claim restriction, DB-over-sheet merge in `server/app.ts`. Zero migrations. |
+| **DEV4** | `PR #272` (`dev04/tlc-dev04-p003-20261223`) | `8094b43` | `17/18` PASS (incl. `Inventory Publication Regression` `51415452266`); **FAIL**: `TLC mobile WhatsApp share acceptance` (`51415452177`, stale `AuthModal` v1 test selectors on `main`); `CONFLICTING` after `#231` | **Integrated into `dev5/master-integration-20261224`** (`753520e`) with `tests/mobile-whatsapp-share-browser.test.py` fix | Adds 12-category `assetClass` matching (`ClientMatcherScreen`, `matching.ts`), `/flex`/`/services`/`/calculators`/`/intelligence` indexable OG & sitemap, `sanitizePublicDeveloperName` + `scrubPublicSeoText`, `isPricePrivate` benchmark guard, 18 calculators, and `canUseMarketingGenerator` (`isAuthenticated && activeAccount.role === UserRole.BROKER && activeAccount.status === 'Active'`). Zero migrations. |
+| **Stale / Held PRs** | `#214`, `#216`, `#217`, `#219`, `#221`, `#223`, `#232`, `#233`, `#5–#136` | — | — | **Held / Superseded** | `#214`, `#216`, `#233` superseded by merged `#231`/`#273` and `#272`; `#217` superseded by `#230`; `#232` is DEV06 control ledger (`DO NOT MERGE`); `#221` frozen pending Cycle 002; `#223` (`CONFLICTING`) queued after DEV1 P006 (`T-005`). |
+
+### 2. Conflict Resolutions & Integration Fixes (`dev5/master-integration-20261224`)
+
+1. **`package.json`:** Merged `test:projects` (`dev01-p003.test.ts` + `dev01-p006.test.ts`), `test:ai` (`dev4-public-surface-leak-audit.test.ts`, `dev04-p002.test.ts`, `dev04-p003.test.ts`), and `test:dev-handoff` (`dev02-p002`, `dev02-p003`, `dev02-p005`, `dev02-p006`, `dev3-p003-closure`, `dev3-broker-connect-p001`).
+2. **`server/app.ts`:** Preserved `main` (`#273` `firstDraftProjectId` + 12-category `propertyType` validation + `#231` `/api/broker-network` router), `PR #274` DB-over-sheet `/api/developer` merge, `DEV1-P006` `validatePhotoCountLimit` + `X-TLC-Enforce-Completeness` gate, and `PR #230` `resolveDeskEnquiryTarget`.
+3. **`src/components/AppShell.tsx`:** Combined DEV2 `Discovery & Tools` (`Projects`, `Shortlist`, `Compare Properties`, `Commercial Calculators`) and DEV4 intelligence tools (`Market Intelligence & Copy`, `Requirement Matcher`) in Broker workspace without duplicate routes.
+4. **`src/screens/PuneIntelligenceScreen.tsx` & `tests/dev3-broker-connect-p001.test.ts`:** Retained DEV4's stricter `canUseMarketingGenerator` guard (`isAuthenticated && activeAccount.role === UserRole.BROKER && activeAccount.status === 'Active'`) and updated `tests/dev3-broker-connect-p001.test.ts:218` regex to accept both the original check and the hardened authenticated guard.
+5. **`tests/mobile-whatsapp-share-browser.test.py`:** Updated `AuthModal` login selectors (`Welcome to TLC` -> `Email address` -> `Continue with email` -> `Enter your password` -> `Password` -> `Sign in`) and `/api/developers` stub to match `PR #234` (`5d3f7d2`).
+
+### 3. Verification Results (Local on `dev5/master-integration-20261224`)
+
+- `npm.cmd run build`: **PASS (exit 0)**
+  - `test:auth`: **34/34 PASS**
+  - `test:projects`: **74/74 PASS** (incl. `tests/dev01-p003.test.ts` & `tests/dev01-p006.test.ts`)
+  - `test:ai`: **38/38 PASS** (incl. `tests/dev4-public-surface-leak-audit.test.ts`, `tests/dev04-p002.test.ts`, `tests/dev04-p003.test.ts`)
+  - `test:dev-handoff`: **32/32 PASS** (incl. `tests/dev02-p002/003/005/006.test.ts`, `tests/dev3-p003-closure.test.ts`, `tests/dev3-broker-connect-p001.test.ts`)
+  - `tsc --noEmit`: **PASS**
+  - `vite build`: **PASS** (`1746` modules, `9.54s`)
+- Extended P0, GIA, Inventory Publication, Project Cleanup, RBAC, PWA, Accessibility, Developer Isolation & DEV3 suite (`15` files): **257/257 PASS (0 failed, 0 skipped)**
+- **Total locally verified on `dev5/master-integration-20261224`:** **435/435 local tests PASS** + `tsc --noEmit` + `vite build`.
+- **Not runnable locally:** PostgreSQL-backed CI suites (`TEST_DATABASE_URL` unset locally; verified in PR `#274` / `#231` / `#230` / `#272` GitHub Actions `parity` & `regression` checks) and Playwright Python suites (Windows sandbox lacks Playwright binary).
+
+### 4. Segment-Wise Status (`main` `5d3f7d2` -> `7dfed58`, Blueprint §10 Scale)
+
+- **Overall `main` Progress (22-Segment Tier Average):** **58.0% -> 69.3% (+11.4 pp on `main`)** via merged `PR #273` (`16f2f8e`) + `PR #231` (`7dfed58`); `10` segments (`03, 04, 06, 07, 08, 09, 10, 16, 17, 22`) advanced `50% -> 75%` (+25 pp each).
+- **Verified Integration Branch (`dev5/master-integration-20261224`):** Integrates `PR #274`, `DEV1-P006`, `PR #230`, `PR #272` (`435/435` local tests green).
+
+### 5. Exact Blockers & Next Action
+
+1. **Merge Authority Policy:** `gh pr merge 274 --merge` was denied by host permission policy; an authorized operator/founder can immediately merge green **`PR #274`** (`11/11` PASS, `MERGEABLE` onto `7dfed58`).
+2. **PR `#230` (`b5f1a89`) & PR `#272` (`8094b43`):** Both became `CONFLICTING` after `PR #231` merged to `main`; additionally `#230` fails `tests/mobile-project-directory-browser.test.py:75` (`Open Gera Imperium Alpha project page`) and `#272` fails `tests/mobile-whatsapp-share-browser.test.py:61` (stale `AuthModal` v1 selector, fixed on `dev5/master-integration-20261224`).
+3. **Live Supabase Migrations (`cphnghmxnylcmpusmnvl`):** Additive migrations (`#3`–`#14`, now including `20261223150000_broker_collaboration_and_disputes.sql`) remain unapplied pending founder/operator execution (`#269`).
+
+**Next Action:** Merge green **`PR #274`**, push/PR `dev5/master-integration-20261224` (or apply the exported git bundle) to run full GitHub Actions CI (including PostgreSQL parity & Playwright mobile suites) on the consolidated head, diagnose/fix `mobile-project-directory-browser.test.py` on `#230` if still failing on updated `main`, close superseded PRs (`#214`, `#216`, `#217`, `#233`), and run live Render + Supabase migration verification.
+
+---
+
+## Run `TLC-DEV05-INT-20261223T1652Z` — 2026-12-23 22:22 IST
+
+- **Run ID:** `TLC-DEV05-INT-20261223T1652Z`
+- **Active Execution Check:** Verified zero active `refs/tlc-locks/*` on `origin`, `TLC_CONTROL_LOCK.json` state `idle`, and zero running local agent/build processes. Preserved primary workspace (`C:\Users\Prime\OneDrive\Desktop\TLC\TLC-2`, on `dev02/tlc-dev02-p002-20261223` @ `c8d60b6`) untouched and executed integration in isolated worktree `tlc-dev05`.
+- **Baseline `origin/main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`, following `#229` `b269a01`)
+- **Integration Branch (Isolated Worktree `tlc-dev05`):** `dev5/master-integration-20261223-v2`
+- **Live Production Baseline (Read-Only Verified):** `https://www.theleasingcompany.in`
+  - `GET /api/health` -> `200 OK` (`databaseConnected: true`, `supabaseProjectRef: cphnghmxnylcmpusmnvl`, `masterSheetAuthorized: true`, `masterApprovalWritesEnabled: false` via `tlc-pune.onrender.com`; `www.theleasingcompany.in/api/health` returned `200 OK` headers)
+  - `GET /api/properties/public` -> `200 OK` (`46` verified public items)
+  - `GET /api/projects` -> `200 OK` (`423` projects)
+  - `GET /api/public/properties/cli-0068` (anonymous) -> `401 Unauthorized` (fail-closed privacy verified)
+- **Rollback Readiness:** Current `origin/main` rollback baseline is `5d3f7d2` (prior `b269a01`, `cc36996`). No direct pushes to `main`, no force pushes, and no live Supabase DDL were executed. Merge execution (`gh pr merge 273 --merge`) was denied by host permission policy, so `origin/main` remains unchanged at `5d3f7d2` (**58.3% -> 58.3%, +0.0 pp** on `main`).
+
+### 1. Inspected DEV1–4 Pull Requests & Branches
+
+| Stream | Branch / PR | Head SHA | CI Status (Exact Head) | Disposition | Security, DB & Blueprint Review |
+|---|---|---|---|---|---|
+| **DEV1** | `PR #273` (`dev01/tlc-dev01-p003-20261223`) | `fb72524` | **12/12 PASS** (`Vercel`, `compile`, `detail`, `draft`, `mobile` x2, `p0`, `parity`, `regression` x2, `validate-web`) | **Ready to merge to `main` (blocked on merge permission); integrated into `dev5/master-integration-20261223-v2`** | Closes `T-001` public project privacy (`dataQualityFlagged`, `mergedIntoProjectId`, `towers` stripped publicly; merged projects hidden in both DB & Master Sheet overlay via `overlayStoredProjectGovernance`), scopes public `/api/projects/search` unit counts to `isVerifiedPublicAvailable`, enforces backend 12-category commercial subtypes (`400 INVALID_COMMERCIAL_SUBTYPE`), preserves draft saves, allows unlinked draft canonical `projectId` attachment, enforces `PATCH` duplicate blocking (`409`), hardens `/api/admin/schema-status` (`tokenVerified === true && status === 'Active'`) & `/api/admin/dashboard-summary` (`status === 'Active'`), removes duplicate `20261219100000_crm_brokerage_ledger.sql` (`#261`), and adds `TLC_DATABASE_AUTHORITY_MATRIX.md` (`T-007`). Zero destructive DDL. |
+| **DEV2** | `PR #230` (`dev02/tlc-dev02-p002-20261223`) | `c8d60b6` | **17/17 PASS** (`Vercel`, `client`, `compile`, `detail`, `mobile` x6 incl. rerun `51383440042` homepage, `p0`, `parity`, `regression` x3, `validate-web`) | **Ready to merge to `main` (blocked on merge permission); integrated into `dev5/master-integration-20261223-v2`** | Closes exact-coordinate map leak in `PropertyDetailPage` (`publicDetailMap`) and `PropertyDetailDrawer`; adds server-authoritative `resolveDeskEnquiryTarget` allowlist for Flex & 11 Commercial Service tracks on `POST /api/enquiries`; adds `/flex`, `/services`, `/compare`, `/saved` direct routes, Pune/PCMC aliases, `Coworking / Flex` filter, sticky mobile Call/WhatsApp/Site Visit bar (`+91 9766880099` fallback), and `min-h-11` / `#E96932` focus compliance. Zero SQL migrations. |
+| **DEV3** | `PR #231` (`dev03/tlc-dev03-p003-20261223`) | `d2608b3` (current) / `4489fa0` (prior) | **Current `d2608b3`: FAIL** (`TLC mobile broker dashboard acceptance` `51374739666` fails waiting for `Lead management` button; `TLC mobile client dashboard acceptance` `51374739681` cancelled). **Prior `4489fa0`: 15/15 PASS** | **Current `d2608b3` HELD; prior verified `4489fa0` integrated into `dev5/master-integration-20261223-v2`** | `6560bed`–`d2608b3` (`TLC-BROKER-CONNECT-P001`) replaced the `Lead management` quick action button in `RoleDashboardScreen.tsx` (breaking `mobile-broker-dashboard-browser.test.py`) and added `supabase/migrations/20261223150000_broker_collaboration_and_disputes.sql` without `ENABLE ROW LEVEL SECURITY` / `REVOKE ALL FROM PUBLIC, anon, authenticated`. Held until DEV03 fixes both. Prior `4489fa0` cleanly delivers broker 10-free-listing quota UI, 414+ project claim selector, `Closed Won`/`Closed Lost` deal outcomes + receipt lock, 6-status site visits, and WhatsApp comm log. |
+| **DEV4** | `PR #272` (`dev04/tlc-dev04-p003-20261223`, supersedes `#233`) | `cc9ce90` | **16/17 PASS** (only `TLC mobile WhatsApp share acceptance` `51382769354` fails due to `AuthModal` v1 test selectors) | **Integrated into `dev5/master-integration-20261223-v2` with WhatsApp browser test fix** | Fixes `T-006` leak test 5-arg call + `isPricePrivate` & `scrubPublicSeoText` phone/email redaction in `server/og.ts`, mounts `/sitemap.xml`, adds `/shorts` to sitemap, hardens `robots.txt`, adds 12-category AI extraction + deterministic tenure/lock-in/rent-free/maintenance & built-up conflict detection, expands calculators to 18 tools, renders Locality-Wise Benchmarks, and surfaces Broker intelligence/calculator/matcher links. |
+| **Stale / Other PRs** | `#214`, `#216`, `#217`, `#219`, `#221`, `#223`, `#232`, `#233` | — | — | **Held / Superseded** | `#216` superseded by `#273`; `#217` superseded by `#230`; `#214` superseded by `#231`; `#233` superseded by `#272`; `#232` is DEV06 control ledger (`DO NOT MERGE`); `#221` frozen pending Cycle 002; `#223` queued behind `#273` (`T-005`). |
+
+### 2. Conflict Resolutions & Integration Fixes
+
+1. **`package.json`:** Merged `test:projects` (`tests/dev01-p003.test.ts`), `test:ai` (`tests/dev4-public-surface-leak-audit.test.ts`, `tests/dev04-p002.test.ts`, `tests/dev04-p003.test.ts`), and `test:dev-handoff` (`tests/dev02-p002.test.ts`, `tests/dev02-p003.test.ts`, `tests/dev3-p003-closure.test.ts`) so all 4 DEV suites execute on `npm run build`.
+2. **`tests/mobile-whatsapp-share-browser.test.py`:** Updated `AuthModal` login flow (`Welcome to TLC` -> `Email address` -> `Continue with email` -> `Enter your password` -> `Sign in`) and `/api/developers` mock to align with `PR #234` (`5d3f7d2`).
+
+### 3. Verification Results (Local on `dev5/master-integration-20261223-v2`)
+
+- `npm.cmd run build`: **PASS (exit 0)**
+  - `test:auth`: **34/34 PASS**
+  - `test:projects`: **70/70 PASS** (incl. `tests/dev01-p003.test.ts`)
+  - `test:ai`: **35/35 PASS** (incl. `tests/dev04-p002.test.ts`, `tests/dev04-p003.test.ts`, `tests/dev4-public-surface-leak-audit.test.ts`)
+  - `test:dev-handoff`: **22/22 PASS** (incl. `tests/dev02-p002.test.ts`, `tests/dev02-p003.test.ts`, `tests/dev3-p003-closure.test.ts`)
+  - `tsc --noEmit`: **PASS**
+  - `vite build`: **PASS** (`1745` modules, `40.26s`)
+- Extended P0, GIA, Inventory Publication, Project Cleanup, RBAC, PWA, Accessibility & DEV3 suite (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/gia-backend.test.ts`, `tests/inventory-publication.test.ts`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`, `tests/pwa-foundation.test.mjs`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev3-server-brokerage-ledger.test.ts`, `tests/dev3-sprint14-auth-portals.test.ts`, `tests/dev3-sprint21-full-closure.test.ts`, `tests/dev3-cycle04-integration.test.ts`): **253/253 PASS (0 failed, 0 skipped)**
+- **Total locally verified on consolidated branch:** **414/414 tests passing** + `tsc --noEmit` + `vite build`.
+- **Not runnable locally (CI PostgreSQL / Playwright required):**
+  - PostgreSQL-backed CI suites (`tests/dev1-brokerage-postgres.test.ts`, `tests/dev1-site-visits-postgres.test.ts`, `tests/inventory-postgres.test.ts`, `tests/dev5-postgres-e2e-acceptance.test.ts`) — verified separately in PR `#273` (`12/12`), PR `#230` (`17/17`), and PR `#272` (`parity` / `regression` jobs).
+  - Playwright browser scripts (`tests/mobile-*-browser.test.py`) — local Python/Playwright not installed in Windows sandbox.
+
+### 4. Segment-Wise Status & Exact Blockers
+
+- **Overall `main` Progress:** **58.3% -> 58.3% (+0.0 pp on `main`)** — zero new merges landed on `main` during this cycle due to merge permission denial (`gh pr merge 273 --merge`).
+- **Integration Branch Readiness (`dev5/master-integration-20261223-v2`):** **414/414** local tests verified (`50%` branch-verified across combined DEV1–DEV4 scope; individual PRs `#273` 12/12 and `#230` 17/17 are **CI-verified and merge-ready**).
+- **Exact Blockers:**
+  1. **Merge & Deploy Permission:** `gh pr merge` is denied by host permission policy; an authorized operator/founder must merge green PRs `#273` and `#230` (and push/PR `dev5/master-integration-20261223-v2` or apply the exported git bundle in `C:\Users\Prime\.gemini\antigravity\scratch\dev5-bundles\`).
+  2. **PR `#231` (`d2608b3`):** Held until DEV03 restores the `Lead management` button in `RoleDashboardScreen.tsx` (or updates `mobile-broker-dashboard-browser.test.py` with approval) and adds `ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM PUBLIC, anon, authenticated` to `supabase/migrations/20261223150000_broker_collaboration_and_disputes.sql`.
+  3. **Live Supabase Migrations (`cphnghmxnylcmpusmnvl`):** Pending additive migrations (`#3–#13`) require founder approval (`#269`).
+
+### 5. Next Action
+
+1. Authorized operator merges **PR `#273`** (`12/12` green) and **PR `#230`** (`17/17` green) into `main` (resolving any minor `package.json` / `server/app.ts` merge context on `#230` after `#273` lands and re-verifying CI if updated), or pushes `dev5/master-integration-20261223-v2` / applies the exported git bundle to run full GitHub Actions CI on the consolidated candidate.
+2. Verify Render auto-deploy on `https://www.theleasingcompany.in` (`/api/health`, `/api/properties/public`, `/api/projects`, `/sitemap.xml`, `/flex`, `/services`) after merge.
+3. Close superseded PRs (`#216`, `#217`, `#233`) once their successors merge, and unblock PR `#231` after DEV03 fixes `Lead management` + RLS in `20261223150000_broker_collaboration_and_disputes.sql`.
+
+---
+
+## Run `TLC-DEV05-INT-20261223T1258Z` — 2026-12-23 IST
+
+- **Run ID:** `TLC-DEV05-INT-20261223T1258Z`
+- **Baseline `origin/main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`, following `#229` `b269a01`)
+- **Integration Branch (Isolated Worktree `tlc-dev05`):** `dev5/master-integration-20261223`
+- **Live Production Baseline (Read-Only Verified):** `https://www.theleasingcompany.in`
+  - `GET /api/health` -> `200 OK` (`supabaseProjectRef: cphnghmxnylcmpusmnvl`, `databaseConnected: true`, `masterSheetAuthorized: true`, `masterApprovalWritesEnabled: false`)
+  - `GET /api/projects` -> `200 OK`
+  - `GET /api/properties/public` -> `200 OK`
+  - `GET /` -> `200 OK`
+  - `GET /robots.txt` -> `200 OK`
+  - `GET /sitemap.xml` -> `502` (confirms DEV4 PR `#233` `/sitemap.xml` route is not yet deployed on Render)
+- **Rollback Readiness:** Current `origin/main` rollback baseline is `5d3f7d2` (prior `b269a01`, `cc36996`). No direct pushes to `main`, no force pushes, and no live Supabase DDL were executed.
+
+---
+
+### 1. Inspected DEV1–4 Branches & Pull Requests
+
+| Stream | Branch / PR | Head SHA | Disposition | Security, DB & Blueprint Review |
+|---|---|---|---|---|
+| **DEV1** | `origin/dev01/tlc-dev01-p003-20261223` (no PR opened yet) | `e6ee427` | **Integrated into `dev5/master-integration-20261223`** (`b519efd`) | Closes `T-001` remainder (strips `dataQualityFlagged` and `mergedIntoProjectId` from public `directoryProjects`; hides merged projects in `isProjectPubliclyVisible`). Enforces 12-category commercial subtype validation (`400 INVALID_COMMERCIAL_SUBTYPE`), safe unlinked draft `projectId` attachment, and `409 DUPLICATE_UNIT_LISTING` on `PATCH /api/properties/:id`. Removes duplicate `supabase/migrations/20261219100000_crm_brokerage_ledger.sql` (retaining canonical `20261219093000_crm_brokerage_ledger.sql`) and adds `docs/development/TLC_DATABASE_AUTHORITY_MATRIX.md` (`T-007`). |
+| **DEV2** | `PR #230` (`dev02/tlc-dev02-p002-20261223`) | `78985ac` | **Held** | Reconciled with `origin/main` (`3bb38bb`), 16/17 CI checks pass, 1 `mobile` check failed (`51369915604`), and primary workspace (`TLC-2`) still has uncommitted local edits in `src/screens/PropertyDetailPage.tsx`. Held until DEV02 stabilizes and all checks are green. |
+| **DEV3** | `PR #231` (`dev03/tlc-dev03-p003-20261223`) | `4489fa0` | **Integrated into `dev5/master-integration-20261223`** (`292c9c9`) | All 15 GitHub Actions checks green on `4489fa0` (pre-`#234` base `b269a01`); merged cleanly onto `origin/main` `5d3f7d2` with zero conflicts across `apiClient.ts`, `RoleDashboardScreen.tsx`, `useTlcStore.ts`, `types/tlc.ts`. Delivers server-authoritative 10-free-listing broker quota UI, searchable 414+ project claim selector, `Closed Won`/`Closed Lost` deal outcomes + receipt lock, 6-status CRM site visits, and WhatsApp comm log. |
+| **DEV4** | `PR #233` (`dev04/tlc-dev04-p002-20261223`) | `1881821` | **Integrated into `dev5/master-integration-20261223`** (`ee01bc4`) | Delivers `T-006` public-surface leak audit, safe JSON-LD in `server/og.ts` (omits `offers` when `priceMode === 'on-request'`, omits coordinates/contacts/unit numbers, suppressed on `noindex`), `/sitemap.xml` mount, `/shorts` in `sitemap()`, `robots.txt` private disallows, 12-category AI extraction, `Pre-Leased` & `isPricePrivate` client matcher boundaries, 18 calculators, Locality-Wise Benchmarks, and Broker-accessible marketing generator. Pre-existing `PR #233` CI failure on `TLC mobile WhatsApp share acceptance` (`51256350691`) traced to `tests/mobile-whatsapp-share-browser.test.py` (stale `AuthModal` v1 selectors left by `#234`); fixed in `ee01bc4`. |
+| **Stale / Held PRs** | `#214`, `#216`, `#217`, `#219`, `#221`, `#223`, `#5–#136` | — | **Held** | `#214` superseded by `#231`; `#216` superseded on `main`; `#217` superseded by `#230`; `#221` frozen pending Cycle 002 reconciliation; `#223` queued behind `DEV01` (`T-005`); `#5–#136` require founder closure approval (`#269`). |
+
+---
+
+### 2. Conflict Resolutions & Integration Fixes (`ee01bc4`)
+
+1. **`package.json`:** Preserved DEV1 (`tests/dev01-p003.test.ts` in `test:projects`), DEV4 (`tests/dev4-public-surface-leak-audit.test.ts tests/dev04-p002.test.ts` in `test:ai`), and added DEV3 (`tests/dev3-p003-closure.test.ts` in `test:dev-handoff`).
+2. **`tests/mobile-whatsapp-share-browser.test.py`:** Updated `AuthModal` login steps (`Welcome to TLC` -> `Email address` -> `Continue with email` -> `Enter your password` -> `Sign in`) and `/api/developers` stub to match `PR #234` (`5d3f7d2`).
+
+---
+
+### 3. Verification Results (Local on `dev5/master-integration-20261223` @ `ee01bc4`)
+
+- `npm.cmd run build`: **PASS (exit 0)**
+  - `test:auth`: **34/34 PASS**
+  - `test:projects`: **67/67 PASS** (includes `tests/dev01-p003.test.ts`)
+  - `test:ai`: **32/32 PASS** (includes `tests/dev04-p002.test.ts` & `tests/dev4-public-surface-leak-audit.test.ts`)
+  - `test:dev-handoff`: **13/13 PASS** (includes `tests/dev3-p003-closure.test.ts`)
+  - `tsc --noEmit`: **PASS**
+  - `vite build`: **PASS** (`dist/` built in 1m 41s)
+- Extended P0, GIA, Inventory Publication, Project Cleanup, RBAC & DEV3 suite (`npx.cmd tsx --test tests/p0-recovery.test.mjs tests/release-http-gate.test.mjs tests/gia-backend.test.ts tests/inventory-publication.test.ts tests/project-cleanup-backend.test.ts tests/personal-staff-access.test.ts tests/dev3-server-brokerage-ledger.test.ts tests/dev3-sprint14-auth-portals.test.ts tests/dev3-sprint21-full-closure.test.ts tests/dev3-cycle04-integration.test.ts`): **176/176 PASS (0 failed, 0 skipped)**
+- **Total locally verified on consolidated head `ee01bc4`:** **322/322 tests passing** + `tsc --noEmit` + `vite build`.
+- **Not runnable locally (CI / Docker / Playwright required):**
+  - PostgreSQL-backed CI tests (`tests/dev1-brokerage-postgres.test.ts`, `tests/dev1-site-visits-postgres.test.ts`, `tests/inventory-postgres.test.ts`, `tests/dev5-postgres-e2e-acceptance.test.ts`).
+  - Playwright mobile browser suites (`tests/mobile-*-browser.test.py` — no local Python/Playwright binary).
+
+---
+
+### 4. Exact Blockers & Next Action
+
+1. **Remote Push & PR Creation Blocked (Operator Permission):** `git push -u origin dev5/master-integration-20261223` and `gh pr create` were denied by operator permission policy in this session. Per Blueprint §10, a verified `.bundle`, `.patch`, and `.sha256` manifest were exported in the session scratch directory.
+2. **PR #230 (`DEV2`) In-Flight:** Complete DEV02 edits in `PropertyDetailPage.tsx`, resolve the failing `mobile` CI check (`51369915604`), and queue for the next integration cycle.
+3. **Live Supabase Migrations (`cphnghmxnylcmpusmnvl`):** Additive migrations `#3–#13` remain unapplied pending founder/operator approval (`#269`).
+
+**Next Action:** Push `dev5/master-integration-20261223` (or apply the exported git bundle), open PR against `main`, confirm all GitHub Actions CI checks (`tlc-p0-consolidated`, `Inventory Publication Regression`, `Public lookup PostgreSQL parity`, `TLC V2 Production Build & TypeCheck`, `CRM Android Build Check`, and all Playwright mobile acceptance workflows including `TLC mobile WhatsApp share acceptance`) pass 100% on the exact head, merge to `main`, close superseded PRs (`#231`, `#233`), and verify live Render deployment (`/api/health`, `/sitemap.xml`, `/api/projects`, `/api/properties/public`).

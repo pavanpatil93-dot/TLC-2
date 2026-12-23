@@ -1,6 +1,6 @@
 import { useTraffic } from './lib/traffic';
 import React, { useState } from 'react';
-import { DirectoryProject, PropertyItem } from './types/tlc';
+import { DirectoryProject, PropertyItem, UserRole } from './types/tlc';
 import { TlcProvider, useTlcStore } from './store/useTlcStore';
 import { AppShell } from './components/AppShell';
 import { PropertyDetailDrawer } from './components/PropertyDetailDrawer';
@@ -193,14 +193,20 @@ export const TlcWorkspaceRouter: React.FC = () => {
         );
       case 'pipeline':
         return <DealPipelineScreen />;
-      case 'matcher':
-        if(!(isStaffSession && portalView==='admin'))return <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/>;
+      case 'matcher': {
+        const canUseBrokerOrStaffMatcher =
+          (isStaffSession && portalView === 'admin') ||
+          (isAuthenticated && activeAccount.role === UserRole.BROKER && activeAccount.status === 'Active');
+        if (!canUseBrokerOrStaffMatcher) {
+          return <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/>;
+        }
         return (
           <ClientMatcherScreen
             onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
+      }
       case 'shorts':
         return <ShortsScreen key={`${activeAccount.id}:${activeAccount.role}:${activeAccount.status}`} />;
       case 'flex':

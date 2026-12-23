@@ -12,6 +12,10 @@ import {
   investmentPaybackPeriod,
   leaseEscalationSchedule,
   leaseVsPurchaseComparison,
+  loanInterestOverHorizon,
+  annualCashFlowProjection,
+  investmentIrrAndNpv,
+  commercialGstCalculation,
   occupancyCost,
   preLeasedInvestmentAnalysis,
   propertyAcquisitionCost,
@@ -176,5 +180,50 @@ test('lease-vs-buy with escalated lease occupancy and financing interest compute
   if (!lvp.valid) return;
   assert.equal(lvp.netPurchaseOutflowInr, 720000);
   assert.equal(lvp.leaseMinusPurchaseDifferenceInr, totalEscalatedLease - 720000);
+});
+
+test('cash flow projection, IRR/NPV, loan interest horizon, and GST calculators are deterministic', () => {
+  const gst = commercialGstCalculation(100000, 18);
+  assert.equal(gst.valid, true);
+  if (gst.valid) {
+    assert.equal(gst.gstAmountInr, 18000);
+    assert.equal(gst.totalWithGstInr, 118000);
+  }
+  assert.equal(commercialGstCalculation(-1, 18).valid, false);
+
+  const loan = loanInterestOverHorizon(10_000_000, 9.6, 120, 60);
+  assert.equal(loan.valid, true);
+  if (loan.valid) {
+    assert.ok(loan.interestPaidInr > 0);
+    assert.ok(loan.remainingPrincipalInr < 10_000_000);
+  }
+
+  const cf = annualCashFlowProjection({
+    initialAnnualGrossRentInr: 1_800_000,
+    annualOperatingExpensesInr: 200_000,
+    annualRentEscalationPercent: 15,
+    escalationIntervalYears: 3,
+    holdingYears: 5,
+    annualDebtServiceInr: 0,
+    initialEquityOutflowInr: 20_000_000,
+  });
+  assert.equal(cf.valid, true);
+  if (!cf.valid) return;
+  assert.equal(cf.rows.length, 5);
+  assert.equal(cf.rows[0].netCashFlowInr, 1_600_000);
+  assert.equal(cf.rows[3].grossRentInr, 1_800_000 * 1.15);
+
+  const irr = investmentIrrAndNpv({
+    initialOutflowInr: 20_000_000,
+    annualCashFlowsInr: cf.rows.map((r) => r.netCashFlowInr),
+    exitProceedsInr: 26_000_000,
+    discountRatePercent: 10,
+  });
+  assert.equal(irr.valid, true);
+  if (irr.valid) {
+    assert.ok(irr.irrPercent !== null && irr.irrPercent > 8 && irr.irrPercent < 20);
+    assert.ok(irr.npvInr > 0);
+    assert.ok(irr.totalNetProfitInr > 0);
+  }
 });
 

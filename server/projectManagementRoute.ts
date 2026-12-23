@@ -1110,15 +1110,8 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
   // =========================================================================
   adminRouter.post('/:id/media/:mediaId/approval', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const principal = req.principal;
-    if (!principal) {
-      res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
-      return;
-    }
-    if (principal.status !== 'Active' || !deps.isApprovalRole(principal.role)) {
-      res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Approval role required to moderate project media.' });
-      return;
-    }
+    const principal = requireApprovalStaff(req, res, deps.isApprovalRole);
+    if (!principal) return;
 
     const projectId = String(req.params.id || '').trim();
     const mediaId = String(req.params.mediaId || '').trim();

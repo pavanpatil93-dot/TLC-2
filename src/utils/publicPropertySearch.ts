@@ -13,10 +13,19 @@ function normalizeSearch(value: string): string { return value.normalize('NFKC')
 
 // Whole-token, curated aliases only. Retain the literal path for property codes and names.
 const SEARCH_ALIASES: Readonly<Record<string,string>> = Object.freeze({
-  kp: 'koregaon park', bkc: 'bandra kurla complex', hinjawadi: 'hinjewadi',
+  kp: 'koregaon park', koregaonpark: 'koregaon park', koregoan: 'koregaon',
+  bkc: 'bandra kurla complex', hinjawadi: 'hinjewadi',
   viman: 'viman nagar', vimannagar: 'viman nagar', kalyaninagar: 'kalyani nagar',
-  sb: 'senapati bapat', fc: 'fergusson college', jm: 'jangali maharaj',
-  yerwada: 'yerawada', pimpri: 'pcmc', chinchwad: 'pcmc', koreagaon: 'koregaon',
+  sb: 'senapati bapat', sbroad: 'senapati bapat',
+  fc: 'fergusson college', fcroad: 'fergusson college',
+  jm: 'jangali maharaj', jmroad: 'jangali maharaj',
+  mg: 'mahatma gandhi', mgroad: 'mahatma gandhi',
+  yerwada: 'yerawada', pimpri: 'pcmc', chinchwad: 'pcmc',
+  koreagaon: 'koregaon', banerroad: 'baner road', phursungi: 'fursungi',
+  keshavnagar: 'keshav nagar', wadgaonsheri: 'wadgaon sheri',
+  wagoli: 'wagholi', karadi: 'kharadi', margarpatta: 'magarpatta',
+  hadpsar: 'hadapsar', balewadihighstreet: 'balewadi',
+  shivajinagar: 'shivaji nagar', pimplesaudagar: 'pimple saudagar',
 });
 function expandPublicAliases(value:string):string {
   return value.split(' ').map(token => Object.prototype.hasOwnProperty.call(SEARCH_ALIASES,token) ? SEARCH_ALIASES[token] : token).join(' ');
