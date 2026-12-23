@@ -58,4 +58,18 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
 * **Production verified:** `https://www.theleasingcompany.in` HTTP 200, DB connected (`cphnghmxnylcmpusmnvl`), 46 properties, 423 projects, `/api/public/properties/:code` HTTP 401; live bundle still `assets/index-BcfXR26Q.js` (`5d3f7d2`), `/api/broker-network/collaborations` = 404 (Render has not yet promoted `16f2f8e`/`7dfed58`/`0070aaf`).
 * **Overnight automation:** `TLC-DEV06-AUTO` configured for `CRON_TZ=Asia/Kolkata 0 2,4,6,7 * * *` with hard stop at `2026-12-24 07:30 IST`.
 
+---
+
+## DEV06-20261223T2010Z-OVERNIGHT-P002 — V1.1 Reconciliation & Release Execution
+
+* **Prompt:** `TLC-OVERNIGHT-BETA-LAUNCH-P002` · **Main SHA:** `0070aaf` → **`a139ef4`** (PR #277)
+* **Overall (21-segment):** `63.1%` → **`65.5%`** (`+2.4 pp`: SEG-07 `50% → 75%`, SEG-16 `50% → 75%`)
+* **Implemented & Merged PR #277 (`d6d6a3c` + `f19a7ca` → `a139ef4`, 13/13 CI pass):**
+  - Free broker active listing quota updated `10 → 50` (Rule 06) across backend, UI, and tests.
+  - Added `calculateConnectorCommission()` (Rules 03, 04, 15, 16: 10%–25% flexible agreed commission, separate receivables per broker, individual/centralized collection modes, 7-working-day SLA) while preserving existing 50:50 `calculateJointDealSplit()`.
+  - Reconciled `computeDetailedCompleteness()` so explicit `FurnishingType.UNFURNISHED` counts as completed.
+* **PR #275 (`dev5/master-integration-20261224 @ 2367f8f`):** Diagnosed single failure (`tests/mobile-project-directory-browser.test.py:75` missing `Open <project> project page` `aria-label` in `ProjectDirectoryScreen.tsx`); queued for 02:00 IST overnight cycle after rebase onto `a139ef4`.
+* **Live Supabase DDL:** Blocked locally (no `.env` / DB credentials on host; zero destructive ops).
+
+
 
