@@ -57,4 +57,8 @@ DEV01–05: commit, push own `devNN/*` branches, open/update PRs to `main`; neve
 
 ## 7. Progress methodology (one method, all reports)
 
-Overall % = arithmetic mean of the 21 segment scores (SEG-01…21, equal weight). Segment score per Blueprint §10 evidence scale: 0 not started · 25 designed · 50 implemented on branch · 75 merged to main with green CI · 90 deployed · 100 verified live. The founder-reported baseline is **58.3 %**; DEV06 reports `previous → current (+Δ pp)` and records per-segment scores in each segment issue and in `TLC_DEVELOPMENT_STATUS.md`. Handover-claimed percentages are not evidence.
+Single method (aligned with the ledger's TLC-CONNECT-MASTER-V1.1 scoring already used in `TLC_CONTROL_LOCK.json → baseline`): overall % = arithmetic mean of the 21 segment scores (SEG-01…21, equal weight), each scored on the evidence scale 0 not started · 25 designed/partial · 50 implemented on branch · 75 merged to main with green CI · 100 deployed and verified live. Every founder report shows: master founder baseline **58.3 %**, the previous report's %, the current %, and the percentage-point change, with per-segment scores. Handover-claimed percentages are not evidence. Do not introduce any other scale.
+
+## 8. Coexistence with other controllers
+
+A separate DEV06 controller (overnight beta-launch cycles, legacy `cycle` lock in `TLC_CONTROL_LOCK.json`) has operated outside these six automations. DEV06-AUTO must SKIP when `cycle.status == "running"` and `cycle.expires_at` is in the future. Before any gate/merge action, re-fetch and confirm the PR is still open and its head SHA is unchanged. Never undo or re-do work recorded in `TLC_DEV06_EXECUTION_LOG.md`.
