@@ -7,6 +7,7 @@ import {
   ProjectGovernanceUnavailableError,
   transitionProjectGovernanceState,
 } from './projectCleanup.js';
+import type { CleanupReviewRow } from './projectCleanupReview.js';
 
 export interface ProjectCleanupRepository {
   listReview?: () => Promise<CleanupReviewRow[]>;
@@ -41,6 +42,71 @@ function requireActiveSuperAdmin(
 export function createProjectCleanupRouter(repo: ProjectCleanupRepository): express.Router {
   const router = express.Router();
   router.use(express.json({ limit: '32kb' }));
+
+  router.get('/cleanup-review', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!requireActiveSuperAdmin(req, res)) return;
+
+    const offset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+    const queue = String(req.query.queue ?? 'all');
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100 ||
+      !['all', 'active', 'pending', 'archived', 'duplicates'].includes(queue)
+    ) {
+      res.status(400).json({ ok: false, code: 'INVALID_PAGE', message: 'Valid offset, limit (1-100), and queue are required.' });
+      return;
+    }
+
+    if (!repo.listReview) {
+      res.status(503).json({
+        ok: false,
+        code: 'CLEANUP_REVIEW_UNAVAILABLE',
+        message: 'Project cleanup review is not configured on this server.',
+      });
+      return;
+    }
+
+    try {
+      const all = await repo.listReview();
+      const counts = { active: 0, pending: 0, archived: 0, duplicates: 0 };
+      for (const row of all) {
+        if (row.queue !== 'duplicates') counts[row.queue] += 1;
+        if (row.duplicate) counts.duplicates += 1;
+      }
+      const rows =
+        queue === 'all'
+          ? all
+          : all.filter((row) => (queue === 'duplicates' ? row.duplicate : row.queue === queue));
+      res.json({
+        ok: true,
+        items: rows.slice(offset, offset + limit),
+        total: rows.length,
+        counts,
+        offset,
+        limit,
+        mutationsEnabled: repo.mutationsEnabled !== false,
+      });
+    } catch (err: any) {
+      if (err instanceof ProjectGovernanceUnavailableError || err?.statusCode === 503) {
+        res.status(503).json({
+          ok: false,
+          code: err?.code || 'GOVERNANCE_UNAVAILABLE',
+          message: err?.message || 'Project cleanup review is temporarily unavailable.',
+        });
+        return;
+      }
+      res.status(503).json({
+        ok: false,
+        code: 'CLEANUP_REVIEW_UNAVAILABLE',
+        message: 'Unable to load project cleanup review.',
+      });
+    }
+  });
 
   const handleAuditList = async (req: express.Request, res: express.Response) => {
     res.set('Cache-Control', 'private, no-store');
@@ -118,6 +184,15 @@ export function createProjectCleanupRouter(repo: ProjectCleanupRepository): expr
     if (!principal) return;
     if (repo.mutationsEnabled === false) {
       res.status(503).json({ok:false,code:'GOVERNANCE_UNAVAILABLE',message:'Archive and restore are locked until identity and upload provenance are verified.'});return;
+    }
+
+    if (repo.mutationsEnabled === false) {
+      res.status(503).json({
+        ok: false,
+        code: 'GOVERNANCE_UNAVAILABLE',
+        message: 'Project governance mutations are disabled until identity and upload provenance are verified.',
+      });
+      return;
     }
 
     const projectId = String(req.params.id || '').trim();
