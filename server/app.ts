@@ -83,7 +83,7 @@ import {
   ServerRuntimeConfig,
 } from './config.js';
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
-import { DatabaseUnavailableError, TlcDataRepository } from './db.js';
+import { DatabaseUnavailableError, TlcDataRepository, UserProfileRecord } from './db.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
@@ -109,6 +109,7 @@ import {
   canAccessReverification,
   canSubmitProperty,
   canViewConfidentialVault,
+  isAllowedPublicRegistrationRole,
   isApprovalRole,
   isStaffRole,
   normalizeAccountStatus,
@@ -707,6 +708,23 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  const RESEND_COOLDOWN_MS = 60_000;
+  const resendCooldowns = new Map<string, number>();
+  const VALID_PUBLIC_ROLE_INPUTS = new Set<string>([
+    'client',
+    'registered client',
+    'buyer',
+    'tenant',
+    'owner',
+    'property owner',
+    'landlord',
+    'broker',
+    'channel_partner',
+    'developer',
+    'builder',
+  ]);
+  const isValidEmailAddress = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
   app.post('/api/auth/register', async (req, res) => {
     try {
       const body = (req.body ?? {}) as {
@@ -717,8 +735,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         password?: string;
         company?: string;
         reraNumber?: string;
+        deferredOnboarding?: boolean;
       };
-      const requestedRole = normalizeRole(body.role);
+      const deferredOnboarding = Boolean(body.deferredOnboarding);
+      const requestedRole = deferredOnboarding ? UserRole.CLIENT : normalizeRole(body.role);
+      const redirectOrigin = resolveRequestOrigin(req, config);
       const signupResult = await authService.registerUser({
         name: String(body.name ?? ''),
         email: String(body.email ?? ''),
@@ -727,6 +748,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         password: String(body.password ?? ''),
         company: body.company ? String(body.company) : undefined,
         reraNumber: body.reraNumber ? String(body.reraNumber) : undefined,
+        deferredOnboarding,
+        redirectOrigin,
       });
       const result = await confirmRegistrationProfile(signupResult, async profile => {
         const saved = await db.upsertUserProfile(profile);
@@ -741,7 +764,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           action: p.role === UserRole.BROKER ? 'BROKER_REGISTERED' : 'USER_REGISTERED',
           resourceType: 'user_profile',
           resourceId: p.id,
-          metadata: { company: p.company ?? null, reraNumber: p.reraNumber ?? null },
+          metadata: {
+            company: p.company ?? null,
+            reraNumber: p.reraNumber ?? null,
+            deferredOnboarding,
+          },
         });
         await db.recordAuditLog({
           actorId: p.id,
@@ -754,6 +781,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             role: p.role,
             status: p.status,
             name: p.name,
+            deferredOnboarding,
             notifyChannel: 'admin_inbox',
           },
         });
@@ -763,6 +791,253 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       handleRouteError(res, err);
     }
   });
+
+  app.post('/api/auth/resend-verification', async (req, res) => {
+    try {
+      const cleanEmail = String((req.body as { email?: unknown } | undefined)?.email ?? '')
+        .trim()
+        .toLowerCase();
+      if (!isValidEmailAddress(cleanEmail)) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_EMAIL',
+          message: 'Enter a valid email address.',
+        });
+        return;
+      }
+      if (!authService.resendVerificationEmail) {
+        res.status(503).json({
+          ok: false,
+          code: 'VERIFICATION_RESEND_UNAVAILABLE',
+          message: 'Email verification resend is temporarily unavailable.',
+        });
+        return;
+      }
+
+      const now = Date.now();
+      if (resendCooldowns.size > 5000) {
+        for (const [key, expiresAt] of resendCooldowns.entries()) {
+          if (expiresAt <= now) resendCooldowns.delete(key);
+        }
+      }
+      const key = crypto.createHash('sha256').update(cleanEmail).digest('hex');
+      const until = resendCooldowns.get(key) ?? 0;
+      if (until > now) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((until - now) / 1000));
+        res.set('Retry-After', String(retryAfterSeconds));
+        res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          retryAfterSeconds,
+          message: `Please wait ${retryAfterSeconds}s before requesting another verification email.`,
+        });
+        return;
+      }
+
+      const redirectOrigin = resolveRequestOrigin(req, config);
+      const result = await authService.resendVerificationEmail(cleanEmail, redirectOrigin);
+      if (result.ok) {
+        resendCooldowns.set(key, Date.now() + RESEND_COOLDOWN_MS);
+      }
+      res.status(result.statusCode).json(result);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.post(
+    '/api/auth/onboarding',
+    requirePermission((p) => p.tokenVerified === true, 'Authentication required.'),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        if (principal.status !== 'Active' || !principal.needsOnboarding) {
+          res.status(409).json({
+            ok: false,
+            code: 'ONBOARDING_ALREADY_COMPLETED',
+            message: 'Onboarding has already been completed for this account.',
+          });
+          return;
+        }
+
+        const existing = await db.getUserProfileById(principal.id);
+        if (
+          existing &&
+          (existing.role !== UserRole.CLIENT ||
+            existing.status !== 'Active' ||
+            (existing.phone || '').replace(/\D/g, '').length > 0)
+        ) {
+          res.status(409).json({
+            ok: false,
+            code: 'ONBOARDING_ALREADY_COMPLETED',
+            message: 'Onboarding has already been completed for this account.',
+          });
+          return;
+        }
+
+        const body = (req.body ?? {}) as {
+          role?: unknown;
+          name?: unknown;
+          phone?: unknown;
+          company?: unknown;
+          reraNumber?: unknown;
+        };
+        const rawRoleStr = typeof body.role === 'string' ? body.role.trim().toLowerCase() : '';
+        const requestedRole = normalizeRole(body.role);
+        if (!isAllowedPublicRegistrationRole(requestedRole)) {
+          res.status(403).json({
+            ok: false,
+            code: 'PRIVILEGE_ESCALATION_BLOCKED',
+            message: 'Internal Admin and Staff roles cannot be selected during onboarding.',
+          });
+          return;
+        }
+        if (!rawRoleStr || !VALID_PUBLIC_ROLE_INPUTS.has(rawRoleStr)) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_ROLE',
+            message: 'Select a valid account role to continue.',
+          });
+          return;
+        }
+
+        const cleanName = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
+        const phoneDigits = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '').slice(-10) : '';
+        const cleanCompany = typeof body.company === 'string' ? body.company.trim().slice(0, 140) : '';
+        const needsCompany =
+          requestedRole === UserRole.BROKER || requestedRole === UserRole.DEVELOPER;
+        const cleanRera =
+          needsCompany && typeof body.reraNumber === 'string'
+            ? body.reraNumber.trim().slice(0, 60)
+            : '';
+
+        if (cleanName.length < 2) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_NAME',
+            message: 'Enter your full name to complete setup.',
+          });
+          return;
+        }
+        if (phoneDigits.length !== 10 || !/^[6-9]\d{9}$/.test(phoneDigits)) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_PHONE',
+            message: 'Enter a valid 10-digit Indian mobile number.',
+          });
+          return;
+        }
+        if (needsCompany && cleanCompany.length < 2) {
+          res.status(400).json({
+            ok: false,
+            code: 'COMPANY_REQUIRED',
+            message: `Enter your ${requestedRole === UserRole.DEVELOPER ? 'company or developer' : 'firm or brokerage'} name.`,
+          });
+          return;
+        }
+
+        const needsApproval =
+          requestedRole === UserRole.OWNER ||
+          requestedRole === UserRole.BROKER ||
+          requestedRole === UserRole.DEVELOPER;
+        const nextStatus: AccountStatus = needsApproval ? 'Pending Approval' : 'Active';
+
+        const profileInput = {
+          userId: principal.id,
+          email: existing?.email ?? principal.email,
+          name: cleanName,
+          phone: phoneDigits,
+          role: requestedRole,
+          status: nextStatus,
+          company: cleanCompany || undefined,
+          reraNumber: cleanRera || undefined,
+        };
+
+        let saved: UserProfileRecord | null = null;
+        if (existing) {
+          if (!db.completeUserOnboarding) {
+            res.status(503).json({
+              ok: false,
+              code: 'ONBOARDING_UNAVAILABLE',
+              message: 'Onboarding could not be completed right now. Please try again shortly.',
+            });
+            return;
+          }
+          saved = await db.completeUserOnboarding(profileInput);
+          if (!saved) {
+            res.status(409).json({
+              ok: false,
+              code: 'ONBOARDING_ALREADY_COMPLETED',
+              message: 'Onboarding has already been completed for this account.',
+            });
+            return;
+          }
+        } else {
+          const inserted = await db.upsertUserProfile(profileInput);
+          saved = inserted ? await db.getUserProfileById(principal.id) : null;
+          if (!saved) {
+            res.status(503).json({
+              ok: false,
+              code: 'ONBOARDING_SAVE_FAILED',
+              message: 'Could not save your profile right now. Please try again.',
+            });
+            return;
+          }
+        }
+
+        const updatedPrincipal = {
+          ...principal,
+          name: saved.name,
+          phone: saved.phone,
+          role: normalizeRole(saved.role),
+          status: saved.status,
+          company: saved.company,
+          reraNumber: saved.reraNumber,
+          needsOnboarding: false,
+        };
+
+        await db.recordAuditLog({
+          actorId: updatedPrincipal.id,
+          actorEmail: updatedPrincipal.email,
+          actorRole: updatedPrincipal.role,
+          action: 'ONBOARDING_COMPLETED',
+          resourceType: 'user_profile',
+          resourceId: updatedPrincipal.id,
+          metadata: {
+            role: updatedPrincipal.role,
+            status: updatedPrincipal.status,
+            company: updatedPrincipal.company ?? null,
+            reraNumber: updatedPrincipal.reraNumber ?? null,
+          },
+        });
+        await db.recordAuditLog({
+          actorId: updatedPrincipal.id,
+          actorEmail: updatedPrincipal.email,
+          actorRole: updatedPrincipal.role,
+          action: 'NEW_USER_REGISTRATION_NOTIFICATION',
+          resourceType: 'admin_notification',
+          resourceId: updatedPrincipal.id,
+          metadata: {
+            role: updatedPrincipal.role,
+            status: updatedPrincipal.status,
+            name: updatedPrincipal.name,
+            notifyChannel: 'admin_inbox',
+          },
+        });
+
+        res.json({
+          ok: true,
+          message: needsApproval
+            ? `Profile saved as ${updatedPrincipal.role}. Your account is pending TLC verification.`
+            : `Welcome ${updatedPrincipal.name}! Your account is ready.`,
+          data: { principal: updatedPrincipal },
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
 
   app.patch(
     '/api/auth/profile',
