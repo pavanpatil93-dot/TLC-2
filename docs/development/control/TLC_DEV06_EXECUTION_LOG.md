@@ -47,3 +47,15 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
 2. Re-gate PR #230 and PR #272 after rebase onto `7dfed58`.
 3. Verify Render auto-deployment of `7dfed58` on `https://www.theleasingcompany.in`.
 
+---
+
+## DEV06-20261223T1940Z-OVERNIGHT-P001 — Overnight Beta Launch Cycles 01–04
+
+* **Prompt:** `TLC-OVERNIGHT-BETA-LAUNCH-P001` · **Main SHA:** `7dfed58` → `0070aaf` (PR #274)
+* **Overall (21-segment):** 61.9% → **63.1%** (+1.2 pp, SEG-06 50% → 75% via server-side developer project-access isolation PR #274)
+* **Merged:** PR #274 (`aa743ce` → `0070aaf`, 11/11 CI pass).
+* **Opened:** PR #276 (`dev01/tlc-dev01-p006-p0-intake-gates-20261223`, `6226930` — needs rebase on `0070aaf`).
+* **Production verified:** `https://www.theleasingcompany.in` HTTP 200, DB connected (`cphnghmxnylcmpusmnvl`), 46 properties, 423 projects, `/api/public/properties/:code` HTTP 401; live bundle still `assets/index-BcfXR26Q.js` (`5d3f7d2`), `/api/broker-network/collaborations` = 404 (Render has not yet promoted `16f2f8e`/`7dfed58`/`0070aaf`).
+* **Overnight automation:** `TLC-DEV06-AUTO` configured for `CRON_TZ=Asia/Kolkata 0 2,4,6,7 * * *` with hard stop at `2026-12-24 07:30 IST`.
+
+

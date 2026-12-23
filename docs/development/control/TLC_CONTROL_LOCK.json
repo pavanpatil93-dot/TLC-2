@@ -7,17 +7,19 @@
     "run_id": null,
     "started_at": null,
     "expires_at": null,
-    "last_completed_run_id": "DEV06-20261223T1920Z-CONNECT-P002",
-    "last_completed_at": "2026-12-23T19:25:00Z",
-    "last_fingerprint": "main=7dfed58|merged=273,231|open=274,272,233,230,223|residential=0%",
-    "mode_of_last_run": "integration-controller (merged #273, #231; no deploy; no live DDL)"
+    "last_completed_run_id": "DEV06-20261223T1940Z-OVERNIGHT-P001",
+    "last_completed_at": "2026-12-23T19:40:00Z",
+    "last_fingerprint": "main=0070aaf|merged=273,231,274|open=276,272,233,230,223|residential=0%",
+    "overnight_launch_completed": false,
+    "overnight_stop_deadline_ist": "2026-12-24T07:30:00+05:30",
+    "mode_of_last_run": "overnight-beta-launch-controller (merged #274; opened #276; scheduled 02/04/06/07 IST)"
   },
   "baseline": {
     "previous_reported_percent": 59.5,
     "revised_baseline_v1_1_percent": 56.0,
-    "current_overall_percent": 61.9,
+    "current_overall_percent": 63.1,
     "residential_workstream_percent": 0.0,
-    "delta_pp_this_cycle": 5.9,
+    "delta_pp_this_cycle": 1.2,
     "source": "21-segment arithmetic mean under TLC-CONNECT-MASTER-V1.1 (0/25/50/75/100 evidence scale)"
   },
   "protected_branches": [
