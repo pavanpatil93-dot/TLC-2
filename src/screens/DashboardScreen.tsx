@@ -48,7 +48,8 @@ import { PropertyCard } from '../components/PropertyCard';
 import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { InstallAppButton } from '../components/InstallAppButton';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
-import { matchProjectForProperty, resolveProjectPageMedia } from '../utils/projectMedia';
+import { buildPublicDirectoryEntries } from '../utils/projectDirectoryClassifier';
+import { resolveProjectPageMedia } from '../utils/projectMedia';
 import { matchesPublicSearch } from '../utils/publicPropertySearch';
 import { makePublicSearchSnapshot, serializePublicSearch } from '../utils/publicSearchUrl';
 import { deriveCascade, EMPTY_CASCADE, chooseType, chooseTransaction, chooseLocation, publicAvailableRows, type Cascade, type PropertyType, type Transaction, type FitOut } from '../utils/homeSearchCascade';
@@ -340,18 +341,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   );
 
   const featuredProjects = useMemo(() => {
-    const commercialProjects = projects.filter(p => p.division === 'Commercial' && p.verificationStatus === 'Developer Verified');
-    const counts = new Map<string, number>();
-    for (const property of browsableProps) {
-      if (property.availabilityStatus !== AvailabilityStatus.AVAILABLE) continue;
-      const project = matchProjectForProperty(property, commercialProjects);
-      if (project) counts.set(project.id, (counts.get(project.id) || 0) + 1);
-    }
-    return commercialProjects.map(project => ({ project, count: counts.get(project.id) || 0 }))
-      .filter(item => item.count > 0)
-      .sort((a, b) => b.count - a.count || a.project.officialName.localeCompare(b.project.officialName))
+    return buildPublicDirectoryEntries(projects, browsableProps, centralMediaLibrary, false)
+      .availableProjects
       .slice(0, 6)
-      .map(item => ({...item, photo: resolveProjectPageMedia(item.project, centralMediaLibrary, false).coverPhoto }));
+      .map((entry) => ({
+        project: entry.project,
+        count: entry.telemetry.totalUnits,
+        photo: resolveProjectPageMedia(entry.project, centralMediaLibrary, false).coverPhoto,
+      }));
   }, [projects, browsableProps, centralMediaLibrary]);
 
   const locationCounts = useMemo(() => [...new Set([...PRIORITY_LOCATIONS, ...CANONICAL_PUNE_LOCATIONS])].map(location => ({
@@ -933,7 +930,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       </section>
       <section aria-label="Commercial projects" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">
-          <div><h2 className="text-lg sm:text-xl font-bold">Commercial projects in Pune</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Developer-verified projects with available published units.</p></div>
+          <div><h2 className="text-lg sm:text-xl font-bold">Commercial projects in Pune</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Verified commercial buildings with available published units.</p></div>
           <button type="button" onClick={() => setRoute('projects')} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[#B84514] dark:text-[#F48A5D]">All projects <ArrowRight className="w-4 h-4"/></button>
         </div>
         {featuredProjects.length ? <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">{featuredProjects.map(({project,count,photo}) => <button key={project.id} type="button" onClick={() => openProjectPage(project)} className="group flex flex-col min-w-0 text-left rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] overflow-hidden hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]">

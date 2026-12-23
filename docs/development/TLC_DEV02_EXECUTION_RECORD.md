@@ -214,3 +214,47 @@
 2. **Render Production Smoke (`www.theleasingcompany.in`):** After merge/deploy, verify live homepage, `/properties`, `/projects`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
 3. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
 4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+
+---
+
+## Run `TLC-DEV02-P007` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P007-20261224`
+- **Base `main` SHA:** `f59b578` (`Merge pull request #275 from pavanpatil93-dot/dev5/master-integration-20261224`, which consolidated and merged PR `#230` `b5f1a89` alongside `#274`, `#277`, `#278`, and `#272` into `main`)
+- **Branch:** `dev02/tlc-dev02-p007-20261224` (Issue `#258`)
+- **Status:** Branched cleanly from latest `origin/main` (`f59b578`), fixed the root P0 commercial project suppression bug hiding live-inventory `Portal Listed` projects (including `Gera Imperium Alpha` `prj-cp-0197` with 29 units) from both the Project Directory and Homepage `featuredProjects`, and expanded Q032 Commercial Services tracks from 11 to 14 categories.
+
+### Completed Work
+1. **Verified `PR #230` (`TLC-DEV02-P002..P006`) Consolidation onto `main` (`f59b578`):**
+   - `PR #275` (`f59b578`) merged all prior DEV02 deliverables (`b5f1a89`) into `main` (`Share on WhatsApp` rail alignment, mobile acceptance fixes, Flex/Services `/api/enquiries` routing, detail/drawer approximate map privacy, and direct public routes).
+2. **Fixed Live-Inventory `Portal Listed` Project Suppression & Empty Homepage Featured Projects (`src/utils/projectDirectoryClassifier.ts`, `src/screens/DashboardScreen.tsx`):**
+   - Audited live `/api/projects` (`423` projects) + `/api/properties/public` (`46` properties) and verified `Developer Verified count === 0` in live data while `10` `Portal Listed` commercial projects hold all `46` verified public units. Previously, `classifyDirectoryProjects()` suppressed `Gera Imperium Alpha` (`prj-cp-0197`, 29 units), `Riverdale Grand` (`prj-cp-0371`, 1 unit), and `Santiago Skyworld` (`prj-cp-0412`, 1 unit) due to generic Master Sheet `developerName` (`Pune Real Estate Developer`), and `DashboardScreen.tsx` `featuredProjects` returned `0` projects because it required `verificationStatus === 'Developer Verified'`.
+   - Scoped `invalidDev && proj.verificationStatus !== 'Developer Verified'` suppression in `classifyDirectoryProjects()` to zero-inventory records (`linkedCount === 0`), preserving Cycle 3 placeholder/junk/duplicate/review suppression and `safeDeveloperName: null` / `safeReraNumber: null` sanitization while restoring all `10` live-inventory commercial projects (`0` suppressed live-unit projects).
+   - Updated `DashboardScreen.tsx` `featuredProjects` to reuse `buildPublicDirectoryEntries(projects, browsableProps, centralMediaLibrary, false).availableProjects` instead of filtering on `Developer Verified` only.
+3. **Completed Blueprint Q032 Commercial Services Categories (`src/utils/deskEnquiryTargets.ts`, `tests/dev02-p002.test.ts`):**
+   - Added explicit Q032 service tracks and categories for `Construction & Base-Build` (`track-construction`), `Tax, RERA & Valuation` (`track-tax`), and `Media & 3D Walkthroughs` (`track-media`), bringing `SERVICE_TRACKS` to `14` server-allowlisted tracks under `resolveDeskEnquiryTarget` (`TLC-SERVICE`).
+4. **Regression Coverage (`tests/dev02-p007.test.ts`, `package.json`):**
+   - Added `tests/dev02-p007.test.ts` covering `Portal Listed` live-inventory project eligibility vs zero-unit generic suppression, `DashboardScreen` `buildPublicDirectoryEntries` integration, Q032 tracks `track-construction`/`track-tax`/`track-media`, and `StickyEnquiryBookingRail`/mobile test alignment; wired into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 74/74, `test:ai` 38/38, `test:dev-handoff` 36/36, `tsc --noEmit`, `vite build`): verified on `dev02/tlc-dev02-p007-20261224`.
+- Live read-only snapshot check against `https://tlc-pune.onrender.com/api/projects` + `/api/properties/public` via `buildPublicDirectoryEntries`: `423` commercial projects, `100` public eligible, `10` available projects (`prj-cp-0197` eligible with `29` units, `safeDev: null`, `safeRera: null`), `0` suppressed projects with live units.
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): not runnable locally (WindowsApps Python/Playwright sandbox restriction); queued for GitHub Actions CI on the `TLC-DEV02-P007` PR.
+
+### Segment-Wise Status (`TLC-DEV02-P007`)
+| Segment / Area | Baseline (`P006`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (fixed live `featuredProjects`) | Prior DEV02 UI merged on `main` (`f59b578`); `TLC-DEV02-P007` fixes live Homepage `featuredProjects` (`buildPublicDirectoryEntries`); awaiting P007 PR merge & Render deploy/live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier | Integrated on `main` (`f59b578`); awaiting Render deploy & live smoke (`100%`) |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (restored 31 units' projects) | Integrated on `main` (`f59b578`); `TLC-DEV02-P007` restores `Gera Imperium Alpha` (`29` units), `Riverdale Grand`, `Santiago Skyworld` in directory; awaiting P007 PR merge & live acceptance |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier | Mobile CI green on `f59b578`, PWA 72/72 green; awaiting Render deploy & physical-device PWA install check |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` + rights-cleared commercial videos |
+| 14 Flex Coworking | 50% | 75% | **+25%** | `TLC-FLEX` enquiry routing + furnishing/seat filtering merged onto `main` (`f59b578`); awaiting Render deploy & live acceptance (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 50% | 50% | +0% tier | Approximate-pin privacy integrated on `main` (`f59b578`); P3 heatmap/transit layers pending |
+| 20 Services Marketplace | 50% | 75% | **+25%** | `TLC-SERVICE` enquiry routing + 11 tracks merged onto `main` (`f59b578`); `TLC-DEV02-P007` adds Construction, Tax/RERA/Valuation, and Media/3D Walkthroughs (`14` tracks); awaiting P007 PR merge & live acceptance (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Merge `TLC-DEV02-P007` PR via DEV5/Operator:** Confirm all GitHub Actions checks pass on `dev02/tlc-dev02-p007-20261224` and merge cleanly into `main`. Also close superseded open PR `#217` (`dev2/auto-cycle`).
+2. **Render Production Smoke (`www.theleasingcompany.in`):** After Render deploys `main` (`f59b578` + `TLC-DEV02-P007`), verify live Homepage `featuredProjects`, `/projects` (confirming `Gera Imperium Alpha` appears), `/properties`, `/flex`, `/services`, `/compare`, `/saved`, `/calculators`, `/intelligence`, and PWA installability (`75% -> 100%`).
+3. **Shorts Activation Blocker (`Segment 13`):** Blocked on founder-approved live Supabase migration `20261219100000_tlc_shorts_persistence.sql` and rights-cleared commercial videos.
+4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.

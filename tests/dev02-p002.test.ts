@@ -37,7 +37,7 @@ const activeClient: AuthenticatedPrincipal = {
   authProvider: 'email',
 };
 
-test('resolveDeskEnquiryTarget allowlists Flex and all 11 Commercial Service tracks with server-owned titles', () => {
+test('resolveDeskEnquiryTarget allowlists Flex and all 14 Commercial Service tracks with server-owned titles', () => {
   const flex = resolveDeskEnquiryTarget(FLEX_DESK_TARGET_ID, FLEX_DESK_CODE, 'Pune');
   assert.deepEqual(flex, {
     propertyId: 'flex-desk-request',
@@ -46,10 +46,13 @@ test('resolveDeskEnquiryTarget allowlists Flex and all 11 Commercial Service tra
     location: 'Pune',
   });
 
-  assert.equal(SERVICE_TRACKS.length, 11);
+  assert.equal(SERVICE_TRACKS.length, 14);
   assert.ok(SERVICE_TRACKS.some((t) => t.category === 'Architecture & Turnkey Design'));
+  assert.ok(SERVICE_TRACKS.some((t) => t.category === 'Construction & Base-Build'));
+  assert.ok(SERVICE_TRACKS.some((t) => t.category === 'Tax, RERA & Valuation'));
   assert.ok(SERVICE_TRACKS.some((t) => t.category === 'Security & Surveillance'));
   assert.ok(SERVICE_TRACKS.some((t) => t.category === 'Signage & Branding'));
+  assert.ok(SERVICE_TRACKS.some((t) => t.category === 'Media & 3D Walkthroughs'));
 
   for (const track of SERVICE_TRACKS) {
     const resolved = resolveDeskEnquiryTarget(track.id, SERVICE_DESK_CODE, 'Mumbai');
