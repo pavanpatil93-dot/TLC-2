@@ -3,24 +3,21 @@ import json, re, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
-LIVE = 'https://tlc-pune.onrender.com'
-def read(path):
-    with urllib.request.urlopen(LIVE + path, timeout=90) as r:
-        return json.load(r)
-inventory = read('/api/properties/public')
-projects = read('/api/projects')
-gia = read('/api/public/projects/prj-cp-0197')
-assert gia.get('ok') and gia.get('project', {}).get('id') == 'prj-cp-0197' and gia.get('properties') and gia.get('centralMedia')
-assert inventory.get('ok') and len(inventory.get('items', [])) > 0
-assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
-# Fixture normalisation: production record prj-cp-0197 currently carries placeholder
-# developer/RERA values, which the public classifier correctly suppresses. The browser
-# acceptance below exercises UI behaviour (search, naming, routing), so we supply a
-# classifier-eligible fixture identity for that one project. Assertions are unchanged.
-for _p in [*projects.get('projects', []), gia.get('project', {})]:
-    if _p.get('id') == 'prj-cp-0197':
-        _p['developerName'] = 'Fixture Developer Pvt Ltd'
-        _p['reraNumber'] = 'P52100000000'
+# Fixed, version-controlled fixture (tests/fixtures/project-directory.fixture.json).
+# No production requests: eligibility rules are exercised deterministically with
+# positive (eligible) and negative (placeholder developer, residential, no media) projects.
+import pathlib
+FX = json.loads((pathlib.Path(__file__).parent / 'fixtures' / 'project-directory.fixture.json').read_text())
+GIA_PROJECT = FX['giaProject']
+POSITIVES = [p['officialName'] for p in FX['positives']]
+NEGATIVES = [p['officialName'] for p in FX['negatives']]
+ALL_PROPS = FX['giaProperties'] + FX['positiveProperties']
+inventory = dict(ok=True, items=ALL_PROPS, count=len(ALL_PROPS))
+projects = dict(ok=True, projects=[GIA_PROJECT, *FX['positives'], *FX['negatives']],
+                count=1 + len(FX['positives']) + len(FX['negatives']), centralMediaLibrary=FX['mediaLibrary'])
+gia = dict(ok=True, project=GIA_PROJECT, centralMedia=FX['giaMedia'], properties=FX['giaProperties'])
+assert gia['project']['id'] == 'prj-cp-0197' and gia['properties'] and gia['centralMedia']
+assert inventory['items'] and len(POSITIVES) >= 2 and len(NEGATIVES) >= 3
 for _ in range(40):
     try:
         urllib.request.urlopen(LOCAL, timeout=2).close()
@@ -78,6 +75,14 @@ with sync_playwright() as p:
         expect(cards.first).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Mobile card overflow'
         search = page.get_by_role('searchbox', name='Search project, developer, locality or RERA number')
+        # Positive: eligible fixture projects are listed. Negative: incomplete/restricted ones never are.
+        for name in POSITIVES:
+            search.fill(name)
+            expect(page.get_by_role('button', name='Open ' + name + ' project page', exact=True)).to_be_visible()
+        for name in NEGATIVES:
+            search.fill(name)
+            expect(page.get_by_role('button', name='Open ' + name + ' project page', exact=True)).to_have_count(0)
+            expect(page.get_by_role('heading', name='No matching commercial projects')).to_be_visible()
         search.fill('Gera Imperium Alpha')
         cover = page.get_by_role('button', name='Open Gera Imperium Alpha project page', exact=True)
         expect(cover).to_be_visible()
