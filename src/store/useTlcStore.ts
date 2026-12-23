@@ -519,6 +519,7 @@ interface TlcContextValue {
   clearPasswordRecoverySession: () => void;
   inventoryLoading?: boolean;
   inventoryLoadError: string | null;
+  authHydrating?: boolean;
   signInWithEmail: (
     email: string,
     passwordOrPin: string,
@@ -637,6 +638,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [passwordRecoverySession, setPasswordRecoverySession] =
     useState<PasswordRecoverySession | null>(null);
   const [inventoryLoading,setInventoryLoading] = useState(true);
+  const [authHydrating, setAuthHydrating] = useState(true);
   const workspaceRequest = useRef(0);
   const adminSummaryRequest = useRef(0);
   const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
@@ -1337,13 +1339,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
-      if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
-      const sessionGeneration = getSessionGeneration();
-      const restored = await restoreSession();
-      if (!active || sessionGeneration !== getSessionGeneration()) return;
-      const principal = restored.data?.data?.principal;
-      if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
-      else await refreshLiveWorkspace(false);
+      try {
+        if (extractPasswordRecoveryFromWindow()) {
+          await refreshLiveWorkspace(false);
+          return;
+        }
+        const sessionGeneration = getSessionGeneration();
+        const restored = await restoreSession();
+        if (!active || sessionGeneration !== getSessionGeneration()) return;
+        const principal = restored.data?.data?.principal;
+        if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
+        else await refreshLiveWorkspace(false);
+      } catch {
+        if (active) setInventoryLoading(false);
+      } finally {
+        if (active) setAuthHydrating(false);
+      }
     };
     void bootstrap();
     return () => { active = false; };
@@ -3163,6 +3174,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearPasswordRecoverySession,
         inventoryLoading,
         inventoryLoadError,
+        authHydrating,
         signInWithEmail,
         sendMobileOtp,
         verifyMobileOtp,

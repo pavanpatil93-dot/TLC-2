@@ -1,5 +1,22 @@
 # TLC DEV03 Execution Log
 
+## Run: `TLC-DEV03-P003A` — Integration Handover to DEV06 (2026-12-23 IST)
+
+- **PR:** `#231` (`dev03/tlc-dev03-p003-20261223`), reconciled with latest `origin/main` `b269a01` (`PR #229`).
+- **Integration Reconciliations:**
+  - Merged `origin/main` (`b269a01`, PR `#229`) into `dev03/tlc-dev03-p003-20261223`, resolving 3 merge conflicts in `src/screens/RoleDashboardScreen.tsx` while preserving both searchable `sortedClaimProjects` and PR `#229` loading/error states, `ErrorBoundary`, `{ok, data}` unwrapping, and email-first login (`src/components/AuthModal.tsx`).
+  - Resolved `p0` CI failure (`tests/release-http-gate.test.mjs` `legacy areas and composite addresses never become public floor labels`) and brought in PR `#229`'s mobile browser test fixes.
+- **Duplicate Brokerage Migration Coordination (DEV01):**
+  - Both `supabase/migrations/20261219093000_crm_brokerage_ledger.sql` (canonical, includes `idx_tlc_crm_deal_audit_deal` + rollback notes) and `supabase/migrations/20261219100000_crm_brokerage_ledger.sql` are on `main` (`CREATE TABLE IF NOT EXISTS`). Recommended to DEV01: keep `20261219093000` as canonical and archive/remove `20261219100000` in a DEV01-coordinated cleanup without modifying production.
+- **Business Rules & Persistence Verification:**
+  - Verified server-side RBAC and persistence for `Closed Won` / `Closed Lost` (`400` receipt lock on `Closed Lost`), 6 site visit statuses (`Scheduled`, `Confirmed`, `Rescheduled`, `Completed`, `Cancelled`, `No Show`), and `/api/crm/communications` (`Share Initiated` + broker isolation).
+  - Verified approved broker quota (`DEFAULT_BROKER_FREE_LISTING_LIMIT = 10`, `paidSlotsEnabled: false`), 50:50 joint-deal split, 20% external referral from TLC share, and 7-working-day settlement gate. No unapproved policy changes detected.
+- **PR Governance:**
+  - Confirmed `PR #214` (`50d5dc9`) is **100% superseded** by `PR #231` (safe to close).
+  - Preserved `PR #221` (`development/tlc-auth-001`) untouched for separate permission-policy review.
+
+---
+
 ## Run: `TLC-DEV03-P003` (2026-12-23 IST)
 
 - **Baseline `main` SHA:** `cc36996` (latest GitHub `main`, post PR `#212`, `#220`, `#222`, `#224`–`#228`, and project governance updates)

@@ -134,12 +134,16 @@ export const AdminProjectManagementWorkspace: React.FC<
   const workspaceProjects = useMemo(() => {
     if (!capabilities.isDeveloperMode) return projects;
     if (assignedProjects) return assignedProjects;
-    return projects.filter((p) =>
-      Array.isArray(p.authorizedAccountIds)
-        ? p.authorizedAccountIds.includes(activeAccount.id)
-        : p.developerName.toLowerCase().includes((activeAccount.company || '').toLowerCase())
-    );
-  }, [capabilities.isDeveloperMode, assignedProjects, projects, activeAccount.id, activeAccount.company]);
+    return projects.filter((p) => {
+      const candidate = p as DirectoryProject & { submittedById?: string; developerId?: string };
+      return (
+        (Array.isArray(candidate.authorizedAccountIds) &&
+          candidate.authorizedAccountIds.includes(activeAccount.id)) ||
+        candidate.submittedById === activeAccount.id ||
+        candidate.developerId === activeAccount.id
+      );
+    });
+  }, [capabilities.isDeveloperMode, assignedProjects, projects, activeAccount.id]);
 
   const enrichedRows = useMemo(
     () => buildEnrichedAdminProjectRows(workspaceProjects, properties, centralMediaLibrary),
@@ -1415,7 +1419,7 @@ export const AdminProjectManagementWorkspace: React.FC<
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-lg bg-[#F4F2EE] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] grid place-items-center text-[10px] font-bold text-[#646D72] shrink-0">
-                        {row.project.officialName.slice(0, 2).toUpperCase()}
+                        {(row.project.officialName || 'PR').slice(0, 2).toUpperCase()}
                       </div>
                     )}
                     <div className="space-y-0.5 min-w-0">
