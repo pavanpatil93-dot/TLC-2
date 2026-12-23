@@ -157,3 +157,38 @@ export function getRoleCategory(role: UserRole): ServerRoleCategory {
   if (role === UserRole.CLIENT) return 'client';
   return 'guest';
 }
+
+const RESIDENTIAL_EXCHANGE_STAFF_ROLES = new Set<UserRole>([
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.RESIDENTIAL_MANAGER,
+]);
+
+export interface ResidentialProfileVerification {
+  verificationStatus?: string;
+  accessStatus?: string;
+}
+
+export const RESIDENTIAL_EXCHANGE_ROBOTS_HEADER = 'noindex, nofollow, noarchive';
+
+/**
+ * TLC-CONNECT-MASTER-V1.1 R-01 (Rules 35-37):
+ * Private Residential Exchange is strictly restricted to active, token-verified
+ * authorized staff (Super Admin, Admin, Residential Manager) or verified active
+ * Brokers / Developers. Zero public, guest, client, owner, or SEO exposure.
+ */
+export function canAccessResidentialExchange(
+  principal: Pick<AuthenticatedPrincipal, 'id' | 'role' | 'status' | 'tokenVerified'> | null | undefined,
+  verifiedProfile?: ResidentialProfileVerification | null,
+): boolean {
+  if (!principal || principal.tokenVerified !== true) return false;
+  if (principal.status !== 'Active' || !principal.id?.trim()) return false;
+  if (RESIDENTIAL_EXCHANGE_STAFF_ROLES.has(principal.role)) return true;
+  if (principal.role === UserRole.BROKER || principal.role === UserRole.DEVELOPER) {
+    return (
+      verifiedProfile?.verificationStatus === 'Verified' &&
+      verifiedProfile?.accessStatus === 'Active'
+    );
+  }
+  return false;
+}

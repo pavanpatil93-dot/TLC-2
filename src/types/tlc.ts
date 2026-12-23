@@ -388,6 +388,26 @@ export interface CrmBrokeragePayment {
   side?: 'Owner' | 'Client';
 }
 
+export type BrokerageCommissionModel = 'STANDARD' | 'JOINT_50_50' | 'CONNECTOR_FLEX';
+
+export interface ConnectorCommissionTerms {
+  agreedTlcPercent: number;
+  collectionMode: 'INDIVIDUAL_BROKER' | 'TLC_CENTRALIZED';
+  listingBrokerBrokerageInr: number;
+  cooperatingBrokerBrokerageInr: number;
+  listingBrokerCollected?: boolean;
+  cooperatingBrokerCollected?: boolean;
+}
+
+export interface ConnectorCommissionSummary extends ConnectorCommissionTerms {
+  listingBrokerReceivableInr: number;
+  cooperatingBrokerReceivableInr: number;
+  totalTlcReceivableInr: number;
+  settlementWindowWorkingDays: number;
+  listingBrokerDue: boolean;
+  cooperatingBrokerDue: boolean;
+}
+
 export interface CrmDealItem {
   id: string;
   leadId?: string;
@@ -400,6 +420,9 @@ export interface CrmDealItem {
   dealValue: number; // monthly rent or outright sale price
   brokerageAmount: number;
   gstIncluded: boolean;
+  commissionModel?: BrokerageCommissionModel;
+  connectorTerms?: ConnectorCommissionTerms;
+  connectorSplit?: ConnectorCommissionSummary;
   /** Reconciled receipts only: stage changes never imply money received. */
   payments?: CrmBrokeragePayment[];
   stage: CrmDealStage;
@@ -756,6 +779,7 @@ export interface BrokerClaimRequest {
   requesterEmail?: string;
   company?: string;
   reraNumber?: string;
+  contactSharingEnabled?: boolean;
   note?: string;
   otpVerified: boolean;
   requestedAt: string;

@@ -1,5 +1,47 @@
 # TLC DEV03 Execution Log
 
+## Run: `DEV03-20261223T2055Z` (`TLC-DEV03-P006`) — 2026-12-24 02:20–02:40 IST
+
+- **Baseline `origin/main` SHA:** `9e0c929` (`feat(golive): add beta priority tier filter, self-claim broker onboarding, and Residential Exchange migration (TLC-MASTER-DATA-GOLIVE-P003) (#278)`)
+- **Dedicated DEV03 Branch & Worktree:** `dev03/tlc-dev03-p005-20261224` at `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p005`
+- **Active Execution Check:** Confirmed `refs/tlc-locks/*` empty on `origin`, `TLC_CONTROL_LOCK.json` (`dev06/control-ledger`) in `idle` state, and no active local DEV03 processes or in-flight DEV03 CI runs.
+
+### Completed Work (Uncommitted / Pending Post-Edit Verification & PR)
+1. **Closed P0 Broker Self-Claim Security Defect (`B-07` from PR `#278` `9e0c929`) (`server/app.ts`, `src/types/tlc.ts`, `src/lib/apiClient.ts`):**
+   - Bound `POST /api/brokers/claim-self` strictly to the authenticated caller's verified `principal.phone` (`tokenVerified === true`), failing closed with `400 VERIFIED_PHONE_REQUIRED` when absent/invalid and `403 PHONE_MISMATCH` if `body.phone` differs from `principal.phone`.
+   - Blocked cross-account takeover of pending claims (`409`) and stopped pre-approval mutation of live `company`, `email`, `reraNumber`, `contactSharingEnabled`, and `verificationStatus` (`Verified` stays `Verified`; proposed updates are staged inside `claimRequest` and applied only upon Admin approval in `PATCH /api/admin/brokers/:id/claim`).
+   - Replaced hardcoded `otpVerified: true` with `principal.authProvider === 'otp'` and restricted the response to `{ id, claimStatus, verificationStatus }` to eliminate directory enumeration.
+   - Added `tlcApi.claimSelfBroker()` in `src/lib/apiClient.ts`.
+2. **Wired TLC Connector 10%–25% Flexible Commission Into Brokerage Ledger API & UI (`P1-02`, Rules 03/04/15/16) (`server/brokerageLedgerPostgres.ts`, `server/brokerageLedgerRoute.ts`, `src/screens/DealPipelineScreen.tsx`, `src/lib/apiClient.ts`, `src/types/tlc.ts`):**
+   - Added `computeConnectorSplitSummary()` in `server/brokerageLedgerPostgres.ts` and hydrated `commissionModel`, `connectorTerms`, and `connectorSplit` from `tlc_crm_deal_audit.details` JSONB in `mapDealRow()` (zero DDL changes required).
+   - Extended `POST /api/crm/deals` in `server/brokerageLedgerRoute.ts` to validate and persist `CONNECTOR_FLEX` deals (`10%–25%` agreed TLC %, `INDIVIDUAL_BROKER` | `TLC_CENTRALIZED`, separate listing & cooperating broker brokerages, 7-working-day settlement window, `Closed Lost` zeroing) while preserving existing 50:50 `calculateJointDealSplit()`.
+   - Added `PATCH /api/crm/deals/:dealId/connector-collection` (staff-only, blocked on `Closed Lost`) + `tlcApi.updateCrmDealConnectorCollection()` and wired `CONNECTOR_FLEX` creation, receivable cards, collection toggles, and LOI/Deal Sheet breakdown in `src/screens/DealPipelineScreen.tsx` (preserving `TLC Net Retained` staff gating).
+3. **Implemented Private Residential Exchange RBAC Policy (`R-01`, Rules 35–37) (`server/roles.ts`):**
+   - Added `canAccessResidentialExchange()` (fail-closed: requires `tokenVerified`, `Active` status, and either `SUPER_ADMIN` / `ADMIN` / `RESIDENTIAL_MANAGER` or a `Verified` + `Active` `BROKER` / `DEVELOPER`) and `RESIDENTIAL_EXCHANGE_ROBOTS_HEADER = 'noindex, nofollow, noarchive'`.
+4. **Regression Test Coverage (`tests/dev03-p005-security-connector-rbac.test.ts`, `package.json`):**
+   - Added HTTP & unit regression coverage for `B-07` (`POST /api/brokers/claim-self` + admin claim approval), `P1-02` (`CONNECTOR_FLEX` API, collection toggles, `Closed Lost` gating, PG row hydration, and UI contract), and `R-01` (`canAccessResidentialExchange`), and wired it into `npm run test:dev-handoff`.
+
+### Verification Results
+- **Baseline (`origin/main` @ `9e0c929` before edits):** `npm.cmd run build` **144/144 PASS** (`test:auth` 34/34, `test:projects` 70/70, `test:ai` 25/25, `test:dev-handoff` 15/15) + `tsc --noEmit` PASS + `vite build` PASS (`1745` modules, `33.05s`).
+- **Post-Final-Edit Tests:** **Blocked / Not Executed** — unsandboxed test runner invocation (`node --import tsx --test ...`) was denied by host permission check (`user denied permission to run command`). Post-edit `tsc --noEmit`, `vite build`, and regression tests MUST be run before merging.
+
+### Segment-Wise Status (Blueprint §10 / V1.1: `0/25/50/75/100` Evidence Scale)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (`+0 pp` on `main`; `R-01` `canAccessResidentialExchange` implemented on branch, awaiting post-edit test/build & PR merge)
+- `SEG-06` Broker & Owner Portals (+ Developer): `75%` -> `75%` (`+0 pp` on `main`; `B-07` `claim-self` P0 security fix implemented on branch, awaiting post-edit test/build & PR merge)
+- `SEG-08` Mandatory Login & Privacy Projection: `75%` -> `75%` (`+0 pp`; `B-07` closes `claim-self` phone enumeration oracle on branch)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `75%` -> `75%` (`+0 pp`; merged in PR `#231`, awaiting Render deploy of `main`)
+- `SEG-14` CRM Enquiries & Follow-ups: `75%` -> `75%` (`+0 pp`; merged in PR `#231`, awaiting Render deploy of `main`)
+- `SEG-15` CRM Site Visits: `50%` -> `50%` (`+0 pp`; awaiting live Supabase migration `#4`)
+- `SEG-16` CRM Brokerage Ledger & Deals: `75%` -> `75%` (`+0 pp` on `main`; `CONNECTOR_FLEX` 10%–25% route + PG hydration + UI implemented on branch, awaiting post-edit test/build & PR merge)
+- `P0-R` Residential Workstream: `0%` -> `0%` (`R-01` RBAC helper implemented on branch; routes/UI/live DB still pending)
+
+### Exact Blockers & Next Action
+- **Blocker 1 (Post-Edit Verification & Push):** Unsandboxed command execution (`node` / `git` outside workspace) requires permission approval; run `npm.cmd run build` + `tests/dev03-p005-security-connector-rbac.test.ts` on `dev03/tlc-dev03-p005-20261224`, commit, push branch, and open PR for DEV06/founder review (never merge/deploy independently).
+- **Blocker 2 (Render Deployment Lag):** Live `https://www.theleasingcompany.in` is still serving `5d3f7d2` (per DEV06 `02:00 IST` probe); merged PRs `#273`, `#231`, `#274`, `#277`, `#278` await Render promotion.
+- **Blocker 3 (Live Supabase Migrations):** Additive SQL migrations (`#3`–`#14`, including `20261219090000_crm_site_visits.sql`, `20261219093000_crm_brokerage_ledger.sql`, `20261223150000_broker_collaboration_and_disputes.sql`, `20261223201000_residential_exchange_aggregates.sql`) await founder/operator approval & `TLC_DATABASE_POOLER_URL` execution.
+
+---
+
 ## Run: `DEV03-20261223T1650Z` (`TLC-DEV03-P005`) — 2026-12-23 22:20–22:35 IST
 
 - **Baseline `origin/main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`)

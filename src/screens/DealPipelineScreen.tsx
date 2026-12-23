@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Plus, Printer, X } from 'lucide-react';
-import { CrmDealItem, CrmDealStage } from '../types/tlc';
+import {
+  BrokerageCommissionModel,
+  ConnectorCommissionSummary,
+  CrmDealItem,
+  CrmDealStage,
+} from '../types/tlc';
 import { BrokerageMath, formatIndianCurrency, formatIndianCurrencyFull } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
 import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../utils/brokerageLedger';
@@ -119,6 +124,11 @@ export const DealPipelineScreen: React.FC = () => {
   const [dealValue, setDealValue] = useState('');
   const [brokerageAmount, setBrokerageAmount] = useState('');
   const [brokerageSide, setBrokerageSide] = useState<'Owner' | 'Client' | 'Split'>('Owner');
+  const [commissionModel, setCommissionModel] = useState<BrokerageCommissionModel>('STANDARD');
+  const [connectorPercent, setConnectorPercent] = useState('15');
+  const [connectorCollectionMode, setConnectorCollectionMode] = useState<'INDIVIDUAL_BROKER' | 'TLC_CENTRALIZED'>('INDIVIDUAL_BROKER');
+  const [listingBrokerBrokerage, setListingBrokerBrokerage] = useState('');
+  const [cooperatingBrokerBrokerage, setCooperatingBrokerBrokerage] = useState('');
   const [coBrokerName, setCoBrokerName] = useState('');
   const [approvedExpenses, setApprovedExpenses] = useState('');
   const [hasExternalReferral, setHasExternalReferral] = useState(false);
@@ -186,12 +196,28 @@ export const DealPipelineScreen: React.FC = () => {
       return;
     }
     const val = Number(dealValue);
-    const brok = Number(brokerageAmount);
+    let brok = Number(brokerageAmount);
     if (!dealValue.trim() || !Number.isFinite(val) || val <= 0) {
       setLedgerError('Enter a positive deal value.');
       return;
     }
-    if (!brokerageAmount.trim() || !Number.isFinite(brok) || brok <= 0) {
+    const agreedPct = Number(connectorPercent);
+    const listingBrok = Number(listingBrokerBrokerage || 0);
+    const coopBrok = Number(cooperatingBrokerBrokerage || 0);
+    if (commissionModel === 'CONNECTOR_FLEX') {
+      if (!Number.isFinite(agreedPct) || agreedPct < 10 || agreedPct > 25) {
+        setLedgerError('Agreed TLC Connector % must be between 10% and 25%.');
+        return;
+      }
+      if (!Number.isFinite(listingBrok) || listingBrok < 0 || !Number.isFinite(coopBrok) || coopBrok < 0 || listingBrok + coopBrok <= 0) {
+        setLedgerError('Enter valid non-negative listing and cooperating broker brokerage amounts.');
+        return;
+      }
+      if (!brokerageAmount.trim() || !Number.isFinite(brok) || brok <= 0) {
+        brok = Math.round(((listingBrok + coopBrok) * agreedPct) / 100);
+      }
+    }
+    if (!Number.isFinite(brok) || brok <= 0) {
       setLedgerError('Enter a positive agreed brokerage amount.');
       return;
     }
@@ -205,8 +231,8 @@ export const DealPipelineScreen: React.FC = () => {
       return;
     }
     setLedgerError('');
-    const isJointDeal = brokerageSide === 'Split';
-    const payload = {
+    const isJointDeal = commissionModel === 'JOINT_50_50' || brokerageSide === 'Split';
+    const payload: Record<string, unknown> = {
       clientName: clientName.trim(),
       propertyCode: propertyCode.trim().toUpperCase() || 'TLC-NEW',
       projectName: projectName.trim(),
@@ -215,8 +241,19 @@ export const DealPipelineScreen: React.FC = () => {
       dealValue: val,
       brokerageAmount: brok,
       brokerageSide,
+      commissionModel: isJointDeal && commissionModel !== 'CONNECTOR_FLEX' ? 'JOINT_50_50' : commissionModel,
+      ...(commissionModel === 'CONNECTOR_FLEX'
+        ? {
+            connectorTerms: {
+              agreedTlcPercent: agreedPct,
+              collectionMode: connectorCollectionMode,
+              listingBrokerBrokerageInr: listingBrok,
+              cooperatingBrokerBrokerageInr: coopBrok,
+            },
+          }
+        : {}),
       isJointDeal,
-      coBrokerName: isJointDeal ? coBrokerName.trim() || undefined : undefined,
+      coBrokerName: (isJointDeal || commissionModel === 'CONNECTOR_FLEX') ? coBrokerName.trim() || undefined : undefined,
       approvedExpenses: expensesNum,
       hasExternalReferral,
       gstIncluded: applyGst,
@@ -243,6 +280,11 @@ export const DealPipelineScreen: React.FC = () => {
     setDealValue('');
     setBrokerageAmount('');
     setBrokerageSide('Owner');
+    setCommissionModel('STANDARD');
+    setConnectorPercent('15');
+    setConnectorCollectionMode('INDIVIDUAL_BROKER');
+    setListingBrokerBrokerage('');
+    setCooperatingBrokerBrokerage('');
     setCoBrokerName('');
     setApprovedExpenses('');
     setHasExternalReferral(false);
@@ -340,8 +382,52 @@ export const DealPipelineScreen: React.FC = () => {
                     </div>
 
                     <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Recorded receipts: {formatIndianCurrency(summarizeBrokerageLedger([d]).received)} · Outstanding: {formatIndianCurrency(summarizeBrokerageLedger([d]).outstanding)}</div>
-                    {(split.isJointDeal || split.hasExternalReferral || split.approvedExpensesInr > 0) && (
-                      <div className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1.5 text-[11px] space-y-0.5 text-[#525A5F] dark:text-[#A5AEB4]">
+                    {(split.isJointDeal || split.hasExternalReferral || split.approvedExpensesInr > 0 || Boolean(d.connectorSplit)) && (
+                      <div className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1.5 text-[11px] space-y-1 text-[#525A5F] dark:text-[#A5AEB4]">
+                        {d.connectorSplit && (
+                          <div className="space-y-1">
+                            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                              TLC Connector ({d.connectorSplit.agreedTlcPercent}% · {d.connectorSplit.collectionMode === 'TLC_CENTRALIZED' ? 'TLC Centralized' : 'Individual Broker'})
+                            </div>
+                            <div>
+                              Listing Receivable: {formatIndianCurrency(d.connectorSplit.listingBrokerReceivableInr)} ({d.connectorSplit.listingBrokerDue ? 'Due now' : d.connectorSplit.listingBrokerCollected ? 'Collected' : 'Pending broker receipt'})
+                            </div>
+                            <div>
+                              Cooperating Receivable: {formatIndianCurrency(d.connectorSplit.cooperatingBrokerReceivableInr)} ({d.connectorSplit.cooperatingBrokerDue ? 'Due now' : d.connectorSplit.cooperatingBrokerCollected ? 'Collected' : 'Pending broker receipt'})
+                            </div>
+                            {canViewTlcNetRevenue && String(d.stage) !== 'Closed Lost' && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await tlcApi.updateCrmDealConnectorCollection(d.id, {
+                                      listingBrokerCollected: !d.connectorSplit!.listingBrokerCollected,
+                                    });
+                                    if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+                                    else setLedgerError(res.message || 'Unable to update listing broker collection.');
+                                  }}
+                                  className="min-h-8 rounded border border-[#DCD8D0] dark:border-[#2F373D] px-2 py-0.5 text-[10px] font-semibold"
+                                >
+                                  {d.connectorSplit.listingBrokerCollected ? 'Listing Collected ✓' : 'Mark Listing Collected'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await tlcApi.updateCrmDealConnectorCollection(d.id, {
+                                      cooperatingBrokerCollected: !d.connectorSplit!.cooperatingBrokerCollected,
+                                    });
+                                    if (res.ok && res.data?.deal) upsertDeal(res.data.deal);
+                                    else setLedgerError(res.message || 'Unable to update cooperating broker collection.');
+                                  }}
+                                  className="min-h-8 rounded border border-[#DCD8D0] dark:border-[#2F373D] px-2 py-0.5 text-[10px] font-semibold"
+                                >
+                                  {d.connectorSplit.cooperatingBrokerCollected ? 'Co-op Collected ✓' : 'Mark Co-op Collected'}
+                                </button>
+                              </div>
+                            )}
+                            <div>Settlement window: {d.connectorSplit.settlementWindowWorkingDays} working days (zero penalties)</div>
+                          </div>
+                        )}
                         {split.isJointDeal && (
                           <div>50:50 Net Split{d.coBrokerName ? ` (${d.coBrokerName})` : ''}: TLC {formatIndianCurrency(split.tlcShareInr)} · Partner {formatIndianCurrency(split.partnerBrokerShareInr)}</div>
                         )}
@@ -351,7 +437,9 @@ export const DealPipelineScreen: React.FC = () => {
                             {canViewTlcNetRevenue ? ` · TLC Net: ${formatIndianCurrency(split.tlcNetAfterReferralInr)}` : ''}
                           </div>
                         )}
-                        <div>{split.eligibleForSettlement ? 'Settlement eligible (7 working days)' : 'Settlement pending full collection & closure'}</div>
+                        {!d.connectorSplit && (
+                          <div>{split.eligibleForSettlement ? 'Settlement eligible (7 working days)' : 'Settlement pending full collection & closure'}</div>
+                        )}
                       </div>
                     )}
                     <button type="button" disabled={String(d.stage) === 'Closed Lost'} onClick={() => openReceiptModal(d)} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932] disabled:opacity-50">{String(d.stage) === 'Closed Lost' ? 'Receipts locked (Closed Lost)' : 'Record brokerage receipt'}</button>
@@ -577,13 +665,36 @@ export const DealPipelineScreen: React.FC = () => {
               </div>
               {(() => {
                 const split = resolveDealSplit(loiDeal);
-                if (!split.isJointDeal && !split.hasExternalReferral && split.approvedExpensesInr <= 0) return null;
+                const conn: ConnectorCommissionSummary | undefined = loiDeal.connectorSplit;
+                if (!split.isJointDeal && !split.hasExternalReferral && split.approvedExpensesInr <= 0 && !conn) return null;
                 return (
                   <div className="pt-2 border-t border-[#E6E3DD] dark:border-[#272E34] space-y-1 text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">
+                    {conn && (
+                      <>
+                        <div className="flex justify-between font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                          <span>TLC Connector Terms ({conn.agreedTlcPercent}%)</span>
+                          <span>{conn.collectionMode === 'TLC_CENTRALIZED' ? 'TLC Centralized' : 'Individual Broker'}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Listing Broker Receivable</span>
+                          <span className="font-mono-num">{formatIndianCurrencyFull(conn.listingBrokerReceivableInr)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Cooperating Broker Receivable</span>
+                          <span className="font-mono-num">{formatIndianCurrencyFull(conn.cooperatingBrokerReceivableInr)}</span>
+                        </div>
+                        <div className="flex justify-between font-semibold">
+                          <span>Total TLC Connector Receivable</span>
+                          <span className="font-mono-num">{formatIndianCurrencyFull(conn.totalTlcReceivableInr)}</span>
+                        </div>
+                      </>
+                    )}
                     {split.approvedExpensesInr > 0 && (
                       <div className="flex justify-between"><span>Approved Expenses</span><span className="font-mono-num">{formatIndianCurrencyFull(split.approvedExpensesInr)}</span></div>
                     )}
-                    <div className="flex justify-between"><span>Net Distributable Commission</span><span className="font-mono-num">{formatIndianCurrencyFull(split.netDistributableInr)}</span></div>
+                    {!conn && (
+                      <div className="flex justify-between"><span>Net Distributable Commission</span><span className="font-mono-num">{formatIndianCurrencyFull(split.netDistributableInr)}</span></div>
+                    )}
                     {split.isJointDeal && (
                       <div className="flex justify-between">
                         <span>Joint Broker Split (50:50 net{loiDeal.coBrokerName ? ` · ${loiDeal.coBrokerName}` : ''})</span>
@@ -596,7 +707,7 @@ export const DealPipelineScreen: React.FC = () => {
                     {canViewTlcNetRevenue && (
                       <div className="flex justify-between font-semibold"><span>TLC Net Retained</span><span className="font-mono-num">{formatIndianCurrencyFull(split.tlcNetAfterReferralInr)}</span></div>
                     )}
-                    <div className="flex justify-between"><span>Settlement Gate</span><span>{split.eligibleForSettlement ? 'Eligible (within 7 working days)' : 'Pending full collection & closure'}</span></div>
+                    <div className="flex justify-between"><span>Settlement Gate</span><span>{conn ? `${conn.settlementWindowWorkingDays} working days after broker receipt` : split.eligibleForSettlement ? 'Eligible (within 7 working days)' : 'Pending full collection & closure'}</span></div>
                   </div>
                 );
               })()}
@@ -696,7 +807,7 @@ export const DealPipelineScreen: React.FC = () => {
                 <label className="block font-medium mb-1">Brokerage (INR)</label>
                 <input
                   type="number"
-                  required
+                  required={commissionModel !== 'CONNECTOR_FLEX'}
                   min="0"
                   step="0.01"
                   placeholder="Enter agreed fee, including 0"
@@ -707,20 +818,94 @@ export const DealPipelineScreen: React.FC = () => {
               </div>
             </div>
             <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Enter agreed brokerage before tax. No automatic fee or GST assumption.</p>
-            <div>
-              <label className="block font-medium mb-1">Brokerage Side / Split</label>
-              <select
-                value={brokerageSide}
-                onChange={(e) => setBrokerageSide(e.target.value as 'Owner' | 'Client' | 'Split')}
-                className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-              >
-                <option value="Owner">Owner</option>
-                <option value="Client">Client</option>
-                <option value="Split">Split (50:50 Joint Broker)</option>
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block font-medium mb-1">Commission Model</label>
+                <select
+                  aria-label="Commission model"
+                  value={commissionModel}
+                  onChange={(e) => {
+                    const next = e.target.value as BrokerageCommissionModel;
+                    setCommissionModel(next);
+                    if (next === 'JOINT_50_50') setBrokerageSide('Split');
+                    else if (next === 'STANDARD' && brokerageSide === 'Split') setBrokerageSide('Owner');
+                  }}
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                >
+                  <option value="STANDARD">Standard TLC Brokerage</option>
+                  <option value="JOINT_50_50">Joint Deal (50:50 Net Split)</option>
+                  <option value="CONNECTOR_FLEX">TLC Connector (10–25% Flexible)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Brokerage Side / Split</label>
+                <select
+                  value={brokerageSide}
+                  onChange={(e) => {
+                    const side = e.target.value as 'Owner' | 'Client' | 'Split';
+                    setBrokerageSide(side);
+                    if (side === 'Split' && commissionModel === 'STANDARD') setCommissionModel('JOINT_50_50');
+                  }}
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                >
+                  <option value="Owner">Owner</option>
+                  <option value="Client">Client</option>
+                  <option value="Split">Split (50:50 Joint Broker)</option>
+                </select>
+              </div>
             </div>
+            {commissionModel === 'CONNECTOR_FLEX' && (
+              <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-2.5 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-medium mb-1">Agreed TLC % (10–25%)</label>
+                    <input
+                      type="number"
+                      min="10"
+                      max="25"
+                      step="0.5"
+                      value={connectorPercent}
+                      onChange={(e) => setConnectorPercent(e.target.value)}
+                      className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 py-1.5 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Collection Mode</label>
+                    <select
+                      aria-label="Connector collection mode"
+                      value={connectorCollectionMode}
+                      onChange={(e) => setConnectorCollectionMode(e.target.value as 'INDIVIDUAL_BROKER' | 'TLC_CENTRALIZED')}
+                      className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1.5"
+                    >
+                      <option value="INDIVIDUAL_BROKER">Individual Broker</option>
+                      <option value="TLC_CENTRALIZED">TLC Centralized</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Listing broker brokerage (INR)"
+                    value={listingBrokerBrokerage}
+                    onChange={(e) => setListingBrokerBrokerage(e.target.value)}
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 py-1.5 font-mono-num"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Cooperating broker brokerage (INR)"
+                    value={cooperatingBrokerBrokerage}
+                    onChange={(e) => setCooperatingBrokerBrokerage(e.target.value)}
+                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 py-1.5 font-mono-num"
+                  />
+                </div>
+              </div>
+            )}
             <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-2.5 space-y-2">
-              {brokerageSide === 'Split' && (
+              {(brokerageSide === 'Split' || commissionModel === 'CONNECTOR_FLEX') && (
                 <input
                   type="text"
                   placeholder="Co-broker / Partner name"
