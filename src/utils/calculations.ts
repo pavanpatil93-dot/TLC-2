@@ -278,7 +278,8 @@ export function computeDetailedCompleteness(property: PropertyItem): Completenes
   if (property.portfolio === 'Commercial') {
     evaluate('Property Type', Boolean((property.propertyType ?? '').trim()));
     if (!isPlotOrLand) {
-      evaluate('Furnishing', Boolean(property.furnishing) && property.furnishing !== FurnishingType.UNFURNISHED);
+      // Unfurnished is a valid, explicit furnishing answer (TLC-CONNECT-MASTER-V1.1 Rule).
+      evaluate('Furnishing', Boolean(property.furnishing));
     }
   } else {
     evaluate('BHK Configuration', Boolean((property.bhk ?? '').trim()));

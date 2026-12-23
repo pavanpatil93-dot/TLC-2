@@ -642,7 +642,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         ].includes(p.availabilityStatus),
     ).length;
     const brokerActiveSlots = ownListingQuota ? ownListingQuota.activeCount : localActiveBrokerSlots;
-    const brokerFreeLimit = ownListingQuota ? ownListingQuota.freeLimit : 10;
+    const brokerFreeLimit = ownListingQuota ? ownListingQuota.freeLimit : 50;
     const brokerRemainingSlots = ownListingQuota
       ? ownListingQuota.remaining
       : Math.max(0, brokerFreeLimit - brokerActiveSlots);

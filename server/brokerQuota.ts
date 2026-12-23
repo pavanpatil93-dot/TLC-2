@@ -1,6 +1,6 @@
 import { ArchiveStatus, AvailabilityStatus, type PropertyItem } from '../src/types/tlc.js';
 
-export const DEFAULT_BROKER_FREE_LISTING_LIMIT = 10;
+export const DEFAULT_BROKER_FREE_LISTING_LIMIT = 50;
 
 const INACTIVE_AVAILABILITY = new Set<AvailabilityStatus>([
   AvailabilityStatus.SOLD,

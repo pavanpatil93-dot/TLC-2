@@ -69,10 +69,10 @@ function makeBrokerListing(id: string, submittedById: string, overrides: Partial
 
 test('TLC-DEV03-P003: broker quota evaluation supports configurable limit and excludes inactive/draft slots', () => {
   assert.equal(resolveBrokerFreeListingLimit('12'), 12);
-  assert.equal(resolveBrokerFreeListingLimit('invalid'), 10);
+  assert.equal(resolveBrokerFreeListingLimit('invalid'), 50);
 
   const listings: PropertyItem[] = [
-    ...Array.from({ length: 10 }, (_, idx) => makeBrokerListing(`a-${idx}`, 'broker-1')),
+    ...Array.from({ length: 50 }, (_, idx) => makeBrokerListing(`a-${idx}`, 'broker-1')),
     makeBrokerListing('draft-1', 'broker-1', { approvalStatus: 'Draft' }),
     makeBrokerListing('sold-1', 'broker-1', { availabilityStatus: AvailabilityStatus.SOLD }),
     makeBrokerListing('arch-1', 'broker-1', { archiveStatus: ArchiveStatus.ARCHIVED }),
@@ -80,13 +80,13 @@ test('TLC-DEV03-P003: broker quota evaluation supports configurable limit and ex
   ];
 
   const defaultQuota = evaluateBrokerListingQuota(listings, 'broker-1', 1);
-  assert.equal(defaultQuota.activeCount, 10);
-  assert.equal(defaultQuota.freeLimit, 10);
+  assert.equal(defaultQuota.activeCount, 50);
+  assert.equal(defaultQuota.freeLimit, 50);
   assert.equal(defaultQuota.remaining, 0);
   assert.equal(defaultQuota.allowed, false);
   assert.equal(defaultQuota.paidSlotsEnabled, false);
 
-  const customQuota = evaluateBrokerListingQuota(listings, 'broker-1', 1, resolveBrokerFreeListingLimit('12'));
+  const customQuota = evaluateBrokerListingQuota(listings.slice(0, 10), 'broker-1', 1, resolveBrokerFreeListingLimit('12'));
   assert.equal(customQuota.freeLimit, 12);
   assert.equal(customQuota.remaining, 2);
   assert.equal(customQuota.allowed, true);
