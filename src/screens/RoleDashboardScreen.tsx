@@ -108,9 +108,14 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     updatePropertyAvailability,
     toggleShortlist,
     inventoryLoadError,
+    authHydrating = false,
     refreshLiveWorkspace,
+    updateOwnProfile,
   } = useTlcStore();
 
+  const [devCompanyInput, setDevCompanyInput] = useState('');
+  const [devCompanyBusy, setDevCompanyBusy] = useState(false);
+  const [devCompanyFeedback, setDevCompanyFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [devPocs, setDevPocs] = useState<Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>>([]);
   const [pocName, setPocName] = useState('');
   const [pocRole, setPocRole] = useState<'Sourcing manager' | 'Sales' | 'Director'>('Sourcing manager');
@@ -127,17 +132,27 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [editPocPhone, setEditPocPhone] = useState('');
   const [editPocEmail, setEditPocEmail] = useState('');
   const [devClaims, setDevClaims] = useState<Array<{ id: string; projectId: string; projectName: string; type: 'Claim' | 'Correction'; status: string; note: string; createdAt: string }>>([]);
+  const [devClaimsLoading, setDevClaimsLoading] = useState(false);
+  const [devClaimsError, setDevClaimsError] = useState<string | null>(null);
+  const [devClaimMessage, setDevClaimMessage] = useState<string | null>(null);
   const [claimProjectId, setClaimProjectId] = useState('');
   const [claimType, setClaimType] = useState<'Claim' | 'Correction'>('Claim');
   const [claimNote, setClaimNote] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [devMonetization, setDevMonetization] = useState<{ freeLeadThreshold: number; uniqueLeadsUsed: number; freeLeadsRemaining: number; planLabel: string } | null>(null);
+  const [devMonetizationLoading, setDevMonetizationLoading] = useState(false);
+  const [devMonetizationError, setDevMonetizationError] = useState<string | null>(null);
+  const [devPortalReloadTick, setDevPortalReloadTick] = useState(0);
 
   const devAssociatedProjects = useMemo(() => {
     if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
     return projects.filter((proj) => {
-      const p = proj as { submittedById?: string; authorizedAccountIds?: string[] };
-      return p.submittedById === activeAccount.id || (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(activeAccount.id));
+      const p = proj as { submittedById?: string; developerId?: string; authorizedAccountIds?: string[] };
+      return (
+        p.submittedById === activeAccount.id ||
+        p.developerId === activeAccount.id ||
+        (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(activeAccount.id))
+      );
     });
   }, [projects, activeAccount]);
 
@@ -153,39 +168,100 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     let cancelled = false;
     setDevPocBusy(true);
     setDevPocMessage(null);
-    tlcApi.getDeveloperProjectContacts(selectedDevProjectId).then((res) => {
-      if (cancelled) return;
-      if (res.ok && res.data) {
-        setDevPocs(res.data.contacts);
-        setDevPocRevision(res.data.revision);
-        setDevPocSoldOut(res.data.soldOutTlcRouting);
-      } else if (res.message) {
-        setDevPocMessage(res.message);
-      }
-      setDevPocBusy(false);
-    });
+    tlcApi
+      .getDeveloperProjectContacts(selectedDevProjectId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.data && Array.isArray(res.data.contacts)) {
+          setDevPocs(res.data.contacts);
+          setDevPocRevision(typeof res.data.revision === 'number' ? res.data.revision : 0);
+          setDevPocSoldOut(Boolean(res.data.soldOutTlcRouting));
+        } else {
+          setDevPocs([]);
+          setDevPocMessage(res.message || 'Project contacts are currently unavailable.');
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDevPocs([]);
+        setDevPocMessage('Unable to reach project contacts right now. Please retry.');
+      })
+      .finally(() => {
+        if (!cancelled) setDevPocBusy(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [activeAccount?.role, selectedDevProjectId]);
+  }, [activeAccount?.role, selectedDevProjectId, devPortalReloadTick]);
 
   useEffect(() => {
     if (activeAccount?.role !== UserRole.DEVELOPER) return;
     let cancelled = false;
-    tlcApi.listDeveloperClaims().then((res) => {
-      if (!cancelled && res.ok && res.data) {
-        setDevClaims(res.data.claims);
-      }
-    });
-    tlcApi.getDeveloperMonetizationStatus().then((res) => {
-      if (!cancelled && res.ok && res.data) {
-        setDevMonetization(res.data);
-      }
-    });
+    setDevClaimsLoading(true);
+    setDevClaimsError(null);
+    setDevMonetizationLoading(true);
+    setDevMonetizationError(null);
+
+    tlcApi
+      .listDeveloperClaims()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && Array.isArray(res.data?.claims)) {
+          setDevClaims(res.data.claims);
+        } else {
+          setDevClaims([]);
+          setDevClaimsError(res.message || 'Unable to load project claims right now.');
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDevClaims([]);
+        setDevClaimsError('Unable to reach project claims right now.');
+      })
+      .finally(() => {
+        if (!cancelled) setDevClaimsLoading(false);
+      });
+
+    tlcApi
+      .getDeveloperMonetizationStatus()
+      .then((res) => {
+        if (cancelled) return;
+        const m = res.data;
+        if (
+          res.ok &&
+          m &&
+          typeof m.freeLeadsRemaining === 'number' &&
+          Number.isFinite(m.freeLeadsRemaining) &&
+          typeof m.freeLeadThreshold === 'number' &&
+          Number.isFinite(m.freeLeadThreshold)
+        ) {
+          setDevMonetization({
+            freeLeadThreshold: m.freeLeadThreshold,
+            uniqueLeadsUsed:
+              typeof m.uniqueLeadsUsed === 'number' && Number.isFinite(m.uniqueLeadsUsed)
+                ? m.uniqueLeadsUsed
+                : 0,
+            freeLeadsRemaining: m.freeLeadsRemaining,
+            planLabel: typeof m.planLabel === 'string' ? m.planLabel : 'Free Developer Access',
+          });
+        } else {
+          setDevMonetization(null);
+          setDevMonetizationError(res.message || 'Lead quota status is temporarily unavailable.');
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDevMonetization(null);
+        setDevMonetizationError('Unable to reach lead quota status right now.');
+      })
+      .finally(() => {
+        if (!cancelled) setDevMonetizationLoading(false);
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [activeAccount?.role]);
+  }, [activeAccount?.role, devPortalReloadTick]);
 
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [adminSection, setAdminSection] = useState<'overview' | 'actions' | 'review' | 'revenue' | 'analytics' | 'legacy'>('overview');
@@ -729,12 +805,21 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
           <div>
             <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-              Owner Workspace · {activeAccount.company || activeAccount.role}
+              {activeAccount.role === UserRole.DEVELOPER ? 'Developer Workspace' : 'Owner Workspace'} · {activeAccount.company || activeAccount.role}
             </div>
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
               Welcome, {activeAccount.name}
             </h2>
-            <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">Post your commercial properties, update availability and follow the enquiries on your listings. TLC reviews submissions before publication.</p>
+            <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">
+              {activeAccount.role === UserRole.DEVELOPER
+                ? 'Manage your commercial projects, project POCs, unit stock and TLC-routed enquiries in one workspace.'
+                : 'Post your commercial properties, update availability and follow the enquiries on your listings. TLC reviews submissions before publication.'}
+            </p>
+            {activeAccount.status === 'Pending Approval' && (
+              <p role="status" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-[#2A2112] dark:text-[#FCD34D]">
+                Your {activeAccount.role} account is pending TLC Admin verification. You can prepare drafts and submit project claims while verification completes.
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
@@ -917,7 +1002,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         <section className="rounded-xl border border-[#E6E3DD] bg-white p-3 sm:p-5 space-y-4 dark:bg-[#171C20] dark:border-[#272E34]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">Developer Portal — My Projects & Enquiries</h2>
+              <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">Developer Portal — My Projects &amp; Enquiries</h2>
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
                 Manage verified commercial projects, multiple POCs, sourcing managers, and TLC-routed enquiries. Sold-out project leasing/resale enquiries route to TLC.
               </p>
@@ -925,45 +1010,64 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => setRoute('projects')}
-                className="min-h-10 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
+                onClick={() => setRoute('project-admin')}
+                className="min-h-11 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
               >
                 My Projects
               </button>
               <button
                 type="button"
                 onClick={() => setRoute('enquiries')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4]"
+                className="min-h-11 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4] dark:border-[#2F373D] dark:text-[#F5F5F2] dark:hover:bg-[#20272C]"
               >
-                Project Enquiries ({enquiries.length})
+                Project Enquiries ({roleEnquiries.length})
               </button>
             </div>
           </div>
 
+          {(devClaimsError || devMonetizationError) && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-[#2A2112] dark:text-[#FCD34D]">
+              <span>{devClaimsError || devMonetizationError}</span>
+              <button
+                type="button"
+                onClick={() => setDevPortalReloadTick((t) => t + 1)}
+                className="min-h-10 rounded-lg border border-current px-3 font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:bg-[#242B30] p-3">
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
               <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Associated Projects</div>
               <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">{devAssociatedProjects.length}</div>
             </div>
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:bg-[#242B30] p-3">
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
               <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Active Enquiries</div>
-              <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">{enquiries.length}</div>
+              <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">{roleEnquiries.length}</div>
             </div>
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:bg-[#242B30] p-3">
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
               <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Claim &amp; Correction Requests</div>
-              <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">{devClaims.length}</div>
+              <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
+                {devClaimsLoading ? '…' : devClaimsError ? '—' : devClaims.length}
+              </div>
             </div>
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:bg-[#242B30] p-3">
+            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
               <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Free Lead Quota</div>
-              <div className="text-sm font-bold text-[#15803D]">
-                {devMonetization ? `${devMonetization.freeLeadsRemaining.toLocaleString()} / ${devMonetization.freeLeadThreshold.toLocaleString()}` : 'Unavailable'}
+              <div className="text-sm font-bold text-[#15803D] dark:text-[#4ADE80]">
+                {devMonetizationLoading
+                  ? 'Loading…'
+                  : devMonetization
+                    ? `${devMonetization.freeLeadsRemaining.toLocaleString('en-IN')} / ${devMonetization.freeLeadThreshold.toLocaleString('en-IN')}`
+                    : 'Unavailable'}
               </div>
               <div className="text-[10px] text-[#646D72] dark:text-[#9AA3A8]">Free until 10,000 unique leads</div>
             </div>
           </div>
 
           {devAssociatedProjects.length > 0 ? (
-            <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
+            <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD] dark:divide-[#252C32] dark:border-[#272E34]">
               {devAssociatedProjects.slice(0, 6).map((proj) => (
                 <div key={proj.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
                   <div>
@@ -977,7 +1081,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedDevProjectId(proj.id)}
-                      className={`font-semibold hover:underline ${selectedDevProjectId === proj.id ? 'text-[#202629] dark:text-[#F5F5F2]' : 'text-[#B84514]'}`}
+                      className={`font-semibold hover:underline ${selectedDevProjectId === proj.id ? 'text-[#202629] dark:text-[#F5F5F2]' : 'text-[#B84514] dark:text-[#F48A5D]'}`}
                     >
                       {selectedDevProjectId === proj.id ? 'Selected' : 'Manage POCs'}
                     </button>
@@ -993,7 +1097,62 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               ))}
             </div>
           ) : (
-            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">No verified developer-associated projects linked to this account yet. Submit a Project Claim below to associate your commercial projects.</p>
+            <div className="rounded-lg border border-dashed border-[#DCD8D0] bg-[#FAF9F6] p-4 space-y-2 text-xs dark:border-[#2F373D] dark:bg-[#121619]">
+              <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Get started with your Developer Portal</div>
+              <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                No verified commercial projects are linked to this account yet. Complete these steps to activate project management:
+              </p>
+              <ol className="list-decimal list-inside space-y-1 text-[#444D52] dark:text-[#B4BDC2]">
+                {!activeAccount.company && (
+                  <li className="space-y-2">
+                    <span>Add your developer company name so TLC Administration can verify your profile.</span>
+                    <form
+                      className="flex flex-col sm:flex-row gap-2 pt-1"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const cleaned = devCompanyInput.trim();
+                        if (cleaned.length < 2 || devCompanyBusy) return;
+                        setDevCompanyBusy(true);
+                        setDevCompanyFeedback(null);
+                        const res = await updateOwnProfile({ company: cleaned });
+                        setDevCompanyBusy(false);
+                        setDevCompanyFeedback({
+                          type: res.ok ? 'ok' : 'err',
+                          text: res.ok ? 'Company name saved.' : res.message,
+                        });
+                      }}
+                    >
+                      <input
+                        type="text"
+                        aria-label="Developer company name"
+                        placeholder="Developer / Company name"
+                        value={devCompanyInput}
+                        onChange={(e) => setDevCompanyInput(e.target.value)}
+                        className="min-h-11 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-base sm:text-sm text-[#202629] dark:text-[#F5F5F2]"
+                        required
+                      />
+                      <button
+                        type="submit"
+                        disabled={devCompanyBusy || devCompanyInput.trim().length < 2}
+                        className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] disabled:opacity-60"
+                      >
+                        {devCompanyBusy ? 'Saving...' : 'Save Company'}
+                      </button>
+                    </form>
+                    {devCompanyFeedback && (
+                      <div
+                        role={devCompanyFeedback.type === 'err' ? 'alert' : 'status'}
+                        className={devCompanyFeedback.type === 'err' ? 'text-[#B91C1C] dark:text-[#FCA5A5]' : 'text-[#166534] dark:text-[#86EFAC]'}
+                      >
+                        {devCompanyFeedback.text}
+                      </div>
+                    )}
+                  </li>
+                )}
+                <li>Submit a <strong>Project Claim</strong> below to link your official commercial projects.</li>
+                <li>Once linked, add Sales, Director, or Sourcing Manager POCs and publish unit stock.</li>
+              </ol>
+            </div>
           )}
 
           <div className="border-t border-[#ECE9E3] pt-4 space-y-3">
@@ -1222,25 +1381,37 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             )}
           </div>
 
-          <div className="border-t border-[#ECE9E3] pt-4 space-y-3">
+          <div className="border-t border-[#ECE9E3] dark:border-[#252C32] pt-4 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wide text-[#202629] dark:text-[#F5F5F2]">Project Claim &amp; Correction Requests</h3>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
                 const targetProjectId = claimProjectId || projects[0]?.id;
-                if (!targetProjectId || !claimNote.trim()) return;
+                if (!targetProjectId || !claimNote.trim()) {
+                  setDevClaimMessage('Select a commercial project and enter a verification note.');
+                  return;
+                }
                 const proj = projects.find((p) => p.id === targetProjectId);
                 setClaimBusy(true);
-                const res = await tlcApi.createDeveloperClaim({
-                  projectId: targetProjectId,
-                  projectName: proj?.officialName,
-                  type: claimType,
-                  note: claimNote.trim(),
-                });
-                setClaimBusy(false);
-                if (res.ok && res.data?.claim) {
-                  setDevClaims((prev) => [res.data!.claim, ...prev]);
-                  setClaimNote('');
+                setDevClaimMessage(null);
+                try {
+                  const res = await tlcApi.createDeveloperClaim({
+                    projectId: targetProjectId,
+                    projectName: proj?.officialName,
+                    type: claimType,
+                    note: claimNote.trim(),
+                  });
+                  if (res.ok && res.data?.claim) {
+                    setDevClaims((prev) => [res.data!.claim, ...prev]);
+                    setClaimNote('');
+                    setDevClaimMessage('Request submitted for TLC Admin verification.');
+                  } else {
+                    setDevClaimMessage(res.message || 'Could not submit project request. Please try again.');
+                  }
+                } catch {
+                  setDevClaimMessage('Network error while submitting request. Please retry.');
+                } finally {
+                  setClaimBusy(false);
                 }
               }}
               className="grid grid-cols-1 sm:grid-cols-4 gap-2"
@@ -1248,18 +1419,23 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               <select
                 value={claimProjectId || projects[0]?.id || ''}
                 onChange={(e) => setClaimProjectId(e.target.value)}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
+                disabled={projects.length === 0}
+                className="min-h-11 rounded-lg border border-[#DCD8D0] bg-white px-2.5 text-xs text-[#202629] disabled:opacity-60 dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]"
               >
-                {projects.slice(0, 50).map((proj) => (
-                  <option key={proj.id} value={proj.id}>
-                    {proj.officialName} ({proj.locality})
-                  </option>
-                ))}
+                {projects.length === 0 ? (
+                  <option value="">Projects loading…</option>
+                ) : (
+                  projects.slice(0, 50).map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.officialName} ({proj.locality})
+                    </option>
+                  ))
+                )}
               </select>
               <select
                 value={claimType}
                 onChange={(e) => setClaimType(e.target.value as 'Claim' | 'Correction')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
+                className="min-h-11 rounded-lg border border-[#DCD8D0] bg-white px-2.5 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]"
               >
                 <option value="Claim">Claim Project Association</option>
                 <option value="Correction">Request Data Correction</option>
@@ -1269,18 +1445,25 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 placeholder="Verification or correction note *"
                 value={claimNote}
                 onChange={(e) => setClaimNote(e.target.value)}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                className="min-h-11 rounded-lg border border-[#DCD8D0] bg-white px-3 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]"
               />
               <button
                 type="submit"
-                disabled={claimBusy}
-                className="min-h-10 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
+                disabled={claimBusy || projects.length === 0}
+                className="min-h-11 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
               >
                 {claimBusy ? 'Submitting...' : 'Submit Request'}
               </button>
             </form>
-            {devClaims.length > 0 && (
-              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
+            {devClaimMessage && (
+              <div role="status" className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]">
+                {devClaimMessage}
+              </div>
+            )}
+            {devClaimsLoading ? (
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Loading project claims…</p>
+            ) : devClaims.length > 0 ? (
+              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD] dark:divide-[#252C32] dark:border-[#272E34]">
                 {devClaims.slice(0, 5).map((claim) => (
                   <div key={claim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
                     <div>
@@ -1293,7 +1476,9 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   </div>
                 ))}
               </div>
-            )}
+            ) : !devClaimsError ? (
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">No claim or correction requests submitted yet.</p>
+            ) : null}
           </div>
         </section>
       )}
@@ -1321,6 +1506,13 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   };
 
   // External portals return above. Never render the management dashboard for a guest.
+  if (authHydrating && roleCategory === 'guest') {
+    return (
+      <div role="status" aria-live="polite" className="rounded-xl border border-[#E6E3DD] bg-white p-6 text-sm text-[#646D72] dark:border-[#272E34] dark:bg-[#171C20] dark:text-[#9AA3A8]">
+        Verifying your TLC session…
+      </div>
+    );
+  }
   if (roleCategory !== 'admin' || activeAccount.status !== 'Active') return <p role="status" className="p-4 text-sm">An active staff account is required.</p>;
   return (
     <div className="space-y-3 sm:space-y-4">

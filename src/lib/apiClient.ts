@@ -24,6 +24,7 @@ export interface ServerPrincipal {
   reraNumber?: string;
   division: 'All Businesses' | 'Commercial' | 'Residential' | 'External Portal';
   authProvider: 'email' | 'otp' | 'google' | 'staff';
+  needsOnboarding?: boolean;
   tokenVerified: true;
 }
 
@@ -420,6 +421,30 @@ export async function apiRequest<T>(
   }
 }
 
+/**
+ * Unwraps Express routers that respond with `{ ok: true, data: <payload> }`.
+ * Fails closed when `data` is missing or not an object so envelope objects
+ * can never be mistaken for domain records in React state.
+ */
+async function apiDataRequest<T>(
+  url: string,
+  options: RequestInit = {},
+  allowRenewal = true
+): Promise<ApiResponse<T>> {
+  const res = await apiRequest<{ ok?: boolean; data?: T }>(url, options, allowRenewal);
+  if (!res.ok) return res as ApiResponse<T>;
+  const payload = res.data?.data;
+  if (payload === undefined || payload === null || typeof payload !== 'object') {
+    return {
+      ok: false,
+      status: res.status,
+      code: 'INVALID_API_ENVELOPE',
+      message: 'Received an unexpected response format from the server.',
+    };
+  }
+  return { ...res, data: payload };
+}
+
 export const tlcApi = {
   async login(email: string, password: string, requireStaff = false) {
     return runAuthTransition(async (isCurrent) => {
@@ -449,13 +474,14 @@ export const tlcApi = {
   },
 
   async register(payload: {
-    name: string;
+    name?: string;
     email: string;
-    phone: string;
-    role: UserRole;
+    phone?: string;
+    role?: UserRole;
     password: string;
     company?: string;
     reraNumber?: string;
+    deferredOnboarding?: boolean;
   }) {
     return runAuthTransition(async (isCurrent) => {
       const res = await apiRequest<{
@@ -480,6 +506,36 @@ export const tlcApi = {
         }
       }
       return res;
+    });
+  },
+
+  async resendVerification(email: string) {
+    return apiRequest<{
+      ok: boolean;
+      code?: string;
+      retryAfterSeconds?: number;
+      message: string;
+    }>('/api/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async completeOnboarding(payload: {
+    role: UserRole;
+    name: string;
+    phone: string;
+    company?: string;
+    reraNumber?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      code?: string;
+      message: string;
+      data?: { principal: ServerPrincipal };
+    }>('/api/auth/onboarding', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 
@@ -518,7 +574,7 @@ export const tlcApi = {
   },
 
   async requestPasswordReset(email: string) {
-    return apiRequest<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+    return apiRequest<{ ok: boolean; code?: string; message: string }>('/api/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify({ email }),
     });
@@ -1188,7 +1244,7 @@ export const tlcApi = {
   },
 
   async getDeveloperProjectContacts(projectId: string) {
-    return apiRequest<{
+    return apiDataRequest<{
       projectId: string;
       revision: number;
       contacts: Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>;
@@ -1205,7 +1261,7 @@ export const tlcApi = {
       contacts: Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>;
     },
   ) {
-    return apiRequest<{
+    return apiDataRequest<{
       projectId: string;
       revision: number;
       contacts: Array<{ id: string; name: string; role: 'Sourcing manager' | 'Sales' | 'Director'; phone: string; email?: string }>;
@@ -1219,7 +1275,7 @@ export const tlcApi = {
   },
 
   async listDeveloperClaims() {
-    return apiRequest<{
+    return apiDataRequest<{
       claims: Array<{
         id: string;
         projectId: string;
@@ -1235,7 +1291,7 @@ export const tlcApi = {
   },
 
   async createDeveloperClaim(payload: { projectId: string; projectName?: string; type: 'Claim' | 'Correction'; note: string }) {
-    return apiRequest<{
+    return apiDataRequest<{
       claim: {
         id: string;
         projectId: string;
@@ -1254,7 +1310,7 @@ export const tlcApi = {
   },
 
   async getDeveloperMonetizationStatus() {
-    return apiRequest<{
+    return apiDataRequest<{
       freeLeadThreshold: number;
       uniqueLeadsUsed: number;
       freeLeadsRemaining: number;
@@ -1277,7 +1333,7 @@ export const tlcApi = {
     summary: string;
     templateKey?: string;
   }) {
-    return apiRequest<{ event: Record<string, unknown> }>('/api/crm/communications', {
+    return apiDataRequest<{ event: Record<string, unknown> }>('/api/crm/communications', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -1285,7 +1341,7 @@ export const tlcApi = {
 
   async listWhatsAppCommunications(leadId?: string) {
     const qs = leadId ? `?leadId=${encodeURIComponent(leadId)}` : '';
-    return apiRequest<{ items: Array<Record<string, unknown>> }>(`/api/crm/communications${qs}`);
+    return apiDataRequest<{ items: Array<Record<string, unknown>> }>(`/api/crm/communications${qs}`);
   },
 
   async submitBetaFeedback(payload: {
@@ -1294,42 +1350,42 @@ export const tlcApi = {
     description: string;
     consentedContact?: string;
   }) {
-    return apiRequest<{ feedback: Record<string, unknown>; acknowledgment: string }>('/api/beta/feedback', {
+    return apiDataRequest<{ feedback: Record<string, unknown>; acknowledgment: string }>('/api/beta/feedback', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
   async listBetaFeedback() {
-    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/beta/feedback');
+    return apiDataRequest<{ items: Array<Record<string, unknown>> }>('/api/beta/feedback');
   },
 
   async acknowledgeBetaFeedback(id: string, status: 'Acknowledged' | 'Resolved', adminNote?: string) {
-    return apiRequest<{ feedback: Record<string, unknown> }>(`/api/beta/feedback/${encodeURIComponent(id)}/ack`, {
+    return apiDataRequest<{ feedback: Record<string, unknown> }>(`/api/beta/feedback/${encodeURIComponent(id)}/ack`, {
       method: 'PATCH',
       body: JSON.stringify({ status, adminNote }),
     });
   },
 
   async createIntakeInvitation(payload: { intakeScope: 'All' | 'Commercial Project' | 'Commercial Property' | 'Land'; label?: string; expiresInHours?: number }) {
-    return apiRequest<{ invitation: Record<string, unknown>; inviteToken: string }>('/api/intake/invitations', {
+    return apiDataRequest<{ invitation: Record<string, unknown>; inviteToken: string }>('/api/intake/invitations', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
   async listIntakeInvitations() {
-    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/invitations');
+    return apiDataRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/invitations');
   },
 
   async revokeIntakeInvitation(id: string) {
-    return apiRequest<{ id: string; revokedAt: string }>(`/api/intake/invitations/${encodeURIComponent(id)}/revoke`, {
+    return apiDataRequest<{ id: string; revokedAt: string }>(`/api/intake/invitations/${encodeURIComponent(id)}/revoke`, {
       method: 'POST',
     });
   },
 
   async validateIntakeToken(token: string) {
-    return apiRequest<{ intakeScope: string; label: string; expiresAt: string }>(
+    return apiDataRequest<{ intakeScope: string; label: string; expiresAt: string }>(
       `/api/intake/validate?token=${encodeURIComponent(token)}`,
     );
   },
@@ -1342,18 +1398,18 @@ export const tlcApi = {
     locality: string;
     payload: Record<string, unknown>;
   }) {
-    return apiRequest<{ submission: Record<string, unknown> }>('/api/intake/submissions', {
+    return apiDataRequest<{ submission: Record<string, unknown> }>('/api/intake/submissions', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
   async listSourcingIntake() {
-    return apiRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/submissions');
+    return apiDataRequest<{ items: Array<Record<string, unknown>> }>('/api/intake/submissions');
   },
 
   async reviewSourcingIntake(id: string, payload: { status: 'Approved' | 'Needs Revision' | 'Rejected'; reason: string; canonicalProjectId?: string }) {
-    return apiRequest<{ submission: Record<string, unknown> }>(`/api/intake/submissions/${encodeURIComponent(id)}/review`, {
+    return apiDataRequest<{ submission: Record<string, unknown> }>(`/api/intake/submissions/${encodeURIComponent(id)}/review`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
@@ -1679,9 +1735,11 @@ export const tlcApi = {
   },
 
   async getPublicDevelopers() {
-    return apiRequest<{ ok: boolean; developers: DeveloperProfile[] }>('/api/developers', {
-      cache: 'no-store',
-    });
+    return apiRequest<{ ok: boolean; developers: DeveloperProfile[] }>(
+      '/api/developers',
+      { cache: 'no-store' },
+      false
+    );
   },
 
   async getAdminDevelopers() {

@@ -113,7 +113,7 @@ export interface PasswordRecoverySession {
   errorDescription?: string;
 }
 
-export type AuthModalTab = 'signin' | 'register' | 'otp' | 'reset' | 'reset-confirm' | 'team';
+export type AuthModalTab = 'signin' | 'register' | 'verify' | 'onboarding' | 'reset' | 'reset-confirm' | 'team';
 
 function extractPasswordRecoveryFromWindow(): PasswordRecoverySession | null {
   if (typeof window === 'undefined') return null;
@@ -305,6 +305,7 @@ function principalToUserAccount(p: ServerPrincipal): UserAccount {
     passwordOrPin: '',
     status: p.status,
     authProvider: p.authProvider,
+    ...(p.needsOnboarding ? { needsOnboarding: true } : {}),
     createdAt: today,
     lastLoginAt: today,
   };
@@ -520,6 +521,7 @@ interface TlcContextValue {
   clearPasswordRecoverySession: () => void;
   inventoryLoading?: boolean;
   inventoryLoadError: string | null;
+  authHydrating?: boolean;
   signInWithEmail: (
     email: string,
     passwordOrPin: string,
@@ -528,13 +530,30 @@ interface TlcContextValue {
   sendMobileOtp: (phone: string) => Promise<{ ok: boolean; message: string }>;
   verifyMobileOtp: (phone: string, otp: string) => Promise<{ ok: boolean; message: string }>;
   registerAccount: (payload: {
-    name: string;
+    name?: string;
     email: string;
-    phone: string;
-    role: UserRole;
+    phone?: string;
+    role?: UserRole;
     company?: string;
     reraNumber?: string;
     passwordOrPin: string;
+    deferredOnboarding?: boolean;
+  }) => Promise<{ ok: boolean; message: string; needsEmailVerification?: boolean }>;
+  resendVerificationEmail: (
+    email: string
+  ) => Promise<{ ok: boolean; message: string; retryAfterSeconds?: number }>;
+  completeOnboarding: (payload: {
+    role: UserRole;
+    name: string;
+    phone: string;
+    company?: string;
+    reraNumber?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  updateOwnProfile: (patch: {
+    name?: string;
+    phone?: string;
+    company?: string;
+    reraNumber?: string;
   }) => Promise<{ ok: boolean; message: string }>;
   resetPassword: (identifier: string, newPassword?: string) => Promise<{ ok: boolean; message: string }>;
   confirmPasswordReset: (newPassword: string) => Promise<{ ok: boolean; message: string }>;
@@ -624,9 +643,11 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('signin');
+  const pendingRouteRef = useRef<AppRoute | null>(null);
   const [passwordRecoverySession, setPasswordRecoverySession] =
     useState<PasswordRecoverySession | null>(null);
   const [inventoryLoading,setInventoryLoading] = useState(true);
+  const [authHydrating, setAuthHydrating] = useState(true);
   const workspaceRequest = useRef(0);
   const adminSummaryRequest = useRef(0);
   const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
@@ -837,6 +858,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setRoute = (nextRoute: AppRoute) => {
     if (!canAccessRoute(activeAccount.role, nextRoute)) {
+      if (nextRoute !== 'dashboard') pendingRouteRef.current = nextRoute;
       notify('Please sign in with an authorized role to access this section.', 'warning');
       setAuthModalTab(
         nextRoute === 'upload' || nextRoute === 'my-listings'
@@ -1324,9 +1346,28 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : 'GUEST',
       accounts: [acc],
     }));
+    if (principal.needsOnboarding) {
+      setPortalViewRaw('public');
+      setAuthModalTab('onboarding');
+      setAuthModalOpen(true);
+      await hydrateAuthenticatedData(principal);
+      return;
+    }
+    const pendingTarget = pendingRouteRef.current;
+    pendingRouteRef.current = null;
+    const canUsePending = Boolean(pendingTarget && canAccessRoute(acc.role, pendingTarget));
     const keepRoute = preservePublicRoute && (route === 'property-detail' || route === 'project-detail');
-    setPortalViewRaw(isInternalStaffRole(acc.role) && !keepRoute ? 'admin' : 'public');
-    if (!keepRoute) setRouteRaw(getDefaultRouteForRole(acc.role));
+    const targetRoute = canUsePending && pendingTarget
+      ? pendingTarget
+      : keepRoute
+        ? route
+        : getDefaultRouteForRole(acc.role);
+    const useAdminPortal =
+      isInternalStaffRole(acc.role) &&
+      targetRoute !== 'property-detail' &&
+      targetRoute !== 'project-detail';
+    setPortalViewRaw(useAdminPortal ? 'admin' : 'public');
+    if (targetRoute !== route) setRouteRaw(targetRoute);
     setAuthModalOpen(false);
     await hydrateAuthenticatedData(principal);
   };
@@ -1334,13 +1375,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
-      if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
-      const sessionGeneration = getSessionGeneration();
-      const restored = await restoreSession();
-      if (!active || sessionGeneration !== getSessionGeneration()) return;
-      const principal = restored.data?.data?.principal;
-      if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
-      else await refreshLiveWorkspace(false);
+      try {
+        if (extractPasswordRecoveryFromWindow()) {
+          await refreshLiveWorkspace(false);
+          return;
+        }
+        const sessionGeneration = getSessionGeneration();
+        const restored = await restoreSession();
+        if (!active || sessionGeneration !== getSessionGeneration()) return;
+        const principal = restored.data?.data?.principal;
+        if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
+        else await refreshLiveWorkspace(false);
+      } catch {
+        if (active) setInventoryLoading(false);
+      } finally {
+        if (active) setAuthHydrating(false);
+      }
     };
     void bootstrap();
     return () => { active = false; };
@@ -1393,16 +1443,100 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       password: payload.passwordOrPin,
       company: payload.company,
       reraNumber: payload.reraNumber,
+      deferredOnboarding: payload.deferredOnboarding,
     });
     if (!res.ok) {
       return { ok: false, message: res.message || 'Unable to create account.' };
     }
     const principal = res.data?.data?.principal;
-    if (principal && res.data?.data?.accessToken) {
+    const hasSession = Boolean(principal && res.data?.data?.accessToken);
+    if (hasSession && principal) {
       await applyAuthenticatedPrincipal(principal, true);
     }
     notify(res.message || 'Account registered.', 'success');
-    return { ok: true, message: res.message || 'Account registered.' };
+    return {
+      ok: true,
+      message: res.message || 'Account registered.',
+      needsEmailVerification: !hasSession,
+    };
+  };
+
+  const resendVerificationEmail: TlcContextValue['resendVerificationEmail'] = async (email) => {
+    const res = await tlcApi.resendVerification(email);
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: res.message || 'Could not resend verification email.',
+        retryAfterSeconds: res.data?.retryAfterSeconds,
+      };
+    }
+    return {
+      ok: true,
+      message: res.message || 'If an unverified account exists for that email, a verification link has been sent.',
+    };
+  };
+
+  const completeOnboarding: TlcContextValue['completeOnboarding'] = async (payload) => {
+    const res = await tlcApi.completeOnboarding(payload);
+    const updated = res.data?.data?.principal;
+    if (!res.ok || !updated) {
+      return { ok: false, message: res.message || 'Could not save your profile.' };
+    }
+    const nextAcc = principalToUserAccount({ ...updated, needsOnboarding: false });
+    setState((s) => ({
+      ...s,
+      activeAccountId: nextAcc.id,
+      accounts: [nextAcc],
+    }));
+    const pendingTarget = pendingRouteRef.current;
+    pendingRouteRef.current = null;
+    const targetRoute =
+      pendingTarget && canAccessRoute(nextAcc.role, pendingTarget)
+        ? pendingTarget
+        : getDefaultRouteForRole(nextAcc.role);
+    setPortalViewRaw(isInternalStaffRole(nextAcc.role) ? 'admin' : 'public');
+    setRouteRaw(targetRoute);
+    setAuthModalOpen(false);
+    notify(res.message || 'Profile setup complete.', 'success');
+    await hydrateAuthenticatedData({ ...updated, needsOnboarding: false });
+    return { ok: true, message: res.message || 'Profile setup complete.' };
+  };
+
+  const updateOwnProfile: TlcContextValue['updateOwnProfile'] = async (patch) => {
+    const res = await tlcApi.updateMyProfile(patch);
+    if (!res.ok) {
+      return { ok: false, message: res.message || 'Could not update profile.' };
+    }
+    const profile = (res.data?.profile || {}) as {
+      name?: string;
+      phone?: string;
+      company?: string;
+      reraNumber?: string;
+    };
+    setState((s) => ({
+      ...s,
+      accounts: s.accounts.map((a) =>
+        a.id === s.activeAccountId
+          ? {
+              ...a,
+              name: typeof profile.name === 'string' && profile.name ? profile.name : a.name,
+              phone: typeof profile.phone === 'string' ? profile.phone : a.phone,
+              company:
+                typeof profile.company === 'string'
+                  ? profile.company || undefined
+                  : patch.company !== undefined
+                    ? patch.company.trim() || undefined
+                    : a.company,
+              reraNumber:
+                typeof profile.reraNumber === 'string'
+                  ? profile.reraNumber || undefined
+                  : a.reraNumber,
+            }
+          : a
+      ),
+    }));
+    notify('Profile updated.', 'success');
+    return { ok: true, message: 'Profile updated.' };
   };
 
   const resetPassword = async (identifier: string): Promise<{ ok: boolean; message: string }> => {
@@ -1510,6 +1644,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDuplicateExclusions([]);
     setIncompleteResolvedCount(0);
     setIncompleteSyncedAt(null);
+    pendingRouteRef.current = null;
     setState((s) => ({
       ...s,
       activeAccountId: 'GUEST',
@@ -1622,6 +1757,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const startUploadProperty = (prefill: PropertyItem | null = null) => {
     if (!canAccessRoute(activeAccount.role, 'upload')) {
+      pendingRouteRef.current = 'upload';
       notify('Please sign in or register as an Owner, Broker, Developer, or Staff to upload.', 'warning');
       openAuthModal('register');
       return;
@@ -3159,10 +3295,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearPasswordRecoverySession,
         inventoryLoading,
         inventoryLoadError,
+        authHydrating,
         signInWithEmail,
         sendMobileOtp,
         verifyMobileOtp,
         registerAccount,
+        resendVerificationEmail,
+        completeOnboarding,
+        updateOwnProfile,
         resetPassword,
         confirmPasswordReset,
         switchAccount,
