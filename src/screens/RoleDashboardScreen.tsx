@@ -726,7 +726,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold"
               >
                 <Plus className="w-4 h-4 text-[#E96932]" />
-                <span>Post Property</span>
+                <span>List a Property</span>
               </button>
               <button
                 type="button"
@@ -791,7 +791,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
         <div aria-label="Broker quick actions" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {[
             { label: 'Explore Inventory', route: 'explore', action: () => setRoute('explore'), Icon: Compass },
-            { label: 'Post Property', route: 'upload', action: () => startUploadProperty(null), Icon: Plus },
+            { label: 'Add Listing', route: 'upload', action: () => startUploadProperty(null), Icon: Plus },
             { label: 'Post Requirement', route: 'tlc-connect', action: () => setRoute('tlc-connect'), Icon: Users },
             { label: 'Smart Matches', route: 'matcher', action: () => setRoute('matcher'), Icon: ShieldCheck },
           ].map(({ label, action, Icon }) => (
