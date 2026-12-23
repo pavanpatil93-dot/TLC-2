@@ -4767,8 +4767,26 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
               ? (await masterSheet.fetchActiveProjects(false)).projects
               : [];
-          const all = [...sheetProjects, ...stored];
-          const found = all.find((p) => p.id === projectId);
+          const dbMatch = stored.find((p) => p.id === projectId) as
+            | (typeof stored[number] & { submittedById?: string; authorizedAccountIds?: string[] })
+            | undefined;
+          const sheetMatch = sheetProjects.find((p) => p.id === projectId);
+          const found = sheetMatch
+            ? dbMatch
+              ? {
+                  ...sheetMatch,
+                  ...(dbMatch.publicationState !== undefined ? { publicationState: dbMatch.publicationState } : {}),
+                  ...(dbMatch.developerStockStatus !== undefined
+                    ? { developerStockStatus: dbMatch.developerStockStatus }
+                    : {}),
+                  ...(dbMatch.developerId !== undefined ? { developerId: dbMatch.developerId } : {}),
+                  ...(dbMatch.submittedById !== undefined ? { submittedById: dbMatch.submittedById } : {}),
+                  ...(dbMatch.authorizedAccountIds !== undefined
+                    ? { authorizedAccountIds: dbMatch.authorizedAccountIds }
+                    : {}),
+                }
+              : sheetMatch
+            : (dbMatch ?? null);
           if (!found) return null;
           const [effective] = await db.applyProjectEdits([found]);
           const target = (effective || found) as typeof found & {

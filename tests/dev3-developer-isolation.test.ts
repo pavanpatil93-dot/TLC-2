@@ -418,11 +418,30 @@ test('Project management developer endpoints (/assigned, /developer-proposal, /:
       body: JSON.stringify({ proposedChanges: { developerStockStatus: 'Sold Out' }, note: 'Valid update' }),
     });
     assert.equal(validProposal.status, 202);
+
+    // 5. Whitespace/empty principal.id never matches empty/unset ownership fields
+    projectList.push(makeProject({ id: 'prj-empty-owner', submittedById: '', developerId: '' }));
+    currentPrincipal = {
+      ...currentPrincipal,
+      id: '   ',
+      role: UserRole.DEVELOPER,
+    };
+    const blankIdAssigned = await fetch(`${base}/api/admin/projects/assigned`);
+    assert.equal(blankIdAssigned.status, 200);
+    const blankJson = (await blankIdAssigned.json()) as { count: number; projects: unknown[] };
+    assert.equal(blankJson.count, 0);
+    const blankIdProposal = await fetch(`${base}/api/admin/projects/prj-empty-owner/developer-proposal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proposedChanges: { expectedPossession: 'Q4 2027' }, note: 'Blank ID check' }),
+    });
+    assert.equal(blankIdProposal.status, 403);
   });
 });
 
-test('server/app.ts wires developerId and publicationState into /api/developer getProjectById', async () => {
+test('server/app.ts merges DB governance/ownership over sheet rows and wires developerId/publicationState into /api/developer getProjectById', async () => {
   const appSource = await readFile(new URL('../server/app.ts', import.meta.url), 'utf8');
   assert.match(appSource, /createDeveloperPortalRouter\([\s\S]*developerId:\s*target\.developerId/);
   assert.match(appSource, /createDeveloperPortalRouter\([\s\S]*publicationState:\s*target\.publicationState/);
+  assert.match(appSource, /createDeveloperPortalRouter\([\s\S]*const dbMatch = stored\.find/);
 });

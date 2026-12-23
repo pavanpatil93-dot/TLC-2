@@ -515,17 +515,20 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
     }
     try {
       const { projects, properties, centralMedia } = await loadInventoryContext();
+      const principalId = principal.id?.trim();
       const visible = deps.isStaffRole(principal.role)
         ? projects
-        : projects.filter((p) => {
-            const state = resolveProjectPublicationState(p);
-            if (state === 'Archived') return false;
-            return (
-              p.submittedById === principal.id ||
-              (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principal.id)) ||
-              (Boolean(p.developerId) && p.developerId === principal.id)
-            );
-          });
+        : !principalId
+          ? []
+          : projects.filter((p) => {
+              const state = resolveProjectPublicationState(p);
+              if (state === 'Archived') return false;
+              return (
+                p.submittedById === principalId ||
+                (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principalId)) ||
+                (Boolean(p.developerId) && p.developerId === principalId)
+              );
+            });
       const enriched = visible.map((proj) => {
         const linked = countLinkedPropertiesForProject(proj, properties, projects);
         const media = getProjectMediaBreakdown(proj, centralMedia);
@@ -990,10 +993,12 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
         return;
       }
+      const principalId = principal.id?.trim();
       const isAssigned =
-        project.submittedById === principal.id ||
-        (Array.isArray(project.authorizedAccountIds) && project.authorizedAccountIds.includes(principal.id)) ||
-        (Boolean(project.developerId) && project.developerId === principal.id);
+        Boolean(principalId) &&
+        (project.submittedById === principalId ||
+          (Array.isArray(project.authorizedAccountIds) && project.authorizedAccountIds.includes(principalId)) ||
+          (Boolean(project.developerId) && project.developerId === principalId));
       if (!isAssigned) {
         res.status(403).json({ ok: false, code: 'PROJECT_NOT_ASSIGNED', message: 'You can only propose edits for assigned projects.' });
         return;
