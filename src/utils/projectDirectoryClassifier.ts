@@ -842,7 +842,7 @@ export function classifyDirectoryProjects(
     if (missingRequired) {
       suppressionReasons.push('Missing required building directory metadata');
     }
-    if (invalidDev && proj.verificationStatus !== 'Developer Verified') {
+    if (invalidDev && proj.verificationStatus !== 'Developer Verified' && linkedCount === 0) {
       suppressionReasons.push('Unverified record with generic or missing developer attribution');
     }
     if (isDupSecondary) {
