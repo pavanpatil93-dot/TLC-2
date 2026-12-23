@@ -4,6 +4,8 @@ Owner: DEV06 — integration, QA and release controller (`TLC-DEV06-AUTO`).
 Branch: `dev06/control-ledger` (long-lived; never merged without founder approval, never force-pushed).
 Authority: [Master Blueprint V1.0](../TLC_MASTER_BLUEPRINT_V1.md). This ledger records operational state only; it does not approve releases.
 
+> **Update 23 Dec 2026 (TLC-ULTRA-AUTO-MASTER-P004):** The operating rules for all six automations are in [AUTOMATION_PROTOCOL.md](AUTOMATION_PROTOCOL.md). Execution locking now uses per-scope refs `refs/tlc-locks/<scope>` via [tools/tlc-lock.sh](tools/tlc-lock.sh) (atomic non-force push compare-and-swap, owner, expiry, stale recovery, open-PR conflict detection). The `cycle` object in `TLC_CONTROL_LOCK.json` below is retained for history only. The shared backlog is GitHub Issues labelled `tlc-backlog` (segments #235–#255, tasks #256+). Integration ownership moved from DEV5 to DEV06; DEV05 now owns Shorts/Reels/Flex/Managed Offices/commercial services.
+
 | File | Purpose |
 |---|---|
 | [TLC_CONTROL_LOCK.json](TLC_CONTROL_LOCK.json) | Controller cycle lock and per-task / per-file leases (machine-readable) |
