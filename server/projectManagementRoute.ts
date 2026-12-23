@@ -18,13 +18,13 @@ import {
   type ProjectPublicationAction,
   type ProjectPublicationState,
 } from './projectPublication.js';
-import { directoryProjects } from './publicDirectory.js';
+import { directoryProjects, overlayStoredProjectGovernance } from './publicDirectory.js';
 import {
   classifyDirectoryProjects,
   PROJECT_CLASSIFICATION_LABELS,
   type ProjectClassificationLabel,
 } from '../src/utils/projectDirectoryClassifier.js';
-import { projectPublicProperty } from './projections.js';
+import { isVerifiedPublicAvailable, projectPublicProperty } from './projections.js';
 import {
   buildCanonicalProjectSlug,
   compareProjectDuplicates,
@@ -152,19 +152,9 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
       try {
         const live = await deps.masterSheet.fetchActiveProjects(false);
         const dbById = new Map(dbStored.map((p) => [p.id, p]));
-        const mergedLive = live.projects.map((lp) => {
-          const stored = dbById.get(lp.id);
-          if (!stored) return lp;
-          return {
-            ...lp,
-            ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-            ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-            ...(stored.returnReason !== undefined ? { returnReason: stored.returnReason } : {}),
-            ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            ...(stored.canonicalSlug !== undefined ? { canonicalSlug: stored.canonicalSlug } : {}),
-            ...(stored.identityLocked !== undefined ? { identityLocked: stored.identityLocked } : {}),
-          } as DirectoryProject;
-        });
+        const mergedLive = live.projects.map((lp) =>
+          overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+        );
         combined = [...mergedLive, ...dbStored.filter((p) => !p.id.startsWith('prj-'))];
       } catch {
         // Fall back to stored projects on transient Master Sheet failure
@@ -395,6 +385,9 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
             : undefined;
 
       const { projects, properties, centralMedia } = await loadInventoryContext();
+      const visibleProperties = staffViewer
+        ? properties
+        : properties.filter((prop) => isVerifiedPublicAvailable(prop));
       const result = filterAndSearchProjects(
         projects,
         {
@@ -413,7 +406,7 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
           limit,
           staffViewer,
         },
-        { properties, centralMedia }
+        { properties: visibleProperties, centralMedia }
       );
 
       const safeItems = result.items.map((item) => {

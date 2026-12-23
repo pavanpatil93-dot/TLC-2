@@ -25,7 +25,7 @@ import { databasePublicRowsWithHistoricalRecovery } from './historicalRecoveryPu
 import { databasePublicationEnabled, databaseProjectAuthorityEnabled, databasePublicEligible, databasePublicationReady, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
 import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
-import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
+import { directoryProjects, directoryMedia, projectDirectoryMedia, overlayStoredProjectGovernance } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
@@ -456,8 +456,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/schema-status',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Database schema diagnostics are restricted to authorized TLC Admins.'
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Database schema diagnostics are restricted to authorized active TLC Admins.'
     ),
     async (_req, res) => {
       try {
@@ -472,8 +472,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/dashboard-summary',
     requirePermission(
-      (p) => isStaffRole(p.role),
-      'Admin operations dashboard summary is restricted to authorized TLC staff.'
+      (p) => p.status === 'Active' && isStaffRole(p.role),
+      'Admin operations dashboard summary is restricted to authorized active TLC staff.'
     ),
     async (_req, res) => {
       try {
@@ -2556,16 +2556,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const live = await masterSheet.fetchActiveProjects(forceRefresh);
 
           const dbById = new Map(dbProjects.map((p) => [p.id, p]));
-          const liveWithGovernance = live.projects.map((lp) => {
-            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
-            if (!stored) return lp;
-            return {
-              ...lp,
-              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            } as DirectoryProject;
-          });
+          const liveWithGovernance = live.projects.map((lp) =>
+            overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+          );
           const customProjects = dbProjects.filter((p) => !p.id.startsWith('prj-'));
           const directory = (
             customProjects.length > 0
@@ -2974,16 +2967,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) {
           const dbById = new Map(dbStored.map((p) => [p.id, p]));
-          const mergedLive = live.projects.map((lp) => {
-            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
-            if (!stored) return lp;
-            return {
-              ...lp,
-              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            } as DirectoryProject;
-          });
+          const mergedLive = live.projects.map((lp) =>
+            overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+          );
           projects = [...mergedLive, ...dbStored.filter((p) => !p.id.startsWith('prj-'))];
         }
       }

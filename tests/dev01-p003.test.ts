@@ -427,3 +427,181 @@ test('supabase/migrations contains strictly unique migration timestamp prefixes'
   assert.equal(files.includes('20261219100000_crm_brokerage_ledger.sql'), false);
   assert.equal(files.includes('20261219093000_crm_brokerage_ledger.sql'), true);
 });
+
+test('Master Sheet overlay preserves mergedIntoProjectId and hides merged projects across directory endpoints', async () => {
+  const prevProjAuth = process.env.TLC_DATABASE_PROJECT_AUTHORITY;
+  delete process.env.TLC_DATABASE_PROJECT_AUTHORITY;
+  const liveClean: DirectoryProject = { ...CANONICAL_PROJECT, mergedIntoProjectId: undefined };
+  const liveDuplicateWithoutFlag: DirectoryProject = {
+    ...MERGED_PROJECT,
+    mergedIntoProjectId: undefined,
+    dataQualityFlagged: undefined,
+  };
+  const app = createTlcApiApp({
+    config: { isProduction: false, resolvedAllowedOrigins: [] },
+    authService: { verifyAccessToken: async () => null },
+    db: {
+      isConfigured: () => true,
+      listProperties: async () => [],
+      listProjects: async () => [MERGED_PROJECT],
+      listCentralMedia: async () => [],
+      applyProjectEdits: async (items: DirectoryProject[]) => items,
+    },
+    masterSheet: {
+      isConfigured: () => true,
+      isAuthorizedSheet: () => true,
+      fetchActiveProjects: async () => ({
+        sheetId: 'HE5-0',
+        fetchedAt: new Date().toISOString(),
+        tabsScanned: ['Projects'],
+        stats: { totalActiveProjects: 2, commercialProjects: 2, residentialProjects: 0 },
+        projects: [liveClean, liveDuplicateWithoutFlag],
+      }),
+    },
+  } as unknown as TlcServerDeps);
+
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = `http://127.0.0.1:${address.port}`;
+  try {
+    const dirRes = await fetch(`${base}/api/projects`);
+    assert.equal(dirRes.status, 200);
+    const dirBody = await dirRes.json();
+    assert.deepEqual(
+      dirBody.projects.map((p: { id: string }) => p.id),
+      [CANONICAL_PROJECT.id]
+    );
+
+    const searchRes = await fetch(`${base}/api/projects/search?q=WTC`);
+    assert.equal(searchRes.status, 200);
+    const searchBody = await searchRes.json();
+    assert.deepEqual(
+      searchBody.items.map((p: { id: string }) => p.id),
+      [CANONICAL_PROJECT.id]
+    );
+
+    const dupDetailRes = await fetch(`${base}/api/public/projects/${MERGED_PROJECT.id}`);
+    assert.equal(dupDetailRes.status, 404);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (prevProjAuth !== undefined) process.env.TLC_DATABASE_PROJECT_AUTHORITY = prevProjAuth;
+  }
+});
+
+test('schema-status and dashboard-summary reject suspended and unverified staff', async () => {
+  const app = createTlcApiApp({
+    config: { isProduction: false, resolvedAllowedOrigins: [] },
+    authService: {
+      verifyAccessToken: async (token: string) => {
+        if (token === 'suspended-admin') {
+          return {
+            id: 'admin-susp',
+            email: 'susp@example.invalid',
+            name: 'Suspended Admin',
+            role: UserRole.SUPER_ADMIN,
+            status: 'Suspended',
+            tokenVerified: true,
+          };
+        }
+        if (token === 'unverified-admin') {
+          return {
+            id: 'admin-unv',
+            email: 'unv@example.invalid',
+            name: 'Unverified Admin',
+            role: UserRole.SUPER_ADMIN,
+            status: 'Active',
+            tokenVerified: false,
+          };
+        }
+        if (token === 'active-admin') {
+          return {
+            id: 'admin-ok',
+            email: 'ok@example.invalid',
+            name: 'Active Admin',
+            role: UserRole.SUPER_ADMIN,
+            status: 'Active',
+            tokenVerified: true,
+          };
+        }
+        return null;
+      },
+    },
+    db: {
+      isConfigured: () => true,
+      listProperties: async () => [],
+      listProjects: async () => [],
+      inspectSchemaReadOnly: async () => ({ existingPublicTables: [], missingRequiredTables: [] }),
+      getAdminDashboardStats: async () => ({
+        projectsTotal: 0,
+        projectsCommercial: 0,
+        projectsResidential: 0,
+      }),
+      getLatestMasterSheetSync: async () => ({ lastSyncAt: null, lastSyncStatus: 'idle' }),
+    },
+    masterSheet: { isConfigured: () => false, isAuthorizedSheet: () => false },
+  } as unknown as TlcServerDeps);
+
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = `http://127.0.0.1:${address.port}`;
+  try {
+    assert.equal(
+      (await fetch(`${base}/api/admin/schema-status`, { headers: { Authorization: 'Bearer suspended-admin' } })).status,
+      403
+    );
+    assert.equal(
+      (await fetch(`${base}/api/admin/schema-status`, { headers: { Authorization: 'Bearer unverified-admin' } })).status,
+      403
+    );
+    assert.equal(
+      (await fetch(`${base}/api/admin/schema-status`, { headers: { Authorization: 'Bearer active-admin' } })).status,
+      200
+    );
+    assert.equal(
+      (await fetch(`${base}/api/admin/dashboard-summary`, { headers: { Authorization: 'Bearer suspended-admin' } })).status,
+      403
+    );
+    assert.equal(
+      (await fetch(`${base}/api/admin/dashboard-summary`, { headers: { Authorization: 'Bearer active-admin' } })).status,
+      200
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('GET /api/projects/search counts only verified public inventory for anonymous callers', async () => {
+  const unverifiedDraft: PropertyItem = {
+    ...EXISTING_UNIT,
+    id: 'prop-unverified-draft',
+    propertyCode: 'TLC-DEV01-DRAFT-99',
+    unitNumber: 'Unit B-909',
+    verificationStatus: VerificationStatus.PENDING,
+    approvalStatus: 'Draft',
+    availabilityStatus: AvailabilityStatus.NOT_CONFIRMED,
+  };
+  const srv = await startServer([EXISTING_UNIT, unverifiedDraft], [CANONICAL_PROJECT]);
+  try {
+    const anonRes = await fetch(`${srv.base}/api/projects/search?q=World+Trade+Center`);
+    assert.equal(anonRes.status, 200);
+    const anonBody = await anonRes.json();
+    assert.equal(anonBody.items.length, 1);
+    assert.equal(anonBody.items[0].linkedPropertyCount, 1);
+
+    const adminRes = await fetch(`${srv.base}/api/projects/search?q=World+Trade+Center`, {
+      headers: { Authorization: 'Bearer admin-token' },
+    });
+    assert.equal(adminRes.status, 200);
+    const adminBody = await adminRes.json();
+    assert.equal(adminBody.items.length, 1);
+    assert.equal(adminBody.items[0].linkedPropertyCount, 2);
+  } finally {
+    await srv.close();
+  }
+});
