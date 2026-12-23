@@ -14,6 +14,7 @@ import {
 import { useTlcStore } from '../store/useTlcStore';
 import { TLC_ENQUIRY_CONTACT_CONSENT_TEXT, type PropertyItem } from '../types/tlc';
 import { canStartEnquiry, createEnquiryAttempt } from '../utils/enquiryAttempt';
+import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import {
   buildFlexEnquiryPayload,
   buildFlexWhatsAppUrl,
@@ -36,8 +37,18 @@ const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]';
 
 export const FlexCoworkingScreen: React.FC = () => {
-  const { properties, enquiries, addEnquiry, activeAccount, isAuthenticated, openAuthModal, setRoute } =
-    useTlcStore();
+  const {
+    properties,
+    enquiries,
+    addEnquiry,
+    activeAccount,
+    isAuthenticated,
+    isStaffSession,
+    portalView,
+    openAuthModal,
+    setRoute,
+  } = useTlcStore();
+  const isStaff = isStaffSession && portalView === 'admin';
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -86,6 +97,7 @@ export const FlexCoworkingScreen: React.FC = () => {
   const liveFlexSpaces = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return properties.filter((p: PropertyItem) => {
+      if (!isStaff && !isPublicDiscoveryRow(p)) return false;
       if (p.verificationStatus !== 'Verified' || p.availabilityStatus === 'Leased' || p.availabilityStatus === 'Sold') {
         return false;
       }
@@ -97,13 +109,16 @@ export const FlexCoworkingScreen: React.FC = () => {
         haystack.includes('flex');
       if (!isFlex) return false;
       if (typeFilter !== 'All' && !haystack.includes(typeFilter.toLowerCase())) return false;
+      if (seatsNeeded > 1 && p.workstations != null && p.workstations > 0 && p.workstations < seatsNeeded) {
+        return false;
+      }
       if (!q) return true;
       return (
         haystack.includes(q) ||
         (p.location || '').toLowerCase().includes(q)
       );
     });
-  }, [properties, typeFilter, searchQuery]);
+  }, [properties, typeFilter, searchQuery, seatsNeeded, isStaff]);
 
   const openBookingModal = (space: PropertyItem | null) => {
     setModalError(null);
@@ -174,9 +189,7 @@ export const FlexCoworkingScreen: React.FC = () => {
         closeModal();
       } else {
         setModalError(
-          bookingSpace
-            ? 'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
-            : 'Custom shortlist requests without a selected building can be sent directly to TLC Flex Desk on WhatsApp.'
+          'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
         );
       }
     } finally {

@@ -13,100 +13,17 @@ import { TLC_ENQUIRY_CONTACT_CONSENT_TEXT } from '../types/tlc';
 import { canStartEnquiry, createEnquiryAttempt } from '../utils/enquiryAttempt';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import {
+  SERVICE_CATEGORIES,
+  SERVICE_TRACKS,
+  type ServiceCategory,
+  type ServiceTrack,
+} from '../utils/deskEnquiryTargets';
+import {
   buildServiceEnquiryPayload,
   buildServiceWhatsAppUrl,
   normalizeIndianMobileDigits,
 } from '../utils/flexServiceEnquiry';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
-
-type ServiceCategory =
-  | 'Fit-Out & Interiors'
-  | 'Legal & Due Diligence'
-  | 'Facility Management'
-  | 'IT & Networking'
-  | 'MEP & HVAC'
-  | 'Relocation & Movers'
-  | 'Furniture & Office Equipment'
-  | 'Commercial Property Maintenance';
-
-interface ServiceTrack {
-  id: string;
-  category: ServiceCategory;
-  title: string;
-  description: string;
-  deliverables: string[];
-}
-
-const SERVICE_TRACKS: ServiceTrack[] = [
-  {
-    id: 'track-fitout',
-    category: 'Fit-Out & Interiors',
-    title: 'Turnkey Commercial Fit-Out & Interiors',
-    description: 'Warm-shell to plug-and-play office interiors, acoustic cabins, and ergonomic workstations.',
-    deliverables: ['3D Space Planning', 'Modular Workstations', 'Acoustic Pods', 'Fire & Safety NOC'],
-  },
-  {
-    id: 'track-legal',
-    category: 'Legal & Due Diligence',
-    title: 'Commercial Lease Legal & Due Diligence',
-    description: 'Leave & License drafting, title due diligence, RERA checks, and stamp duty registration.',
-    deliverables: ['Title Search Report', 'Lease Redlining', 'Stamp Duty & Registration', 'Lock-in Audit'],
-  },
-  {
-    id: 'track-fm',
-    category: 'Facility Management',
-    title: 'Integrated Facility Management',
-    description: 'Daily housekeeping, security staffing, pantry management, and preventive building maintenance.',
-    deliverables: ['Trained Housekeeping', '24/7 Security', 'Pantry & Consumables', 'Vendor AMC Tracking'],
-  },
-  {
-    id: 'track-it',
-    category: 'IT & Networking',
-    title: 'Enterprise IT, Fiber & Access Control',
-    description: 'Structured Cat6A cabling, dual-ISP failover, enterprise Wi-Fi, biometric access, and CCTV.',
-    deliverables: ['Server Rack Setup', 'Dual-ISP Failover', 'Biometric Access', 'CCTV & NVR'],
-  },
-  {
-    id: 'track-mep',
-    category: 'MEP & HVAC',
-    title: 'MEP, HVAC & Electrical Load Enhancement',
-    description: 'VRV/VRF air conditioning, electrical paneling, DG backup integration, and energy audits.',
-    deliverables: ['VRV/VRF Installation', 'Electrical Paneling', 'UPS & DG Sync', 'IAQ Filtration'],
-  },
-  {
-    id: 'track-move',
-    category: 'Relocation & Movers',
-    title: 'Zero-Downtime Corporate Relocation',
-    description: 'Weekend office shifting with IT asset crating, insured transit, and desk re-assembly.',
-    deliverables: ['IT Asset Crating', 'Transit Insurance', 'Weekend Execution', 'Furniture Re-assembly'],
-  },
-  {
-    id: 'track-furniture',
-    category: 'Furniture & Office Equipment',
-    title: 'Commercial Furniture & Office Equipment',
-    description: 'Request proposals for office furniture, storage, and workplace equipment.',
-    deliverables: ['Workstation Requirements', 'Seating Options', 'Storage Planning', 'Equipment Quotation'],
-  },
-  {
-    id: 'track-maintenance',
-    category: 'Commercial Property Maintenance',
-    title: 'Commercial Property Maintenance',
-    description: 'Request scoped proposals for preventive and corrective maintenance of commercial premises.',
-    deliverables: ['Site Assessment', 'Preventive Maintenance', 'Repair Scope', 'AMC Quotation'],
-  },
-];
-
-const CATEGORIES: Array<'All' | ServiceCategory> = [
-  'All',
-  'Fit-Out & Interiors',
-  'Legal & Due Diligence',
-  'Facility Management',
-  'IT & Networking',
-  'MEP & HVAC',
-  'Relocation & Movers',
-  'Furniture & Office Equipment',
-  'Commercial Property Maintenance',
-];
 
 const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]';
@@ -242,9 +159,7 @@ export const CommercialServicesScreen: React.FC = () => {
         closeQuoteModal();
       } else {
         setModalError(
-          associatedProperty
-            ? 'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
-            : 'Select a commercial property above to log directly in CRM, or send your requirement via TLC WhatsApp Desk.'
+          'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
         );
       }
     } finally {
@@ -324,7 +239,7 @@ export const CommercialServicesScreen: React.FC = () => {
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {CATEGORIES.map((cat) => (
+          {SERVICE_CATEGORIES.map((cat) => (
             <button
               key={cat}
               type="button"

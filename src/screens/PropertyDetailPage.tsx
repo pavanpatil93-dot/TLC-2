@@ -5,11 +5,14 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Award,
+  Bookmark,
+  Briefcase,
   Building2,
   Check,
   CheckCircle2,
   Copy,
   ExternalLink,
+  GitCompare,
   MapPin,
   Phone,
   ShieldAlert,
@@ -63,6 +66,10 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
     portalView,
     canRevealPhones,
     filter,
+    shortlistIds,
+    compareIds,
+    toggleShortlist,
+    toggleCompare,
     setRoute,
     openProjectPage,
     openPropertyPage,
@@ -329,6 +336,9 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   }
   if (property.tenantName) specRows.push({ label: 'Sitting Tenant', value: property.tenantName });
 
+  const isShortlisted = property ? shortlistIds.includes(property.id) : false;
+  const isCompared = property ? compareIds.includes(property.id) : false;
+
   const handleCopyCanonicalUrl = async () => {
     try {
       await navigator.clipboard.writeText(canonicalUrl);
@@ -369,8 +379,34 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <button
             type="button"
+            aria-pressed={isShortlisted}
+            onClick={() => toggleShortlist(property.id)}
+            className={`inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border text-xs font-medium ${
+              isShortlisted
+                ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D]'
+                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
+            }`}
+          >
+            <Bookmark className="w-3.5 h-3.5" fill={isShortlisted ? 'currentColor' : 'none'} />
+            <span>{isShortlisted ? 'Shortlisted' : 'Shortlist'}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={isCompared}
+            onClick={() => toggleCompare(property.id)}
+            className={`inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border text-xs font-medium ${
+              isCompared
+                ? 'border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] text-[#B84514] dark:text-[#F48A5D]'
+                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
+            }`}
+          >
+            <GitCompare className="w-3.5 h-3.5" />
+            <span>{isCompared ? 'In Compare' : 'Compare'}</span>
+          </button>
+          <button
+            type="button"
             onClick={handleCopyCanonicalUrl}
-            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
           >
             {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copiedLink ? 'Link Copied' : 'Copy link'}</span>
@@ -378,7 +414,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           <button
             type="button"
             onClick={() => onShareWhatsApp(property)}
-            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold"
           >
             <WhatsAppIcon className="w-3.5 h-3.5" />
             <span>Share on WhatsApp</span>
@@ -591,6 +627,30 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
               >
                 <span>Open Project Page</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </section>
+          )}
+
+          {!isStaff && (
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
+                  Post-Lease &amp; Fit-Out Desk
+                </div>
+                <h3 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                  Need interiors, legal due diligence, IT, or facility setup?
+                </h3>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  Request scoped proposals from TLC&apos;s vetted commercial services marketplace.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRoute('services')}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold shrink-0 hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
+              >
+                <Briefcase className="w-3.5 h-3.5" />
+                <span>Explore Commercial Services</span>
               </button>
             </section>
           )}

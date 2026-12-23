@@ -14,6 +14,8 @@ import {
   Sparkles,
   Upload,
   Users,
+  Video,
+  Briefcase,
 } from 'lucide-react';
 import {
   ArchiveStatus,
@@ -893,6 +895,59 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div><strong className="block text-lg sm:text-xl font-bold">{browsableProps.filter(p=>p.tab===InventoryTab.PRE_LEASED).length}</strong><span className="text-xs">Pre-leased listings</span></div>
       </div>
 
+      <section aria-label="Commercial marketplace and tools" className="space-y-3">
+        <div className="px-1">
+          <h2 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">Commercial marketplace &amp; tools</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Explore flexible workspaces, video reels, post-lease services, and investment calculators.</p>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setRoute('flex')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Sparkles className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Flex &amp; Coworking
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Managed suites, cabins &amp; dedicated seats</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('shorts')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Video className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              TLC Shorts &amp; Reels
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Rights-verified property &amp; project videos</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('services')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <Briefcase className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Commercial Services
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Fit-out, legal, IT, security &amp; facility desk</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoute('explore')}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-3.5 min-h-24 text-left hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+              <MapPin className="w-4 h-4 text-[#E96932] shrink-0" aria-hidden="true" />
+              Map &amp; Compare
+            </span>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Micro-market zones &amp; side-by-side specs</span>
+          </button>
+        </div>
+      </section>
+
       <section aria-label="List or find commercial property" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Have a commercial property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit your office, shop or showroom for TLC review.</p><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#E96932] px-4 text-sm font-semibold text-[#121619]"><Upload className="w-4 h-4"/>Post property</button></div>
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Looking for a commercial space?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Tell TLC your preferred location, area and budget.</p><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#166534] px-4 text-sm font-semibold text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC]"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a></div>
@@ -904,8 +959,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <p className="text-sm text-[#C8CFD3] leading-relaxed">Pune's commercial property marketplace. Discover offices, shops and showrooms for lease and sale.</p>
             <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#166534] px-3 text-sm font-semibold text-white"><WhatsAppIcon className="w-4 h-4"/> +91 9766880099</a>
           </div>
-          <div className="space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Discover</h3>
+          <div className="space-y-1"><h3 className="font-bold text-sm text-[#F48A5D]">Discover</h3>
+            <button type="button" onClick={() => setRoute('explore')} className="block min-h-11 text-left text-sm hover:underline">Explore properties</button>
             <button type="button" onClick={() => setRoute('projects')} className="block min-h-11 text-left text-sm hover:underline">Commercial projects</button>
+            <button type="button" onClick={() => setRoute('flex')} className="block min-h-11 text-left text-sm hover:underline">Flex coworking</button>
+            <button type="button" onClick={() => setRoute('shorts')} className="block min-h-11 text-left text-sm hover:underline">TLC Shorts &amp; Reels</button>
+            <button type="button" onClick={() => setRoute('services')} className="block min-h-11 text-left text-sm hover:underline">Commercial services</button>
+            <button type="button" onClick={() => setRoute('compare')} className="block min-h-11 text-left text-sm hover:underline">Compare properties</button>
             <button type="button" onClick={() => startUploadProperty(null)} className="block min-h-11 text-left text-sm hover:underline">List property free</button>
             <a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">Send requirement</a>
           </div>

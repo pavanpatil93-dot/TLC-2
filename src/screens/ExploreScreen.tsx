@@ -339,38 +339,54 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               {CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0 whitespace-nowrap'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}
             </div>
           </div>
-          {(txMode !== 'All' || publicType !== 'All' || filter.locations.length > 0 || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
+          {(filter.query.trim() !== '' || txMode !== 'All' || publicType !== 'All' || filter.furnishing !== 'All' || filter.locations.length > 0 || (filter.locations.length > 0 && filter.includeNearby) || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2" aria-label="Active filters">
               <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Active:</span>
+              {filter.query.trim() !== '' && (
+                <button type="button" aria-label="Clear search text" onClick={() => { setDismissedSuggestionQuery(null); setFilter(f => ({ ...f, query: '' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  &ldquo;{filter.query.trim()}&rdquo; <span aria-hidden="true">×</span>
+                </button>
+              )}
               {txMode !== 'All' && (
-                <button type="button" aria-label={`Remove ${txMode} filter`} onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label={`Remove ${txMode} filter`} onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {txMode} <span aria-hidden="true">×</span>
                 </button>
               )}
               {publicType !== 'All' && (
-                <button type="button" aria-label={`Remove ${publicType} filter`} onClick={() => { setPublicType('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label={`Remove ${publicType} filter`} onClick={() => { setPublicType('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {publicType} <span aria-hidden="true">×</span>
                 </button>
               )}
+              {filter.furnishing !== 'All' && (
+                <button type="button" aria-label={`Remove ${filter.furnishing} furnishing filter`} onClick={() => setFilter(f => ({ ...f, furnishing: 'All' }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {filter.furnishing} <span aria-hidden="true">×</span>
+                </button>
+              )}
               {filter.locations.map((loc) => (
-                <button key={loc} type="button" aria-label={`Remove ${loc} location filter`} onClick={() => toggleLocation(loc)} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button key={loc} type="button" aria-label={`Remove ${loc} location filter`} onClick={() => toggleLocation(loc)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {loc} <span aria-hidden="true">×</span>
                 </button>
               ))}
+              {filter.locations.length > 0 && filter.includeNearby && (
+                <button type="button" aria-label="Disable nearby location belts" onClick={() => setFilter(f => ({ ...f, includeNearby: false }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  Nearby belts <span aria-hidden="true">×</span>
+                </button>
+              )}
               {filter.maxBudget !== null && (
-                <button type="button" aria-label="Remove budget cap filter" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label="Remove budget cap filter" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   Budget cap <span aria-hidden="true">×</span>
                 </button>
               )}
               {(filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
-                <button type="button" aria-label="Remove area filter" onClick={() => setFilter(f => ({ ...f, minAreaSqFt: null, maxAreaSqFt: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label="Remove area filter" onClick={() => setFilter(f => ({ ...f, minAreaSqFt: null, maxAreaSqFt: null }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   Area filter <span aria-hidden="true">×</span>
                 </button>
               )}
             </div>
           )}
           {filtersExpanded && <div id="explore-advanced-filters" className="space-y-3 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3">
-            <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div></div>
+            <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div>
+            <label className="mt-2 inline-flex min-h-11 items-center gap-2 text-xs font-medium text-[#525A5F] dark:text-[#A5AEB4] cursor-pointer"><input type="checkbox" checked={filter.includeNearby} onChange={e=>setFilter(f=>({...f,includeNearby:e.target.checked}))} className="accent-[#E96932]"/><span>Include nearby location belts</span></label></div>
             <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{txMode==='All'&&filter.tab==='All'?<p className="text-xs">Choose Lease, Sale or Pre-Leased first.</p>:<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={filter.maxBudget===bp.value} className={chip(filter.maxBudget===bp.value)} onClick={()=>setFilter(f=>({...f,minBudget:null,maxBudget:bp.value}))}>{bp.label}</button>)}</div>}</div>
             <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=><button key={ap.label} type="button" aria-pressed={filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max} className={chip(filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max)} onClick={()=>setFilter(f=>({...f,minAreaSqFt:ap.min,maxAreaSqFt:ap.max}))}>{ap.label}</button>)}</div></div>
           </div>}
