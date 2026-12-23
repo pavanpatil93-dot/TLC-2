@@ -1,5 +1,70 @@
 # TLC DEV03 Execution Log
 
+## Run: `DEV03-20261223T0942Z` (`TLC-DEV03-P004-CYCLE`) — 2026-12-23 15:12–21:58 IST
+
+- **Baseline `origin/main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`)
+- **Dedicated DEV03 Branches & Commits:**
+  1. `dev03/tlc-dev03-p003-20261223` (merge commit `7626eb3` + this execution log commit; updates `PR #231`) — cleanly merged `origin/main` (`5d3f7d2` / `PR #234`) with zero conflicts across `src/lib/apiClient.ts`, `src/screens/RoleDashboardScreen.tsx`, `src/store/useTlcStore.ts`, `src/types/tlc.ts`, and `tests/mobile-broker-dashboard-browser.test.py`.
+  2. `dev03/tlc-dev03-p004-developer-isolation-20261223` (worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p004`, commit `56956f5`; zero file overlap with `PR #231`) — dedicated branch for GitHub Issue `#263` / DEV06 `T-009` (`Server-side developer project-access isolation`).
+
+### Completed Work
+1. **Task `#259` (`PR #231` Reconciliation with Latest `main` `5d3f7d2`):**
+   - Merged `origin/main` (`5d3f7d2`) into `dev03/tlc-dev03-p003-20261223` (`7626eb3`), preserving `PR #234` unified login/onboarding redesign alongside all `DEV03-P003` broker quota, CRM, Deal Pipeline, and claim selector changes.
+   - Verified on `7626eb3`: `npm run build` (`test:auth` 34/34, `test:projects` 63/63, `test:ai` 25/25, `test:dev-handoff` 9/9, `tsc --noEmit`, `vite build`) PASS, and 135/135 DEV03 + RBAC + `release-http-gate.test.mjs` (33/33) + `inventory-publication.test.ts` tests PASS.
+2. **Task `#263` (`T-009` Server-Side Developer Project-Access Isolation on `dev03/tlc-dev03-p004-developer-isolation-20261223` @ `56956f5`):**
+   - `server/developerPortalRoute.ts`: Added `developerId` and `publicationState` to `DeveloperProjectSummary` (and optional verified `developerId` to `DeveloperPortalPrincipal`), updated `isDeveloperAssociatedWithProject` to match strictly by verified IDs (`submittedById`, `developerId`, `authorizedAccountIds`) with empty-ID denial and zero company/name-substring matching, enforced `403` on archived projects for non-Super-Admin developers (`GET/PUT /projects/:id/contacts`, `POST /claims`), and required project association for `Correction` claims (`403` if unlinked; `Claim` remains allowed and scoped to `auth.userId`).
+   - `server/app.ts`: Wired `developerId: target.developerId` and `publicationState: target.publicationState` into `/api/developer` `getProjectById`.
+   - `server/projectManagementRoute.ts`: Added `403 PROJECT_ARCHIVED` guard to `POST /:id/developer-proposal` when `resolveProjectPublicationState(project) === 'Archived'`.
+   - `tests/dev3-developer-isolation.test.ts`: Added 4 synthetic HTTP & unit tests proving `401` anonymous, `403` cross-developer (including company-name substring spoofing), `403` non-developer/pending/suspended/archived, ID-only scoping (`submittedById`, `developerId`, `authorizedAccountIds`), and no permission expansion on `/api/admin/projects/:id`.
+   - Verified on `56956f5`: `npm run build` (131/131 tests + `tsc --noEmit` + `vite build`) PASS, and 54/54 (`dev3-developer-isolation`, `dev3-mega05-closure`, `developer-login-recovery`, `project-management-cycle2`, `project-recovery-p001`, `release-http-gate`, `personal-staff-access`) PASS.
+3. **Bundle Export:** Exported git bundles + SHA256 checksums for both branches to `C:\Users\Prime\.gemini\antigravity\scratch\dev3-bundles\`.
+
+### Segment-Wise Status (Blueprint §10: `0/25/50/75/90/100`)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (+0 pp on `main`; `#263` isolation implemented & verified locally at `56956f5` on branch, pending push/PR merge)
+- `SEG-06` Broker & Owner Portals: `75%` -> `75%` (+0 pp on `main`; `PR #231` reconciled at `7626eb3` with `5d3f7d2`, pending push/CI/merge)
+- `SEG-08` Mandatory Login & Privacy Projection: `75%` -> `75%` (`release-http-gate` 33/33 & `auth` 34/34 verified)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `75%` -> `75%` (`PR #231` reconciled & locally verified, pending push/merge)
+- `SEG-14` CRM Enquiries & Follow-ups: `75%` -> `75%` (`PR #231` reconciled & locally verified, pending push/merge)
+- `SEG-15` CRM Site Visits: `75%` -> `75%` (`PR #231` reconciled & locally verified, pending push/merge; live migration #4 pending)
+- `SEG-16` CRM Brokerage Ledger & Deals: `75%` -> `75%` (`PR #231` reconciled & locally verified, pending push/merge; duplicate ledger migration pending DEV01/founder)
+
+### Exact Blockers & Next Action
+- **Push / PR Creation Blocker:** Unsandboxed `git push` was denied by host permission check (`user denied permission to run command`), preventing pushing `dev03/tlc-dev03-p003-20261223`, pushing `dev03/tlc-dev03-p004-developer-isolation-20261223`, creating the PR for `#263`, and acquiring/releasing `refs/tlc-locks/*` on `origin`.
+- **Pre-Existing Blockers:** Live Supabase migrations (including duplicate `20261219093000` vs `20261219100000`) and live production verification on `https://www.theleasingcompany.in` remain pending DEV01/DEV06/founder clearance.
+- **Next Action:** Authorized operator pushes `dev03/tlc-dev03-p003-20261223` (updating PR `#231` for `#259`) and `dev03/tlc-dev03-p004-developer-isolation-20261223` (opening PR for `#263`), comments on issues `#259` & `#263`, and submits to DEV06 for CI gating & merge.
+
+---
+
+## Run: `TLC-DEV03-P004` (`DEV03-20261223T1254Z`, 2026-12-23 IST)
+
+- **Baseline `origin/main` SHA:** `5d3f7d2` (includes PR `#229` `TLC-ULTRA-CYCLE-001` and PR `#234` `TLC-ULTRA-CYCLE-002`)
+- **Branch:** `dev03/tlc-dev03-p003-20261223` (isolated DEV03 worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p003`, pre-merged with `origin/main` at `7626eb3`; remote `origin/dev03/tlc-dev03-p003-20261223` at `4489fa0`, PR `#231`)
+- **Lock / Active-Run Check:** Inspected `origin` `refs/tlc-locks/*` (none active), `origin/dev06/control-ledger` (`DEV06-20261223T0505Z-P002`), open PRs (`#230`, `#231`, `#232`, `#233`), and `tlc-task` issues `#259` & `#263` (`owner:dev03`, `priority:P0`).
+
+### Completed Work
+1. **Verified `#259` (`PR #231` / `7626eb3` reconciled with `origin/main` `5d3f7d2`):**
+   - Confirmed `src/lib/apiClient.ts` uses `apiDataRequest` across developer, feedback, intake, and WhatsApp routes, and verified full `npm run build` + `tests/release-http-gate.test.mjs` + DEV03 suites pass on `7626eb3`.
+2. **Implemented `#263` (`T-009` Server-Side Developer Project-Access Isolation):**
+   - Hardened `isDeveloperAssociatedWithProject` in `server/developerPortalRoute.ts` to require active verified `DEVELOPER` (or `SUPER_ADMIN`) principals and match strictly by verified `submittedById`, `authorizedAccountIds`, or verified `developerId` (never by company name or substring). Blocked non-Super-Admin access/mutations on `Archived` projects (`403`).
+   - Updated `server/app.ts` (`/api/developer` adapter) to forward `developerId` and `publicationState` from effective project records (and optional verified `developerId` from principal).
+   - Updated `server/projectManagementRoute.ts` (`GET /api/admin/projects/assigned`, `POST /api/admin/projects/:id/developer-proposal`) to reuse `isDeveloperAssociatedWithProject`, require non-empty `principal.id`, and reject proposals on `Archived` projects (`403 PROJECT_ARCHIVED`).
+   - Added `tests/dev3-developer-isolation.test.ts` covering `401` anonymous, `403` non-developer roles, `403` company-name spoofing, `401`/`403` unverified/suspended principals, `403` archived project denial, `200`/`202` empty-company authorized/direct/org ID access, and `403` no-permission-expansion on staff admin project routes.
+
+### Segment-Wise Status (Blueprint §10 Scale: `0/25/50/75/90/100`)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (+0% on `main`; `#263` isolation implemented locally on branch, pending PR push/merge)
+- `SEG-06` Broker & Owner Portals / Developer Isolation: `50%` -> `50%` (`#263` server-side developer isolation implemented & locally tested on branch; pending push/PR merge)
+- `SEG-08` Mandatory Login & Privacy Projection: `75%` -> `75%` (verified preserved)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `50%` -> `50%` (PR `#231` locally verified; pending push/CI/merge)
+- `SEG-14` CRM Enquiries & Follow-ups: `50%` -> `50%` (PR `#231` locally verified; pending push/CI/merge)
+- `SEG-15` CRM Site Visits: `50%` -> `50%` (PR `#231` locally verified; pending push/CI/merge)
+- `SEG-16` CRM Brokerage Ledger & Deals: `50%` -> `50%` (PR `#231` locally verified; pending push/CI/merge)
+
+### Exact Blockers & Next Action
+- **Blocker (Remote Push / Lock / PR Creation):** Unsandboxed `git push` commands (including `tlc-lock.sh` push to `refs/tlc-locks/*` and pushing `dev03/tlc-dev03-p003-20261223` / creating new worktree `tlc-dev03-p004`) were denied by host command permission check. All code edits and tests are verified locally in `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p003`.
+- **Next Action:** Push `dev03/tlc-dev03-p003-20261223` from an authorized git session to update PR `#231` (or split `#263` commits into a dedicated PR if desired), confirm all GitHub Actions workflows pass on exact head, update issues `#259` and `#263`, and hand over to `DEV06-AUTO` for merge gating.
+
+---
+
 ## Run: `TLC-DEV03-P003A` — Integration Handover to DEV06 (2026-12-23 IST)
 
 - **PR:** `#231` (`dev03/tlc-dev03-p003-20261223`), reconciled with latest `origin/main` `b269a01` (`PR #229`).
