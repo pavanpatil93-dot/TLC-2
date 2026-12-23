@@ -60,7 +60,7 @@ import {
   SEED_TENANT_ISSUES,
   SEED_USER_ACCOUNTS,
 } from '../data/seedWorkspace';
-import { minimumRequiredMissingFields } from '../utils/calculations';
+import { isClosedOrArchived, minimumRequiredMissingFields } from '../utils/calculations';
 import {
   deduplicateIncomingProperties,
 } from '../utils/masterSheetSync';
@@ -1871,11 +1871,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const publish = item.approvalStatus === 'Approved' && item.verificationStatus === VerificationStatus.VERIFIED;
+    const enforceNonDraftGates = item.approvalStatus !== 'Draft' && !isClosedOrArchived(item);
     const res = exists
-      ? await tlcApi.updateProperty(item.id, item, publish)
+      ? await tlcApi.updateProperty(item.id, item, publish, {
+          confirmDistinctUnit: adminConfirmedDistinct,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
+        })
       : await tlcApi.createProperty(item, publish, {
           confirmDistinctUnit: adminConfirmedDistinct,
-          enforceDuplicateCheck: true,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
         });
     if (!listingSessionCurrent()) return null;
     const persisted = res.data?.item;
