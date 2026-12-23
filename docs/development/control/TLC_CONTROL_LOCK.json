@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "controller": "TLC-DEV06-AUTO",
+  "cycle": {
+    "status": "idle",
+    "run_id": null,
+    "started_at": null,
+    "expires_at": null,
+    "last_completed_run_id": "DEV06-20261223T0505Z-P002",
+    "last_completed_at": "2026-12-23T05:45:00Z",
+    "last_fingerprint": "main=cc36996|prs=229:830ff19,230:a1e9227,231:b53e118|p0fail=release-http-gate#43",
+    "mode_of_last_run": "supervised-test (no merge, no deploy)"
+  },
+  "baseline": {
+    "reported_overall_percent": 58.3,
+    "source": "Founder-reported baseline, preserved by TLC-ULTRA-AUTO-DEV06-P001/P002",
+    "current_overall_percent": 58.3
+  },
+  "protected_branches": [
+    {
+      "pattern": "*tlc-ultra-cycle-002*",
+      "reason": "TLC-ULTRA-CYCLE-002 authentication and mobile login redesign is actively executing. Branch not yet published to origin as of 2026-12-23T05:30Z; any branch matching this pattern is protected on first sight.",
+      "owner": "TLC-ULTRA-CYCLE-002 executor",
+      "allowed_by_others": "read-only"
+    },
+    {
+      "pattern": "recovery/tlc-ultra-cycle-001",
+      "reason": "PR #229 recovery release; likely base of Cycle 002. Only its owner or DEV5 (after DEV06 gate) may update it.",
+      "owner": "TLC-ULTRA-CYCLE-001 executor",
+      "allowed_by_others": "read-only"
+    },
+    {
+      "pattern": "development/tlc-auth-001",
+      "reason": "PR #221 auth work; frozen pending Cycle 002 reconciliation to avoid parallel auth changes.",
+      "owner": "founder decision",
+      "allowed_by_others": "read-only"
+    }
+  ],
+  "reserved_files": [
+    {
+      "paths": [
+        "src/screens/LoginScreen.tsx",
+        "src/screens/AuthScreen*.tsx",
+        "src/components/auth/**",
+        "server/auth*.ts",
+        "server/session*.ts",
+        "src/lib/apiClient.ts",
+        "src/store/useTlcStore.ts (auth/bootstrap sections)",
+        "src/App.tsx",
+        "src/components/ErrorBoundary.tsx",
+        "src/screens/RoleDashboardScreen.tsx"
+      ],
+      "reserved_for": "PR #229 then TLC-ULTRA-CYCLE-002",
+      "note": "Other agents must not edit these until #229 is merged and Cycle 002 publishes its branch and file list. PR #231 and PR #230 already overlap and must rebase after #229."
+    }
+  ],
+  "leases": [
+    {"task": "T-001", "owner": "DEV1", "branch": "dev01/tlc-dev01-p003-public-tower-redaction", "files": ["server/** project directory public projection (directoryProjects)", "tests/release-http-gate.test.mjs (read-only; fix code, not the assertion)"], "status": "assigned", "expires_at": "2026-12-24T05:30:00Z"},
+    {"task": "T-002", "owner": "DEV5", "branch": "recovery/tlc-ultra-cycle-001 (owner only)", "files": ["CI evidence only"], "status": "assigned", "expires_at": "2026-12-24T05:30:00Z"},
+    {"task": "T-003", "owner": "DEV2", "branch": "dev02/tlc-dev02-p002-20261223", "files": ["files already in PR #230"], "status": "hold-until-#229", "expires_at": "2026-12-24T05:30:00Z"},
+    {"task": "T-004", "owner": "DEV3", "branch": "dev03/tlc-dev03-p003-20261223", "files": ["files already in PR #231"], "status": "hold-until-#229", "expires_at": "2026-12-24T05:30:00Z"},
+    {"task": "T-005", "owner": "DEV1", "branch": "tlc/intake-v2-compact-ui", "files": ["files already in PR #223"], "status": "queued-after-T-001", "expires_at": null},
+    {"task": "T-006", "owner": "DEV4", "branch": "dev04/tlc-dev04-p002-20261223", "files": ["server/** structured data / OG / sitemap generation", "tests/** new SEO leak tests"], "status": "assigned", "expires_at": "2026-12-24T05:30:00Z"},
+    {"task": "T-007", "owner": "DEV5", "branch": "dev05/supabase-authority-audit (docs only)", "files": ["docs/development/** authority matrix"], "status": "assigned", "expires_at": "2026-12-24T05:30:00Z"}
+  ]
+}
