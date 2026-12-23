@@ -375,7 +375,9 @@ export type CrmDealStage =
   | 'Draft Agreement'
   | 'Registration'
   | 'Brokerage Billed'
-  | 'Commission Collected';
+  | 'Commission Collected'
+  | 'Closed Won'
+  | 'Closed Lost';
 
 export interface CrmBrokeragePayment {
   id: string;

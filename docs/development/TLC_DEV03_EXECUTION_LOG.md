@@ -1,0 +1,135 @@
+# TLC DEV03 Execution Log
+
+## Run: `DEV03-20261223T1650Z` (`TLC-DEV03-P005`) — 2026-12-23 22:20–22:35 IST
+
+- **Baseline `origin/main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`)
+- **Dedicated DEV03 Branches:**
+  1. `dev03/tlc-dev03-p003-20261223` (`PR #231`, worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p003`) — merged `origin/dev03/tlc-dev03-p003-20261223` (`d2608b3`) and resolved the two DEV05/CI blockers holding `PR #231`.
+  2. `dev03/tlc-dev03-p004-developer-isolation-20261223` (`56956f5`, worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p004`) — Issue `#263` (`T-009` server-side developer project-access isolation), verified clean (`54/54` tests).
+
+### Completed Work
+1. **Unblocked `PR #231` Mobile Broker Dashboard Acceptance (`src/screens/RoleDashboardScreen.tsx`):**
+   - Restored the `'Lead management'` module button (`route: 'enquiries'`) in `Broker workspace modules` while preserving unique exact button labels `'My listings'` and `'Post Property'`, fixing `tests/mobile-broker-dashboard-browser.test.py` line 93 (`51374739666` timeout) and upgrading module button tap targets to `min-h-11` with `#E96932` focus-visible outlines.
+2. **Hardened Migration Security (`supabase/migrations/20261223150000_broker_collaboration_and_disputes.sql`):**
+   - Added `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` and `REVOKE ALL PRIVILEGES ON TABLE ... FROM PUBLIC, anon, authenticated` for both `public.broker_collaborations` and `public.referral_disputes`, matching `20261220122200_beta_private_tables_rls.sql`.
+3. **Broker Collaboration Hub Tap Targets & CI Regression Wiring (`src/components/BrokerCollaborationHub.tsx`, `package.json`, `tests/dev3-broker-connect-p001.test.ts`):**
+   - Upgraded `Accept`, `Decline`, `Withdraw`, `Report`, `Block`, `Award Claimant`, and `Dismiss` action buttons from `min-h-9` to `min-h-11`.
+   - Wired `tests/dev3-p003-closure.test.ts` and `tests/dev3-broker-connect-p001.test.ts` into `npm run test:dev-handoff`.
+   - Added assertions in `tests/dev3-broker-connect-p001.test.ts` verifying `'Lead management'` / `'My listings'` / `'Post Property'` button preservation and RLS/privilege revocation in `20261223150000_broker_collaboration_and_disputes.sql`.
+
+### Verification Results (Post-Final Edit)
+- `npm.cmd run build` on `tlc-dev03-p003`: **137/137 PASS** (`test:auth` 34/34, `test:projects` 63/63, `test:ai` 25/25, `test:dev-handoff` 15/15) + `tsc --noEmit` PASS + `vite build` PASS (`1744` modules, `21.72s`).
+- Extended DEV03, P0, RBAC & Inventory suite (`tests/dev3-*.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`) on `tlc-dev03-p003`: **166 passed, 0 failed, 1 skipped** (`Real Neon/PostgreSQL integration harness` skipped because `TEST_DATABASE_URL` is unset locally).
+- Isolation & RBAC suite on `tlc-dev03-p004` (`56956f5`): **54/54 PASS**.
+
+### Segment-Wise Status (Blueprint §10: `0/25/50/75/90/100`)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (`+0 pp` on `main`; `#263` developer isolation verified at `50%` on branch `56956f5`, pending push/PR/merge)
+- `SEG-06` Broker & Owner Portals: `75%` -> `75%` (`+0 pp` on `main`; `PR #231` mobile + RLS blockers fixed and verified at `50%` on branch, pending push/CI/merge)
+- `SEG-08` Mandatory Login & Privacy Projection: `75%` -> `75%` (`+0 pp`; `33/33` HTTP gate + `34/34` auth verified)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `75%` -> `75%` (`+0 pp`; `PR #231` pending push/CI/merge)
+- `SEG-14` CRM Enquiries & Follow-ups: `75%` -> `75%` (`+0 pp`; `PR #231` pending push/CI/merge)
+- `SEG-15` CRM Site Visits: `75%` -> `75%` (`+0 pp`; `PR #231` pending push/CI/merge; live migration `#4` pending)
+- `SEG-16` CRM Brokerage Ledger & Deals: `75%` -> `75%` (`+0 pp`; `PR #231` pending push/CI/merge; `TLC Net Retained` gated to staff)
+
+---
+
+## Run: `TLC-BROKER-CONNECT-P001` — TLC Broker Connect Beta Launch Development (2026-12-23 IST)
+
+- **PR:** `#231` (`dev03/tlc-dev03-p003-20261223`), reconciled cleanly with `origin/main` `5d3f7d2` (`PR #234` mobile-first unified login redesign & deferred onboarding).
+- **Implemented:**
+  - **Broker Welcome & Dashboard (`src/screens/RoleDashboardScreen.tsx`):** Non-blocking TLC Broker Connect welcome card (8 benefits, `Explore Properties` primary CTA, `Post Property` secondary CTA, 5-step onboarding checklist that auto-bypasses when profile is complete), operational quick actions (`Explore Inventory`, `Post Property`, `Post Requirement`, `Smart Matches`), persisted workspace module counters, and live-data Broker Notifications feed (never fabricated).
+  - **Broker Collaboration & Referral Disputes (`server/brokerCollaborationRoute.ts`, `server/brokerCollaborationPostgres.ts`, `supabase/migrations/20261223150000_broker_collaboration_and_disputes.sql`, `src/components/BrokerCollaborationHub.tsx`, `src/screens/TlcConnectScreen.tsx`, `src/lib/apiClient.ts`):** Mounted `/api/broker-network` with fail-closed production DB guard, `collaborations` (create, duplicate `409` check, self-collab `400` check, accept/decline/withdraw, report/block, contact sharing gated on acceptance) and `disputes` (submit, actor isolation, TLC Admin-only review/resolution).
+  - **Brokerage Ledger Privacy (`src/screens/DealPipelineScreen.tsx`):** Gated `TLC Net` and `TLC Net Retained` behind `canViewTlcNetRevenue` (`isStaffSession`), preventing brokers from seeing internal TLC net retained revenue.
+  - **Broker Marketing Studio (`src/screens/PuneIntelligenceScreen.tsx`):** Enabled `TlcMarketingGeneratorPanel` for active Brokers without exposing confidential owner details.
+- **Verification:** `node --import tsx --test tests/dev3-*.test.ts` (40 passed, 0 failed, 1 skipped `TEST_DATABASE_URL` in sandbox).
+
+---
+
+## Run: `DEV03-20261223T0942Z` (`TLC-DEV03-P004-CYCLE`) — 2026-12-23 15:12–21:58 IST
+
+- **Baseline `origin/main` SHA:** `5d3f7d2` (`feat(auth): mobile-first unified login redesign and deferred onboarding (TLC-ULTRA-CYCLE-002) (#234)`)
+- **Dedicated DEV03 Branches & Commits:**
+  1. `dev03/tlc-dev03-p003-20261223` (merge commit `7626eb3` + execution log; updates `PR #231`) — cleanly merged `origin/main` (`5d3f7d2` / `PR #234`) with zero conflicts across `src/lib/apiClient.ts`, `src/screens/RoleDashboardScreen.tsx`, `src/store/useTlcStore.ts`, `src/types/tlc.ts`, and `tests/mobile-broker-dashboard-browser.test.py`.
+  2. `dev03/tlc-dev03-p004-developer-isolation-20261223` (worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p004`, commit `56956f5`; zero file overlap with `PR #231`) — dedicated branch for GitHub Issue `#263` / DEV06 `T-009` (`Server-side developer project-access isolation`).
+
+### Completed Work
+1. **Task `#259` (`PR #231` Reconciliation with Latest `main` `5d3f7d2`):**
+   - Merged `origin/main` (`5d3f7d2`) into `dev03/tlc-dev03-p003-20261223` (`7626eb3`), preserving `PR #234` unified login/onboarding redesign alongside all `DEV03-P003` broker quota, CRM, Deal Pipeline, and claim selector changes.
+2. **Task `#263` (`T-009` Server-Side Developer Project-Access Isolation on `dev03/tlc-dev03-p004-developer-isolation-20261223` @ `56956f5`):**
+   - `server/developerPortalRoute.ts`, `server/app.ts`, `server/projectManagementRoute.ts`, `tests/dev3-developer-isolation.test.ts` — verified ID-only developer project isolation (`54/54` tests + `npm run build`).
+3. **Bundle Export:** Exported git bundles + SHA256 checksums for both branches to `C:\Users\Prime\.gemini\antigravity\scratch\dev3-bundles\`.
+
+---
+
+## Run: `TLC-DEV03-P004` (`DEV03-20261223T1254Z`, 2026-12-23 IST)
+
+- **Baseline `origin/main` SHA:** `5d3f7d2` (includes PR `#229` `TLC-ULTRA-CYCLE-001` and PR `#234` `TLC-ULTRA-CYCLE-002`)
+- **Branch:** `dev03/tlc-dev03-p003-20261223` (isolated DEV03 worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p003`)
+- **Completed Work:** Verified `#259` (`apiDataRequest` adoption) and implemented `#263` (`T-009` server-side developer project-access isolation).
+
+---
+
+## Run: `TLC-DEV03-P003A` — Integration Handover to DEV06 (2026-12-23 IST)
+
+- **PR:** `#231` (`dev03/tlc-dev03-p003-20261223`), reconciled with latest `origin/main` `b269a01` (`PR #229`).
+- **Integration Reconciliations:**
+  - Merged `origin/main` (`b269a01`, PR `#229`) into `dev03/tlc-dev03-p003-20261223`, resolving 3 merge conflicts in `src/screens/RoleDashboardScreen.tsx` while preserving both searchable `sortedClaimProjects` and PR `#229` loading/error states, `ErrorBoundary`, `{ok, data}` unwrapping, and email-first login (`src/components/AuthModal.tsx`).
+  - Resolved `p0` CI failure (`tests/release-http-gate.test.mjs` `legacy areas and composite addresses never become public floor labels`) and brought in PR `#229`'s mobile browser test fixes.
+- **Duplicate Brokerage Migration Coordination (DEV01):**
+  - Both `supabase/migrations/20261219093000_crm_brokerage_ledger.sql` (canonical, includes `idx_tlc_crm_deal_audit_deal` + rollback notes) and `supabase/migrations/20261219100000_crm_brokerage_ledger.sql` are on `main` (`CREATE TABLE IF NOT EXISTS`). Recommended to DEV01: keep `20261219093000` as canonical and archive/remove `20261219100000` in a DEV01-coordinated cleanup without modifying production.
+- **Business Rules & Persistence Verification:**
+  - Verified server-side RBAC and persistence for `Closed Won` / `Closed Lost` (`400` receipt lock on `Closed Lost`), 6 site visit statuses (`Scheduled`, `Confirmed`, `Rescheduled`, `Completed`, `Cancelled`, `No Show`), and `/api/crm/communications` (`Share Initiated` + broker isolation).
+  - Verified approved broker quota (`DEFAULT_BROKER_FREE_LISTING_LIMIT = 10`, `paidSlotsEnabled: false`), 50:50 joint-deal split, 20% external referral from TLC share, and 7-working-day settlement gate. No unapproved policy changes detected.
+- **PR Governance:**
+  - Confirmed `PR #214` (`50d5dc9`) is **100% superseded** by `PR #231` (safe to close).
+  - Preserved `PR #221` (`development/tlc-auth-001`) untouched for separate permission-policy review.
+
+---
+
+## Run: `TLC-DEV03-P003` (2026-12-23 IST)
+
+- **Baseline `main` SHA:** `cc36996` (latest GitHub `main`, post PR `#212`, `#220`, `#222`, `#224`–`#228`, and project governance updates)
+- **Branch:** `dev03/tlc-dev03-p003-20261223` (isolated DEV03 worktree; supersedes stale `PR #214` on `dev03/tlc-dev03-p002-20261220` whose core items landed via `PR #212` + `TLC-BETA-008/009`)
+- **Previous DEV03 Records:** `19db686` (`PR #212` / `TLC-DEV03-P001`), `50d5dc9` (`PR #214` / `TLC-DEV03-P002`, held due to `main` overlap/rebase drift)
+
+### Completed Work
+1. **Broker Beta Quota & Sourcing Intake Wiring (P0):**
+   - Typed and propagated server-authoritative `quota` (`activeCount`, `freeLimit`, `remaining`, `allowed`, `paidSlotsEnabled`) from `GET /api/properties/mine` through `tlcApi.getMyPropertySummaries()` (`src/lib/apiClient.ts`) and `ownListingQuota` (`src/store/useTlcStore.ts`, cleared on sign-out/account switch).
+   - Updated `src/screens/MyListingsScreen.tsx` to display the server-authoritative broker quota (with local fallback when offline) and added the Broker Free Quota status strip + `BetaIntakeAndFeedbackPanel` (`showQuickActions={false}` to preserve the single `Post Property` CTA) on the Broker Dashboard in `src/screens/RoleDashboardScreen.tsx`.
+2. **Developer Portal Project Claim Selector Fix (P2):**
+   - Replaced the `projects.slice(0, 50)` truncation in `src/screens/RoleDashboardScreen.tsx` (`Project Claim & Correction Requests`) with a searchable, alphabetically sorted selector across all commercial projects (`414+`).
+3. **Transactions & Brokerage Ledger Pipeline (`DealPipelineScreen.tsx`, P1):**
+   - Added `'Closed Won'` and `'Closed Lost'` to `CrmDealStage` (`src/types/tlc.ts`) and `src/screens/DealPipelineScreen.tsx` (stage filter, stage selector, and dedicated `"Closed Deal Outcomes"` section so closed deals never disappear from the board).
+   - Locked `"Record brokerage receipt"` on `'Closed Lost'` deals in the UI (matching server `400` guard), added explicit inline validation messages in `handleCreateDeal`, and surfaced `TLC Net Retained` and the 7-working-day settlement gate in the LOI / Deal Sheet modal.
+4. **Client CRM, Site Visits & WhatsApp Communication Hub (`CrmWorkspaceScreen.tsx`, P1):**
+   - Decoupled `Schedule Site Visit` and `WhatsApp Visit Template` actions from `matchedForSelected.length > 0` so visits and confirmations work for every lead.
+   - Added `'Rescheduled'` (inline IST date/time reschedule editor) and `'No Show'` status transitions alongside `Confirmed`, `Completed`, and `Cancelled`, plus `503` storage error surfacing on `listSiteVisits()`.
+   - Wired `GET /api/crm/communications?leadId=...` history display, `POST /api/crm/communications` persistence on manual `WhatsApp` activity logs, and active site-visit details in the `WhatsApp Visit Template` (redacted via `redactWhatsAppShareText` preserving `+91 9766880099`).
+5. **Regression Coverage:**
+   - Added `tests/dev3-p003-closure.test.ts` (4 tests covering configurable broker quota, `Closed Won` / `Closed Lost` split & receipt lock, 6-status site visit reschedule/no-show & WhatsApp follow-up persistence, and UI wiring contracts).
+
+### Verification Results (Run After Final Edit)
+- `npm run build` (includes `test:auth` 28/28, `test:projects` 63/63, `test:ai` 25/25, `test:dev-handoff` 9/9, `tsc --noEmit`, `vite build`): **PASS** (125/125 tests + typecheck + production bundle).
+- DEV03 suite (`tests/dev3-*.test.ts` including `tests/dev3-p003-closure.test.ts`): **38/38 PASS**.
+- RBAC, CRM, Developer, and Inventory Publication suites (`personal-staff-access`, `crm-*`, `developer-*`, `inventory-publication`, `auth-liveness-exact-source`): **186/186 PASS**.
+- Real PostgreSQL fixture tests (`tests/dev1-brokerage-postgres.test.ts`, `tests/dev1-site-visits-postgres.test.ts`, `tests/dev5-postgres-e2e-acceptance.test.ts`, `tests/dev3-neon-real-pg.test.ts`): **Skipped / unavailable locally** (`Synthetic inventory fixture disabled` / `TEST_DATABASE_URL` not set; verified in GitHub Actions PostgreSQL workflows).
+
+### Pending Work & Exact Blockers
+- **B01 (Live Database Migrations):** Additive SQL migrations in `supabase/migrations/` (including reconciling duplicate `20261219093000_crm_brokerage_ledger.sql` vs `20261219100000_crm_brokerage_ledger.sql` — both currently referenced by CI tests) require `TLC_DATABASE_POOLER_URL` and DEV 1 / DEV 5 operator execution against live Supabase `cphnghmxnylcmpusmnvl`.
+- **B02 (Live Production Acceptance & Mobile Browser CI):** Authenticated end-to-end verification on `https://www.theleasingcompany.in` (including SMS OTP / Google OAuth providers and Render live DB persistence) and Playwright mobile browser acceptance suites run in GitHub Actions / unrestricted operator environment.
+- **B03 (Held PR #214 & PR #221 Coordination):** Open `PR #214` (`dev03/tlc-dev03-p002-20261220`) is superseded by merged `PR #212`, `TLC-BETA-008/009`, and this `TLC-DEV03-P003` PR (`dev03/tlc-dev03-p003-20261223`). Open `PR #221` (`development/tlc-auth-001`) modifies auth/roles and remains independent.
+
+---
+
+## Run: `TLC-DEV03-P002` (2026-12-20 IST)
+
+- **Baseline `main` SHA:** `b4295a6` (reconciled with PR `#209`, PR `#210` `6c4427a`, and PR `#211` `65d895e`)
+- **Branch:** `dev03/tlc-dev03-p002-20261220`
+- **Previous DEV03 Record:** `805419e` (`TLC-DEV03-P001` — bulk portals, auth profile/notifications, CRM site-visits & persistent WhatsApp comm log) and `6c4427a` (`PR #210` — ledger 503 error code test alignment)
+
+### Completed Work
+1. **Brokerage Ledger RBAC, Error Contract & PG Concurrency Hardening:** Restored mandatory `userId` check, preserved `503`/`409`, overpayment guard, and schema regex alignment.
+2. **10-Active-Free-Listing Broker Limit:** Added `server/brokerQuota.ts` and `403 BROKER_FREE_LISTING_LIMIT_REACHED`.
+3. **50:50 Joint-Deal Split & Settlement Gating:** Implemented exact paise split math and UI split selectors.
+4. **WhatsApp Share Redaction & `+91 9766880099` Enforcement:** Added sanitization and `Share Initiated` logging.
+5. **Regression Coverage:** Added `tests/dev3-p002-blueprint-closure.test.ts` (later consolidated on `main` via `PR #212` + `TLC-BETA-008/009`).

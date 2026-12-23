@@ -79,6 +79,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const {
     activeAccount,
     ownListingSummaries = [],
+    ownListingQuota = null,
     ownListingSummaryStatus = 'loading',
     refreshOwnListingSummaries,
     properties,
@@ -132,6 +133,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [editPocPhone, setEditPocPhone] = useState('');
   const [editPocEmail, setEditPocEmail] = useState('');
   const [devClaims, setDevClaims] = useState<Array<{ id: string; projectId: string; projectName: string; type: 'Claim' | 'Correction'; status: string; note: string; createdAt: string }>>([]);
+  const [claimProjectQuery, setClaimProjectQuery] = useState('');
   const [devClaimsLoading, setDevClaimsLoading] = useState(false);
   const [devClaimsError, setDevClaimsError] = useState<string | null>(null);
   const [devClaimMessage, setDevClaimMessage] = useState<string | null>(null);
@@ -143,6 +145,13 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [devMonetizationLoading, setDevMonetizationLoading] = useState(false);
   const [devMonetizationError, setDevMonetizationError] = useState<string | null>(null);
   const [devPortalReloadTick, setDevPortalReloadTick] = useState(0);
+
+  const sortedClaimProjects = useMemo(() => {
+    const q = claimProjectQuery.trim().toLowerCase();
+    return [...projects]
+      .filter((p) => !q || `${p.officialName} ${p.locality} ${p.developerName ?? ''}`.toLowerCase().includes(q))
+      .sort((a, b) => a.officialName.localeCompare(b.officialName));
+  }, [projects, claimProjectQuery]);
 
   const devAssociatedProjects = useMemo(() => {
     if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
@@ -264,6 +273,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   }, [activeAccount?.role, devPortalReloadTick]);
 
   const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [brokerWelcomeDismissed, setBrokerWelcomeDismissed] = useState(false);
   const [adminSection, setAdminSection] = useState<'overview' | 'actions' | 'review' | 'revenue' | 'analytics' | 'legacy'>('overview');
   const superAdmin = activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
   const selectedAdminSection = !superAdmin && ['revenue','analytics','legacy'].includes(adminSection) ? 'overview' : adminSection;
@@ -619,13 +629,139 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     const ownRequirements = brokerRequirements.filter(r => r.postedByAccountId === activeAccount.id && r.segment !== 'Residential' && r.status === 'Active');
     const activeEnquiries = roleEnquiries.filter(e => e.status !== 'Closed');
     const ownListings = myListings;
+    const localActiveBrokerSlots = ownListings.filter(
+      (p) =>
+        p.portfolio === 'Commercial' &&
+        p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+        p.approvalStatus !== 'Draft' &&
+        ![
+          AvailabilityStatus.SOLD,
+          AvailabilityStatus.LEASED,
+          AvailabilityStatus.NOT_AVAILABLE,
+          AvailabilityStatus.WITHDRAWN,
+        ].includes(p.availabilityStatus),
+    ).length;
+    const brokerActiveSlots = ownListingQuota ? ownListingQuota.activeCount : localActiveBrokerSlots;
+    const brokerFreeLimit = ownListingQuota ? ownListingQuota.freeLimit : 10;
+    const brokerRemainingSlots = ownListingQuota
+      ? ownListingQuota.remaining
+      : Math.max(0, brokerFreeLimit - brokerActiveSlots);
+    const hasCompanyOrName = Boolean(activeAccount.name?.trim() && activeAccount.company?.trim());
+    const hasMobileAndMarkets = Boolean(activeAccount.phone?.trim());
+    const hasSpecialization = !activeAccount.needsOnboarding;
+    const hasRera = Boolean(activeAccount.reraNumber?.trim());
+    const hasFirstActivity = ownListings.length > 0 || ownRequirements.length > 0;
+    const brokerChecklist = [
+      { label: 'Name & brokerage firm', done: hasCompanyOrName, action: () => setRoute('settings') },
+      { label: 'Mobile number added', done: hasMobileAndMarkets, action: () => setRoute('settings') },
+      { label: 'Onboarding completed', done: hasSpecialization, action: () => setRoute('settings') },
+      { label: 'Optional MahaRERA details', done: hasRera, action: () => setRoute('settings') },
+      { label: 'Post first property or requirement', done: hasFirstActivity, action: () => startUploadProperty(null) },
+    ];
+    const completedChecklistCount = brokerChecklist.filter((item) => item.done).length;
+    const brokerProfileComplete = hasCompanyOrName && hasMobileAndMarkets && hasSpecialization;
+    const showBrokerWelcome = !brokerProfileComplete && !brokerWelcomeDismissed;
+
     return (
       <div className="space-y-3 sm:space-y-6">
+        {showBrokerWelcome && (
+          <section
+            aria-label="TLC Broker Connect Welcome"
+            className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF7ED] dark:bg-[#231B14] px-2.5 py-1 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]">
+                  <span>TLC Broker Connect</span>
+                  <span>·</span>
+                  <span>{completedChecklistCount}/{brokerChecklist.length} steps complete</span>
+                </div>
+                <h2 className="mt-2 text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">
+                  Welcome to TLC Broker Connect
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">
+                  Built for Pune commercial brokers: explore verified inventory, post listings, match client requirements, collaborate with channel partners, generate marketing content, and track brokerage settlements.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBrokerWelcomeDismissed(true)}
+                aria-label="Dismiss welcome guide"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-[#E6E3DD] dark:border-[#272E34] text-[#646D72] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs text-[#444D52] dark:text-[#B4BDC2]">
+              {[
+                'Access commercial property inventory',
+                'Post and manage properties',
+                'Discover matching client requirements',
+                'Receive property sourcing assistance',
+                'Collaborate with other brokers',
+                'Generate professional marketing content',
+                'Manage clients and transactions',
+                'Track brokerage earnings',
+              ].map((benefit) => (
+                <div key={benefit} className="flex items-center gap-2 rounded-lg bg-[#FAF9F6] dark:bg-[#121619] px-2.5 py-2 border border-[#ECE9E3] dark:border-[#252C32]">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
+                  <span>{benefit}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRoute('explore')}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold"
+              >
+                <Compass className="w-4 h-4" />
+                <span>Explore Properties</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => startUploadProperty(null)}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold"
+              >
+                <Plus className="w-4 h-4 text-[#E96932]" />
+                <span>List a Property</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoute('settings')}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
+              >
+                <span>Complete Broker Profile</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32]">
+              {brokerChecklist.map((step) => (
+                <button
+                  key={step.label}
+                  type="button"
+                  onClick={step.action}
+                  className="flex items-center gap-2 text-left rounded-lg px-2.5 py-2 border border-[#ECE9E3] dark:border-[#252C32] hover:border-[#E96932]/50 text-xs"
+                >
+                  <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${step.done ? 'text-emerald-600' : 'text-[#9AA3A8]'}`} />
+                  <span className={step.done ? 'line-through text-[#646D72]' : 'font-medium text-[#202629] dark:text-[#F5F5F2]'}>
+                    {step.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
           <div>
             <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
               Broker Workspace · {activeAccount.company || 'Channel Partner'}
               {activeAccount.reraNumber ? ` · RERA ${activeAccount.reraNumber}` : ''}
+              {activeAccount.status ? ` · ${activeAccount.status}` : ''}
             </div>
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
               Welcome, {activeAccount.name}
@@ -635,25 +771,72 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
-              onClick={() => setRoute('tlc-connect')}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+              onClick={() => setRoute('explore')}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
             >
-              <Users className="w-3.5 h-3.5 text-[#E96932]" />
-              <span>TLC Connect</span>
+              <Compass className="w-3.5 h-3.5" />
+              <span>Explore Properties</span>
             </button>
             <button
               type="button"
               onClick={() => startUploadProperty(null)}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 text-[#E96932]" />
               <span>Post Property</span>
             </button>
           </div>
         </div>
 
-        <div aria-label="Broker quick actions" className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{label:"Explore inventory",route:"explore",Icon:Compass},{label:"Client requirements",route:"tlc-connect",Icon:Users},{label:"My listings",route:"my-listings",Icon:Building2},{label:"Lead management",route:"enquiries",Icon:MessageSquare}].map(({label,route,Icon})=><button key={label} type="button" onClick={()=>setRoute(route as Parameters<typeof setRoute>[0])} className="flex min-h-12 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold"><Icon className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</div>
+        <div aria-label="Broker quick actions" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { label: 'Explore Inventory', route: 'explore', action: () => setRoute('explore'), Icon: Compass },
+            { label: 'Add Listing', route: 'upload', action: () => startUploadProperty(null), Icon: Plus },
+            { label: 'Post Requirement', route: 'tlc-connect', action: () => setRoute('tlc-connect'), Icon: Users },
+            { label: 'Smart Matches', route: 'matcher', action: () => setRoute('matcher'), Icon: ShieldCheck },
+          ].map(({ label, action, Icon }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={action}
+              className="flex min-h-12 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold hover:border-[#E96932]/60"
+            >
+              <Icon className="h-4 w-4 shrink-0 text-[#E96932]" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div aria-label="Broker workspace modules" className="flex flex-wrap gap-2">
+          {[
+            { label: 'My listings', route: 'my-listings' as const },
+            { label: 'Lead management', route: 'enquiries' as const },
+            { label: `My Requirements (${ownRequirements.length})`, route: 'tlc-connect' as const },
+            { label: 'Broker Network', route: 'tlc-connect' as const },
+            { label: `Site Visits & Enquiries (${activeEnquiries.length})`, route: 'enquiries' as const },
+            { label: 'My Deals & Brokerage', route: 'pipeline' as const },
+            { label: 'Market Intelligence & Studio', route: 'pune-intel' as const },
+          ].map((mod) => (
+            <button
+              key={mod.label}
+              type="button"
+              onClick={() => setRoute(mod.route)}
+              className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F6] dark:bg-[#121619] px-3 py-1.5 text-xs font-medium text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+            >
+              {mod.label}
+            </button>
+          ))}
+        </div>
         {ownListingSummaryStatus==='error' && <div role="status" className="rounded-lg border p-3 text-xs">Your posted listings could not be loaded.<button type="button" onClick={()=>void refreshOwnListingSummaries?.()} className="ml-2 min-h-11 px-2 font-semibold text-[#B84514]">Retry</button></div>}
+        <div role="status" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Broker Free Quota:</strong> {brokerActiveSlots} / {brokerFreeLimit} active free listings used
+            {brokerRemainingSlots === 0
+              ? ' (free limit reached — save new entries as Draft or close older listings)'
+              : ` (${brokerRemainingSlots} remaining)`}.
+          </span>
+          <span className="text-[#646D72] dark:text-[#9AA3A8]">50:50 net joint-deal split · Beta free access</span>
+        </div>
         {/* 4-column KPI strip */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
           {[
@@ -787,6 +970,76 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             )}
           </section>
         </div>
+
+        <section aria-label="Broker notifications" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">Notifications</h3>
+            <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Live account updates</span>
+          </div>
+          {(() => {
+            const items: Array<{ id: string; text: string; action: () => void }> = [];
+            const pendingListings = ownListings.filter((p) => p.approvalStatus === 'Pending Review');
+            if (pendingListings.length > 0) {
+              items.push({
+                id: 'notif-pending-listings',
+                text: `${pendingListings.length} posted listing(s) awaiting verification / approval.`,
+                action: () => setRoute('my-listings'),
+              });
+            }
+            if (reverificationRequiredList.length > 0) {
+              items.push({
+                id: 'notif-reverify',
+                text: `${reverificationRequiredList.length} listing(s) require 45-day availability reverification.`,
+                action: () => setRoute('reverification'),
+              });
+            }
+            const scheduledVisits = activeEnquiries.filter((e) => e.kind === 'Site Visit');
+            if (scheduledVisits.length > 0) {
+              items.push({
+                id: 'notif-visits',
+                text: `${scheduledVisits.length} active site visit request(s) in your pipeline.`,
+                action: () => setRoute('enquiries'),
+              });
+            }
+            if (ownRequirements.length > 0) {
+              items.push({
+                id: 'notif-reqs',
+                text: `${ownRequirements.length} active client requirement(s) open for matching.`,
+                action: () => setRoute('tlc-connect'),
+              });
+            }
+            if (items.length === 0) {
+              return (
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  No pending notifications right now. Post a property or requirement to start receiving match updates.
+                </p>
+              );
+            }
+            return (
+              <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                {items.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={n.action}
+                    className="w-full py-2 text-left text-xs text-[#202629] dark:text-[#F5F5F2] hover:text-[#B84514] flex items-center justify-between gap-2"
+                  >
+                    <span>{n.text}</span>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0 text-[#E96932]" />
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+        </section>
+
+        <BetaIntakeAndFeedbackPanel
+          activeRole={activeAccount.role}
+          activeStatus={activeAccount.status}
+          showQuickActions={false}
+          onPostProperty={() => startUploadProperty(null)}
+          onImportWhatsApp={() => setRoute('upload')}
+        />
       </div>
     );
   }
@@ -1386,7 +1639,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                const targetProjectId = claimProjectId || projects[0]?.id;
+                const targetProjectId = claimProjectId || sortedClaimProjects[0]?.id;
                 if (!targetProjectId || !claimNote.trim()) {
                   setDevClaimMessage('Select a commercial project and enter a verification note.');
                   return;
@@ -1414,18 +1667,29 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                   setClaimBusy(false);
                 }
               }}
-              className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+              className="grid grid-cols-1 sm:grid-cols-5 gap-2"
             >
+              <input
+                type="search"
+                aria-label="Filter projects for claim or correction"
+                placeholder="Filter projects..."
+                value={claimProjectQuery}
+                onChange={(e) => setClaimProjectQuery(e.target.value)}
+                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
+              />
               <select
-                value={claimProjectId || projects[0]?.id || ''}
+                aria-label="Select project for claim or correction"
+                value={claimProjectId || sortedClaimProjects[0]?.id || ''}
                 onChange={(e) => setClaimProjectId(e.target.value)}
                 disabled={projects.length === 0}
                 className="min-h-11 rounded-lg border border-[#DCD8D0] bg-white px-2.5 text-xs text-[#202629] disabled:opacity-60 dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]"
               >
                 {projects.length === 0 ? (
                   <option value="">Projects loading…</option>
+                ) : sortedClaimProjects.length === 0 ? (
+                  <option value="">No matching commercial projects</option>
                 ) : (
-                  projects.slice(0, 50).map((proj) => (
+                  sortedClaimProjects.map((proj) => (
                     <option key={proj.id} value={proj.id}>
                       {proj.officialName} ({proj.locality})
                     </option>
