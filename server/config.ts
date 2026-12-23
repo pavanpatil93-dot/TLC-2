@@ -506,9 +506,33 @@ export function inspectDatabaseEnvDiagnosticsSafe() {
   };
 }
 
+const SAFE_GIT_COMMIT_REGEX = /^[0-9a-f]{7,40}$/i;
+
+const RELEASE_COMMIT_ENV_KEYS = [
+  'TLC_RELEASE_COMMIT',
+  'RENDER_GIT_COMMIT',
+  'VERCEL_GIT_COMMIT_SHA',
+  'GIT_COMMIT_SHA',
+  'COMMIT_SHA',
+] as const;
+
+export function resolveSafeReleaseCommit(env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const key of RELEASE_COMMIT_ENV_KEYS) {
+    const raw = env[key];
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (SAFE_GIT_COMMIT_REGEX.test(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+  }
+  return null;
+}
+
 export function getSafeIntegrationStatus(config: ServerRuntimeConfig) {
   const dbSafe = classifyDatabaseUrlSafe(config.databaseUrl);
   return {
+    releaseCommit: resolveSafeReleaseCommit(),
     supabaseProjectRef: config.supabaseProjectRef,
     expectedSupabaseProjectRef: EXPECTED_SUPABASE_PROJECT_REF,
     supabaseProjectMatchesExpected: config.supabaseProjectMatchesExpected,

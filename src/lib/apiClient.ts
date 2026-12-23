@@ -794,6 +794,22 @@ export const tlcApi = {
     });
   },
 
+  async claimSelfBroker(payload: {
+    company?: string;
+    reraNumber?: string;
+    email?: string;
+    contactSharingEnabled?: boolean;
+    note?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      profile: { id: string; claimStatus: string; verificationStatus: string };
+    }>('/api/brokers/claim-self', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async claimBroker(
     id: string,
     payload: {
@@ -1213,6 +1229,16 @@ export const tlcApi = {
       method: 'POST',
       body: JSON.stringify(receipt),
     });
+  },
+
+  async updateCrmDealConnectorCollection(
+    dealId: string,
+    payload: { listingBrokerCollected?: boolean; cooperatingBrokerCollected?: boolean },
+  ) {
+    return apiRequest<{ deal: import('../types/tlc').CrmDealItem }>(
+      `/api/crm/deals/${encodeURIComponent(dealId)}/connector-collection`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    );
   },
 
   async reconcileCrmDeal(dealId: string, note?: string) {

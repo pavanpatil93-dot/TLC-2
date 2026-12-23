@@ -1,18 +1,34 @@
 import { Router, type Request, type Response } from 'express';
 import crypto from 'node:crypto';
 import { UserRole } from '../src/types/tlc.js';
-import type { CrmBrokeragePayment, CrmDealItem, CrmDealStage } from '../src/types/tlc.js';
+import type {
+  BrokerageCommissionModel,
+  ConnectorCommissionSummary,
+  ConnectorCommissionTerms,
+  CrmBrokeragePayment,
+  CrmDealItem,
+  CrmDealStage,
+} from '../src/types/tlc.js';
 import { summarizeBrokerageLedger, validateBrokerageReceipt } from '../src/utils/brokerageLedger.js';
 import {
   BrokerageReceiptConflictError,
+  TLC_CONNECTOR_MAX_PERCENT,
+  TLC_CONNECTOR_MIN_PERCENT,
+  computeConnectorSplitSummary,
   computeDealCommissionSplit,
+  type BrokerageCollectionMode,
   type JointDealSplitResult,
 } from './brokerageLedgerPostgres.js';
 
 export interface BrokerageAuditEntry {
   id: string;
   dealId: string;
-  action: 'deal.created' | 'deal.stage_updated' | 'receipt.recorded' | 'deal.reconciled';
+  action:
+    | 'deal.created'
+    | 'deal.stage_updated'
+    | 'receipt.recorded'
+    | 'deal.reconciled'
+    | 'deal.connector_collection_updated';
   actorId: string;
   actorRole: string;
   timestamp: string;
@@ -28,6 +44,9 @@ export interface PersistentDealRecord extends CrmDealItem {
   coBrokerName?: string;
   approvedExpenses?: number;
   hasExternalReferral?: boolean;
+  commissionModel?: BrokerageCommissionModel;
+  connectorTerms?: ConnectorCommissionTerms;
+  connectorSplit?: ConnectorCommissionSummary;
   commissionSplit?: JointDealSplitResult;
   auditHistory: BrokerageAuditEntry[];
 }
@@ -53,9 +72,11 @@ export function canManageBrokerageLedger(principal: BrokerageLedgerPrincipal | n
 }
 
 function withCommissionSplit(deal: PersistentDealRecord): PersistentDealRecord {
+  const connectorSplit = computeConnectorSplitSummary(deal);
   return {
     ...deal,
     commissionSplit: computeDealCommissionSplit(deal),
+    ...(connectorSplit ? { connectorSplit } : {}),
   };
 }
 
@@ -214,7 +235,14 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       body.brokerageSide === 'Owner' || body.brokerageSide === 'Client' || body.brokerageSide === 'Split'
         ? body.brokerageSide
         : 'Owner';
-    const isJointDeal = Boolean(body.isJointDeal) || brokerageSide === 'Split';
+    const rawModel = typeof body.commissionModel === 'string' ? body.commissionModel.trim() : '';
+    const commissionModel: BrokerageCommissionModel =
+      rawModel === 'CONNECTOR_FLEX'
+        ? 'CONNECTOR_FLEX'
+        : rawModel === 'JOINT_50_50' || Boolean(body.isJointDeal) || brokerageSide === 'Split'
+          ? 'JOINT_50_50'
+          : 'STANDARD';
+    const isJointDeal = commissionModel === 'JOINT_50_50';
     const hasExternalReferral = Boolean(body.hasExternalReferral);
     const rawExpenses =
       body.approvedExpenses === undefined || body.approvedExpenses === '' ? 0 : Number(body.approvedExpenses);
@@ -222,6 +250,50 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       res.status(400).json({ error: 'approvedExpenses must be between 0 and brokerageAmount.' });
       return;
     }
+
+    let connectorTerms: ConnectorCommissionTerms | undefined;
+    if (commissionModel === 'CONNECTOR_FLEX') {
+      const rawTerms = (body.connectorTerms ?? body) as Record<string, unknown>;
+      const agreedTlcPercent = Number(rawTerms.agreedTlcPercent);
+      const collectionMode = rawTerms.collectionMode as BrokerageCollectionMode;
+      const listingBrokerBrokerageInr = Number(rawTerms.listingBrokerBrokerageInr);
+      const cooperatingBrokerBrokerageInr = Number(rawTerms.cooperatingBrokerBrokerageInr);
+      if (
+        !Number.isFinite(agreedTlcPercent) ||
+        agreedTlcPercent < TLC_CONNECTOR_MIN_PERCENT ||
+        agreedTlcPercent > TLC_CONNECTOR_MAX_PERCENT
+      ) {
+        res.status(400).json({
+          error: `agreedTlcPercent must be between ${TLC_CONNECTOR_MIN_PERCENT}% and ${TLC_CONNECTOR_MAX_PERCENT}%.`,
+        });
+        return;
+      }
+      if (collectionMode !== 'INDIVIDUAL_BROKER' && collectionMode !== 'TLC_CENTRALIZED') {
+        res.status(400).json({ error: 'collectionMode must be INDIVIDUAL_BROKER or TLC_CENTRALIZED.' });
+        return;
+      }
+      if (
+        !Number.isFinite(listingBrokerBrokerageInr) ||
+        listingBrokerBrokerageInr < 0 ||
+        !Number.isFinite(cooperatingBrokerBrokerageInr) ||
+        cooperatingBrokerBrokerageInr < 0 ||
+        listingBrokerBrokerageInr + cooperatingBrokerBrokerageInr <= 0
+      ) {
+        res.status(400).json({
+          error: 'Explicit non-negative listing and cooperating broker brokerage amounts (> 0 combined) are required.',
+        });
+        return;
+      }
+      connectorTerms = {
+        agreedTlcPercent,
+        collectionMode,
+        listingBrokerBrokerageInr,
+        cooperatingBrokerBrokerageInr,
+        listingBrokerCollected: Boolean(rawTerms.listingBrokerCollected),
+        cooperatingBrokerCollected: Boolean(rawTerms.cooperatingBrokerCollected),
+      };
+    }
+
     const coBrokerId = typeof body.coBrokerId === 'string' ? body.coBrokerId.trim() || undefined : undefined;
     const coBrokerName = typeof body.coBrokerName === 'string' ? body.coBrokerName.trim() || undefined : undefined;
 
@@ -246,6 +318,8 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       gstIncluded: Boolean(body.gstIncluded),
       brokerageSide,
       isJointDeal,
+      commissionModel,
+      ...(connectorTerms ? { connectorTerms } : {}),
       coBrokerId,
       coBrokerName,
       approvedExpenses: rawExpenses,
@@ -271,6 +345,8 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
             dealValue,
             brokerageAmount,
             isJointDeal,
+            commissionModel,
+            ...(connectorTerms ? { connectorTerms } : {}),
             coBrokerId: coBrokerId ?? null,
             coBrokerName: coBrokerName ?? null,
             approvedExpenses: rawExpenses,
@@ -376,6 +452,58 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
       const summary = summarizeBrokerageLedger([saved]);
       res.status(201).json({ deal: saved, payment, summary });
+    });
+  }));
+
+  router.patch('/deals/:dealId/connector-collection', safe(async (req: Request, res: Response) => {
+    const principal = requireLedgerAccess(req, res);
+    if (!principal) return;
+
+    const dealId = String(req.params.dealId);
+    await withDealLock(dealId, async () => {
+      const deal = await deps.store!.getDeal(dealId);
+      if (!deal) {
+        res.status(404).json({ error: 'Deal not found.' });
+        return;
+      }
+      if (deal.commissionModel !== 'CONNECTOR_FLEX' || !deal.connectorTerms) {
+        res.status(400).json({ error: 'Deal does not use TLC Connector flexible commission terms.' });
+        return;
+      }
+      if (String(deal.stage) === 'Closed Lost') {
+        res.status(400).json({ error: 'Cannot update broker collection status on a Closed Lost deal.' });
+        return;
+      }
+      const hasListing = typeof req.body?.listingBrokerCollected === 'boolean';
+      const hasCoop = typeof req.body?.cooperatingBrokerCollected === 'boolean';
+      if (!hasListing && !hasCoop) {
+        res.status(400).json({ error: 'Provide listingBrokerCollected and/or cooperatingBrokerCollected boolean.' });
+        return;
+      }
+
+      const nextTerms: ConnectorCommissionTerms = {
+        ...deal.connectorTerms,
+        ...(hasListing ? { listingBrokerCollected: Boolean(req.body.listingBrokerCollected) } : {}),
+        ...(hasCoop ? { cooperatingBrokerCollected: Boolean(req.body.cooperatingBrokerCollected) } : {}),
+      };
+      const now = new Date().toISOString();
+      deal.connectorTerms = nextTerms;
+      deal.updatedAt = now;
+      deal.auditHistory.push({
+        id: `audit_${crypto.randomUUID()}`,
+        dealId: deal.id,
+        action: 'deal.connector_collection_updated',
+        actorId: principal.userId ?? 'unknown',
+        actorRole: principal.role,
+        timestamp: now,
+        details: {
+          listingBrokerCollected: Boolean(nextTerms.listingBrokerCollected),
+          cooperatingBrokerCollected: Boolean(nextTerms.cooperatingBrokerCollected),
+        },
+      });
+
+      const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
+      res.json({ deal: saved });
     });
   }));
 

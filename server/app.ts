@@ -84,6 +84,7 @@ import {
   getSafeIntegrationStatus,
   inspectDatabaseEnvDiagnosticsSafe,
   OFFICIAL_TLC_WHATSAPP_NUMBER,
+  resolveSafeReleaseCommit,
   ServerRuntimeConfig,
 } from './config.js';
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
@@ -438,9 +439,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
     }
 
+    const releaseCommit = resolveSafeReleaseCommit();
     res.json({
       ok: true,
       service: 'the-leasing-company-api',
+      releaseCommit,
       timestamp: new Date().toISOString(),
       integrations: {
         ...getSafeIntegrationStatus(config),
@@ -3293,12 +3296,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   );
 
-  // Safe self-service broker profile-claim request matched strictly by the caller's own mobile number.
-  // Never exposes other brokers' profiles or contact numbers.
+  // Safe self-service broker profile-claim request matched strictly by the caller's own verified mobile number.
+  // Never exposes other brokers' profiles or contact numbers, and never mutates live fields before Admin review.
   app.post(
     '/api/brokers/claim-self',
     requirePermission(
-      (p) => p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
+      (p) => p.tokenVerified === true && p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
       'Only active registered Brokers or TLC Admins may submit a profile claim.'
     ),
     async (req, res) => {
@@ -3312,32 +3315,52 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           contactSharingEnabled?: boolean;
           note?: string;
         };
-        const cleanPhone = String(body.phone || principal.phone || '').replace(/\D/g, '').slice(-10);
-        if (cleanPhone.length !== 10) {
-          res.status(400).json({ ok: false, message: 'A valid 10-digit Indian mobile number is required to locate your profile.' });
+        const principalPhone = String(principal.phone || '').replace(/\D/g, '').slice(-10);
+        if (!/^[6-9]\d{9}$/.test(principalPhone)) {
+          res.status(400).json({
+            ok: false,
+            code: 'VERIFIED_PHONE_REQUIRED',
+            message: 'A valid 10-digit Indian mobile number on your verified account is required to claim your profile.',
+          });
           return;
         }
+        const suppliedPhone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '').slice(-10) : '';
+        if (suppliedPhone && suppliedPhone !== principalPhone) {
+          res.status(403).json({
+            ok: false,
+            code: 'PHONE_MISMATCH',
+            message: 'Self-claim must match your own verified account mobile number.',
+          });
+          return;
+        }
+        const cleanPhone = principalPhone;
         const profiles = await db.listBrokerProfiles();
         const existing = profiles.find(
           (p) => (p.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
                  (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === cleanPhone
         );
         if (!existing) {
-          res.status(404).json({ ok: false, message: 'No matching unclaimed broker profile was found for this mobile number.' });
+          res.status(404).json({ ok: false, message: 'No matching unclaimed broker profile was found for your account mobile number.' });
           return;
         }
         if (existing.claimedByAccountId && existing.claimedByAccountId !== principal.id) {
           res.status(409).json({ ok: false, message: 'This broker profile has already been claimed by another registered account.' });
           return;
         }
+        if (
+          existing.claimStatus === 'Pending Review' &&
+          existing.claimRequest?.accountId &&
+          existing.claimRequest.accountId !== principal.id
+        ) {
+          res.status(409).json({ ok: false, message: 'A claim request for this broker profile is already pending review.' });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
+        const otpVerified = principal.authProvider === 'otp';
         const updated: BrokerProfile = {
           ...existing,
-          company: body.company?.trim() || existing.company,
-          email: body.email?.trim() || existing.email || principal.email,
-          reraNumber: body.reraNumber?.trim() || existing.reraNumber,
-          contactSharingEnabled: Boolean(body.contactSharingEnabled),
-          verificationStatus: 'Pending Verification',
+          verificationStatus:
+            existing.verificationStatus === 'Verified' ? 'Verified' : 'Pending Verification',
           claimStatus: 'Pending Review',
           claimRequest: {
             accountId: principal.id,
@@ -3346,8 +3369,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             requesterEmail: body.email?.trim() || principal.email,
             company: body.company?.trim() || existing.company || principal.company,
             reraNumber: body.reraNumber?.trim() || existing.reraNumber || principal.reraNumber,
+            contactSharingEnabled:
+              body.contactSharingEnabled !== undefined
+                ? Boolean(body.contactSharingEnabled)
+                : existing.contactSharingEnabled,
             note: body.note?.trim() || undefined,
-            otpVerified: true,
+            otpVerified,
             requestedAt: today,
           },
           updatedAt: today,
@@ -3360,14 +3387,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           action: 'BROKER_SELF_CLAIM_REQUESTED',
           resourceType: 'broker_profile',
           resourceId: saved.id,
-          metadata: { name: saved.name },
+          metadata: { otpVerified },
         });
         res.json({
           ok: true,
           profile: {
             id: saved.id,
-            name: saved.name,
-            company: saved.company,
             claimStatus: saved.claimStatus,
             verificationStatus: saved.verificationStatus,
           },
@@ -3603,6 +3628,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                   existing.claimRequest?.requesterPhone?.replace(/\D/g, '').slice(-10) ||
                   existing.whatsappPhone,
                 email: existing.claimRequest?.requesterEmail?.trim() || existing.email,
+                contactSharingEnabled:
+                  typeof existing.claimRequest?.contactSharingEnabled === 'boolean'
+                    ? existing.claimRequest.contactSharingEnabled
+                    : existing.contactSharingEnabled,
                 claimedByAccountId:
                   existing.claimRequest?.accountId || existing.claimedByAccountId,
                 verificationStatus: 'Verified',
