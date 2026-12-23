@@ -264,7 +264,7 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const { assetClass, propertyType } = detectAssetClass(text);
 
   let transactionType: ExtractedPropertyData['transactionType'] = null;
-  if (/pre[\s-]*leased|preleased|tenanted\s*investment|pre\s*lease/i.test(text)) {
+  if (/pre[\s-]*leased|preleased|tenanted(?:\s*(?:investment|asset))?|pre\s*lease|running\s+tenant|lease\s+rental\s+discount|रनिंग\s*टेनंट/i.test(text)) {
     transactionType = 'Pre-Leased Sale';
   } else if (/(?:for\s*lease|for\s*rent|on\s*lease|on\s*rent|rental|rent\s*pe|किराए|किराया|भाड्याने|भाडे|\/mo|per\s*month|pm\b)/i.test(text)) {
     transactionType = 'Lease';
