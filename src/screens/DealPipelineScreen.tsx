@@ -98,7 +98,8 @@ const STAGES: CrmDealStage[] = [
 const ALL_STAGES: CrmDealStage[] = [...STAGES, 'Closed Won', 'Closed Lost'];
 
 export const DealPipelineScreen: React.FC = () => {
-  const { deals, upsertDeal, currentEmployee } = useTlcStore();
+  const { deals, upsertDeal, currentEmployee, isStaffSession } = useTlcStore();
+  const canViewTlcNetRevenue = Boolean(isStaffSession);
 
   const [loiDeal, setLoiDeal] = useState<PipelineDeal | null>(null);
   const [receiptDealId, setReceiptDealId] = useState<string | null>(null);
@@ -345,7 +346,10 @@ export const DealPipelineScreen: React.FC = () => {
                           <div>50:50 Net Split{d.coBrokerName ? ` (${d.coBrokerName})` : ''}: TLC {formatIndianCurrency(split.tlcShareInr)} · Partner {formatIndianCurrency(split.partnerBrokerShareInr)}</div>
                         )}
                         {split.hasExternalReferral && (
-                          <div>External Referral (20% TLC): {formatIndianCurrency(split.externalReferralInr)} · TLC Net: {formatIndianCurrency(split.tlcNetAfterReferralInr)}</div>
+                          <div>
+                            External Referral (20% TLC): {formatIndianCurrency(split.externalReferralInr)}
+                            {canViewTlcNetRevenue ? ` · TLC Net: ${formatIndianCurrency(split.tlcNetAfterReferralInr)}` : ''}
+                          </div>
                         )}
                         <div>{split.eligibleForSettlement ? 'Settlement eligible (7 working days)' : 'Settlement pending full collection & closure'}</div>
                       </div>
@@ -589,7 +593,9 @@ export const DealPipelineScreen: React.FC = () => {
                     {split.hasExternalReferral && (
                       <div className="flex justify-between"><span>External Referral (20% of TLC share)</span><span className="font-mono-num">{formatIndianCurrencyFull(split.externalReferralInr)}</span></div>
                     )}
-                    <div className="flex justify-between font-semibold"><span>TLC Net Retained</span><span className="font-mono-num">{formatIndianCurrencyFull(split.tlcNetAfterReferralInr)}</span></div>
+                    {canViewTlcNetRevenue && (
+                      <div className="flex justify-between font-semibold"><span>TLC Net Retained</span><span className="font-mono-num">{formatIndianCurrencyFull(split.tlcNetAfterReferralInr)}</span></div>
+                    )}
                     <div className="flex justify-between"><span>Settlement Gate</span><span>{split.eligibleForSettlement ? 'Eligible (within 7 working days)' : 'Pending full collection & closure'}</span></div>
                   </div>
                 );

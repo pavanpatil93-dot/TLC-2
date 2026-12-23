@@ -1,5 +1,17 @@
 # TLC DEV03 Execution Log
 
+## Run: `TLC-BROKER-CONNECT-P001` — TLC Broker Connect Beta Launch Development (2026-12-23 IST)
+
+- **PR:** `#231` (`dev03/tlc-dev03-p003-20261223`), reconciled cleanly with `origin/main` `5d3f7d2` (`PR #234` mobile-first unified login redesign & deferred onboarding).
+- **Implemented:**
+  - **Broker Welcome & Dashboard (`src/screens/RoleDashboardScreen.tsx`):** Non-blocking TLC Broker Connect welcome card (8 benefits, `Explore Properties` primary CTA, `Post Property` secondary CTA, 5-step onboarding checklist that auto-bypasses when profile is complete), operational quick actions (`Explore Inventory`, `Post Property`, `Post Requirement`, `Smart Matches`), persisted workspace module counters, and live-data Broker Notifications feed (never fabricated).
+  - **Broker Collaboration & Referral Disputes (`server/brokerCollaborationRoute.ts`, `server/brokerCollaborationPostgres.ts`, `supabase/migrations/20261223150000_broker_collaboration_and_disputes.sql`, `src/components/BrokerCollaborationHub.tsx`, `src/screens/TlcConnectScreen.tsx`, `src/lib/apiClient.ts`):** Mounted `/api/broker-network` with fail-closed production DB guard, `collaborations` (create, duplicate `409` check, self-collab `400` check, accept/decline/withdraw, report/block, contact sharing gated on acceptance) and `disputes` (submit, actor isolation, TLC Admin-only review/resolution).
+  - **Brokerage Ledger Privacy (`src/screens/DealPipelineScreen.tsx`):** Gated `TLC Net` and `TLC Net Retained` behind `canViewTlcNetRevenue` (`isStaffSession`), preventing brokers from seeing internal TLC net retained revenue.
+  - **Broker Marketing Studio (`src/screens/PuneIntelligenceScreen.tsx`):** Enabled `TlcMarketingGeneratorPanel` for active Brokers without exposing confidential owner details.
+- **Verification:** `node --import tsx --test tests/dev3-*.test.ts` (40 passed, 0 failed, 1 skipped `TEST_DATABASE_URL` in sandbox).
+
+---
+
 ## Run: `TLC-DEV03-P003A` — Integration Handover to DEV06 (2026-12-23 IST)
 
 - **PR:** `#231` (`dev03/tlc-dev03-p003-20261223`), reconciled with latest `origin/main` `b269a01` (`PR #229`).
