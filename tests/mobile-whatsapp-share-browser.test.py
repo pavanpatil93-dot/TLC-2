@@ -44,6 +44,8 @@ with sync_playwright() as p:
                         route.fulfill(status=401,json={'ok':False})
                 elif route.request.method == 'GET' and path.endswith('/api/public/projects/prj-cp-0197'):
                     route.fulfill(json=gia)
+                elif route.request.method == 'GET' and path.endswith('/api/developers'):
+                    route.fulfill(json={'ok': True, 'developers': []})
                 else:
                     route.fulfill(status=404 if session['active'] else 401, json={'ok': False})
             elif route.request.url.startswith(LOCAL + '/'):
@@ -58,9 +60,12 @@ with sync_playwright() as p:
                 expect(page.get_by_role('button', name='Share on WhatsApp', exact=True)).to_have_count(0)
                 assert not detail_calls, 'Guest requested protected property details'
                 page.get_by_role('button', name='Sign in to view details').click()
-                page.get_by_label('Email Address', exact=True).fill('client@example.invalid')
-                page.get_by_label('Password', exact=True).fill('synthetic-only')
-                page.locator('dialog').get_by_role('button', name='Sign In', exact=True).last.click()
+                modal = page.get_by_role('dialog', name='Welcome to TLC')
+                modal.get_by_label('Email address', exact=True).fill('client@example.invalid')
+                modal.get_by_role('button', name='Continue with email', exact=True).click()
+                modal = page.get_by_role('dialog', name='Enter your password')
+                modal.get_by_label('Password', exact=True).fill('synthetic-only')
+                modal.locator('form').get_by_role('button', name='Sign in', exact=True).click()
                 expect(page.get_by_role('heading', name='Verified Specifications & Commercial Terms')).to_be_visible(timeout=20000)
                 assert detail_calls and all(detail_calls), 'Property details were requested without authenticated authorization'
                 page.reload(wait_until='domcontentloaded')

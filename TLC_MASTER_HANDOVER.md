@@ -2,8 +2,8 @@
 
 **Repository:** `https://github.com/pavanpatil93-dot/TLC-2`  
 **Live Production:** `https://www.theleasingcompany.in` (Render, auto-deployed from `main`)  
-**Previous Verified Production Baseline:** `59193c1` -> `bcc5456` -> `b4295a6`  
-**Active Integration Branch:** `main` @ `3fdcfe5` (plus DEV 5 Cycle 3 handover + `/shorts` SEO shell fix PR)  
+**Previous Verified Production Baseline:** `59193c1` -> `bcc5456` -> `b4295a6` -> `5d3f7d2` -> `16f2f8e`  
+**Active Integration Branch:** `main` @ `7dfed58` (`PR #273` + `PR #231` merged); consolidated candidate `dev5/master-integration-20261224` (integrating `PR #274`, `DEV1-P006`, `PR #230`, `PR #272`)  
 **Authorized Inventory Source:** Master Sheet `1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0` (`HE5-0`)  
 **Authorized Database:** Supabase PostgreSQL (`cphnghmxnylcmpusmnvl`, session-pooler port `5432`)  
 **Official TLC WhatsApp:** `+91 9766880099` (`919766880099`)  
@@ -26,24 +26,29 @@
 - **DEV 5 Cycles 1–3 (Unified Consolidation, Blueprint V1.0, CI Verification & Handover):**
   - PR `#208` (`49eda97`): Consolidated PR `#196`, PG persistence for governance/shorts/CRM, `createAiRouter` mounted at `/api/ai/assistant`.
   - PR `#209` (`222ce99`): Integrated PR `#207`, saved `docs/development/TLC_MASTER_BLUEPRINT_V1.md` and `docs/development/DEV1_4_EXECUTION_PACKAGES.md`.
-  - **Cycle 3 (Dec 19, 2026 — scheduled Master Integrator run):** Merged verified PR `#212` (`19db686`) and PR `#213` (`3fdcfe5`) cleanly (zero file overlap). Caught & fixed `/shorts` omission from `isIndexablePublicShell` in `server/og.ts` (with regression assertion in `tests/gia-backend.test.ts`). **Held PR `#214` (`dev03/tlc-dev03-p002-20261220`) open** (see Section 4).
+  - **Cycle 3 (Dec 19, 2026 — scheduled Master Integrator run):** Merged verified PR `#212` (`19db686`) and PR `#213` (`3fdcfe5`) cleanly (zero file overlap). Caught & fixed `/shorts` omission from `isIndexablePublicShell` in `server/og.ts` (with regression assertion in `tests/gia-backend.test.ts`). **Held PR `#214` (`dev03/tlc-dev03-p002-20261220`) open** (subsequently superseded by `#231`).
+  - **Cycle 4–5 (Dec 23–24, 2026 — `TLC-DEV05-INT-20261223T1652Z` & `TLC-DEV05-INT-20261223T1930Z`):** `PR #229` (`b269a01`), `PR #234` (`5d3f7d2`), `PR #273` (`16f2f8e` — `T-001` project privacy, 12-cat backend gates, RBAC hardening, duplicate migration cleanup), and `PR #231` (`7dfed58` — Broker Connect + RLS, 10-listing quota UI, Deal outcomes, Site visits, WhatsApp comm-log) merged to `main`. Integrated `PR #274` (`aa743ce` — `#263` developer isolation, 11/11 CI green & `MERGEABLE`), `DEV1-P006` (`6226930`), `PR #230` (`b5f1a89`), and `PR #272` (`8094b43`) onto `dev5/master-integration-20261224` (`435/435` local tests PASS).
 
 ---
 
 ## 2. Database & Migration Status (Fail-Closed Safe)
 
-All additive SQL migrations in `supabase/migrations/` remain **unexecuted against live Supabase `cphnghmxnylcmpusmnvl`** by this automation (preserving production data; no destructive DDL run). Note duplicate timestamp prefix `20261219100000_*` and two brokerage ledger migrations (`093000` vs `100000`) to reconcile before live execution:
+All additive SQL migrations in `supabase/migrations/` remain **unexecuted against live Supabase `cphnghmxnylcmpusmnvl`** by this automation (preserving production data; no destructive DDL run). Duplicate `20261219100000_crm_brokerage_ledger.sql` was removed in `PR #273` (`16f2f8e`); all 14 migrations now have unique timestamp prefixes:
 
 1. `20261218060000_private_project_contacts.sql`
 2. `20261218063500_sourcing_requests.sql`
 3. `20261218220500_project_governance_audit.sql`
 4. `20261219090000_crm_site_visits.sql`
 5. `20261219093000_crm_brokerage_ledger.sql`
-6. `20261219100000_crm_brokerage_ledger.sql`
-7. `20261219100000_tlc_shorts_persistence.sql`
-8. `20261219120000_beta_broker_intake_and_feedback.sql`
-9. `20261219120500_developer_portal_and_visit_version.sql`
-10. `20261219121000_crm_whatsapp_communications.sql`
+6. `20261219100000_tlc_shorts_persistence.sql`
+7. `20261219120000_beta_broker_intake_and_feedback.sql`
+8. `20261219120500_developer_portal_and_visit_version.sql`
+9. `20261219121000_crm_whatsapp_communications.sql`
+10. `20261220122200_beta_private_tables_rls.sql`
+11. `20261221094500_project_directory_v1_foundation.sql`
+12. `20261221113000_project_directory_v2_management.sql`
+13. `20261221140000_project_directory_v3_developers_and_recovery.sql`
+14. `20261223150000_broker_collaboration_and_disputes.sql` (RLS + `REVOKE ALL` verified; merged in `PR #231`)
 
 ---
 
@@ -78,16 +83,14 @@ All additive SQL migrations in `supabase/migrations/` remain **unexecuted agains
 
 ## 4. Exact Next Priorities, Held PRs & Blockers
 
-- **Held Open PR:**
-  - **PR `#214` (`dev03/tlc-dev03-p002-20261220`, `TLC-DEV03-P002`):** Not merged in Cycle 3 because it (1) heavily overlaps merged PR `#212` across `server/brokerageLedgerPostgres.ts`, `server/brokerageLedgerRoute.ts`, `src/components/WhatsAppShareModal.tsx`, `src/screens/DealPipelineScreen.tsx`, and `src/screens/MyListingsScreen.tsx`, (2) modifies DEV 5-owned `server/app.ts`, and (3) introduced 3 CI failures not present on `main`: `tests/inventory-publication.test.ts` (`db.listProperties` unmocked in `inventoryMutationHttp` for Broker role), `TLC mobile Shorts acceptance`, and `TLC mobile client dashboard acceptance`. **Action for DEV 3:** Rebase onto updated `main`, preserve PR `#212`'s receipt `side` persistence and email/spaced-phone redaction, add safe `brokerQuota` wiring (coordinating `server/app.ts` with DEV 5), and re-verify CI.
-- **Older Draft / Conflicting PRs (`#5`–`#136`):** Left untouched; pre-consolidation branches from Dec 6–17 superseded by `#205`–`#213`.
-- **Pre-Existing CI Failures (unrelated to PR `#212` / `#213`):**
-  1. `TLC P0 consolidated recovery` fails on step 1 (`p0-recovery` / `tlc-shorts-runtime` / `release-http-gate` / `project-cleanup-backend` / `super-admin-project-cleanup` / `personal-staff-access`) — identical to PR `#211` (`b4295a6`).
-  2. `TLC mobile WhatsApp share acceptance` fails because `tests/mobile-whatsapp-share-browser.test.py` fetches unauthenticated `https://tlc-pune.onrender.com/api/public/properties/cli-0068`, which now enforces `401`.
-  3. `dev1-site-visits-postgres.test.ts` still fails in `Inventory Publication Regression` when PR `#212` is not present (PR `#212` fixed `dev1-brokerage-postgres.test.ts`!).
-- **Environment / Live Verification Blockers (Cycle 3 VM):**
-  1. Sandbox egress cannot resolve `registry.npmjs.org` (local `npm ci` / `npm run build` blocked; verified via GitHub Actions `TLC V2 Production Build & TypeCheck` instead), `results-receiver.actions.githubusercontent.com` (raw Actions log text unavailable), or `www.theleasingcompany.in` (live Render probes `/api/health`, `/api/properties/public`, `/api/projects` returned DNS failure `curl (6)` and must be verified from an unrestricted host).
-  2. Reconcile duplicate `20261219093000` vs `20261219100000` brokerage ledger SQL migrations and apply all approved additive migrations to live Supabase (`cphnghmxnylcmpusmnvl`) under authorized operator supervision (`TLC_DATABASE_POOLER_URL` present as environment secret; no DDL executed by this automation).
+- **Merge-Ready PR (CI 11/11 PASS, `MERGEABLE` onto `main` `7dfed58`):**
+  - **PR `#274` (`dev03/tlc-dev03-p004-developer-isolation-20261223` @ `aa743ce`):** Server-side developer project-access isolation (`#263`); ready for immediate merge by an authorized operator.
+- **Held / Conflicting Open PRs (Reconciled on `dev5/master-integration-20261224`):**
+  - **PR `#230` (`dev02/tlc-dev02-p002-20261223` @ `b5f1a89`):** `CONFLICTING` (`package.json` post-`#231`) and failing `TLC mobile project directory acceptance` (`tests/mobile-project-directory-browser.test.py:75`).
+  - **PR `#272` (`dev04/tlc-dev04-p003-20261223` @ `8094b43`):** `CONFLICTING` (post-`#231`) and failing `TLC mobile WhatsApp share acceptance` (`tests/mobile-whatsapp-share-browser.test.py:61` stale `AuthModal` v1 selector, fixed on `dev5/master-integration-20261224`).
+  - **DEV1-P006 (`dev01/tlc-dev01-p006-p0-intake-gates-20261223` @ `6226930`):** Branch only (no PR yet); integrated on `dev5/master-integration-20261224`.
+- **Superseded / Frozen / Stale PRs (`#214`, `#216`, `#217`, `#219`, `#221`, `#223`, `#232`, `#233`, `#5–#136`):** Close `#214`, `#216`, `#217`, `#233` once successors land; `#232` is DEV06 control ledger (`DO NOT MERGE`); `#221` frozen pending Cycle 002; `#223` queued after `DEV1-P006`.
+- **Database Migration Execution:** Apply approved additive migrations (`#3`–`#14`) to live Supabase (`cphnghmxnylcmpusmnvl`) under authorized operator supervision (`TLC_DATABASE_POOLER_URL`; zero DDL executed by this automation).
 - **Mobile Continuity Instructions:**
   - Operate through **DEV 5** pointing to `pavanpatil93-dot/TLC-2` (`main`).
-  - Run live endpoint checks on `https://www.theleasingcompany.in/api/health`, `/api/properties/public`, and `/api/projects` once Render auto-deploys `main`.
+  - Run live endpoint checks on `https://www.theleasingcompany.in/api/health`, `/api/properties/public`, `/api/projects`, and `/sitemap.xml` once Render auto-deploys `main`.
