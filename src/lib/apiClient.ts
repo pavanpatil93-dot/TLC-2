@@ -637,7 +637,17 @@ export const tlcApi = {
   },
 
   async getMyPropertySummaries() {
-    return apiRequest<{ ok: boolean; items: Array<PropertyItem & { isLive: boolean | null }> }>('/api/properties/mine');
+    return apiRequest<{
+      ok: boolean;
+      items: Array<PropertyItem & { isLive: boolean | null }>;
+      quota?: {
+        activeCount: number;
+        freeLimit: number;
+        remaining: number;
+        allowed: boolean;
+        paidSlotsEnabled: boolean;
+      };
+    }>('/api/properties/mine');
   },
 
   async getReverificationProperties() {
@@ -1822,4 +1832,115 @@ export const tlcApi = {
       body: JSON.stringify({ primaryId, candidateId }),
     });
   },
+
+  async listBrokerCollaborations() {
+    return apiRequest<{
+      ok: boolean;
+      count: number;
+      items: Array<{
+        id: string;
+        requesterId: string;
+        requesterName: string;
+        requesterCompany?: string;
+        targetBrokerId: string;
+        targetBrokerName: string;
+        kind: 'Property Sourcing' | 'Client Requirement' | 'Co-Brokerage';
+        referenceCode?: string;
+        title: string;
+        notes: string;
+        proposedSplit?: string;
+        status: 'Pending' | 'Accepted' | 'Declined' | 'Withdrawn' | 'Reported' | 'Blocked';
+        contactShared: boolean;
+        reportReason?: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+    }>('/api/broker-network/collaborations');
+  },
+
+  async createBrokerCollaboration(payload: {
+    targetBrokerId: string;
+    targetBrokerName: string;
+    kind: 'Property Sourcing' | 'Client Requirement' | 'Co-Brokerage';
+    referenceCode?: string;
+    title: string;
+    notes?: string;
+    proposedSplit?: string;
+  }) {
+    return apiRequest<{ ok: boolean; collaboration: Record<string, unknown> }>(
+      '/api/broker-network/collaborations',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async updateBrokerCollaboration(
+    id: string,
+    action: 'Accept' | 'Decline' | 'Withdraw' | 'Report' | 'Block',
+    reportReason?: string,
+  ) {
+    return apiRequest<{ ok: boolean; collaboration: Record<string, unknown> }>(
+      `/api/broker-network/collaborations/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action, reportReason }),
+      },
+    );
+  },
+
+  async listReferralDisputes() {
+    return apiRequest<{
+      ok: boolean;
+      count: number;
+      items: Array<{
+        id: string;
+        claimantId: string;
+        claimantName: string;
+        respondentId?: string;
+        leadOrPropertyRef: string;
+        referralToken?: string;
+        reason: string;
+        evidenceNotes: string;
+        status: 'Open' | 'Under Review' | 'Resolved - Claimant' | 'Resolved - Respondent' | 'Dismissed';
+        resolutionNotes?: string;
+        resolvedBy?: string;
+        resolvedAt?: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+    }>('/api/broker-network/disputes');
+  },
+
+  async createReferralDispute(payload: {
+    respondentId?: string;
+    leadOrPropertyRef: string;
+    referralToken?: string;
+    reason: string;
+    evidenceNotes?: string;
+  }) {
+    return apiRequest<{ ok: boolean; dispute: Record<string, unknown> }>(
+      '/api/broker-network/disputes',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async reviewReferralDispute(
+    id: string,
+    status: 'Under Review' | 'Resolved - Claimant' | 'Resolved - Respondent' | 'Dismissed',
+    resolutionNotes?: string,
+  ) {
+    return apiRequest<{ ok: boolean; dispute: Record<string, unknown> }>(
+      `/api/broker-network/disputes/${encodeURIComponent(id)}/review`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, resolutionNotes }),
+      },
+    );
+  },
 };
+

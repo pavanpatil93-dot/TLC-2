@@ -331,6 +331,13 @@ interface TlcContextValue {
   resetFilter: () => void;
   properties: PropertyItem[];
   ownListingSummaries?: Array<PropertyItem & {isLive:boolean|null}>;
+  ownListingQuota?: {
+    activeCount: number;
+    freeLimit: number;
+    remaining: number;
+    allowed: boolean;
+    paidSlotsEnabled: boolean;
+  } | null;
   ownListingSummaryStatus?: 'loading'|'ready'|'error';
   refreshOwnListingSummaries?: () => Promise<void>;
   submitOwnListingEdit?: (id:string, patch:Partial<Pick<PropertyItem,'priceOrRent'|'carpetAreaSqFt'|'builtUpAreaSqFt'|'furnishing'|'bathrooms'|'ceilingHeightFt'|'powerLoadKw'>>) => Promise<boolean>;
@@ -631,7 +638,18 @@ const TlcContext = createContext<TlcContextValue | null>(null);
 export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialLocation = useMemo(() => parseBrowserLocationState(), []);
   const [state, setState] = useState<PersistedWorkspace>(() => loadState());
-  const [ownListingData,setOwnListingData] = useState<{accountId:string;items:Array<PropertyItem & {isLive:boolean|null}>;status:'loading'|'ready'|'error'}|null>(null);
+  const [ownListingData,setOwnListingData] = useState<{
+    accountId:string;
+    items:Array<PropertyItem & {isLive:boolean|null}>;
+    quota?: {
+      activeCount: number;
+      freeLimit: number;
+      remaining: number;
+      allowed: boolean;
+      paidSlotsEnabled: boolean;
+    } | null;
+    status:'loading'|'ready'|'error';
+  }|null>(null);
   const ownListingRequest = useRef(0);
   const [route, setRouteRaw] = useState<AppRoute>(initialLocation.route);
   const [selectedPropertySlug, setSelectedPropertySlug] = useState<string | null>(
@@ -1155,8 +1173,13 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const result = await tlcApi.getMyPropertySummaries().catch(()=>null);
     if (request !== ownListingRequest.current || generation !== getSessionGeneration()) return;
     if (result?.ok && Array.isArray(result.data?.items)) {
-      setOwnListingData({accountId,status:'ready',items:result.data.items.filter(p=>p.submittedById===accountId && p.portfolio==='Commercial')});
-    } else setOwnListingData({accountId,items:[],status:'error'});
+      setOwnListingData({
+        accountId,
+        status:'ready',
+        items:result.data.items.filter(p=>p.submittedById===accountId && p.portfolio==='Commercial'),
+        quota: result.data.quota ?? null,
+      });
+    } else setOwnListingData({accountId,items:[],quota:null,status:'error'});
   };
   const refreshOwnListingSummaries = async () => {
     if (!enquiryCurrent()) return;
@@ -3227,6 +3250,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetFilter,
         properties: commercialProperties,
         ownListingSummaries: ownListingData?.accountId===activeAccount.id && isAuthenticated ? ownListingData.items : [],
+        ownListingQuota: ownListingData?.accountId===activeAccount.id && isAuthenticated ? (ownListingData.quota ?? null) : null,
         ownListingSummaryStatus: ownListingData?.accountId===activeAccount.id ? ownListingData.status : 'loading',
         refreshOwnListingSummaries,
         submitOwnListingEdit,

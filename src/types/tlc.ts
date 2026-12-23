@@ -375,7 +375,9 @@ export type CrmDealStage =
   | 'Draft Agreement'
   | 'Registration'
   | 'Brokerage Billed'
-  | 'Commission Collected';
+  | 'Commission Collected'
+  | 'Closed Won'
+  | 'Closed Lost';
 
 export interface CrmBrokeragePayment {
   id: string;
@@ -781,6 +783,7 @@ export interface BrokerProfile {
   claimRequest?: BrokerClaimRequest;
   dataSource: BrokerDataSource;
   sourceRef?: string;
+  betaPriorityTier?: 'P1 - Commercial & Hybrid' | 'P2 - Residential' | 'P3 - Enrichment Queue';
   createdAt: string;
   updatedAt: string;
   verifiedAt?: string;

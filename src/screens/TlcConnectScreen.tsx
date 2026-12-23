@@ -7,6 +7,7 @@ import {
   Edit3,
   FileSpreadsheet,
   GitMerge,
+  Handshake,
   Lock,
   Phone,
   Plus,
@@ -69,13 +70,14 @@ import {
   PostRequirementModal,
   ShareRequirementWhatsAppModal,
 } from '../components/BrokerNetworkModals';
+import { BrokerCollaborationHub } from '../components/BrokerCollaborationHub';
 
 interface TlcConnectScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
   onShareProperties: (list: PropertyItem[]) => void;
 }
 
-type ConnectTab = 'directory' | 'properties' | 'requirements' | 'admin';
+type ConnectTab = 'directory' | 'properties' | 'requirements' | 'collaborations' | 'admin';
 
 const normalizeMatchText = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -136,6 +138,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const [locationFilter, setLocationFilter] = useState('All');
   const [projectFilter, setProjectFilter] = useState('All');
   const [specFilter, setSpecFilter] = useState('All');
+  const [betaTierFilter, setBetaTierFilter] = useState<'All' | NonNullable<BrokerProfile['betaPriorityTier']>>('All');
   const [directoryPage, setDirectoryPage] = useState(1);
   const [adminPage, setAdminPage] = useState(1);
   const PAGE_SIZE = 50;
@@ -253,6 +256,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     return visibleBrokers.filter((b) => {
       if (segmentFilter !== 'All' && !b.segments.includes(segmentFilter)) return false;
       if (directoryFilter !== 'All' && b.directorySheet !== directoryFilter) return false;
+      if (betaTierFilter !== 'All' && b.betaPriorityTier !== betaTierFilter) return false;
       if (
         locationFilter !== 'All' &&
         !b.workingLocations.some((l) => l.toLowerCase() === locationFilter.toLowerCase())
@@ -299,6 +303,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     locationFilter,
     projectFilter,
     specFilter,
+    betaTierFilter,
   ]);
 
   // Available Properties section: confirmed available + broker-posted active available listings (never sold/leased/withdrawn)
@@ -717,6 +722,20 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           <span>Active Requirements ({activeReqCount})</span>
         </button>
 
+        <button
+          type="button"
+          onClick={() => setActiveTab('collaborations')}
+          aria-pressed={activeTab === 'collaborations'}
+          className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'collaborations'
+              ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+          }`}
+        >
+          <Handshake className="w-3.5 h-3.5" />
+          <span>Collaborations & Disputes</span>
+        </button>
+
         {isAdmin && (
           <button
             type="button"
@@ -845,6 +864,20 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                   </option>
                 ))}
               </select>
+
+              {isAdmin && (
+                <select
+                  aria-label="Filter by beta onboarding priority tier"
+                  value={betaTierFilter}
+                  onChange={(e) => { setBetaTierFilter(e.target.value as 'All' | NonNullable<BrokerProfile['betaPriorityTier']>); setDirectoryPage(1); }}
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2.5 py-2 text-sm font-medium"
+                >
+                  <option value="All">All Beta Tiers</option>
+                  <option value="P1 - Commercial & Hybrid">P1 — Commercial &amp; Hybrid (Beta Priority)</option>
+                  <option value="P2 - Residential">P2 — Residential</option>
+                  <option value="P3 - Enrichment Queue">P3 — Enrichment Queue</option>
+                </select>
+              )}
             </div>
           </div>
 
@@ -1529,6 +1562,18 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {activeTab === 'collaborations' && (
+        <BrokerCollaborationHub
+          activeAccountId={activeAccount.id}
+          isAdmin={isAdmin}
+          brokerOptions={brokerProfiles.map((b) => ({
+            id: b.claimedByAccountId || b.id,
+            name: b.name || b.company || b.id,
+            company: b.company,
+          }))}
+        />
       )}
 
       {/* ===================================================================== */}
