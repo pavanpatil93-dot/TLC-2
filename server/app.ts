@@ -3131,7 +3131,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
-  app.get('/api/sitemap.xml', async (_req, res) => {
+  app.get(['/sitemap.xml', '/api/sitemap.xml'], async (_req, res) => {
     try {
       const xml = await sitemap(publicDb);
       res.type('application/xml').set('Cache-Control', 'public, max-age=300').send(xml);

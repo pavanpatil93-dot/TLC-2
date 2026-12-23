@@ -7,15 +7,24 @@ import type {
 
 export type SupportedLanguage = 'en' | 'hi' | 'mr' | 'hinglish' | 'mixed' | 'unknown';
 
-export type CommercialAssetClass =
-  | 'Office'
-  | 'Shop'
-  | 'Showroom'
-  | 'Warehouse'
-  | 'Industrial'
-  | 'Commercial Land'
-  | 'Hospitality'
-  | 'Pre-Leased';
+export const COMMERCIAL_ASSET_CLASSES = [
+  'Office',
+  'Shop',
+  'Showroom',
+  'Coworking',
+  'Warehouse',
+  'Industrial',
+  'Commercial Land',
+  'Hospitality',
+  'Food & Beverage',
+  'Healthcare / Wellness',
+  'Education / Institutional',
+  'Specialized Commercial',
+  'Commercial Building',
+  'Pre-Leased',
+] as const;
+
+export type CommercialAssetClass = (typeof COMMERCIAL_ASSET_CLASSES)[number];
 
 export type ConfidenceLevel = 'high' | 'medium' | 'low';
 
