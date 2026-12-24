@@ -9,6 +9,7 @@ import {
 } from '../utils/whatsapp';
 import { isPricePrivate } from '../utils/publicPrice';
 import { resolveProjectPageMedia, resolvePropertyMedia } from '../utils/projectMedia';
+import { buildSingleProjectSeoSlug } from '../utils/seoUrls';
 import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi } from '../lib/apiClient';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -111,7 +112,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   }, [open, brokerShare, activeAccount.id]);
 
   const primaryProperty = properties[0] ?? null;
-  const previewPath = project ? '/api/og/image/project/' + encodeURIComponent(project.id) : primaryProperty ? '/api/og/image/property/' + encodeURIComponent(primaryProperty.propertyCode.trim().toLowerCase()) : '';
+  const previewPath = project ? '/api/og/image/project/' + encodeURIComponent(buildSingleProjectSeoSlug(project)) : primaryProperty ? '/api/og/image/property/' + encodeURIComponent(primaryProperty.propertyCode.trim().toLowerCase()) : '';
   const [previewFailed, setPreviewFailed] = useState(false);
   useEffect(() => setPreviewFailed(false), [previewPath, open]);
   const resolvedThumbnail = useMemo(() => {

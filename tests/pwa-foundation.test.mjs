@@ -766,9 +766,10 @@ test('same UUID under another authorized account uses separate receipt and curre
 test('canonical GIA project alias preserves existing public routing and PWA safeguards', () => {
   const config = JSON.parse(read('vercel.json'));
   const aliases = config.redirects.filter(rule => rule.source === '/projects/gera-imperium-alpha');
-  assert.deepEqual(aliases, [{ source: '/projects/gera-imperium-alpha', destination: '/projects/prj-cp-0197', permanent: true }]);
+  assert.deepEqual(aliases, [{ source: '/projects/gera-imperium-alpha', destination: '/projects/gera-imperium-alpha-kharadi', permanent: true }]);
   assert.ok(config.rewrites.some(rule => rule.source === '/projects/:slug' && rule.destination.endsWith('projects/:slug')));
-  assert.ok(!config.redirects.some(rule => rule.source === '/projects/prj-cp-0197'));
+  assert.ok(config.rewrites.some(rule => rule.source === '/property/:slug' && rule.destination.endsWith('property/:slug')));
+  assert.ok(!config.redirects.some(rule => rule.source === '/projects/gera-imperium-alpha-kharadi'));
   assert.ok(config.headers.some(rule => rule.source === '/api/((?!og/).*)' && rule.headers.some(header => header.key === 'Cache-Control' && header.value.includes('no-store'))));
   const fallback = new RegExp('^' + config.rewrites.at(-1).source + '$');
   for (const path of ['/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png']) assert.equal(fallback.test(path), false);
@@ -782,8 +783,8 @@ test('consolidated SEO headers protect nonpublic routes and preserve public proj
   const root = config.headers.filter(rule => rule.source === '/');
   assert.deepEqual(root, [{ source: '/', headers: [{ key: 'Link', value: '<https://www.theleasingcompany.in/>; rel="canonical"' }] }]);
   const matcher = new RegExp('^' + guard[0].source + '$');
-  for (const path of ['/admin', '/crm', '/settings', '/auth/reset-callback', '/api/enquiries', '/index.html', '/unknown', '/properties/a/b', '/locations-private', '/locations', '/locations/kharadi', '/submit', '/owner', '/broker']) assert.equal(matcher.test(path), true, path);
-  for (const path of ['/', '/properties', '/properties/a', '/projects', '/projects/prj-cp-0197', '/projects/gera-imperium-alpha', '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png', '/assets/index-Abcd1234.js', '/project-media/approved.png', '/favicon.ico']) assert.equal(matcher.test(path), false, path);
+  for (const path of ['/admin', '/crm', '/settings', '/auth/reset-callback', '/api/enquiries', '/index.html', '/unknown', '/properties/a/b', '/property/a/b', '/locations-private', '/locations', '/locations/kharadi', '/submit', '/owner', '/broker']) assert.equal(matcher.test(path), true, path);
+  for (const path of ['/', '/properties', '/property/gera-imperium-alpha-office-for-lease-kharadi-tlc123', '/properties/a', '/projects', '/projects/gera-imperium-alpha-kharadi', '/projects/prj-cp-0197', '/projects/gera-imperium-alpha', '/office-for-lease/kharadi', '/office-for-sale/viman-nagar', '/showroom-for-lease/pune', '/pre-leased-properties/pune', '/robots.txt', '/sitemap.xml', '/manifest.webmanifest', '/sw.js', '/pwa/icon-192.png', '/assets/index-Abcd1234.js', '/project-media/approved.png', '/favicon.ico']) assert.equal(matcher.test(path), false, path);
   assert.ok(!config.rewrites.some(rule => rule.source === '/locations' || rule.source === '/locations/:slug'), 'Extend the public SEO allowlist only when verified dynamic location routes are integrated');
 });
 

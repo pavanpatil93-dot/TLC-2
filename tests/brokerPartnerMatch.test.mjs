@@ -48,7 +48,7 @@ test('targeted invitation includes only public listing and generic campaign, nev
   const listing = {...property,ownerName:'PRIVATE-OWNER',ownerPhone:'9999999999',unitNumber:'PRIVATE-UNIT',remarks:'PRIVATE-NOTE'};
   const message = buildPartnerOpportunityMessage(listing, partner, 'https://www.theleasingcompany.in/properties/test-1?ref=PRIVATE-TOKEN#private');
   assert.ok(message.includes('office leasing specialisation in Kharadi'));
-  assert.ok(message.includes('utm_source=whatsapp&utm_medium=broker_partner&utm_campaign=tlc_connect'));
+  assert.ok(message.includes('https://www.theleasingcompany.in/property/office-for-lease-kharadi-test-1?utm_source=whatsapp&utm_medium=broker_partner&utm_campaign=tlc_connect'));
   assert.ok(message.includes('Post Your Property for Free'));
   for (const value of ['PRIVATE-', '9876543210', '9999999999', '#private', 'ref=']) assert.ok(!message.includes(value), value);
 });
@@ -356,7 +356,7 @@ test('proposal preparation rechecks independently read snapshots and returns pub
  assert.equal(result.ok,true);
  assert.equal(result.receipts.length,1);
  assert.equal(result.draft.expiresAt,proposalStart+BROKER_DIRECTORY_ACTION_TTL_MS);
- assert.ok(result.draft.text.includes('https://www.theleasingcompany.in/properties/prop-1'));
+ assert.ok(result.draft.text.includes('https://www.theleasingcompany.in/property/') && result.draft.text.includes('-prop-1'));
  assert.ok(result.draft.text.includes('75,000'));
  assert.ok(result.draft.text.includes('Subject to TLC confirmation'));
  for(const secret of ['private-account','private-phone','private-owner','private-unit','private-brief','Private client requirement']) assert.ok(!JSON.stringify(result).includes(secret));

@@ -1,4 +1,11 @@
+import {
+  DIRECTORY_LOCATION_LABELS,
+  parseDirectorySeoPath,
+  type DirectoryCategorySlug,
+} from '../../src/utils/seoUrls.js';
+
 export const SEO_LOCALITIES = [
+  'pune',
   'kharadi',
   'viman-nagar',
   'baner',
@@ -9,6 +16,17 @@ export const SEO_LOCALITIES = [
   'wakad',
   'balewadi',
   'mundhwa',
+  'hadapsar',
+  'wagholi',
+  'yerawada',
+  'keshav-nagar',
+  'wadgaon-sheri',
+  'aundh',
+  'shivajinagar',
+  'camp',
+  'nibm',
+  'undri',
+  'pcmc',
 ] as const;
 
 export type SeoLocalitySlug = (typeof SEO_LOCALITIES)[number];
@@ -17,7 +35,7 @@ export const SEO_ASSET_TYPES = [
   'office',
   'retail-shop',
   'showroom',
-  'pre-leased-office',
+  'pre-leased-properties',
 ] as const;
 
 export type SeoAssetTypeSlug = (typeof SEO_ASSET_TYPES)[number];
@@ -40,17 +58,19 @@ export interface LocalitySeoProfile {
 
 export interface ParsedCommercialSeoRoute {
   valid: true;
+  categorySlug: DirectoryCategorySlug;
   assetType: SeoAssetTypeSlug;
   transaction: SeoTransactionSlug;
   locality: SeoLocalitySlug;
   canonicalPath: string;
+  isLegacyRedirect: boolean;
 }
 
 export const ASSET_TYPE_LABELS: Record<SeoAssetTypeSlug, { singular: string; plural: string; filterValue: string }> = {
   office: { singular: 'Commercial Office Space', plural: 'Commercial Office Spaces', filterValue: 'Office' },
   'retail-shop': { singular: 'Retail Shop', plural: 'Retail Shops', filterValue: 'Shop' },
   showroom: { singular: 'Commercial Showroom', plural: 'Commercial Showrooms', filterValue: 'Showroom' },
-  'pre-leased-office': { singular: 'Pre-Leased Office Investment', plural: 'Pre-Leased Office Investments', filterValue: 'Office' },
+  'pre-leased-properties': { singular: 'Pre-Leased Commercial Property', plural: 'Pre-Leased Commercial Properties', filterValue: 'Pre-Leased' },
 };
 
 export const TRANSACTION_LABELS: Record<SeoTransactionSlug, { label: string; filterValue: string }> = {
@@ -59,9 +79,11 @@ export const TRANSACTION_LABELS: Record<SeoTransactionSlug, { label: string; fil
 };
 
 const LOCALITY_ALIASES: Record<string, SeoLocalitySlug> = {
+  pune: 'pune',
   kharadi: 'kharadi',
   'kharadi bypass': 'kharadi',
   'eon kharadi': 'kharadi',
+  'upper kharadi': 'kharadi',
   'viman nagar': 'viman-nagar',
   'viman-nagar': 'viman-nagar',
   baner: 'baner',
@@ -74,17 +96,37 @@ const LOCALITY_ALIASES: Record<string, SeoLocalitySlug> = {
   'kalyani-nagar': 'kalyani-nagar',
   'koregaon park': 'koregaon-park',
   'koregaon-park': 'koregaon-park',
-  'kp': 'koregaon-park',
+  kp: 'koregaon-park',
   wakad: 'wakad',
   balewadi: 'balewadi',
   'balewadi high street': 'balewadi',
   mundhwa: 'mundhwa',
+  hadapsar: 'hadapsar',
+  wagholi: 'wagholi',
+  yerawada: 'yerawada',
+  yerwada: 'yerawada',
+  'keshav nagar': 'keshav-nagar',
+  'keshav-nagar': 'keshav-nagar',
+  keshavnagar: 'keshav-nagar',
+  'wadgaon sheri': 'wadgaon-sheri',
+  'wadgaon-sheri': 'wadgaon-sheri',
+  'vadgaon sheri': 'wadgaon-sheri',
+  'vadgaon-sheri': 'wadgaon-sheri',
+  aundh: 'aundh',
+  shivajinagar: 'shivajinagar',
+  camp: 'camp',
+  nibm: 'nibm',
+  undri: 'undri',
+  pcmc: 'pcmc',
+  'pimpri chinchwad': 'pcmc',
+  'pimpri-chinchwad': 'pcmc',
 };
 
 export function normalizeLocalityToSeoSlug(rawLocality: string): SeoLocalitySlug | null {
   const key = String(rawLocality || '')
     .trim()
     .toLowerCase()
+    .replace(/,\s*pune$/i, '')
     .replace(/\s+/g, ' ');
   if (!key) return null;
   if (LOCALITY_ALIASES[key]) return LOCALITY_ALIASES[key];
@@ -93,28 +135,56 @@ export function normalizeLocalityToSeoSlug(rawLocality: string): SeoLocalitySlug
   return null;
 }
 
+function mapCategoryToAssetAndTx(categorySlug: DirectoryCategorySlug): {
+  assetType: SeoAssetTypeSlug;
+  transaction: SeoTransactionSlug;
+} {
+  switch (categorySlug) {
+    case 'office-for-lease':
+      return { assetType: 'office', transaction: 'lease' };
+    case 'office-for-sale':
+      return { assetType: 'office', transaction: 'sale' };
+    case 'showroom-for-lease':
+      return { assetType: 'showroom', transaction: 'lease' };
+    case 'showroom-for-sale':
+      return { assetType: 'showroom', transaction: 'sale' };
+    case 'retail-shop-for-lease':
+      return { assetType: 'retail-shop', transaction: 'lease' };
+    case 'retail-shop-for-sale':
+      return { assetType: 'retail-shop', transaction: 'sale' };
+    case 'pre-leased-properties':
+      return { assetType: 'pre-leased-properties', transaction: 'sale' };
+  }
+}
+
+export function buildCanonicalDirectoryPath(
+  assetType: SeoAssetTypeSlug,
+  transaction: SeoTransactionSlug,
+  locality: SeoLocalitySlug
+): string {
+  if (assetType === 'pre-leased-properties') {
+    return `/pre-leased-properties/${locality}`;
+  }
+  return `/${assetType}-for-${transaction}/${locality}`;
+}
+
 export function parseCommercialSeoRoute(
   pathname: string,
 ): ParsedCommercialSeoRoute | { valid: false } {
-  const clean = String(pathname || '').split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
-  const match = clean.match(/^\/commercial\/([a-z-]+)-for-(lease|sale)-in-([a-z-]+)-pune$/);
-  if (!match) return { valid: false };
-  const [, rawAsset, rawTx, rawLoc] = match;
-  if (!SEO_ASSET_TYPES.includes(rawAsset as SeoAssetTypeSlug)) return { valid: false };
-  if (!SEO_TRANSACTIONS.includes(rawTx as SeoTransactionSlug)) return { valid: false };
-  if (!SEO_LOCALITIES.includes(rawLoc as SeoLocalitySlug)) return { valid: false };
-  // pre-leased-office combinations must support sale only
-  if (rawAsset === 'pre-leased-office' && rawTx !== 'sale') return { valid: false };
-
-  const assetType = rawAsset as SeoAssetTypeSlug;
-  const transaction = rawTx as SeoTransactionSlug;
-  const locality = rawLoc as SeoLocalitySlug;
+  const parsed = parseDirectorySeoPath(pathname);
+  if (!parsed) return { valid: false };
+  if (!SEO_LOCALITIES.includes(parsed.locationSlug as SeoLocalitySlug)) {
+    return { valid: false };
+  }
+  const { assetType, transaction } = mapCategoryToAssetAndTx(parsed.categorySlug);
   return {
     valid: true,
+    categorySlug: parsed.categorySlug,
     assetType,
     transaction,
-    locality,
-    canonicalPath: `/commercial/${assetType}-for-${transaction}-in-${locality}-pune`,
+    locality: parsed.locationSlug as SeoLocalitySlug,
+    canonicalPath: parsed.canonicalPath,
+    isLegacyRedirect: parsed.isLegacyRedirect,
   };
 }
 
@@ -123,13 +193,21 @@ export function listAllValidCommercialSeoRoutes(): ParsedCommercialSeoRoute[] {
   for (const locality of SEO_LOCALITIES) {
     for (const assetType of SEO_ASSET_TYPES) {
       for (const transaction of SEO_TRANSACTIONS) {
-        if (assetType === 'pre-leased-office' && transaction !== 'sale') continue;
+        if (assetType === 'pre-leased-properties' && transaction !== 'sale') continue;
+        const canonicalPath = buildCanonicalDirectoryPath(assetType, transaction, locality);
+        const categorySlug = (
+          assetType === 'pre-leased-properties'
+            ? 'pre-leased-properties'
+            : `${assetType}-for-${transaction}`
+        ) as DirectoryCategorySlug;
         routes.push({
           valid: true,
+          categorySlug,
           assetType,
           transaction,
           locality,
-          canonicalPath: `/commercial/${assetType}-for-${transaction}-in-${locality}-pune`,
+          canonicalPath,
+          isLegacyRedirect: false,
         });
       }
     }
@@ -138,18 +216,23 @@ export function listAllValidCommercialSeoRoutes(): ParsedCommercialSeoRoute[] {
 }
 
 function buildOverview(displayName: string, corridor: string, character: string, demandProfile: string): string {
+  const isCityWide = displayName === 'Pune';
+  const locPhrase = isCityWide ? 'Pune and PCMC' : displayName;
   return [
-    `${displayName} is one of Pune's established commercial real estate micro-markets along the ${corridor} corridor. ${character}`,
-    `Businesses evaluating commercial space in ${displayName} typically compare Grade-A IT/ITES business parks, boutique commercial towers, and high-visibility ground-floor retail frontages based on built-up efficiency, parking ratios, power backup, and metro or arterial road connectivity.`,
-    `${demandProfile} When assessing lease or purchase options in ${displayName}, The Leasing Company (TLC) normalizes commercial pricing on verified built-up area square footage, distinguishes refundable security deposits from recurring occupancy costs, and verifies property availability directly against authorized inventory records before publication.`,
-    `Explore verified commercial listings in ${displayName} below, compare project-level specifications, or submit a custom requirement to receive curated, non-confidential commercial options matched to your area and budget.`,
+    isCityWide
+      ? `Pune is one of India's premier commercial real estate markets spanning Eastern IT corridors (Kharadi, Viman Nagar, Magarpatta), Western expressway business districts (Baner, Balewadi, Hinjawadi, Wakad), and central commercial hubs (Kalyani Nagar, Koregaon Park, Shivajinagar). ${character}`
+      : `${displayName} is one of Pune's established commercial real estate micro-markets along the ${corridor} corridor. ${character}`,
+    `Businesses evaluating commercial space in ${locPhrase} typically compare Grade-A IT/ITES business parks, boutique commercial towers, and high-visibility ground-floor retail frontages based on built-up efficiency, parking ratios, power backup, and metro or arterial road connectivity.`,
+    `${demandProfile} When assessing lease or purchase options in ${locPhrase}, The Leasing Company (TLC) normalizes commercial pricing on verified built-up area square footage, distinguishes refundable security deposits from recurring occupancy costs, and verifies property availability directly against authorized inventory records before publication.`,
+    `Explore verified commercial listings in ${locPhrase} below, compare project-level specifications, or submit a custom requirement to receive curated, non-confidential commercial options matched to your area and budget.`,
   ].join(' ');
 }
 
 function buildFaqs(displayName: string): LocalityFaqItem[] {
+  const locLabel = displayName === 'Pune' ? 'Pune' : `${displayName}, Pune`;
   return [
     {
-      question: `How is commercial rent or sale price per sq.ft calculated in ${displayName}, Pune?`,
+      question: `How is commercial rent or sale price per sq.ft calculated in ${locLabel}?`,
       answer: `The Leasing Company calculates commercial asking PSF on verified built-up area (or policy-marked carpet × 1.433 estimates when built-up is unavailable for offices).`,
     },
     {
@@ -162,12 +245,40 @@ function buildFaqs(displayName: string): LocalityFaqItem[] {
     },
     {
       question: `Does ${displayName} offer both lease and pre-leased investment opportunities?`,
-      answer: `Availability varies by active verified inventory. Use the transaction links on this page to switch between commercial lease, outright sale, and pre-leased office investments in ${displayName}.`,
+      answer: `Availability varies by active verified inventory. Use the directory links on this page to switch between commercial lease, outright sale, and pre-leased investments in ${displayName}.`,
     },
   ];
 }
 
+function buildDefaultLocalityProfile(slug: SeoLocalitySlug): LocalitySeoProfile {
+  const displayName = DIRECTORY_LOCATION_LABELS[slug] || slug;
+  return {
+    slug,
+    displayName,
+    corridor: 'Pune Commercial Micro-Market',
+    overview: buildOverview(
+      displayName,
+      'Pune Commercial',
+      `${displayName} serves corporate offices, retail shops, showrooms, and pre-leased commercial investments with strong arterial connectivity across Pune.`,
+      `Occupiers and investors evaluate ${displayName} for verified floor plates, clear commercial compliance, and long-term micro-market demand.`,
+    ),
+    faqs: buildFaqs(displayName),
+  };
+}
+
 export const LOCALITY_SEO_CONTENT: Record<SeoLocalitySlug, LocalitySeoProfile> = {
+  pune: {
+    slug: 'pune',
+    displayName: 'Pune',
+    corridor: 'Pune & PCMC Commercial Corridors',
+    overview: buildOverview(
+      'Pune',
+      'Pune & PCMC Commercial Corridors',
+      'Anchored by Grade-A IT parks, SEZ campuses, high-street retail corridors, and pre-leased investment assets, Pune attracts GCCs, technology enterprises, retail brands, and institutional investors.',
+      'Strong airport, metro, and Mumbai-Pune Expressway connectivity supports sustained commercial leasing and capital appreciation across Pune.',
+    ),
+    faqs: buildFaqs('Pune'),
+  },
   kharadi: {
     slug: 'kharadi',
     displayName: 'Kharadi',
@@ -288,4 +399,15 @@ export const LOCALITY_SEO_CONTENT: Record<SeoLocalitySlug, LocalitySeoProfile> =
     ),
     faqs: buildFaqs('Mundhwa'),
   },
+  hadapsar: buildDefaultLocalityProfile('hadapsar'),
+  wagholi: buildDefaultLocalityProfile('wagholi'),
+  yerawada: buildDefaultLocalityProfile('yerawada'),
+  'keshav-nagar': buildDefaultLocalityProfile('keshav-nagar'),
+  'wadgaon-sheri': buildDefaultLocalityProfile('wadgaon-sheri'),
+  aundh: buildDefaultLocalityProfile('aundh'),
+  shivajinagar: buildDefaultLocalityProfile('shivajinagar'),
+  camp: buildDefaultLocalityProfile('camp'),
+  nibm: buildDefaultLocalityProfile('nibm'),
+  undri: buildDefaultLocalityProfile('undri'),
+  pcmc: buildDefaultLocalityProfile('pcmc'),
 };

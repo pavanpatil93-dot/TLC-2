@@ -34,6 +34,7 @@ import {
   validateProjectAreaRange,
 } from '../utils/projectDirectoryClassifier';
 import { getCanonicalProjectUrl } from '../utils/whatsapp';
+import { buildProjectSeoPath, buildSingleProjectSeoSlug, slugifySeoToken } from '../utils/seoUrls';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
@@ -102,9 +103,25 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
       };
     }
 
+    const findLocalProject = (needle: string) => {
+      const lower = needle.toLowerCase();
+      const token = slugifySeoToken(lower, 96);
+      return (
+        projects.find(
+          (p) =>
+            p.id.toLowerCase() === lower ||
+            buildSingleProjectSeoSlug(p) === token ||
+            (p.canonicalSlug && slugifySeoToken(p.canonicalSlug, 96) === token) ||
+            slugifySeoToken(p.officialName, 96) === token
+        ) ?? null
+      );
+    };
+
     const load = async () => {
       setLoading(true);
-      const res = await tlcApi.getPublicProjectDetail(slug);
+      const localCandidate = findLocalProject(slug);
+      const apiIdentifier = localCandidate ? localCandidate.id : slug;
+      const res = await tlcApi.getPublicProjectDetail(apiIdentifier);
       if (!active) return;
       if (res.ok && res.data?.project) {
         setFetchedProject(res.data.project);
@@ -113,12 +130,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
         setLoadedFromServer(true);
         setNotFound(false);
       } else {
-        const local = projects.find(
-          (p) =>
-            p.id.toLowerCase() === slug.toLowerCase() ||
-            (p.canonicalSlug && p.canonicalSlug.toLowerCase() === slug.toLowerCase()) ||
-            p.officialName.toLowerCase().replace(/[^a-z0-9]+/g, '-') === slug.toLowerCase()
-        );
+        const local = localCandidate ?? findLocalProject(slug);
         if (local) {
           setFetchedProject(local);
           setLoadedFromServer(false);
@@ -139,13 +151,15 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   const project = useMemo(() => {
     if (fetchedProject) return fetchedProject;
     if (!selectedProjectSlug) return null;
-    const needle = selectedProjectSlug.toLowerCase();
+    const lower = selectedProjectSlug.toLowerCase();
+    const token = slugifySeoToken(lower, 96);
     return (
       projects.find(
         (p) =>
-          p.id.toLowerCase() === needle ||
-          (p.canonicalSlug && p.canonicalSlug.toLowerCase() === needle) ||
-          p.officialName.toLowerCase().replace(/[^a-z0-9]+/g, '-') === needle
+          p.id.toLowerCase() === lower ||
+          buildSingleProjectSeoSlug(p) === token ||
+          (p.canonicalSlug && slugifySeoToken(p.canonicalSlug, 96) === token) ||
+          slugifySeoToken(p.officialName, 96) === token
       ) ?? null
     );
   }, [fetchedProject, selectedProjectSlug, projects]);
@@ -199,7 +213,19 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     if (ogTitle) ogTitle.setAttribute('content', pageTitle);
     if (ogDesc) ogDesc.setAttribute('content', pageDesc);
 
-    const canonicalHref = `https://www.theleasingcompany.in/projects/${encodeURIComponent(project.id)}`;
+    const canonicalPath = buildProjectSeoPath(project);
+    if (typeof window !== 'undefined' && window.location.pathname !== canonicalPath) {
+      try {
+        window.history.replaceState(
+          window.history.state,
+          '',
+          `${canonicalPath}${window.location.search}${window.location.hash}`
+        );
+      } catch {
+        // Ignore restricted history contexts
+      }
+    }
+    const canonicalHref = getCanonicalProjectUrl(project);
     let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     const createdCanonical = !canonicalLink;
     const prevCanonicalHref = canonicalLink?.getAttribute('href') || '';

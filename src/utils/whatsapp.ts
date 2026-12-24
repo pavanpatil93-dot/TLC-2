@@ -1,6 +1,7 @@
 import { isPricePrivate } from './publicPrice';
 import { publicFloor } from './publicFloor';
 import { AreaRateBasis, DirectoryProject, InventoryTab, PropertyItem } from '../types/tlc';
+import { buildProjectSeoPath, buildPropertySeoPath } from './seoUrls';
 import {
   formatIndianCurrency,
   formatNumber,
@@ -33,8 +34,7 @@ export function resolveShareOrigin(): string {
 
 export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: string): string {
   const origin = resolveShareOrigin();
-  const slug = encodeURIComponent(property.propertyCode.toLowerCase());
-  const base = `${origin}/properties/${slug}`;
+  const base = `${origin}${buildPropertySeoPath(property)}`;
   if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
@@ -43,8 +43,7 @@ export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: strin
 
 export function getCanonicalProjectUrl(project: DirectoryProject, refToken?: string): string {
   const origin = resolveShareOrigin();
-  const identifier = encodeURIComponent(project.id);
-  const base = `${origin}/projects/${identifier}`;
+  const base = `${origin}${buildProjectSeoPath(project)}`;
   if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }

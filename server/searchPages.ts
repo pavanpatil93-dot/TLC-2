@@ -1,9 +1,10 @@
 import type { TlcDataRepository } from './db.js';
-import { isVerifiedPublicAvailable } from './projections.js';
+import { isVerifiedPublicAvailable, projectPublicProperty } from './projections.js';
 import { escapeHtmlAttr } from './og.js';
 import { listAllValidCommercialSeoRoutes } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData } from './seo/localSeoPages.js';
 import { buildProjectSlugMap, isProjectSeoEligible, scrubPublicPlaceholder } from './seo/projectSlugs.js';
+import { buildPropertySeoPath, buildSingleProjectSeoSlug } from '../src/utils/seoUrls.js';
 
 export const site = 'https://www.theleasingcompany.in';
 
@@ -16,30 +17,50 @@ function formatLastMod(raw?: string | null): string | null {
 
 export async function directoryLinks(db: TlcDataRepository, kind: 'properties' | 'projects') {
   if (kind === 'properties') {
-    return (await db.listProperties()).filter(isVerifiedPublicAvailable).map(p => ({
-      path: '/properties/' + encodeURIComponent((p.propertyCode || p.id).trim().toLowerCase()),
-      label: scrubPublicPlaceholder([p.projectName, p.location, p.propertyType, p.transactionType, p.propertyCode].filter(Boolean).join(' · ')),
-      lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
-    }));
+    return (await db.listProperties()).filter(isVerifiedPublicAvailable).map((raw) => {
+      const p = projectPublicProperty(raw);
+      return {
+        path: buildPropertySeoPath(p),
+        label: scrubPublicPlaceholder(
+          [p.projectName, p.location, p.propertyType, p.transactionType, p.propertyCode]
+            .filter(Boolean)
+            .join(' · ')
+        ),
+        lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
+      };
+    });
   }
-  const allProjects = await db.listProjects();
+  const rawProjects = await db.listProjects();
+  const allProjects =
+    typeof (db as Partial<TlcDataRepository>).applyProjectEdits === 'function'
+      ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+      : rawProjects;
   const slugMap = buildProjectSlugMap(allProjects);
-  return allProjects.filter(isProjectSeoEligible).map(p => ({
-    path: '/projects/' + encodeURIComponent(slugMap.get(p.id) || p.id),
+  return allProjects.filter(isProjectSeoEligible).map((p) => ({
+    path: '/projects/' + encodeURIComponent(slugMap.get(p.id) || buildSingleProjectSeoSlug(p)),
     label: scrubPublicPlaceholder([p.officialName, p.locality].filter(Boolean).join(' · ')),
     lastmod: formatLastMod(p.updatedAt),
   }));
 }
 
 export async function sitemap(db: TlcDataRepository) {
-  const [allProperties, allProjects] = await Promise.all([db.listProperties(), db.listProjects()]);
-  const eligibleProperties = allProperties.filter(isVerifiedPublicAvailable).map(p => ({
-    path: '/properties/' + encodeURIComponent((p.propertyCode || p.id).trim().toLowerCase()),
-    lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
-  }));
+  const [allProperties, rawProjects] = await Promise.all([db.listProperties(), db.listProjects()]);
+  const allProjects =
+    typeof (db as Partial<TlcDataRepository>).applyProjectEdits === 'function'
+      ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+      : rawProjects;
 
-  const eligibleProjects = allProjects.filter(isProjectSeoEligible).map(p => ({
-    path: '/projects/' + encodeURIComponent(p.id),
+  const eligibleProperties = allProperties.filter(isVerifiedPublicAvailable).map((raw) => {
+    const p = projectPublicProperty(raw);
+    return {
+      path: buildPropertySeoPath(p),
+      lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
+    };
+  });
+
+  const slugMap = buildProjectSlugMap(allProjects);
+  const eligibleProjects = allProjects.filter(isProjectSeoEligible).map((p) => ({
+    path: '/projects/' + encodeURIComponent(slugMap.get(p.id) || buildSingleProjectSeoSlug(p)),
     lastmod: formatLastMod(p.updatedAt),
   }));
 
@@ -51,15 +72,27 @@ export async function sitemap(db: TlcDataRepository) {
     }
   }
 
-  const staticPaths = ['/', '/properties', '/projects', '/shorts', '/flex', '/services', '/calculators', '/intelligence'];
+  const staticPaths = [
+    '/',
+    '/properties',
+    '/projects',
+    '/shorts',
+    '/flex',
+    '/services',
+    '/calculators',
+    '/intelligence',
+  ];
   const urlMap = new Map<string, string | null>();
   for (const p of staticPaths) urlMap.set(p, null);
   for (const l of eligibleLocalities) urlMap.set(l.path, l.lastmod);
   for (const prj of eligibleProjects) urlMap.set(prj.path, prj.lastmod);
   for (const prop of eligibleProperties) urlMap.set(prop.path, prop.lastmod);
 
-  return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
     Array.from(urlMap.entries(), ([path, lastmod]) =>
       `<url><loc>${escapeHtmlAttr(site + path)}</loc>${lastmod ? `<lastmod>${escapeHtmlAttr(lastmod)}</lastmod>` : ''}</url>`
-    ).join('\n') + '\n</urlset>';
+    ).join('\n') +
+    '\n</urlset>'
+  );
 }

@@ -1,5 +1,6 @@
 import { AvailabilityStatus, VerificationStatus, type PropertyItem } from '../types/tlc.js';
 import { isPublicDiscoveryRow } from './publicPropertySearch.js';
+import { buildPropertySeoPath } from './seoUrls.js';
 export const COMBINED_SHORTLIST_LIMIT=20;
 export function canonicalShortlistCode(value:unknown):string|null{
   if(typeof value!=='string')return null;
@@ -43,7 +44,7 @@ export function shortlistShareMessage(items:readonly PropertyItem[],verifiedRefe
   const lines=['TLC | Commercial property shortlist','Availability and commercial terms subject to confirmation.'];
   for(const p of items){
     const code=canonicalShortlistCode(p.propertyCode)!;
-    lines.push(code.toUpperCase()+': https://www.theleasingcompany.in/properties/'+encodeURIComponent(code)+(verifiedReferralToken?'?ref='+encodeURIComponent(verifiedReferralToken):''));
+    lines.push(code.toUpperCase()+': https://www.theleasingcompany.in'+buildPropertySeoPath(p)+(verifiedReferralToken?'?ref='+encodeURIComponent(verifiedReferralToken):''));
   }
   return lines.join('\n');
 }

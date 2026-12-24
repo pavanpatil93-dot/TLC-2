@@ -116,6 +116,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     canRevealPhones,
     openAuthModal,
     openProjectPage,
+    openDirectoryPage,
     startUploadProperty,
     inventoryLoading,
     inventoryLoadError,
@@ -370,21 +371,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   const openExploreTransactionShortcut = (transaction: 'Lease' | 'Sale' | 'Pre-Leased') => {
+    if (transaction === 'Pre-Leased') {
+      openDirectoryPage('pre-leased-properties', 'pune');
+      return;
+    }
     resetFilter();
-    const isPreLeased = transaction === 'Pre-Leased';
     setFilter((f) => ({
       ...f,
       portfolio: 'Commercial',
-      tab: isPreLeased ? InventoryTab.PRE_LEASED : 'All',
+      tab: 'All',
     }));
     setRoute('explore');
     if (typeof window !== 'undefined') {
       const hash = serializePublicSearch(
-        makePublicSearchSnapshot(
-          { tab: isPreLeased ? InventoryTab.PRE_LEASED : 'All' },
-          'All',
-          isPreLeased ? 'All' : transaction
-        )
+        makePublicSearchSnapshot({ tab: 'All' }, 'All', transaction)
       );
       try {
         window.history.replaceState(
@@ -1117,7 +1117,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">Send requirement</a>
           </div>
           <div className="space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Pune locations</h3>
-            {visibleMarkets.slice(0,6).map(({location}) => <button key={location} type="button" onClick={() => selectMarket(location)} className="block min-h-11 text-left text-sm hover:underline">{location}</button>)}
+            <a
+              href="/office-for-lease/kharadi"
+              onClick={(e) => { e.preventDefault(); openDirectoryPage('office-for-lease', 'kharadi'); }}
+              className="flex min-h-11 items-center text-sm hover:underline"
+            >
+              Offices for lease in Kharadi
+            </a>
+            <a
+              href="/office-for-sale/viman-nagar"
+              onClick={(e) => { e.preventDefault(); openDirectoryPage('office-for-sale', 'viman-nagar'); }}
+              className="flex min-h-11 items-center text-sm hover:underline"
+            >
+              Offices for sale in Viman Nagar
+            </a>
+            <a
+              href="/showroom-for-lease/pune"
+              onClick={(e) => { e.preventDefault(); openDirectoryPage('showroom-for-lease', 'pune'); }}
+              className="flex min-h-11 items-center text-sm hover:underline"
+            >
+              Showrooms for lease in Pune
+            </a>
+            <a
+              href="/pre-leased-properties/pune"
+              onClick={(e) => { e.preventDefault(); openDirectoryPage('pre-leased-properties', 'pune'); }}
+              className="flex min-h-11 items-center text-sm hover:underline"
+            >
+              Pre-leased properties in Pune
+            </a>
+            {visibleMarkets.slice(0,4).map(({location}) => <button key={location} type="button" onClick={() => selectMarket(location)} className="block min-h-11 text-left text-sm hover:underline">{location}</button>)}
           </div>
           <div className="col-span-2 lg:col-span-1 space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Connect with TLC</h3>
             <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">WhatsApp enquiries</a>

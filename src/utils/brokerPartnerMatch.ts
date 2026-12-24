@@ -1,4 +1,5 @@
 import type { BrokerProfile, BrokerRequirement, PropertyItem } from '../types/tlc';
+import { buildPropertySeoPath } from './seoUrls.ts';
 
 export const PARTNER_MARKETS = [
   'Kharadi', 'Viman Nagar', 'Mundhwa', 'Wagholi', 'Hadapsar', 'Magarpatta',
@@ -94,9 +95,12 @@ export function buildPartnerOpportunityMessage(property: PropertyItem, broker: B
   if (!speciality) return null;
   let url: URL;
   try { url = new URL(canonicalUrl); } catch { return null; }
-  const expectedPath = '/properties/' + encodeURIComponent(property.propertyCode.toLowerCase());
-  if (url.origin !== 'https://www.theleasingcompany.in' || url.pathname !== expectedPath ||
+  const canonicalPath = buildPropertySeoPath(property);
+  const legacyPath = '/properties/' + encodeURIComponent(property.propertyCode.toLowerCase());
+  if (url.origin !== 'https://www.theleasingcompany.in' ||
+      (url.pathname !== canonicalPath && url.pathname !== legacyPath) ||
       url.username || url.password) return null;
+  url.pathname = canonicalPath;
   url.search = '';
   url.hash = '';
   url.searchParams.set('utm_source', 'whatsapp');
@@ -625,7 +629,7 @@ export function prepareBrokerCandidateProposal(displayed: BrokerProposalSnapshot
       'Property reference: ' + c.propertyCode,
       'Carpet area: ' + c.carpetSqFt.toLocaleString('en-IN') + ' sq.ft',
       (latest.r.transactionType === 'Lease' ? 'Asking monthly rent: ' : 'Total asking price: ') + '₹' + c.amountInr.toLocaleString('en-IN'),
-      'View listing: https://www.theleasingcompany.in/properties/' + encodeURIComponent(c.propertyCode.toLowerCase()),
+      'View listing: https://www.theleasingcompany.in' + buildPropertySeoPath(latest.p),
       'Subject to TLC confirmation of current availability, furnishing, possession, applicable charges and final terms.'].join('\n'),
   };
   return { ok:true,draft,receipts:[...receipts,{pairKey,referenceKey}] };
