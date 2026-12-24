@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { buildPropertyPath, resolvePropertyBySlugOrCode } from '../utils/propertySlug';
 import {
   AccountStatus,
   AppRoute,
@@ -137,7 +138,7 @@ function parseBrowserLocationState(): {
   const params = new URLSearchParams(window.location.search || '');
   const urlRef = params.get('ref')?.trim() || null;
 
-  const propMatch = pathname.match(/^\/properties\/([^/?#]+)/i);
+  const propMatch = pathname.match(/^\/(?:property|properties)\/([^/?#]+)/i);
   if (propMatch?.[1]) {
     return {
       route: 'property-detail',
@@ -837,11 +838,11 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const refQuery = activeReferral?.refToken
         ? `?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '';
-      window.history.pushState(
-        null,
-        '',
-        `/properties/${encodeURIComponent(slug.toLowerCase())}${refQuery}`
-      );
+      const targetPath =
+        typeof propertyOrCode !== 'string'
+          ? buildPropertyPath(propertyOrCode)
+          : `/property/${encodeURIComponent(slug.toLowerCase())}`;
+      window.history.pushState(null, '', `${targetPath}${refQuery}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };

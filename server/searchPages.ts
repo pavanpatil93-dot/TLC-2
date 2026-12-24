@@ -4,6 +4,7 @@ import { escapeHtmlAttr } from './og.js';
 import { listAllValidCommercialSeoRoutes } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData } from './seo/localSeoPages.js';
 import { buildProjectSlugMap, isProjectSeoEligible, scrubPublicPlaceholder } from './seo/projectSlugs.js';
+import { buildPropertyPath } from '../src/utils/propertySlug.js';
 
 export const site = 'https://www.theleasingcompany.in';
 
@@ -17,7 +18,7 @@ function formatLastMod(raw?: string | null): string | null {
 export async function directoryLinks(db: TlcDataRepository, kind: 'properties' | 'projects') {
   if (kind === 'properties') {
     return (await db.listProperties()).filter(isVerifiedPublicAvailable).map(p => ({
-      path: '/properties/' + encodeURIComponent((p.propertyCode || p.id).trim().toLowerCase()),
+      path: buildPropertyPath(p),
       label: scrubPublicPlaceholder([p.projectName, p.location, p.propertyType, p.transactionType, p.propertyCode].filter(Boolean).join(' · ')),
       lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
     }));
@@ -34,12 +35,13 @@ export async function directoryLinks(db: TlcDataRepository, kind: 'properties' |
 export async function sitemap(db: TlcDataRepository) {
   const [allProperties, allProjects] = await Promise.all([db.listProperties(), db.listProjects()]);
   const eligibleProperties = allProperties.filter(isVerifiedPublicAvailable).map(p => ({
-    path: '/properties/' + encodeURIComponent((p.propertyCode || p.id).trim().toLowerCase()),
+    path: buildPropertyPath(p),
     lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
   }));
 
+  const slugMap = buildProjectSlugMap(allProjects);
   const eligibleProjects = allProjects.filter(isProjectSeoEligible).map(p => ({
-    path: '/projects/' + encodeURIComponent(p.id),
+    path: '/projects/' + encodeURIComponent(slugMap.get(p.id) || p.id),
     lastmod: formatLastMod(p.updatedAt),
   }));
 

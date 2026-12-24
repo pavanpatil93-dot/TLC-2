@@ -14,6 +14,7 @@ import { isVerifiedPublicAvailable, isApprovedPropertyMedia, projectPublicProper
 import { databaseProjectAuthorityEnabled } from './databasePublication.js';
 import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { isProjectSeoEligible, resolveProjectBySlugOrId, scrubPublicPlaceholder } from './seo/projectSlugs.js';
+import { buildPropertyPath, resolvePropertyBySlugOrCode } from '../src/utils/propertySlug.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -352,16 +353,20 @@ export async function buildOgMetadataForRoutePath(
   masterSheet: MasterSheetService
 ): Promise<OgPageMetadata | null> {
   const origin = 'https://www.theleasingcompany.in';
-  const propMatch = pathname.match(/^\/properties\/([^/?#]+)\/?$/i);
+  const propMatch = pathname.match(/^\/(?:property|properties)\/([^/?#]+)\/?$/i);
   if (propMatch && propMatch[1]) {
     const codeOrId = decodeURIComponent(propMatch[1]).trim();
-    const canonicalUrl = `${origin}/properties/${encodeURIComponent(codeOrId)}`;
+    const canonicalUrl = `${origin}/property/${encodeURIComponent(codeOrId)}`;
     const imageUrl = `${origin}/api/og/image/property/${encodeURIComponent(codeOrId)}`;
 
     try {
-      const prop: PropertyItem | null = db.isConfigured()
+      let prop: PropertyItem | null = db.isConfigured()
         ? await db.getPropertyByIdOrCode(codeOrId).catch(() => null)
         : null;
+      if (!prop && db.isConfigured()) {
+        const allProps = await db.listProperties().catch(() => []);
+        prop = resolvePropertyBySlugOrCode(allProps, codeOrId)?.property ?? null;
+      }
       if (prop && isVerifiedPublicAvailable(prop)) {
         const pricePrivate = isPricePrivate(prop);
         const isRental = isRentalTab(prop.tab);
@@ -380,7 +385,7 @@ export async function buildOgMetadataForRoutePath(
           .filter(Boolean)
           .join(' · '));
         const publicCode = encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase());
-        const canonicalPropUrl = `${origin}/properties/${publicCode}`;
+        const canonicalPropUrl = `${origin}${buildPropertyPath(prop)}`;
         const propImageUrl = `${origin}/api/og/image/property/${publicCode}`;
         return {
           title,
@@ -446,7 +451,7 @@ export async function buildOgMetadataForRoutePath(
       const resolved = resolveProjectBySlugOrId(publicProjects, slugOrId);
       if (resolved) {
         const prj = resolved.project;
-        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
+        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(resolved.canonicalSlug)}`;
         const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
         const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
         const cleanName = scrubPublicPlaceholder(prj.officialName);

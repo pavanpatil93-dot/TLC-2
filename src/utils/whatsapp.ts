@@ -27,14 +27,15 @@ export interface ShareSenderIdentity {
   role?: string;
 }
 
+import { buildPropertyPath, slugifyPropertyToken } from './propertySlug';
+
 export function resolveShareOrigin(): string {
   return 'https://www.theleasingcompany.in';
 }
 
 export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: string): string {
   const origin = resolveShareOrigin();
-  const slug = encodeURIComponent(property.propertyCode.toLowerCase());
-  const base = `${origin}/properties/${slug}`;
+  const base = `${origin}${buildPropertyPath(property)}`;
   if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;
   }
@@ -43,7 +44,10 @@ export function getCanonicalPropertyUrl(property: PropertyItem, refToken?: strin
 
 export function getCanonicalProjectUrl(project: DirectoryProject, refToken?: string): string {
   const origin = resolveShareOrigin();
-  const identifier = encodeURIComponent(project.id);
+  const nameSlug = slugifyPropertyToken(project.officialName || '');
+  const locSlug = slugifyPropertyToken(project.locality || '');
+  const fallbackSlug = nameSlug && locSlug && !nameSlug.endsWith(`-${locSlug}`) ? `${nameSlug}-${locSlug}` : nameSlug || project.id;
+  const identifier = encodeURIComponent(project.canonicalSlug || fallbackSlug || project.id);
   const base = `${origin}/projects/${identifier}`;
   if (import.meta.env?.VITE_TLC_ENABLE_PERSONALIZED_REFERRALS === 'true' && refToken && refToken.trim()) {
     return `${base}?ref=${encodeURIComponent(refToken.trim())}`;

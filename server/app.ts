@@ -112,6 +112,7 @@ import { sitemap, directoryLinks, site } from './searchPages.js';
 import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData, getBoundedPublicSeoData, renderLocalSeoHtml } from './seo/localSeoPages.js';
 import { resolveProjectBySlugOrId } from './seo/projectSlugs.js';
+import { buildPropertyPath, resolvePropertyBySlugOrCode } from '../src/utils/propertySlug.js';
 import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
@@ -3396,14 +3397,46 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
+  app.get('/properties/:codeOrId', async (req, res, next) => {
+    try {
+      const properties = publicDb.isConfigured() ? await publicDb.listProperties().catch(() => []) : [];
+      const resolved = resolvePropertyBySlugOrCode(properties, req.params.codeOrId);
+      if (resolved) {
+        const qIdx = req.originalUrl.indexOf('?');
+        const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+        res.redirect(301, `${buildPropertyPath(resolved.property)}${query}`);
+        return;
+      }
+    } catch {
+      // Fall through cleanly
+    }
+    next();
+  });
+
+  app.get('/property/:slug', async (req, res, next) => {
+    try {
+      const properties = publicDb.isConfigured() ? await publicDb.listProperties().catch(() => []) : [];
+      const resolved = resolvePropertyBySlugOrCode(properties, req.params.slug);
+      if (resolved && !resolved.isCanonical) {
+        const qIdx = req.originalUrl.indexOf('?');
+        const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+        res.redirect(301, `${buildPropertyPath(resolved.property)}${query}`);
+        return;
+      }
+    } catch {
+      // Fall through cleanly
+    }
+    next();
+  });
+
   app.get('/projects/:slug', async (req, res, next) => {
     try {
       const projects = publicDb.isConfigured() ? await publicDb.listProjects().catch(() => []) : [];
       const resolved = resolveProjectBySlugOrId(projects, req.params.slug);
-      if (resolved && resolved.isLegacySlugRedirect) {
+      if (resolved && (resolved.isLegacySlugRedirect || resolved.isIdRoute) && resolved.canonicalSlug !== req.params.slug) {
         const qIdx = req.originalUrl.indexOf('?');
         const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
-        res.redirect(308, `/projects/${encodeURIComponent(resolved.canonicalSlug)}${query}`);
+        res.redirect(301, `/projects/${encodeURIComponent(resolved.canonicalSlug)}${query}`);
         return;
       }
     } catch {
