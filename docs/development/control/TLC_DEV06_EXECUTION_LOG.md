@@ -196,3 +196,14 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
   3. **PR #292** (`a50c965` → `2756203`, 12/12 CI pass): Property Form V2 (`TLC-PROPERTY-FORM-FINAL-P006`: Quick/AI Smart/Detailed, Loading/PSF, Photo Replace, Sticky Actions & V2 Terms — supersedes `#223`).
 * **Pending integration (rebase onto `2756203` required):** PR `#294` (`TLC-SEO-LOCAL-P001`, 13/13 CI passed pre-merge, now `CONFLICTING`), PR `#285` (DEV03 verification/memberships/R-01), PR `#288` (DEV03 Developer >90%/CP offers), PR `#291` (DEV04 AI/calculators/marketing, supersedes `#286`/`#289`).
 * **Registered active manual P005 runs** (`TLC-DEV01-P005`..`TLC-DEV05-P005`) & **Shared-File Reservation Register** in `TLC_CONTROL_LOCK.json`. Lock released cleanly (`status=idle`).
+
+---
+
+## DEV06-20261224T0507Z-FINAL-P005 — Consolidated Final Beta Release (TLC-DEV06-FINAL-RELEASE-P005)
+
+* **Prompt:** `TLC-DEV06-FINAL-RELEASE-P005` · **Final Release Commit (`main`):** **`b3ffdc1`**
+* **PRs integrated & merged:**
+  - **PR #296 (`29ee4d3`, 11/11 CI PASS):** DEV02-P005 handoff (`842bfef`) — `PropertyMediaCard` 7-control footer, `CardMedia` contain mode, `ExploreScreen` min/max numeric range filters, preserved PR `#292` Property Form V2.
+  - **PR #299 (`b3ffdc1`, 18/18 CI PASS):** Consolidated integration of **PR #297** (DEV05 Flex/Shorts/Services), **PR #295** (DEV03 `#285` + `#288` + Private Residential Exchange + migration #16 `20261224010000_developer_partner_hub.sql`), **PR #294** (`TLC-SEO-LOCAL-P001`), **PR #291** (`DEV04-P009`), and **PR #233** (public-surface leak tests).
+* **Progress:** 21-segment engineering completion `72.6%` → **`75.0%`** (`+2.4 pp`; all 21 segments at `75%`); Residential workstream `25%` → **`50%`** (`+25.0 pp`).
+* **Render Readiness:** **READY FOR RENDER MANUAL DEPLOY** of `b3ffdc1` (apply additive RLS migration #16 `20261224010000_developer_partner_hub.sql` on Supabase `cphnghmxnylcmpusmnvl` before or alongside deploy).

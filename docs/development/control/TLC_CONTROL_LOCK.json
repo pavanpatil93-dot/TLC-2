@@ -8,22 +8,22 @@
     "run_id": null,
     "started_at": null,
     "expires_at": null,
-    "last_completed_run_id": "DEV06-20261224T0410Z-P005",
-    "last_completed_at": "2026-12-24T04:16:00Z",
-    "last_fingerprint": "live=3eba86e|main=2756203|merged=290,293,292|open=294,291,288,285,289,286,282,223|live_props=133|live_projs=423|residential=25%",
+    "last_completed_run_id": "DEV06-20261224T0507Z-FINAL-P005",
+    "last_completed_at": "2026-12-24T05:08:00Z",
+    "last_fingerprint": "live=3eba86e|main=b3ffdc1|merged=296,299(233,291,294,295,297)|migrations=16|residential=50%",
     "overnight_launch_completed": true,
     "overnight_stop_deadline_ist": "2026-12-24T07:30:00+05:30",
-    "mode_of_last_run": "TLC-DEV06-P005 parallel coordination & sequential integration (merged #290, #293, #292 -> 2756203; registered manual P005 runs; mapped shared-file reservations; released lock cleanly)"
+    "mode_of_last_run": "TLC-DEV06-FINAL-RELEASE-P005 (integrated #233, #291, #294, #295, #297 on #296 via PR #299 -> b3ffdc1; 18/18 CI PASS)"
   },
   "baseline": {
     "master_founder_baseline_percent": 58.3,
     "previous_ledger_reported_percent": 85.7,
     "strict_audit_21_segment_percent": 72.6,
-    "current_overall_percent": 72.6,
+    "current_overall_percent": 75.0,
     "production_functional_readiness_percent": 68.0,
-    "residential_workstream_percent": 25.0,
-    "delta_pp_this_cycle": 0.0,
-    "source": "Strict 0/25/50/75/100 evidence scale across 21 segments (no 100% until deployed & live verified on Render; 19x75 + 2x50 = 1525/21 = 72.6%)"
+    "residential_workstream_percent": 50.0,
+    "delta_pp_this_cycle": 2.4,
+    "source": "Strict 0/25/50/75/100 evidence scale across 21 segments (21x75 = 1575/21 = 75.0% engineering completion; awaiting Render deploy of b3ffdc1 for 100% live acceptance)"
   },
   "active_manual_executions": [
     {"prompt_id": "TLC-DEV01-P005", "agent": "DEV01", "status": "active-manual", "skip_scheduled_auto": true, "scope": "Property/project persistence, DB schema/validation, inventory reconciliation (171 queue), media governance, Super Admin"},
