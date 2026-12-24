@@ -255,6 +255,22 @@ export const ADDITIVE_MIGRATION_MANIFEST: readonly AdditiveMigrationEntry[] = [
     requiredTables: [{ schema: 'public', table: 'tlc_residential_exchange_aggregates' }],
     rlsTables: [{ schema: 'public', table: 'tlc_residential_exchange_aggregates' }],
   },
+  {
+    order: 16,
+    file: '20261224010000_developer_partner_hub.sql',
+    requiredTables: [
+      { schema: 'public', table: 'tlc_developer_reconfirmations' },
+      { schema: 'public', table: 'tlc_developer_cp_offers' },
+      { schema: 'public', table: 'tlc_developer_cp_empanelments' },
+      { schema: 'public', table: 'tlc_developer_registration_terms' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'tlc_developer_reconfirmations' },
+      { schema: 'public', table: 'tlc_developer_cp_offers' },
+      { schema: 'public', table: 'tlc_developer_cp_empanelments' },
+      { schema: 'public', table: 'tlc_developer_registration_terms' },
+    ],
+  },
 ];
 
 export function evaluateAdditiveMigrationAudit(

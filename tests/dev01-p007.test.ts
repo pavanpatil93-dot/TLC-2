@@ -261,9 +261,9 @@ test('ADDITIVE_MIGRATION_MANIFEST matches supabase/migrations files 1:1 and audi
     { tlc_projects: [{ column: 'id', type: 'text' }] },
     new Set(['tlc_metrics.project_contacts', 'tlc_metrics.sourcing_requests'])
   );
-  assert.equal(partialAudit.totalMigrations, 15);
+  assert.equal(partialAudit.totalMigrations, 16);
   assert.equal(partialAudit.appliedCount, 2);
-  assert.equal(partialAudit.pendingCount, 13);
+  assert.equal(partialAudit.pendingCount, 14);
   assert.equal(partialAudit.migrations[2].file, '20261218220500_project_governance_audit.sql');
   assert.equal(partialAudit.migrations[2].applied, false);
   assert.deepEqual(partialAudit.migrations[2].tablesMissing, ['public.project_governance_audit']);
@@ -287,7 +287,7 @@ test('ADDITIVE_MIGRATION_MANIFEST matches supabase/migrations files 1:1 and audi
     { tlc_projects: projectCols },
     fullRls
   );
-  assert.equal(missingRlsAudit.appliedCount, 14);
+  assert.equal(missingRlsAudit.appliedCount, 15);
   assert.equal(missingRlsAudit.pendingCount, 1);
   assert.deepEqual(missingRlsAudit.migrations[14].rlsMissing, [
     'public.tlc_residential_exchange_aggregates',
