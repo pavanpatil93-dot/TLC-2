@@ -1018,6 +1018,45 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
       </section>
 
+      <section aria-label="Corporate and investment solutions" className="space-y-3">
+        <div className="px-1">
+          <h2 className="text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">Corporate, investment &amp; partner solutions</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Dedicated commercial leasing, yield advisory, and verified broker beta onboarding.</p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">Corporate &amp; Managed Offices</h3>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Seat-to-floor workspace sourcing, managed suites, and post-lease fit-out execution across Pune.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setRoute('flex')} className="min-h-11 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold">Explore Flex &amp; Managed</button>
+              <button type="button" onClick={() => setRoute('services')} className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:border-[#E96932]">Post-Lease Services</button>
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">Pre-Leased &amp; Yield Investments</h3>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Verified tenant-backed commercial assets with built-up PSF benchmarks and ROI calculators.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => openExploreTransactionShortcut('Pre-Leased')} className="min-h-11 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold">Browse Pre-Leased</button>
+              <button type="button" onClick={() => setRoute('brokerage-calc')} className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:border-[#E96932]">Yield Calculators</button>
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">Broker &amp; Developer Partner Desk</h3>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Free beta registration for Pune commercial brokers, owners and developers with TLC CRM routing.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => openAuthModal('signin')} className="min-h-11 px-3 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold">Partner Sign In</button>
+              <button type="button" onClick={() => startUploadProperty(null)} className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:border-[#E96932]">List Free</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section aria-label="List or find commercial property" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Have a commercial property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit your office, shop or showroom for TLC review.</p><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#E96932] px-4 text-sm font-semibold text-[#121619]"><Upload className="w-4 h-4"/>Post property</button></div>
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Looking for a commercial space?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Tell TLC your preferred location, area and budget.</p><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#166534] px-4 text-sm font-semibold text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC]"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a></div>

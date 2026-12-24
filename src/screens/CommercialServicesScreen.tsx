@@ -803,6 +803,24 @@ export const CommercialServicesScreen: React.FC = () => {
             </button>
           ))}
         </div>
+        <div className="mt-3 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span role="status" aria-live="polite" className="text-[#525A5F] dark:text-[#A5AEB4]">
+            Showing <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{tracks.length}</strong> of {SERVICE_TRACKS.length} vetted service tracks
+          </span>
+          {(category !== 'All' || city !== 'All' || query.trim() !== '') && (
+            <button
+              type="button"
+              onClick={() => {
+                setCategory('All');
+                setCity('All');
+                setQuery('');
+              }}
+              className={`min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#B84514] dark:text-[#F48A5D] hover:border-[#E96932] ${FOCUS_RING}`}
+            >
+              Clear Filters
+            </button>
+          )}
+        </div>
       </section>
 
       {/* Verified Empaneled Vendor Profiles */}
