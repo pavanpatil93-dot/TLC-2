@@ -37,6 +37,47 @@
 - **Blocker 1 (PR Review & Merge Authority):** `dev03/tlc-dev03-p007-20261224` PR requires GitHub Actions CI green + DEV06/founder merge (never merged or deployed independently).
 - **Blocker 2 (Render Deployment Lag — `B-03`):** Live `https://www.theleasingcompany.in` awaits manual Render deploy promotion of `3eba86e` (and this PR once merged) for `75% -> 100%` live verification.
 - **Blocker 3 (Unimplemented P1 DEV03 Items):** `P1-03` (Developer progressive >90% contact-access engine + 30-day reconfirmation) and `P1-04` (Developer CP brokerage offers, empanelment, and client registration terms) remain for the next DEV03 cycle.
+## Run: `DEV03-20261224T0050Z` (`TLC-DEV03-P008`) — 2026-12-24 06:20–06:36 IST
+
+- **Baseline `origin/main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224`)
+- **Dedicated DEV03 Branches & Worktrees:**
+  1. `dev03/tlc-dev03-p007-20261224` (`PR #285`, worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p007`, commit `9ba8973`) — fixed `TLC mobile broker dashboard acceptance` failure by mocking `/api/brokers/me` & `/api/brokers/membership/me` in `tests/mobile-broker-dashboard-browser.test.py` and guarding `RoleDashboardScreen.tsx` broker profile fetch on `operationalSessionProvider.getSession()`.
+  2. `dev03/tlc-dev03-p008-20261224` (worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p008`) — implements `P1-03` & `P1-04` Developer Partner Hub & Verified-Broker CP Network.
+- **Active Execution Check:** Confirmed `refs/tlc-locks/dev06` in `released` state (`DEV06-20261223T2148Z-P002`), `TLC_CONTROL_LOCK.json` (`dev06/control-ledger`) in `idle` state, zero `refs/tlc-locks/dev03*`, and zero active local DEV03 processes.
+
+### Completed Work
+1. **Unblocked `PR #285` (`dev03/tlc-dev03-p007-20261224` @ `9ba8973`):**
+   - Diagnosed `TLC mobile broker dashboard acceptance` (`51459724261`) `TimeoutError` (`<dialog open="">` from `<main>` intercepting `Open menu`): unmocked `GET /api/brokers/me` hit the Playwright fixture `401` fallback, triggering `restoreSession()` -> `invalidateLocalSession()` -> `openAuthModal('signin')`.
+   - Added `/api/brokers/me` and `/api/brokers/membership/me` mocks in `tests/mobile-broker-dashboard-browser.test.py` and guarded the fetch on `operationalSessionProvider.getSession()` in `src/screens/RoleDashboardScreen.tsx`; verified `npm.cmd run build` (`195/195` PASS) + `10/10` DEV03 tests before pushing `9ba8973`.
+2. **Implemented `P1-03` Developer Progressive Contact-Access Engine & 30-Day Reconfirmation (`server/developerPartnerHub.ts`, `server/developerPortalRoute.ts`, `server/developerPortalPostgres.ts`, `server/app.ts`, `src/components/DeveloperPartnerPortalPanel.tsx`, `src/screens/RoleDashboardScreen.tsx`):**
+   - Added deterministic `evaluateDeveloperReadiness()` enforcing the `>90%` combined developer profile + active commercial project completeness threshold (`UNLIMITED_ELIGIBLE` vs `PROGRESSIVE_GATED`, excluding `Sold Out` projects from penalizing active stock completeness, `paidServicesEnabled: false`) and 30-day stock reconfirmation tracking.
+   - Added `GET /api/developer/readiness` and `POST /api/developer/projects/:id/reconfirm` with strict `isDeveloperAssociatedWithProject` ID isolation and `Archived` `403` guards.
+3. **Implemented `P1-04` Developer CP Brokerage Offers, Empanelment, Registration Terms & Sourcing Manager Discovery (`server/developerPartnerHub.ts`, `server/developerPortalRoute.ts`, `server/developerPortalPostgres.ts`, `supabase/migrations/20261224010000_developer_partner_hub.sql`, `src/types/tlc.ts`, `src/lib/apiClient.ts`, `src/components/BrokerDeveloperHubTab.tsx`, `src/screens/TlcConnectScreen.tsx`):**
+   - Added developer-scoped `GET/POST /api/developer/cp-offers`, `GET/PUT /api/developer/projects/:id/registration-terms`, and `GET/PATCH /api/developer/empanelments` (blocking `Sold Out` CP offers with `400 SOLD_OUT_TLC_ROUTING` and enforcing cross-developer `403`).
+   - Added Verified-Broker-Only endpoints (`GET /api/developer/broker-hub/offers`, `GET /api/developer/broker-hub/empanelments`, `POST /api/developer/projects/:id/empanelment`, `GET /api/developer/broker-hub/sourcing-managers`) failing closed with `403 VERIFIED_BROKER_REQUIRED` for unverified brokers and routing `Sold Out` projects exclusively to `TLC Concierge (+91 9766880099)`.
+   - Added additive idempotent migration `supabase/migrations/20261224010000_developer_partner_hub.sql` with `ENABLE ROW LEVEL SECURITY` and `REVOKE ALL PRIVILEGES ... FROM PUBLIC, anon, authenticated` (unexecuted against live Supabase).
+4. **Regression Test Coverage (`tests/dev03-p008-developer-partner-hub.test.ts`, `package.json`):**
+   - Added unit, HTTP isolation/RBAC, Sold-Out TLC routing, migration RLS, and UI wiring contract tests and wired into `npm run test:dev-handoff`.
+
+### Verification Results (Post-Final Edit)
+- **`tlc-dev03-p008` (`dev03/tlc-dev03-p008-20261224`):**
+  - `npm.cmd run build`: **PASS (exit 0)** — `test:auth` **34/34**, `test:projects` **74/74**, `test:ai` **41/41**, `test:dev-handoff` **45/45** (**194/194 PASS**), `tsc --noEmit` **PASS**, `vite build` **PASS** (`1748` modules, `7.68s`).
+  - Extended DEV03 & P0 suite (`tests/dev3-*.test.ts`, `tests/dev03-*.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`): **177 passed, 0 failed, 1 skipped** (`TEST_DATABASE_URL` / `NEON_TEST_DATABASE_URL` unset locally).
+
+### Segment-Wise Status (Blueprint §10 / V1.1: `0/25/50/75/100` Evidence Scale)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (`+0 pp` on `main`; Verified-Broker & Developer isolation enforced on `P008`, `R-01` middleware on `PR #285`)
+- `SEG-06` Broker & Owner Portals (+ Developer): `75%` -> `75%` (`+0 pp` on `main`; `P0-07` & `P1-01` in `PR #285`, `P1-03` & `P1-04` verified at `50%` on `dev03/tlc-dev03-p008-20261224` awaiting PR CI & merge)
+- `SEG-08` Mandatory Login & Privacy Projection: `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-14` CRM Enquiries & Follow-ups: `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-15` CRM Site Visits: `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-16` CRM Brokerage Ledger & Deals: `75%` -> `75%` (`+0 pp` on `main`)
+
+### Exact Blockers & Next Action
+- **Blocker 1 (PR Review & Merge Authority):** `PR #285` (`dev03/tlc-dev03-p007-20261224`) and the `dev03/tlc-dev03-p008-20261224` PR require GitHub Actions CI green + DEV06/founder merge (never merged or deployed independently).
+- **Blocker 2 (Render Deployment Lag):** Live `https://www.theleasingcompany.in` awaits manual Render deploy promotion of `main` (`3eba86e`) and upcoming merges for `75% -> 100%` live verification.
+- **Blocker 3 (Live Supabase Migrations):** Additive SQL migrations (now including `20261224010000_developer_partner_hub.sql`) await founder/operator approval & `TLC_DATABASE_POOLER_URL` execution.
+- **Next Action:** Monitor `PR #285` and `dev03/tlc-dev03-p008-20261224` PR CI completion for DEV06/founder merge; next DEV03 item `P1-05` (Broker own-only property export + paid authorized developer broker-database export infrastructure with disabled pricing).
 
 ---
 

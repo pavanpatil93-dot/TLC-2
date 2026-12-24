@@ -71,13 +71,14 @@ import {
   ShareRequirementWhatsAppModal,
 } from '../components/BrokerNetworkModals';
 import { BrokerCollaborationHub } from '../components/BrokerCollaborationHub';
+import { BrokerDeveloperHubTab } from '../components/BrokerDeveloperHubTab';
 
 interface TlcConnectScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
   onShareProperties: (list: PropertyItem[]) => void;
 }
 
-type ConnectTab = 'directory' | 'properties' | 'requirements' | 'collaborations' | 'admin';
+type ConnectTab = 'directory' | 'properties' | 'requirements' | 'collaborations' | 'developers' | 'admin';
 
 const normalizeMatchText = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -742,6 +743,20 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         >
           <Handshake className="w-3.5 h-3.5" />
           <span>Collaborations & Disputes</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('developers')}
+          aria-pressed={activeTab === 'developers'}
+          className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'developers'
+              ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>CP Offers & Developers</span>
         </button>
 
         {isAdmin && (
@@ -1583,6 +1598,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           }))}
         />
       )}
+
+      {activeTab === 'developers' && <BrokerDeveloperHubTab />}
 
       {/* ===================================================================== */}
       {/* TAB 4: ADMIN GOVERNANCE (IMPORT, CLAIMS, DUPLICATES, PERMISSIONS)     */}

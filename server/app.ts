@@ -5494,6 +5494,28 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       : createInMemoryDeveloperPortalStore();
 
   if (developerPortalStore) {
+    const mergeStoredAndSheetProject = (
+      sheetMatch: ReturnType<typeof db.listProjects> extends Promise<Array<infer P>> ? P : never,
+      dbMatch: (ReturnType<typeof db.listProjects> extends Promise<Array<infer P>> ? P : never) & {
+        submittedById?: string;
+        authorizedAccountIds?: string[];
+      } | undefined,
+    ) =>
+      dbMatch
+        ? {
+            ...sheetMatch,
+            ...(dbMatch.publicationState !== undefined ? { publicationState: dbMatch.publicationState } : {}),
+            ...(dbMatch.developerStockStatus !== undefined
+              ? { developerStockStatus: dbMatch.developerStockStatus }
+              : {}),
+            ...(dbMatch.developerId !== undefined ? { developerId: dbMatch.developerId } : {}),
+            ...(dbMatch.submittedById !== undefined ? { submittedById: dbMatch.submittedById } : {}),
+            ...(dbMatch.authorizedAccountIds !== undefined
+              ? { authorizedAccountIds: dbMatch.authorizedAccountIds }
+              : {}),
+          }
+        : sheetMatch;
+
     app.use(
       '/api/developer',
       createDeveloperPortalRouter({
@@ -5502,11 +5524,61 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           req.principal
             ? {
                 userId: req.principal.id,
+                name: req.principal.name,
+                company: req.principal.company,
+                phone: req.principal.phone,
+                email: req.principal.email,
+                reraNumber: req.principal.reraNumber,
                 role: req.principal.role,
                 status: req.principal.status,
                 tokenVerified: req.principal.tokenVerified,
               }
             : null,
+        listProjects: async () => {
+          const stored = await db.listProjects();
+          const sheetProjects =
+            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+              ? (await masterSheet.fetchActiveProjects(false)).projects
+              : [];
+          const dbById = new Map(stored.map((p) => [p.id, p]));
+          const merged: typeof stored = [];
+          const seen = new Set<string>();
+          for (const sheetMatch of sheetProjects) {
+            seen.add(sheetMatch.id);
+            merged.push(mergeStoredAndSheetProject(sheetMatch, dbById.get(sheetMatch.id)));
+          }
+          for (const dbProj of stored) {
+            if (!seen.has(dbProj.id)) merged.push(dbProj);
+          }
+          const effective = await db.applyProjectEdits(merged);
+          return effective.map((target) => {
+            const ext = target as typeof target & {
+              submittedById?: string;
+              authorizedAccountIds?: string[];
+              updatedAt?: string;
+            };
+            return {
+              id: target.id,
+              officialName: target.officialName,
+              division: target.division,
+              category: target.category,
+              subcategory: target.subcategory,
+              locality: target.locality,
+              developerName: target.developerName,
+              reraNumber: target.reraNumber,
+              areaRange: target.areaRange,
+              priceRange: target.priceRange,
+              configurationsSummary: target.configurationsSummary,
+              totalFloors: target.totalFloors,
+              developerStockStatus: target.developerStockStatus,
+              developerId: target.developerId,
+              publicationState: target.publicationState,
+              submittedById: ext.submittedById,
+              authorizedAccountIds: ext.authorizedAccountIds,
+              updatedAt: ext.updatedAt,
+            };
+          });
+        },
         getProjectById: async (projectId: string) => {
           const stored = await db.listProjects();
           const sheetProjects =
@@ -5518,36 +5590,51 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             | undefined;
           const sheetMatch = sheetProjects.find((p) => p.id === projectId);
           const found = sheetMatch
-            ? dbMatch
-              ? {
-                  ...sheetMatch,
-                  ...(dbMatch.publicationState !== undefined ? { publicationState: dbMatch.publicationState } : {}),
-                  ...(dbMatch.developerStockStatus !== undefined
-                    ? { developerStockStatus: dbMatch.developerStockStatus }
-                    : {}),
-                  ...(dbMatch.developerId !== undefined ? { developerId: dbMatch.developerId } : {}),
-                  ...(dbMatch.submittedById !== undefined ? { submittedById: dbMatch.submittedById } : {}),
-                  ...(dbMatch.authorizedAccountIds !== undefined
-                    ? { authorizedAccountIds: dbMatch.authorizedAccountIds }
-                    : {}),
-                }
-              : sheetMatch
+            ? mergeStoredAndSheetProject(sheetMatch, dbMatch)
             : (dbMatch ?? null);
           if (!found) return null;
           const [effective] = await db.applyProjectEdits([found]);
           const target = (effective || found) as typeof found & {
             submittedById?: string;
             authorizedAccountIds?: string[];
+            updatedAt?: string;
           };
           return {
             id: target.id,
             officialName: target.officialName,
             division: target.division,
+            category: target.category,
+            subcategory: target.subcategory,
+            locality: target.locality,
+            developerName: target.developerName,
+            reraNumber: target.reraNumber,
+            areaRange: target.areaRange,
+            priceRange: target.priceRange,
+            configurationsSummary: target.configurationsSummary,
+            totalFloors: target.totalFloors,
             developerStockStatus: target.developerStockStatus,
             developerId: target.developerId,
             publicationState: target.publicationState,
             submittedById: target.submittedById,
             authorizedAccountIds: target.authorizedAccountIds,
+            updatedAt: target.updatedAt,
+          };
+        },
+        isVerifiedBroker: async (userId: string) => {
+          const profiles = await db.listBrokerProfiles().catch(() => []);
+          const owned = profiles.find(
+            (b) =>
+              b.claimedByAccountId === userId &&
+              b.verificationStatus === 'Verified' &&
+              b.accessStatus === 'Active',
+          );
+          if (!owned) return { verified: false };
+          return {
+            verified: true,
+            brokerProfileId: owned.id,
+            name: owned.name,
+            company: owned.company,
+            reraNumber: owned.reraNumber,
           };
         },
       }),
