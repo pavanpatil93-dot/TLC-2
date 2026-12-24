@@ -29,6 +29,7 @@ export interface DeveloperProjectSummary {
   developerStockStatus?: string;
   developerId?: string;
   publicationState?: string;
+  mergedIntoProjectId?: string;
   submittedById?: string;
   authorizedAccountIds?: string[];
   updatedAt?: string;

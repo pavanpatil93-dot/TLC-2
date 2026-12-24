@@ -243,6 +243,14 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
         return;
       }
+      if (project.mergedIntoProjectId?.trim()) {
+        res.status(409).json({
+          ok: false,
+          code: 'PROJECT_MERGED_LOCKED',
+          message: 'Merged duplicate projects cannot change publication state.',
+        });
+        return;
+      }
 
       const currentState = resolveProjectPublicationState(project) as ProjectPublicationState;
       const releasing = action === 'approve' || action === 'publish';
@@ -1325,6 +1333,10 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         const project = projects.find((p) => p.id === id && p.division === 'Commercial');
         if (!project) {
           skipped.push({ id, reason: 'Commercial project not found' });
+          continue;
+        }
+        if (project.mergedIntoProjectId?.trim()) {
+          skipped.push({ id, reason: 'Merged duplicate projects cannot change lifecycle state' });
           continue;
         }
 

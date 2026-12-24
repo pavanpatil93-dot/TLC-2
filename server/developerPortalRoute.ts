@@ -771,6 +771,14 @@ export function createDeveloperPortalRouter(deps: {
         res.status(403).json({ ok: false, message: 'Archived projects cannot accept developer requests.' });
         return;
       }
+      if (project.mergedIntoProjectId?.trim()) {
+        res.status(409).json({
+          ok: false,
+          code: 'PROJECT_MERGED_LOCKED',
+          message: 'This duplicate project has been merged. Submit requests on the canonical target project.',
+        });
+        return;
+      }
       if (type === 'Correction' && !isDeveloperAssociatedWithProject(project, auth)) {
         res.status(403).json({
           ok: false,
