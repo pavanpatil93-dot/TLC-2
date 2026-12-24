@@ -2,6 +2,12 @@ import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import type { NextFunction, Request, Response } from 'express';
 import { authCallbackUrl } from './authRedirect.js';
 import { revokeCurrentSession } from './authLogout.js';
+import {
+  BoundedKeyedSingleflightCache,
+  type EgressTelemetryCollector,
+  extractJwtExpiryMs,
+  hashBearerTokenForCacheKey,
+} from './egressCacheAndTelemetry.js';
 import { AccountStatus, UserRole } from '../src/types/tlc.js';
 import { ServerRuntimeConfig, STAFF_EMAIL_DOMAIN } from './config.js';
 import {
@@ -45,6 +51,7 @@ export interface ProfileLookupFn {
 export interface AuthService {
   isConfigured(): boolean;
   verifyAccessToken(token: string): Promise<AuthenticatedPrincipal | null>;
+  invalidatePrincipalCache?(userId?: string, email?: string, rawToken?: string): void;
   refreshSession(refreshToken: string): Promise<AuthServiceResult<SessionPayload>>;
   signInWithPassword(
     email: string,
@@ -157,16 +164,38 @@ export async function buildPrincipalFromSupabaseUser(
   };
 }
 
+export interface SupabaseAuthServiceOptions {
+  tokenCacheTtlMs?: number;
+  telemetry?: EgressTelemetryCollector;
+  getUserOverride?: (token: string) => Promise<{
+    data: { user: User | null };
+    error: { message?: string; status?: number } | null;
+  }>;
+}
+
 export function createSupabaseAuthService(
   config: ServerRuntimeConfig,
-  profileLookup?: ProfileLookupFn
+  profileLookup?: ProfileLookupFn,
+  options: SupabaseAuthServiceOptions = {}
 ): AuthService {
   const configured = Boolean(
-    config.supabaseUrl && config.supabaseAnonKey && config.supabaseProjectMatchesExpected
+    options.getUserOverride ||
+      (config.supabaseUrl && config.supabaseAnonKey && config.supabaseProjectMatchesExpected)
   );
+  const tokenCacheTtlMs =
+    options.tokenCacheTtlMs ??
+    Math.max(0, Number(process.env.TLC_AUTH_TOKEN_CACHE_TTL_MS ?? 15_000) || 15_000);
+  const principalCache = new BoundedKeyedSingleflightCache<AuthenticatedPrincipal | null>({
+    ttlMs: Math.min(60_000, tokenCacheTtlMs),
+    maxEntries: 500,
+    bucket: 'user_profiles',
+    telemetry: options.telemetry,
+  });
 
   function createStatelessClient(): SupabaseClient | null {
-    if (!configured) return null;
+    if (!config.supabaseUrl || !config.supabaseAnonKey || !config.supabaseProjectMatchesExpected) {
+      return null;
+    }
     return createClient(config.supabaseUrl, config.supabaseAnonKey, {
       auth: {
         persistSession: false,
@@ -174,6 +203,18 @@ export function createSupabaseAuthService(
         detectSessionInUrl: false,
       },
     });
+  }
+
+  function invalidateCachedPrincipal(userId?: string, email?: string, rawToken?: string): void {
+    if (rawToken && rawToken.trim()) {
+      principalCache.invalidateKey(hashBearerTokenForCacheKey(rawToken.trim()));
+    }
+    if (userId && userId.trim()) {
+      principalCache.invalidateByTag(`uid:${userId.trim()}`);
+    }
+    if (email && email.trim()) {
+      principalCache.invalidateByTag(`email:${email.trim().toLowerCase()}`);
+    }
   }
 
   function notConfiguredResult(): AuthServiceResult<never> {
@@ -200,19 +241,41 @@ export function createSupabaseAuthService(
       return configured;
     },
 
+    invalidatePrincipalCache(userId?: string, email?: string, rawToken?: string) {
+      invalidateCachedPrincipal(userId, email, rawToken);
+    },
+
     async verifyAccessToken(token: string): Promise<AuthenticatedPrincipal | null> {
       const cleanToken = token.trim();
       if (!cleanToken) return null;
-      const client = createStatelessClient();
-      if (!client) return null;
+      const client = options.getUserOverride ? null : createStatelessClient();
+      if (!options.getUserOverride && !client) return null;
 
-      const { data, error } = await client.auth.getUser(cleanToken);
-      if (error || !data.user) {
+      const jwtExpMs = extractJwtExpiryMs(cleanToken);
+      if (jwtExpMs !== undefined && jwtExpMs <= Date.now()) {
         return null;
       }
-      const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
-      if (isStaffRole(principal.role) && !config.staffSignInEnabled) return null;
-      return principal;
+
+      const tokenKey = hashBearerTokenForCacheKey(cleanToken);
+      return principalCache.getOrLoad(tokenKey, async () => {
+        const { data, error } = options.getUserOverride
+          ? await options.getUserOverride(cleanToken)
+          : await client!.auth.getUser(cleanToken);
+        if (error || !data.user) {
+          return { value: null, cacheable: false };
+        }
+        const principal = await buildPrincipalFromSupabaseUser(data.user, profileLookup);
+        if (isStaffRole(principal.role) && !config.staffSignInEnabled) {
+          return { value: null, cacheable: false };
+        }
+        const normEmail = (principal.email || '').trim().toLowerCase();
+        return {
+          value: principal,
+          cacheable: principal.status === 'Active',
+          maxExpiresAtMs: jwtExpMs,
+          tags: [`uid:${principal.id}`, ...(normEmail ? [`email:${normEmail}`] : [])],
+        };
+      });
     },
 
     async refreshSession(refreshToken: string) {
@@ -735,6 +798,7 @@ export function createSupabaseAuthService(
         }
       }
 
+      invalidateCachedPrincipal(undefined, verifiedEmail, payload.accessToken);
       return {
         ok: true,
         statusCode: 200,
@@ -744,13 +808,18 @@ export function createSupabaseAuthService(
     },
 
     async signOut(token?: string, refreshToken?: string) {
+      if (token) invalidateCachedPrincipal(undefined, undefined, token);
       const client = createStatelessClient();
       return revokeCurrentSession(client ? {
         async refresh(cookie) {
           const {data,error}=await client.auth.refreshSession({refresh_token:cookie});
+          if (data.session?.access_token) {
+            invalidateCachedPrincipal(data.user?.id, data.user?.email, data.session.access_token);
+          }
           return {accessToken:data.session?.access_token,error};
         },
         async revoke(accessToken,scope) {
+          invalidateCachedPrincipal(undefined, undefined, accessToken);
           return client.auth.admin.signOut(accessToken,scope);
         },
       } : null,token,refreshToken);

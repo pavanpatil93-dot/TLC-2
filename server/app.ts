@@ -115,7 +115,17 @@ import {
   ServerRuntimeConfig,
 } from './config.js';
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
-import { DatabaseUnavailableError, TlcDataRepository, UserProfileRecord } from './db.js';
+import {
+  DatabaseUnavailableError,
+  resolveAccountBrokerProfiles,
+  resolveSubmitterProperties,
+  TlcDataRepository,
+  UserProfileRecord,
+} from './db.js';
+import {
+  createApiResponseSizeMonitor,
+  EgressTelemetryCollector,
+} from './egressCacheAndTelemetry.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData, getBoundedPublicSeoData, renderLocalSeoHtml } from './seo/localSeoPages.js';
@@ -360,10 +370,49 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   }
   // The repository returns server-owned receipt evidence in the same row snapshot.
   // In-memory adapters without that operation retain the original strict gate.
+  const telemetryCollector =
+    db.getEgressTelemetryCollector?.() ?? new EgressTelemetryCollector();
+  let publicRowsMemo: { epoch: number; expiresAt: number; rows: PropertyItem[] } | null = null;
+  let publicRowsInflight: Promise<PropertyItem[]> | null = null;
+
   async function readDatabasePublicRows(): Promise<PropertyItem[]> {
-    return db.listDatabasePublicationRows
-      ? databasePublicRowsWithHistoricalRecovery(await db.listDatabasePublicationRows())
-      : databasePublicRows(await db.listProperties());
+    const epoch = db.getEgressCacheEpoch?.('properties');
+    const now = Date.now();
+    if (
+      epoch !== undefined &&
+      publicRowsMemo &&
+      publicRowsMemo.epoch === epoch &&
+      now < publicRowsMemo.expiresAt
+    ) {
+      return structuredClone(publicRowsMemo.rows);
+    }
+    if (publicRowsInflight) {
+      const shared = await publicRowsInflight;
+      return structuredClone(shared);
+    }
+    const loadPromise = (async () => {
+      const computed = db.listDatabasePublicationRows
+        ? databasePublicRowsWithHistoricalRecovery(await db.listDatabasePublicationRows())
+        : databasePublicRows(await db.listProperties());
+      const afterEpoch = db.getEgressCacheEpoch?.('properties');
+      if (epoch !== undefined && afterEpoch === epoch) {
+        publicRowsMemo = {
+          epoch,
+          expiresAt: Date.now() + 30_000,
+          rows: structuredClone(computed),
+        };
+      }
+      return computed;
+    })();
+    publicRowsInflight = loadPromise;
+    try {
+      const result = await loadPromise;
+      return structuredClone(result);
+    } finally {
+      if (publicRowsInflight === loadPromise) {
+        publicRowsInflight = null;
+      }
+    }
   }
   async function listEffectiveCommercialProjects(): Promise<DirectoryProject[]> {
     if (!db.isConfigured() || typeof db.listProjects !== 'function') return [];
@@ -428,6 +477,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(createApiResponseSizeMonitor(telemetryCollector));
 
   // Security headers for API responses (allow public cache on OG image routes)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -627,6 +677,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       } catch (err) {
         handleRouteError(res, err);
       }
+    }
+  );
+
+  app.get(
+    '/api/admin/egress-telemetry',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Egress telemetry diagnostics are restricted to authorized active TLC Admins.'
+    ),
+    (_req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      const telemetry = db.getEgressTelemetry?.() ?? telemetryCollector.snapshot();
+      res.json({ ok: true, telemetry });
     }
   );
 
@@ -856,6 +919,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Unable to update user profile.' });
           return;
         }
+        authService.invalidatePrincipalCache?.(targetUserId, updated.email);
 
         const reasonText = typeof body.reason === 'string' ? body.reason.trim().slice(0, 400) : '';
         const reqDocs = Array.isArray(body.requestedDocuments)
@@ -2043,31 +2107,56 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     res.set('Cache-Control', 'private, no-store');
     try {
       const principal = req.principal!;
-      const allRows = await db.listProperties();
+      const scopedRows = databaseAuthority
+        ? await resolveSubmitterProperties(db, principal.id)
+        : await db.listProperties();
       const includeArchived = req.query.includeArchived === 'true' || req.query.includeArchived === '1';
-      const rows = allRows.filter(p => p.portfolio === 'Commercial' &&
-        (includeArchived || p.archiveStatus === ArchiveStatus.ACTIVE) && p.submittedById === principal.id);
+      const rows = scopedRows.filter(
+        (p) =>
+          p.portfolio === 'Commercial' &&
+          (includeArchived || p.archiveStatus === ArchiveStatus.ACTIVE) &&
+          p.submittedById === principal.id
+      );
       // Read-only account summary: retain ownership identifier, not the confidential vault.
       // Public eligibility is independently checked against the authorized Master Sheet.
       const codes = databaseAuthority ? null : await confirmation().catch(() => null);
-      const publicIds = new Set(databaseAuthority ? (await readDatabasePublicRows()).map(p=>p.id) : codes ? uniqueInventoryIdentities(allRows).filter(p =>
-        codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
-      const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
-        approvalStatus: p.approvalStatus, approvalNote: p.approvalNote, archiveStatus: p.archiveStatus,
-        isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
-      const brokerProfiles =
-        principal.role === UserRole.BROKER && typeof db.listBrokerProfiles === 'function'
-          ? await db.listBrokerProfiles().catch(() => [])
-          : [];
+      const publicIds = new Set(
+        databaseAuthority
+          ? (await readDatabasePublicRows()).map((p) => p.id)
+          : codes
+            ? uniqueInventoryIdentities(scopedRows)
+                .filter((p) => codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p))
+                .map((p) => p.id)
+            : []
+      );
+      const items = rows.map((p) => ({
+        ...projectPublicProperty(p),
+        submittedById: principal.id,
+        approvalStatus: p.approvalStatus,
+        approvalNote: p.approvalNote,
+        archiveStatus: p.archiveStatus,
+        isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id),
+      }));
+      const brokerLookup =
+        principal.role === UserRole.BROKER
+          ? await resolveAccountBrokerProfiles(db, principal.id).catch(() => ({
+              claimed: null,
+              pendingClaim: null,
+              phoneMatch: null,
+            }))
+          : null;
+      const scopedBrokers = [brokerLookup?.claimed, brokerLookup?.pendingClaim].filter(
+        (b): b is BrokerProfile => Boolean(b)
+      );
       const brokerLimit =
         principal.role === UserRole.BROKER
-          ? resolveBrokerAccountListingLimit(brokerProfiles, principal.id)
+          ? resolveBrokerAccountListingLimit(scopedBrokers, principal.id)
           : undefined;
       const quota =
         principal.role === UserRole.BROKER
-          ? evaluateBrokerListingQuota(allRows, principal.id, 0, brokerLimit)
+          ? evaluateBrokerListingQuota(scopedRows, principal.id, 0, brokerLimit)
           : undefined;
-      res.json({ok:true,items,...(quota ? {quota} : {})});
+      res.json({ ok: true, items, ...(quota ? { quota } : {}) });
     } catch (err) { handleRouteError(res, err); }
   });
 
@@ -2081,8 +2170,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     res.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
     try {
       const principal = req.principal!;
-      const allRows = await db.listProperties();
-      const ownRows = selectOwnExportableProperties(allRows, principal.id);
+      const ownCandidates = await resolveSubmitterProperties(db, principal.id);
+      const ownRows = selectOwnExportableProperties(ownCandidates, principal.id);
       const csv = buildOwnPropertiesCsv(ownRows);
       const dateStr = new Date().toISOString().slice(0, 10);
       const filename = `tlc-my-properties-${dateStr}.csv`;
@@ -2399,14 +2488,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         if (principal.role === UserRole.BROKER && sanitizedItem.approvalStatus !== 'Draft') {
           const requestedSlots = companion ? 2 : 1;
-          const [allProps, brokerProfiles] = await Promise.all([
-            db.listProperties(),
-            typeof db.listBrokerProfiles === 'function'
-              ? db.listBrokerProfiles().catch(() => [])
-              : Promise.resolve([]),
+          const [ownProps, brokerLookup] = await Promise.all([
+            resolveSubmitterProperties(db, principal.id),
+            resolveAccountBrokerProfiles(db, principal.id).catch(() => ({
+              claimed: null,
+              pendingClaim: null,
+              phoneMatch: null,
+            })),
           ]);
-          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
-          const quota = evaluateBrokerListingQuota(allProps, principal.id, requestedSlots, brokerLimit);
+          const scopedBrokers = [brokerLookup.claimed, brokerLookup.pendingClaim].filter(
+            (b): b is BrokerProfile => Boolean(b)
+          );
+          const brokerLimit = resolveBrokerAccountListingLimit(scopedBrokers, principal.id);
+          const quota = evaluateBrokerListingQuota(ownProps, principal.id, requestedSlots, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
@@ -2794,14 +2888,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           !isCountableActiveBrokerListing(existing) &&
           isCountableActiveBrokerListing(updated)
         ) {
-          const [allProps, brokerProfiles] = await Promise.all([
-            db.listProperties(),
-            typeof db.listBrokerProfiles === 'function'
-              ? db.listBrokerProfiles().catch(() => [])
-              : Promise.resolve([]),
+          const [ownProps, brokerLookup] = await Promise.all([
+            resolveSubmitterProperties(db, principal.id),
+            resolveAccountBrokerProfiles(db, principal.id).catch(() => ({
+              claimed: null,
+              pendingClaim: null,
+              phoneMatch: null,
+            })),
           ]);
-          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
-          const quota = evaluateBrokerListingQuota(allProps, principal.id, 1, brokerLimit);
+          const scopedBrokers = [brokerLookup.claimed, brokerLookup.pendingClaim].filter(
+            (b): b is BrokerProfile => Boolean(b)
+          );
+          const brokerLimit = resolveBrokerAccountListingLimit(scopedBrokers, principal.id);
+          const quota = evaluateBrokerListingQuota(ownProps, principal.id, 1, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
@@ -3520,6 +3619,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       );
       res.setHeader('Cache-Control', 'private, no-store');
       const forceRefresh = staffViewer && req.query.refresh === 'true';
+      if (forceRefresh) {
+        db.invalidateEgressCache?.('projects');
+        db.invalidateEgressCache?.('central_media');
+      }
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
       let approvedMedia: Awaited<ReturnType<typeof db.listCentralMedia>> = [];
       let dbAvailable = false;
@@ -3529,7 +3632,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         // A failed media query must not discard a successful project-directory read.
         const [projectResult, mediaResult] = await Promise.allSettled([
           db.listProjects(),
-          db.listCentralMedia(),
+          typeof db.listApprovedCentralMedia === 'function'
+            ? db.listApprovedCentralMedia()
+            : db.listCentralMedia(),
         ]);
         if (projectResult.status === 'fulfilled') {
           dbProjects = projectResult.value;
@@ -3688,10 +3793,58 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       (p) => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role),
       'Centralized Media Library governance is restricted to active authorized TLC staff.'
     ),
-    async (_req, res) => {
+    async (req, res) => {
       try {
-        const items = await db.listCentralMedia();
-        res.json({ ok: true, count: items.length, items });
+        const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+        const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+        const approvalStatus =
+          typeof req.query.approvalStatus === 'string' ? req.query.approvalStatus.trim() : '';
+        const rawLimit = Number(req.query.limit);
+        const rawOffset = Number(req.query.offset);
+        const limit =
+          Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.trunc(rawLimit)) : 200;
+        const offset =
+          Number.isFinite(rawOffset) && rawOffset > 0 ? Math.trunc(rawOffset) : 0;
+
+        if (typeof db.queryCentralMediaPage === 'function') {
+          const page = await db.queryCentralMediaPage({
+            projectId: projectId || undefined,
+            scope: scope || undefined,
+            approvalStatus: approvalStatus || undefined,
+            limit,
+            offset,
+          });
+          res.json({
+            ok: true,
+            count: page.items.length,
+            total: page.total,
+            limit: page.limit,
+            offset: page.offset,
+            hasMore: page.hasMore,
+            items: page.items,
+          });
+          return;
+        }
+
+        const all = await db.listCentralMedia();
+        const filtered = all.filter((m) => {
+          if (projectId && m.projectId !== projectId) return false;
+          if (scope && scope !== 'ALL' && m.scope !== scope) return false;
+          if (approvalStatus && approvalStatus !== 'ALL' && m.approvalStatus !== approvalStatus) {
+            return false;
+          }
+          return true;
+        });
+        const items = filtered.slice(offset, offset + limit);
+        res.json({
+          ok: true,
+          count: items.length,
+          total: filtered.length,
+          limit,
+          offset,
+          hasMore: offset + items.length < filtered.length,
+          items,
+        });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -3823,8 +3976,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const principal = req.principal!;
         const id = String(req.params.id || '').trim();
-        const all = await db.listCentralMedia();
-        const existing = all.find((m) => m.id === id);
+        const existing =
+          typeof db.getCentralMediaById === 'function'
+            ? await db.getCentralMediaById(id)
+            : (await db.listCentralMedia()).find((m) => m.id === id) ?? null;
         if (!existing) {
           res.status(404).json({ ok: false, message: 'Central media item not found.' });
           return;
@@ -4033,7 +4188,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       const [commercialProjects, mediaAll] = await Promise.all([
         listEffectiveCommercialProjects().catch(() => [] as DirectoryProject[]),
-        db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+        (typeof db.listApprovedCentralMedia === 'function'
+          ? db.listApprovedCentralMedia()
+          : db.listCentralMedia()
+        ).catch(() => [] as PropertyMediaItem[]),
       ]);
       const matchedProject =
         (prop.projectId
@@ -4083,7 +4241,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const [allProps, mediaAll] = db.isConfigured()
         ? await Promise.all([
             publicDb.listProperties(),
-            db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+            (typeof db.listApprovedCentralMedia === 'function'
+              ? db.listApprovedCentralMedia()
+              : db.listCentralMedia()
+            ).catch(() => [] as PropertyMediaItem[]),
           ])
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
@@ -4499,7 +4660,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     async (req, res) => {
       try {
         const principal = req.principal!;
-        const profiles = await db.listBrokerProfiles();
+        const isStaffDirectory = principal.status === 'Active' && isApprovalRole(principal.role);
+        // Egress P001: non-staff callers may only ever see their own claimed
+        // profile, so avoid scanning the full ~16k broker directory for them.
+        const profiles = isStaffDirectory
+          ? await db.listBrokerProfiles()
+          : await resolveAccountBrokerProfiles(db, principal.id).then((r) => (r.claimed ? [r.claimed] : []));
         let projected = profiles
           .filter((p) => (principal.status === 'Active' && isApprovalRole(principal.role)) || p.claimedByAccountId === principal.id)
           .map((p) => projectBrokerProfile(p, principal));
@@ -4551,15 +4717,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.set('Cache-Control', 'private, no-store');
       try {
         const principal = req.principal!;
-        const [profiles, allProps] = await Promise.all([
-          db.listBrokerProfiles(),
-          db.listProperties().catch(() => [] as PropertyItem[]),
+        const [lookup, allProps] = await Promise.all([
+          resolveAccountBrokerProfiles(db, principal.id),
+          resolveSubmitterProperties(db, principal.id).catch(() => [] as PropertyItem[]),
         ]);
-        const owned = profiles.find((p) => p.claimedByAccountId === principal.id) ?? null;
-        const pending =
-          owned ??
-          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
-          null;
+        const owned = lookup.claimed;
+        const pending = owned ?? lookup.pendingClaim;
         const activeCount = allProps.filter(
           (p) => p.submittedById === principal.id && isCountableActiveBrokerListing(p)
         ).length;
@@ -5066,14 +5229,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.set('Cache-Control', 'private, no-store');
       try {
         const principal = req.principal!;
-        const [profiles, allProps] = await Promise.all([
-          db.listBrokerProfiles(),
-          db.listProperties().catch(() => [] as PropertyItem[]),
+        const [lookup, allProps] = await Promise.all([
+          resolveAccountBrokerProfiles(db, principal.id),
+          resolveSubmitterProperties(db, principal.id).catch(() => [] as PropertyItem[]),
         ]);
-        const owned =
-          profiles.find((p) => p.claimedByAccountId === principal.id) ??
-          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
-          null;
+        const owned = lookup.claimed ?? lookup.pendingClaim ?? null;
         const activeCount = allProps.filter(
           (p) => p.submittedById === principal.id && isCountableActiveBrokerListing(p)
         ).length;
@@ -5099,8 +5259,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     async (req, res) => {
       try {
         const principal = req.principal!;
-        const profiles = await db.listBrokerProfiles();
-        const owned = profiles.find((p) => p.claimedByAccountId === principal.id);
+        const owned = (await resolveAccountBrokerProfiles(db, principal.id)).claimed ?? undefined;
         if (!owned) {
           res.status(400).json({
             ok: false,
