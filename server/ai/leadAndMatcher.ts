@@ -3,6 +3,7 @@ import {
   InventoryTab,
   type PropertyItem,
   StandardTransactionType,
+  VerificationStatus,
 } from '../../src/types/tlc.js';
 import {
   isClosedOrArchived,
@@ -214,8 +215,15 @@ function deterministicExtractLead(rawWorkingText: string): {
   for (const [re, name] of devLocs) {
     if (re.test(normalized)) locationsSet.add(name);
   }
-  for (const loc of CANONICAL_PUNE_LOCATIONS) {
-    if (normalized.toLowerCase().includes(loc.toLowerCase())) locationsSet.add(loc);
+  let maskedCanonical = normalized.toLowerCase();
+  const sortedCanonical = [...CANONICAL_PUNE_LOCATIONS].sort((a, b) => b.length - a.length);
+  for (const loc of sortedCanonical) {
+    const escaped = loc.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'gi');
+    if (re.test(maskedCanonical)) {
+      locationsSet.add(loc);
+      maskedCanonical = maskedCanonical.replace(re, '$1 ');
+    }
   }
 
   // Area range (e.g. 2000-3000 sq ft or Hindi/Marathi चौरस फूट)
@@ -537,6 +545,9 @@ export async function matchCommercialInventory(
       p.portfolio === 'Commercial' &&
       !isClosedOrArchived(p) &&
       !isTestOrDummyProperty(p) &&
+      !p.sourceMissingFromMasterSheet &&
+      p.verificationStatus === VerificationStatus.VERIFIED &&
+      (!p.approvalStatus || p.approvalStatus === 'Approved') &&
       !isPreLeasedInvestmentBlockedFromPublic(p) &&
       (allowLandOrPlot || !isCommercialLandOrPlot(p))
   );

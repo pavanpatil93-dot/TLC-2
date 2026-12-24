@@ -158,16 +158,41 @@ export const CommercialCalculatorsPanel: React.FC = () => {
   const output: OutputState = useMemo(() => {
     switch (active) {
       case 'gross-yield': {
-        const res = annualGrossRentalYield(num(monthlyRent), num(acquisitionCost));
-        return res.valid
-          ? { ok: true, primary: `${res.value.toFixed(2)}% p.a.`, detail: 'Formula: (Monthly Rent × 12) / All-in Acquisition Cost × 100' }
-          : { ok: false, error: res.reason };
+        const rentVal = num(monthlyRent);
+        const costVal = num(acquisitionCost);
+        const res = annualGrossRentalYield(rentVal, costVal);
+        if (!res.valid) return { ok: false, error: res.reason };
+        return {
+          ok: true,
+          primary: `${res.value.toFixed(2)}% p.a.`,
+          detail: 'Formula: (Monthly Rent × 12) / All-in Acquisition Cost × 100',
+          breakdown: [
+            { label: 'Annual Gross Rent', value: formatIndianCurrencyFull(Math.round(rentVal * 12)) },
+            { label: 'All-In Acquisition Cost', value: formatIndianCurrencyFull(Math.round(costVal)) },
+          ],
+        };
       }
       case 'net-yield': {
-        const res = annualNetRentalYield(num(monthlyRent), num(acquisitionCost), num(monthlyMaint), num(annualOtherExp), num(vacancyMonths));
-        return res.valid
-          ? { ok: true, primary: `${res.value.toFixed(2)}% p.a.`, detail: res.value < 0 ? 'Negative net yield: expenses/vacancy exceed gross rent.' : 'Net of maintenance, other expenses & vacancy.' }
-          : { ok: false, error: res.reason };
+        const rentVal = num(monthlyRent);
+        const costVal = num(acquisitionCost);
+        const maintVal = num(monthlyMaint);
+        const otherVal = num(annualOtherExp);
+        const vacVal = num(vacancyMonths);
+        const res = annualNetRentalYield(rentVal, costVal, maintVal, otherVal, vacVal);
+        if (!res.valid) return { ok: false, error: res.reason };
+        const annualGross = rentVal * (12 - vacVal);
+        const annualCosts = maintVal * 12 + otherVal;
+        const annualNoi = annualGross - annualCosts;
+        return {
+          ok: true,
+          primary: `${res.value.toFixed(2)}% p.a.`,
+          detail: res.value < 0 ? 'Negative net yield: expenses/vacancy exceed gross rent.' : 'Net of maintenance, other expenses & vacancy.',
+          breakdown: [
+            { label: `Annual Rent (${12 - vacVal} effective mo)`, value: formatIndianCurrencyFull(Math.round(annualGross)) },
+            { label: 'Annual Maint + Other Expenses', value: formatIndianCurrencyFull(Math.round(annualCosts)) },
+            { label: 'Annual Net Operating Income', value: formatIndianCurrencyFull(Math.round(annualNoi)), tone: annualNoi >= 0 ? 'positive' : 'accent' },
+          ],
+        };
       }
       case 'built-up-psf': {
         const res = builtUpPsf(num(monthlyRent), num(builtUpArea));
@@ -258,6 +283,12 @@ export const CommercialCalculatorsPanel: React.FC = () => {
         if (!res.valid) return { ok: false, error: res.reason };
         const gst = commercialGstCalculation(res.value, num(gstRatePct));
         if (!gst.valid) return { ok: false, error: gst.reason };
+        const rentVal = num(monthlyRent);
+        const brokMonthsVal = num(brokerageMonths);
+        const leaseBase = Number.isFinite(rentVal) && rentVal > 0 && Number.isFinite(brokMonthsVal) && brokMonthsVal >= 0
+          ? rentVal * brokMonthsVal
+          : null;
+        const leaseGst = leaseBase !== null ? commercialGstCalculation(leaseBase, num(gstRatePct)) : null;
         return {
           ok: true,
           primary: `${formatIndianCurrencyFull(Math.round(res.value))} (Excl. GST)`,
@@ -266,6 +297,12 @@ export const CommercialCalculatorsPanel: React.FC = () => {
             { label: 'Base Brokerage', value: formatIndianCurrencyFull(Math.round(res.value)) },
             { label: `GST (${gst.gstRatePercent}%)`, value: formatIndianCurrencyFull(Math.round(gst.gstAmountInr)) },
             { label: 'Total Payable (Incl. GST)', value: formatIndianCurrencyFull(Math.round(gst.totalWithGstInr)), tone: 'accent' },
+            ...(leaseGst && leaseGst.valid
+              ? [
+                  { label: `Lease Brokerage (${brokMonthsVal}m Rent, Excl. GST)`, value: formatIndianCurrencyFull(Math.round(leaseGst.baseAmountInr)) },
+                  { label: `Lease Brokerage (Incl. ${gst.gstRatePercent}% GST)`, value: formatIndianCurrencyFull(Math.round(leaseGst.totalWithGstInr)), tone: 'positive' as const },
+                ]
+              : []),
           ],
         };
       }
@@ -561,7 +598,8 @@ export const CommercialCalculatorsPanel: React.FC = () => {
       case 'brokerage':
         return (
           <>
-            {field('Brokerage (%)', brokeragePct, setBrokeragePct)}
+            {field('Sale Brokerage (%)', brokeragePct, setBrokeragePct)}
+            {field('Lease Brokerage (Months of Rent)', brokerageMonths, setBrokerageMonths)}
             {field('GST Rate (%)', gstRatePct, setGstRatePct)}
           </>
         );

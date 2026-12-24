@@ -105,6 +105,10 @@ const ADJACENCY_MAP: Record<string, string[]> = {
   NIBM: ['Hadapsar', 'Camp', 'Magarpatta'],
 };
 
+const SORTED_LOCATION_ALIASES = Object.entries(LOCATION_ALIASES).sort(
+  ([a], [b]) => b.length - a.length
+);
+
 function matchesLocationAlias(lowerText: string, alias: string): boolean {
   if (/^[a-z0-9\s]+$/.test(alias)) {
     const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
@@ -113,12 +117,20 @@ function matchesLocationAlias(lowerText: string, alias: string): boolean {
   return lowerText.includes(alias);
 }
 
+function maskLocationAlias(lowerText: string, alias: string): string {
+  if (/^[a-z0-9\s]+$/.test(alias)) {
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    return lowerText.replace(new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'gi'), '$1 ');
+  }
+  return lowerText.split(alias).join(' ');
+}
+
 export function canonicalizeLocation(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
   if (LOCATION_ALIASES[lower]) return LOCATION_ALIASES[lower];
-  for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
+  for (const [alias, canonical] of SORTED_LOCATION_ALIASES) {
     if (matchesLocationAlias(lower, alias)) return canonical;
   }
   return trimmed;
@@ -258,9 +270,11 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
     portfolio = 'Commercial';
   }
   const locationsSet = new Set<string>();
-  for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
-    if (matchesLocationAlias(lower, alias)) {
+  let maskedLocationText = lower;
+  for (const [alias, canonical] of SORTED_LOCATION_ALIASES) {
+    if (matchesLocationAlias(maskedLocationText, alias)) {
       locationsSet.add(canonical);
+      maskedLocationText = maskLocationAlias(maskedLocationText, alias);
     }
   }
   for (const [regex, canonical] of DEVANAGARI_LOCATION_PATTERNS) {
