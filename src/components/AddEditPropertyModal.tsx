@@ -251,19 +251,27 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               )}
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-xs font-medium mb-1">Location (Micro-Market) *</label>
-              <select
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs"
-              >
-                {CANONICAL_PUNE_LOCATIONS.map((loc) => (
-                  <option key={loc} value={loc}>
-                    {loc}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap gap-1.5 max-h-[38vh] overflow-y-auto p-1.5 rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619]">
+                {CANONICAL_PUNE_LOCATIONS.map((loc) => {
+                  const active = location === loc;
+                  return (
+                    <button
+                      key={loc}
+                      type="button"
+                      onClick={() => setLocation(loc)}
+                      className={`px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-[#E96932] text-[#121619] font-semibold'
+                          : 'bg-white dark:bg-[#181D21] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                      }`}
+                    >
+                      {loc}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div>
@@ -305,6 +313,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               <label className="block text-xs font-medium mb-1">Carpet Area (Sq.Ft) *</label>
               <input
                 type="number"
+                inputMode="decimal"
                 required
                 min="1"
                 step="any"
@@ -318,6 +327,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               <label className="block text-xs font-medium mb-1">Built-up Area (Sq.Ft)</label>
               <input
                 type="number"
+                inputMode="decimal"
                 min="0"
                 step="any"
                 value={builtUpArea}
@@ -332,6 +342,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               </label>
               <input
                 type="number"
+                inputMode="decimal"
                 required
                 min="1"
                 step="any"
@@ -341,34 +352,50 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               />
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-xs font-medium mb-1">Furnishing</label>
-              <select
-                value={furnishing}
-                onChange={(e) => setFurnishing(e.target.value as FurnishingType)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs"
-              >
-                {Object.values(FurnishingType).map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.values(FurnishingType).map((f) => {
+                  const active = furnishing === f;
+                  return (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setFurnishing(f)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-[#E96932] text-[#121619] font-semibold'
+                          : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-xs font-medium mb-1">Availability Status</label>
-              <select
-                value={availability}
-                onChange={(e) => setAvailability(e.target.value as AvailabilityStatus)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs"
-              >
-                {Object.values(AvailabilityStatus).map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.values(AvailabilityStatus).map((a) => {
+                  const active = availability === a;
+                  return (
+                    <button
+                      key={a}
+                      type="button"
+                      onClick={() => setAvailability(a)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-[#E96932] text-[#121619] font-semibold'
+                          : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                      }`}
+                    >
+                      {a}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div>
@@ -400,6 +427,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
                   <label className="block text-xs font-medium mb-1">ROI %</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.01"
                     value={roiStr}
                     onChange={(e) => setRoiStr(e.target.value)}
@@ -432,6 +460,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               <label className="block text-xs font-medium mb-1">Contact Phone</label>
               <input
                 type="tel"
+                inputMode="tel"
                 placeholder="10-digit mobile"
                 value={ownerPhone}
                 onChange={(e) => setOwnerPhone(e.target.value)}
@@ -471,7 +500,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32]">
+          <div className="sticky bottom-0 z-10 flex items-center justify-end gap-2 py-3 bg-white dark:bg-[#181D21] border-t border-[#ECE9E3] dark:border-[#252C32]">
             <button
               type="button"
               onClick={onClose}

@@ -1158,19 +1158,29 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                   />
                 </label>
 
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold">Commercial Category</span>
-                  <select
-                    value={form.category}
-                    disabled={capabilities.isDeveloperMode}
-                    onChange={(e) => setField('category', e.target.value)}
-                    className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm"
-                  >
-                    {COMMERCIAL_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </label>
+                <div className="sm:col-span-2 space-y-1.5">
+                  <span className="block text-xs font-semibold">Commercial Category</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COMMERCIAL_CATEGORIES.map((c) => {
+                      const active = form.category === c;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          disabled={capabilities.isDeveloperMode}
+                          onClick={() => setField('category', c)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors disabled:opacity-60 ${
+                            active
+                              ? 'bg-[#E96932] text-[#121619] font-semibold'
+                              : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 <label className="block space-y-1">
                   <span className="text-xs font-semibold">Subcategory / Grade</span>
@@ -1244,7 +1254,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                 <label className="block space-y-1">
                   <span className="text-xs font-semibold">Latitude</span>
                   <input
-                    type="number"
+                    type="number" inputMode="decimal"
                     step="0.000001"
                     min={-90}
                     max={90}
@@ -1258,7 +1268,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                 <label className="block space-y-1">
                   <span className="text-xs font-semibold">Longitude</span>
                   <input
-                    type="number"
+                    type="number" inputMode="decimal"
                     step="0.000001"
                     min={-180}
                     max={180}
@@ -1425,7 +1435,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                 <label className="block space-y-1">
                   <span className="text-xs font-semibold">Total Floors</span>
                   <input
-                    type="number"
+                    type="number" inputMode="decimal"
                     min={0}
                     max={200}
                     value={form.totalFloors}
@@ -1438,7 +1448,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                 <label className="block space-y-1">
                   <span className="text-xs font-semibold">Total Units</span>
                   <input
-                    type="number"
+                    type="number" inputMode="decimal"
                     min={0}
                     max={50000}
                     value={form.totalUnits}
@@ -1591,7 +1601,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                         <label className="block space-y-1">
                           <span className="text-xs font-medium">Number of Buildings / Wings</span>
                           <input
-                            type="number"
+                            type="number" inputMode="decimal"
                             min={0}
                             max={100}
                             value={form.numberOfBuildings}
@@ -1633,20 +1643,28 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                             className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
                           />
                         </label>
-                        <label className="block space-y-1">
-                          <span className="text-xs font-medium">Building Grade</span>
-                          <select
-                            value={form.buildingGrade}
-                            onChange={(e) => setField('buildingGrade', e.target.value)}
-                            className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
-                          >
-                            <option value="">Select Grade</option>
-                            <option value="Grade A+">Grade A+</option>
-                            <option value="Grade A">Grade A</option>
-                            <option value="Grade B">Grade B</option>
-                            <option value="Boutique">Boutique</option>
-                          </select>
-                        </label>
+                        <div className="space-y-1.5">
+                          <span className="block text-xs font-medium">Building Grade</span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {['Grade A+', 'Grade A', 'Grade B', 'Boutique'].map((grade) => {
+                              const active = form.buildingGrade === grade;
+                              return (
+                                <button
+                                  key={grade}
+                                  type="button"
+                                  onClick={() => setField('buildingGrade', active ? '' : grade)}
+                                  className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                                    active
+                                      ? 'bg-[#E96932] text-[#121619] font-semibold'
+                                      : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                                  }`}
+                                >
+                                  {grade}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                         <label className="block space-y-1">
                           <span className="text-xs font-medium">Green Building Certification</span>
                           <input
@@ -1686,29 +1704,53 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
               ) : (
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <label className="block space-y-1">
-                      <span className="text-xs font-semibold">Scope</span>
-                      <select
-                        value={mediaScope}
-                        onChange={(e) => setMediaScope(e.target.value as MediaScope)}
-                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-                      >
-                        <option value="PROJECT">Project Exterior / Common</option>
-                        <option value="TOWER">Tower Specific</option>
-                      </select>
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-xs font-semibold">Category</span>
-                      <select
-                        value={mediaCategory}
-                        onChange={(e) => setMediaCategory(e.target.value as MediaCategory)}
-                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-                      >
-                        {PHOTO_CATEGORIES.map((c) => (
-                          <option key={c} value={c}>{c}</option>
-                        ))}
-                      </select>
-                    </label>
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-semibold">Scope</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {([
+                          { value: 'PROJECT', label: 'Project Exterior / Common' },
+                          { value: 'TOWER', label: 'Tower Specific' },
+                        ] as const).map((opt) => {
+                          const active = mediaScope === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setMediaScope(opt.value)}
+                              className={`px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                                active
+                                  ? 'bg-[#E96932] text-[#121619] font-semibold'
+                                  : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <span className="block text-xs font-semibold">Category</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PHOTO_CATEGORIES.map((c) => {
+                          const active = mediaCategory === c;
+                          return (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setMediaCategory(c as MediaCategory)}
+                              className={`px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                                active
+                                  ? 'bg-[#E96932] text-[#121619] font-semibold'
+                                  : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                              }`}
+                            >
+                              {c}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     {mediaScope === 'TOWER' && (
                       <label className="block space-y-1">
                         <span className="text-xs font-semibold">Tower Name</span>
@@ -1862,7 +1904,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                           className="min-h-10 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs"
                         />
                         <input
-                          type="tel"
+                          type="tel" inputMode="tel"
                           value={c.phone}
                           placeholder="10-digit Indian mobile"
                           onChange={(e) =>
@@ -1872,25 +1914,31 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                           }
                           className="min-h-10 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs font-mono-num"
                         />
-                        <select
-                          value={c.role}
-                          onChange={(e) =>
-                            setContacts((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, role: e.target.value } : item))
-                            )
-                          }
-                          className="min-h-10 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs"
-                        >
-                          {['Sales', 'Leasing', 'Sourcing manager', 'Other'].map((r) => (
-                            <option
-                              key={r}
-                              value={r}
-                              disabled={form.developerStockStatus === 'Sold Out' && r === 'Sourcing manager'}
-                            >
-                              {r}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex flex-wrap gap-1">
+                          {['Sales', 'Leasing', 'Sourcing manager', 'Other'].map((r) => {
+                            const active = c.role === r;
+                            const disabled = form.developerStockStatus === 'Sold Out' && r === 'Sourcing manager';
+                            return (
+                              <button
+                                key={r}
+                                type="button"
+                                disabled={disabled}
+                                onClick={() =>
+                                  setContacts((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, role: r } : item))
+                                  )
+                                }
+                                className={`px-2 py-1 rounded-full text-[11px] font-medium transition-colors disabled:opacity-40 ${
+                                  active
+                                    ? 'bg-[#E96932] text-[#121619] font-semibold'
+                                    : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                                }`}
+                              >
+                                {r}
+                              </button>
+                            );
+                          })}
+                        </div>
                         <button
                           type="button"
                           onClick={() => setContacts((prev) => prev.filter((_, i) => i !== idx))}
@@ -2032,21 +2080,35 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                 <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2.5">
                   <h4 className="font-bold">Statutory Compliance &amp; Certificates</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <label className="block space-y-1">
-                      <span className="font-semibold">MahaRERA Applicable</span>
-                      <select
-                        value={form.mahareraApplicable}
-                        onChange={(e) =>
-                          setField('mahareraApplicable', e.target.value as ProjectEditorFormValues['mahareraApplicable'])
-                        }
-                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-                      >
-                        <option value="">Unconfirmed</option>
-                        <option value="Yes">Yes (RERA Registered)</option>
-                        <option value="No">No (Pre-RERA / Completed)</option>
-                        <option value="Exempt">Exempt</option>
-                      </select>
-                    </label>
+                    <div className="space-y-1.5">
+                      <span className="block font-semibold">MahaRERA Applicable</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {([
+                          { value: '', label: 'Unconfirmed' },
+                          { value: 'Yes', label: 'Yes (RERA Registered)' },
+                          { value: 'No', label: 'No (Pre-RERA / Completed)' },
+                          { value: 'Exempt', label: 'Exempt' },
+                        ] as const).map((opt) => {
+                          const active = form.mahareraApplicable === opt.value;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() =>
+                                setField('mahareraApplicable', opt.value as ProjectEditorFormValues['mahareraApplicable'])
+                              }
+                              className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                                active
+                                  ? 'bg-[#E96932] text-[#121619] font-semibold'
+                                  : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <label className="block space-y-1">
                       <span className="font-semibold">RERA Validity Date</span>
                       <input
@@ -2138,19 +2200,33 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                         className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
                       />
                     </label>
-                    <label className="block space-y-1">
-                      <span className="font-semibold">Pricing Source</span>
-                      <select
-                        value={form.pricingSource}
-                        onChange={(e) => setField('pricingSource', e.target.value)}
-                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
-                      >
-                        <option value="">Asking / Unverified</option>
-                        <option value="Verified Developer Sheet">Verified Developer Sheet</option>
-                        <option value="Verified Active Listing">Verified Active Listing</option>
-                        <option value="Broker Asking Guidance">Broker Asking Guidance</option>
-                      </select>
-                    </label>
+                    <div className="space-y-1.5">
+                      <span className="block font-semibold">Pricing Source</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {([
+                          { value: '', label: 'Asking / Unverified' },
+                          { value: 'Verified Developer Sheet', label: 'Verified Developer Sheet' },
+                          { value: 'Verified Active Listing', label: 'Verified Active Listing' },
+                          { value: 'Broker Asking Guidance', label: 'Broker Asking Guidance' },
+                        ] as const).map((opt) => {
+                          const active = form.pricingSource === opt.value;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => setField('pricingSource', opt.value)}
+                              className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                                active
+                                  ? 'bg-[#E96932] text-[#121619] font-semibold'
+                                  : 'bg-[#F8F7F4] dark:bg-[#121619] border border-[#DCD8D0] dark:border-[#2F373D] hover:border-[#E96932]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <label className="block space-y-1">
                       <span className="font-semibold">Pricing Verified Date</span>
                       <input
@@ -2302,7 +2378,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
         </div>
 
         {/* Compact Sticky Action Footer (<= 15% mobile height) */}
-        <footer className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-t border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619]">
+        <footer className="sticky bottom-0 z-10 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-t border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619]">
           <div className="flex items-center gap-1.5">
             {!quickEditMode && step > 1 && (
               <button
