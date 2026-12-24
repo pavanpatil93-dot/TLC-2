@@ -942,30 +942,33 @@ export const FlexCoworkingScreen: React.FC = () => {
                   Private Cabins
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsCabins}
                     onChange={(e) => setWsCabins(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
                   Meeting Rooms
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsMeetingRooms}
                     onChange={(e) => setWsMeetingRooms(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
                   Total Area (sq.ft.)
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsAreaSqFt}
                     onChange={(e) => setWsAreaSqFt(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
               </div>
@@ -975,20 +978,22 @@ export const FlexCoworkingScreen: React.FC = () => {
                   Min Price (₹)
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsMinPrice}
                     onChange={(e) => setWsMinPrice(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
                   Max Price (₹)
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsMaxPrice}
                     onChange={(e) => setWsMaxPrice(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
