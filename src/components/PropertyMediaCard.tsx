@@ -126,11 +126,11 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
         />
 
         <div className="space-y-2">
-          <div>
-            <p className="text-[10px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mb-1">
-              Photo Type
-            </p>
-            <div role="group" aria-label={`Photo type for photo ${index + 1}`} className="flex flex-wrap gap-1">
+          <details className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-1.5">
+            <summary className="cursor-pointer min-h-8 flex items-center justify-between text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              <span>Photo Type: {media.category} · {scope}</span>
+            </summary>
+            <div role="group" aria-label={`Photo type for photo ${index + 1}`} className="mt-2 flex flex-wrap gap-1">
               {categories.map((cat) => (
                 <button
                   key={cat}
@@ -147,7 +147,7 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
                 </button>
               ))}
             </div>
-          </div>
+          </details>
           <div>
             <p className="text-[10px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mb-1">
               Scope
