@@ -30,6 +30,117 @@ import {
 } from '../types/tlc';
 import type { BrokerMembershipSummary } from '../utils/brokerMembership';
 
+export type DeveloperClaimStatus =
+  | 'Submitted'
+  | 'Under Review'
+  | 'Documents Requested'
+  | 'Needs Correction'
+  | 'Approved'
+  | 'Rejected';
+
+export interface DeveloperClaimVerificationDocument {
+  label: string;
+  url?: string;
+  ref?: string;
+  type?: string;
+  uploadedAt?: string;
+}
+
+export interface DeveloperClaimAuditEntry {
+  id: string;
+  action: 'submitted' | 'under_review' | 'documents_requested' | 'approved' | 'project_associated' | 'rejected';
+  actorId: string;
+  actorName?: string;
+  actorRole: string;
+  fromStatus?: DeveloperClaimStatus;
+  toStatus: DeveloperClaimStatus;
+  note?: string;
+  at: string;
+}
+
+export interface DeveloperSalesApprovalAccountRecord {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  status: AccountStatus;
+  approvalState: 'Pending Approval' | 'Documents Requested' | 'Approved' | 'Rejected';
+  company: string;
+  reraNumber: string;
+  adminNote?: string;
+  reviewedAt?: string;
+  reviewedByEmail?: string;
+}
+
+export interface DeveloperSourcingApprovalRecord {
+  projectId: string;
+  projectName: string;
+  locality: string;
+  accountId: string;
+  accountEmail: string;
+  accountName: string;
+  accountCompany: string;
+  accountPhone: string;
+  accountRole: UserRole;
+  affiliation: string;
+  state: 'Pending' | 'Approved' | 'Declined' | 'Revoked';
+  approvalState: 'Pending' | 'Documents Requested' | 'Approved' | 'Declined' | 'Revoked';
+  proposal: string;
+  revision: number;
+  updatedAt: string;
+  adminNote?: string;
+}
+
+export interface ProjectSalesTeamContactRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  locality: string;
+  name: string;
+  role: string;
+  phone: string;
+  email: string;
+  updatedAt: string;
+}
+
+export interface AdminDeveloperSalesApprovalsPayload {
+  developerRegistrations: DeveloperSalesApprovalAccountRecord[];
+  projectClaims: DeveloperProjectClaimRecord[];
+  sourcingRequests: DeveloperSourcingApprovalRecord[];
+  projectSalesTeamContacts: ProjectSalesTeamContactRecord[];
+  counts: {
+    pendingDeveloperRegistrations: number;
+    pendingProjectClaims: number;
+    docsRequestedProjectClaims: number;
+    pendingSourcingRequests: number;
+    totalPending: number;
+  };
+}
+
+export interface DeveloperProjectClaimRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  developerId: string;
+  developerName?: string;
+  developerCompany?: string;
+  developerEmail?: string;
+  developerPhone?: string;
+  developerRera?: string;
+  type: 'Claim' | 'Correction';
+  status: DeveloperClaimStatus;
+  note: string;
+  verificationDocuments?: DeveloperClaimVerificationDocument[];
+  adminNote?: string;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  auditHistory?: DeveloperClaimAuditEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ServerPrincipal {
   id: string;
   email: string;
@@ -1447,34 +1558,119 @@ export const tlcApi = {
 
   async listDeveloperClaims() {
     return apiDataRequest<{
-      claims: Array<{
-        id: string;
-        projectId: string;
-        projectName: string;
-        developerId: string;
-        type: 'Claim' | 'Correction';
-        status: 'Submitted' | 'Under Review' | 'Approved' | 'Needs Correction';
-        note: string;
-        createdAt: string;
-        updatedAt: string;
-      }>;
+      claims: Array<DeveloperProjectClaimRecord>;
     }>('/api/developer/claims');
   },
 
-  async createDeveloperClaim(payload: { projectId: string; projectName?: string; type: 'Claim' | 'Correction'; note: string }) {
+  async createDeveloperClaim(payload: {
+    projectId: string;
+    projectName?: string;
+    type: 'Claim' | 'Correction';
+    note: string;
+    verificationDocuments?: Array<{
+      label: string;
+      url?: string;
+      ref?: string;
+      type?: string;
+    }>;
+  }) {
     return apiDataRequest<{
-      claim: {
-        id: string;
-        projectId: string;
-        projectName: string;
-        developerId: string;
-        type: 'Claim' | 'Correction';
-        status: 'Submitted' | 'Under Review' | 'Approved' | 'Needs Correction';
-        note: string;
-        createdAt: string;
-        updatedAt: string;
-      };
+      claim: DeveloperProjectClaimRecord;
     }>('/api/developer/claims', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async createDeveloperProject(payload: {
+    officialName: string;
+    locality: string;
+    zone?: string;
+    developerName?: string;
+    constructionStatus: string;
+    category?: string;
+    subcategory?: string;
+    reraNumber?: string;
+    areaRange?: string;
+    priceRange?: string;
+    expectedPossession?: string;
+    note?: string;
+    verificationDocuments?: Array<{ label: string; url?: string; ref?: string; type?: string }>;
+  }) {
+    return apiDataRequest<{
+      project: DirectoryProject;
+      claim?: DeveloperProjectClaimRecord;
+    }>('/api/developer/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAdminDeveloperSalesApprovals() {
+    return apiDataRequest<AdminDeveloperSalesApprovalsPayload>('/api/admin/developer-sales-approvals', {
+      cache: 'no-store',
+    });
+  },
+
+  async reviewAdminDeveloperAccount(
+    userId: string,
+    payload: { action: 'approve' | 'reject' | 'request_documents'; note?: string; projectId?: string },
+  ) {
+    return apiDataRequest<{
+      account: DeveloperSalesApprovalAccountRecord;
+      associatedProjectId?: string;
+    }>(`/api/admin/developer-sales-approvals/account/${encodeURIComponent(userId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async reviewAdminSourcingRequest(
+    projectId: string,
+    accountId: string,
+    payload: { action: 'approve' | 'reject' | 'request_documents'; revision: number; note?: string },
+  ) {
+    return apiDataRequest<{
+      projectId: string;
+      accountId: string;
+      state: string;
+      adminNote?: string;
+      authorizedAccountIds?: string[];
+    }>(
+      `/api/admin/developer-sales-approvals/sourcing/${encodeURIComponent(projectId)}/${encodeURIComponent(accountId)}/review`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async listAdminProjectClaims() {
+    return apiDataRequest<{
+      claims: Array<DeveloperProjectClaimRecord>;
+      pendingCount: number;
+      counts: {
+        all: number;
+        pending: number;
+        documentsRequested: number;
+        approved: number;
+        rejected: number;
+      };
+    }>('/api/developer/admin/claims');
+  },
+
+  async reviewAdminProjectClaim(
+    claimId: string,
+    payload: {
+      action: 'approve' | 'reject' | 'request_documents';
+      note?: string;
+    },
+  ) {
+    return apiDataRequest<{
+      claim: DeveloperProjectClaimRecord;
+      associatedProjectId?: string;
+      authorizedAccountIds?: string[];
+    }>(`/api/developer/admin/claims/${encodeURIComponent(claimId)}/review`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });

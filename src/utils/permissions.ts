@@ -79,11 +79,19 @@ export function canAccessRoute(role: UserRole, route: AppRoute): boolean {
     return UPLOAD_ROLES.has(role);
   }
 
-  if (route === 'tlc-connect' || route === 'reverification') {
+  if (route === 'tlc-connect') {
+    return category === 'broker' || category === 'admin' || role === UserRole.DEVELOPER;
+  }
+
+  if (route === 'reverification') {
     return category === 'broker' || category === 'admin';
   }
 
   if (route === 'project-admin') {
+    return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.DEVELOPER;
+  }
+
+  if (route === 'settings') {
     return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.DEVELOPER;
   }
 
@@ -98,7 +106,7 @@ export function canAccessReverificationInventory(role: UserRole): boolean {
 export function canAccessTlcConnect(role: UserRole, status: AccountStatus = 'Active'): boolean {
   if (status === 'Suspended') return false;
   const category = getPrimaryRoleCategory(role);
-  return category === 'broker' || category === 'admin';
+  return category === 'broker' || category === 'admin' || role === UserRole.DEVELOPER;
 }
 
 export function canManageBrokerNetwork(role: UserRole): boolean {
@@ -150,7 +158,7 @@ export function rolePermissionsList(role: UserRole): string[] {
     case UserRole.OWNER:
       return ['Post Properties', 'Manage My Listings', 'Receive Property Enquiries'];
     case UserRole.DEVELOPER:
-      return ['Post Project Inventory', 'Manage Listings', 'Receive Enquiries'];
+      return ['Post Project Inventory', 'Manage My Projects & Listings', 'TLC Connect & Enquiries'];
     case UserRole.CLIENT:
       return ['Explore Properties & Projects', 'Shortlist Properties', 'Enquiries & Site Visits'];
     case UserRole.READ_ONLY:

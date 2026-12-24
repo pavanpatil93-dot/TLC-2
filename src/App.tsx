@@ -128,6 +128,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
       case 'tlc-connect':
         return (
           <TlcConnectScreen
+            key={JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, portalView])}
             onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
@@ -170,6 +171,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
         }
         return (
           <AdminProjectManagementWorkspace
+            key={JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, portalView])}
             onOpenPublicPreview={(prj) => openProjectPage(prj)}
             onSwitchToPublicView={() => setRoute('projects')}
           />
@@ -236,7 +238,7 @@ export const TlcWorkspaceRouter: React.FC = () => {
       case 'daily-ops':
         return <DailyOpsScreen />;
       case 'settings':
-        return <SettingsScreen />;
+        return <SettingsScreen key={JSON.stringify([activeAccount.id, activeAccount.role, activeAccount.status, portalView])} />;
       default:
         return (
           <DashboardScreen

@@ -165,7 +165,9 @@ function parseBrowserLocationState(): {
         ? 'projects'
         : page === '/project-admin'
           ? 'project-admin'
-          : page === '/shorts'
+          : page === '/tlc-connect'
+            ? 'tlc-connect'
+            : page === '/shorts'
             ? 'shorts'
             : page === '/flex'
               ? 'flex'
@@ -816,7 +818,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname)) {
+    if (/^\/(properties|projects|project-admin|tlc-connect|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname)) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -882,6 +884,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setRoute = (nextRoute: AppRoute) => {
     if (!canAccessRoute(activeAccount.role, nextRoute)) {
+      if (isAuthenticated) {
+        notify('Your current account role does not have access to this section.', 'warning');
+        return;
+      }
       if (nextRoute !== 'dashboard') pendingRouteRef.current = nextRoute;
       notify('Please sign in with an authorized role to access this section.', 'warning');
       setAuthModalTab(
@@ -899,6 +905,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         nextRoute === 'explore' ||
         nextRoute === 'projects' ||
         nextRoute === 'project-admin' ||
+        nextRoute === 'tlc-connect' ||
         nextRoute === 'shorts' ||
         nextRoute === 'flex' ||
         nextRoute === 'services' ||
@@ -926,7 +933,9 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                           ? '/intelligence'
                           : nextRoute === 'project-admin'
                             ? '/project-admin'
-                            : '/projects';
+                            : nextRoute === 'tlc-connect'
+                              ? '/tlc-connect'
+                              : '/projects';
         const ref = activeReferral?.refToken;
         if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
@@ -1211,9 +1220,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const hydrateAuthenticatedData = async (principal: ServerPrincipal) => {
     const sessionGeneration = getSessionGeneration();
-    const canSeeBrokerData =
-      canAccessReverificationInventory(principal.role) ||
-      canAccessTlcConnect(principal.role, principal.status);
+    const canSeeBrokerData = canAccessReverificationInventory(principal.role);
     const isStaff = isInternalStaffRole(principal.role);
     const canAdminUsers = canApprovePublish(principal.role);
     const canSignReferral = principal.role === UserRole.BROKER || isStaff;
@@ -1240,7 +1247,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tlcApi.getEnquiries(),
       canSeeBrokerData ? tlcApi.getReverificationProperties() : Promise.resolve(null),
       canSeeBrokerData ? tlcApi.getReverificationRequests() : Promise.resolve(null),
-      canSeeBrokerData ? tlcApi.getBrokers() : Promise.resolve(null),
+      canAdminUsers ? tlcApi.getBrokers() : Promise.resolve(null),
       canSeeBrokerData ? tlcApi.getBrokerRequirements() : Promise.resolve(null),
       requestAdminSummary(() => sessionGeneration === getSessionGeneration(), isStaff),
       canAdminUsers ? tlcApi.getAdminUsers() : Promise.resolve(null),
