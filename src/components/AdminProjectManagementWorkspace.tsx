@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Users,
@@ -25,10 +26,11 @@ import {
 } from 'lucide-react';
 import { DirectoryProject, UserRole } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
-import { tlcApi, getSessionGeneration } from '../lib/apiClient';
+import { tlcApi, getSessionGeneration, type DeveloperProjectClaimRecord } from '../lib/apiClient';
 import { ResponsiveDataList } from './ResponsiveDataList';
 import { ProjectFiveStepEditor } from './ProjectFiveStepEditor';
 import { AdminDeveloperDirectoryPanel } from './AdminDeveloperDirectoryPanel';
+import { AdminProjectClaimRequestsPanel } from './AdminProjectClaimRequestsPanel';
 import { DeveloperPartnerPortalPanel } from './DeveloperPartnerPortalPanel';
 import {
   ProjectAuditHistoryModal,
@@ -113,38 +115,120 @@ export const AdminProjectManagementWorkspace: React.FC<
     [activeAccount.role, activeAccount.status, portalView]
   );
 
-  // Hydrate assigned projects for active Developers (includes assigned unpublished drafts)
+  // Hydrate assigned projects & project requests for active Developers (includes assigned unpublished drafts)
   const [assignedProjects, setAssignedProjects] = useState<DirectoryProject[] | null>(null);
+  const [devRefreshTick, setDevRefreshTick] = useState(0);
+  const [devClaims, setDevClaims] = useState<DeveloperProjectClaimRecord[]>([]);
+  const [devClaimsLoading, setDevClaimsLoading] = useState(false);
+  const [devClaimsFilter, setDevClaimsFilter] = useState<'all' | 'submitted' | 'pending' | 'approved' | 'rejected'>('all');
+
+  // Claim Project modal state
+  const [claimModalOpen, setClaimModalOpen] = useState(false);
+  const [claimQuery, setClaimQuery] = useState('');
+  const [claimProjectId, setClaimProjectId] = useState('');
+  const [claimType, setClaimType] = useState<'Claim' | 'Correction'>('Claim');
+  const [claimNote, setClaimNote] = useState('');
+  const [claimDocLabel, setClaimDocLabel] = useState('');
+  const [claimDocUrl, setClaimDocUrl] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+
+  // Add Project modal state
+  const [addProjectModalOpen, setAddProjectModalOpen] = useState(false);
+  const [newProjName, setNewProjName] = useState('');
+  const [newProjLocality, setNewProjLocality] = useState('');
+  const [newProjZone, setNewProjZone] = useState('Pune');
+  const [newProjDeveloper, setNewProjDeveloper] = useState('');
+  const [newProjStatus, setNewProjStatus] = useState('Ready to Move');
+  const [newProjCategory, setNewProjCategory] = useState('Commercial');
+  const [newProjRera, setNewProjRera] = useState('');
+  const [newProjArea, setNewProjArea] = useState('');
+  const [newProjPrice, setNewProjPrice] = useState('');
+  const [newProjNote, setNewProjNote] = useState('');
+  const [newProjDocUrl, setNewProjDocUrl] = useState('');
+  const [addProjBusy, setAddProjBusy] = useState(false);
+  const [addProjError, setAddProjError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!capabilities.isDeveloperMode || !isAuthenticated) {
       setAssignedProjects(null);
+      setDevClaims([]);
       return;
     }
     let cancelled = false;
-    void tlcApi.getAssignedProjects().then((res) => {
-      if (cancelled) return;
-      if (res.ok && Array.isArray(res.data?.projects)) {
-        setAssignedProjects(res.data.projects);
+    const gen = getSessionGeneration();
+    setDevClaimsLoading(true);
+    void Promise.all([
+      tlcApi.getAssignedProjects().catch(() => null),
+      tlcApi.listDeveloperClaims().catch(() => null),
+    ]).then(([projRes, claimsRes]) => {
+      if (cancelled || gen !== getSessionGeneration()) return;
+      if (projRes?.ok && Array.isArray(projRes.data?.projects)) {
+        setAssignedProjects(projRes.data.projects);
       }
+      if (claimsRes?.ok && Array.isArray(claimsRes.data?.claims)) {
+        setDevClaims(claimsRes.data.claims);
+      }
+      setDevClaimsLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [capabilities.isDeveloperMode, isAuthenticated]);
+  }, [capabilities.isDeveloperMode, isAuthenticated, activeAccount.id, devRefreshTick]);
 
   const workspaceProjects = useMemo(() => {
     if (!capabilities.isDeveloperMode) return projects;
-    if (assignedProjects) return assignedProjects;
-    return projects.filter((p) => {
+    const byId = new Map<string, DirectoryProject>();
+    for (const p of assignedProjects ?? []) {
+      byId.set(p.id, p);
+    }
+    for (const p of projects) {
       const candidate = p as DirectoryProject & { submittedById?: string; developerId?: string };
-      return (
+      if (
         (Array.isArray(candidate.authorizedAccountIds) &&
           candidate.authorizedAccountIds.includes(activeAccount.id)) ||
         candidate.submittedById === activeAccount.id ||
         candidate.developerId === activeAccount.id
-      );
-    });
+      ) {
+        if (!byId.has(p.id)) byId.set(p.id, p);
+      }
+    }
+    return Array.from(byId.values());
   }, [capabilities.isDeveloperMode, assignedProjects, projects, activeAccount.id]);
+
+  const claimableProjects = useMemo(() => {
+    const q = claimQuery.trim().toLowerCase();
+    return [...projects]
+      .filter((p) => (!p.division || p.division === 'Commercial') && p.publicationState !== 'Archived')
+      .filter((p) => !q || `${p.officialName} ${p.locality} ${p.developerName ?? ''}`.toLowerCase().includes(q))
+      .sort((a, b) => a.officialName.localeCompare(b.officialName));
+  }, [projects, claimQuery]);
+
+  const devClaimCounts = useMemo(() => {
+    let submitted = 0;
+    let pending = 0;
+    let approved = 0;
+    let rejected = 0;
+    for (const c of devClaims) {
+      if (c.status === 'Submitted') submitted += 1;
+      else if (c.status === 'Under Review' || c.status === 'Documents Requested' || c.status === 'Needs Correction') pending += 1;
+      else if (c.status === 'Approved') approved += 1;
+      else if (c.status === 'Rejected') rejected += 1;
+    }
+    return { all: devClaims.length, submitted, pending, approved, rejected };
+  }, [devClaims]);
+
+  const filteredDevClaims = useMemo(() => {
+    return devClaims.filter((c) => {
+      if (devClaimsFilter === 'submitted') return c.status === 'Submitted';
+      if (devClaimsFilter === 'pending') {
+        return c.status === 'Under Review' || c.status === 'Documents Requested' || c.status === 'Needs Correction';
+      }
+      if (devClaimsFilter === 'approved') return c.status === 'Approved';
+      if (devClaimsFilter === 'rejected') return c.status === 'Rejected';
+      return true;
+    });
+  }, [devClaims, devClaimsFilter]);
 
   const enrichedRows = useMemo(
     () => buildEnrichedAdminProjectRows(workspaceProjects, properties, centralMediaLibrary),
@@ -167,8 +251,32 @@ export const AdminProjectManagementWorkspace: React.FC<
     return map;
   }, [enrichedRows]);
 
-  const [activeTab, setActiveTab] = useState<'projects' | 'developers'>('projects');
-  const [devViewTab, setDevViewTab] = useState<'tlc-connect' | 'projects' | 'reconfirm'>('tlc-connect');
+  const isSuperAdminWorkspace =
+    activeAccount.role === UserRole.SUPER_ADMIN &&
+    activeAccount.status === 'Active' &&
+    portalView === 'admin';
+
+  const [activeTab, setActiveTab] = useState<'projects' | 'developers' | 'claims'>('projects');
+  const [pendingClaimCount, setPendingClaimCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!isSuperAdminWorkspace || !isAuthenticated) {
+      setPendingClaimCount(0);
+      return;
+    }
+    let cancelled = false;
+    const gen = getSessionGeneration();
+    void tlcApi.listAdminProjectClaims().then((res) => {
+      if (cancelled || gen !== getSessionGeneration()) return;
+      if (res.ok && res.data) {
+        setPendingClaimCount(res.data.pendingCount ?? 0);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuperAdminWorkspace, isAuthenticated]);
+  const [devViewTab, setDevViewTab] = useState<'projects' | 'requests' | 'reconfirm'>('projects');
   const [devSelectedProjectId, setDevSelectedProjectId] = useState('');
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [filters, setFilters] = useState<AdminProjectFilters>(DEFAULT_FILTERS);
@@ -777,6 +885,118 @@ export const AdminProjectManagementWorkspace: React.FC<
     );
   };
 
+  const submitDeveloperClaim = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (claimBusy) return;
+    const targetProjectId = claimProjectId || claimableProjects[0]?.id || '';
+    const trimmedNote = claimNote.trim();
+    if (!targetProjectId) {
+      setClaimError('Select a commercial project to claim.');
+      return;
+    }
+    if (trimmedNote.length < 3) {
+      setClaimError('Enter a brief verification or association note (at least 3 characters).');
+      return;
+    }
+    const targetProj = projects.find((p) => p.id === targetProjectId);
+    setClaimBusy(true);
+    setClaimError(null);
+    try {
+      const docUrl = claimDocUrl.trim();
+      const docLabel = claimDocLabel.trim();
+      const verificationDocuments =
+        docUrl || docLabel
+          ? [{ label: docLabel || 'Verification Document', ...(docUrl ? { url: docUrl } : {}) }]
+          : undefined;
+      const res = await tlcApi.createDeveloperClaim({
+        projectId: targetProjectId,
+        projectName: targetProj?.officialName,
+        type: claimType,
+        note: trimmedNote,
+        ...(verificationDocuments ? { verificationDocuments } : {}),
+      });
+      if (!res.ok || !res.data?.claim) {
+        setClaimError(res.message || 'Could not submit project claim request.');
+        return;
+      }
+      setDevClaims((prev) => [res.data!.claim, ...prev]);
+      setClaimModalOpen(false);
+      setClaimNote('');
+      setClaimDocLabel('');
+      setClaimDocUrl('');
+      setWorkspaceNotice(`Submitted ${claimType.toLowerCase()} request for ${res.data.claim.projectName}. Super Admin will review it under Users & Access.`);
+    } catch {
+      setClaimError('Network error while submitting claim request.');
+    } finally {
+      setClaimBusy(false);
+    }
+  };
+
+  const submitAddDeveloperProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (addProjBusy) return;
+    if (!newProjName.trim() || !newProjLocality.trim() || !newProjStatus.trim()) {
+      setAddProjError('Project name, locality, and construction status are required.');
+      return;
+    }
+    setAddProjBusy(true);
+    setAddProjError(null);
+    try {
+      const docUrl = newProjDocUrl.trim();
+      const res = await tlcApi.createDeveloperProject({
+        officialName: newProjName.trim(),
+        locality: newProjLocality.trim(),
+        zone: newProjZone.trim() || 'Pune',
+        developerName: newProjDeveloper.trim() || activeAccount.company || activeAccount.name,
+        constructionStatus: newProjStatus.trim(),
+        category: newProjCategory.trim() || 'Commercial',
+        ...(newProjRera.trim() ? { reraNumber: newProjRera.trim() } : {}),
+        ...(newProjArea.trim() ? { areaRange: newProjArea.trim() } : {}),
+        ...(newProjPrice.trim() ? { priceRange: newProjPrice.trim() } : {}),
+        ...(newProjNote.trim() ? { note: newProjNote.trim() } : {}),
+        ...(docUrl ? { verificationDocuments: [{ label: 'Project Verification Document', url: docUrl }] } : {}),
+      });
+      if (!res.ok || !res.data?.project) {
+        setAddProjError(res.message || 'Could not submit new project.');
+        return;
+      }
+      const created = res.data.project;
+      upsertProject(created);
+      setAssignedProjects((prev) => (prev ? [created, ...prev.filter((p) => p.id !== created.id)] : [created]));
+      if (res.data.claim) {
+        setDevClaims((prev) => [res.data!.claim!, ...prev]);
+      }
+      setAddProjectModalOpen(false);
+      setNewProjName('');
+      setNewProjLocality('');
+      setNewProjRera('');
+      setNewProjArea('');
+      setNewProjPrice('');
+      setNewProjNote('');
+      setNewProjDocUrl('');
+      setWorkspaceNotice(`Submitted new project "${created.officialName}" as Draft for Super Admin review. It is now visible under My Projects.`);
+    } catch {
+      setAddProjError('Network error while creating project draft.');
+    } finally {
+      setAddProjBusy(false);
+    }
+  };
+
+  if (activeAccount.role === UserRole.DEVELOPER && activeAccount.status !== 'Active') {
+    return (
+      <div className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-[#2A2112] p-5 space-y-2.5">
+        <h1 className="text-lg font-bold text-amber-950 dark:text-[#FDE68A]">
+          My Projects — {activeAccount.status === 'Suspended' ? 'Account Suspended' : 'Pending Super Admin Approval'}
+        </h1>
+        <p className="text-xs text-amber-900 dark:text-[#FCD34D]">
+          {activeAccount.status === 'Suspended'
+            ? 'Your Developer account is currently suspended. Please contact TLC Admin for assistance.'
+            : 'Your Developer registration is awaiting TLC Super Admin verification under Users & Access. Once approved, you can claim projects, add new commercial projects, and access TLC Connect.'}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Workspace Header + Directory Toggle */}
@@ -785,7 +1005,7 @@ export const AdminProjectManagementWorkspace: React.FC<
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
               {capabilities.isDeveloperMode
-                ? 'Assigned Projects'
+                ? 'My Projects'
                 : 'Projects'}
             </h1>
             <span className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -794,12 +1014,55 @@ export const AdminProjectManagementWorkspace: React.FC<
           </div>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
             {capabilities.isDeveloperMode
-              ? 'Review assigned projects and submit specification or stock proposals for TLC approval.'
+              ? 'Manage your associated commercial projects, claim existing buildings, add new projects, and track approval status.'
               : 'Authoritative commercial buildings & developers registry · non-destructive merge & audit.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {capabilities.isDeveloperMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setClaimError(null);
+                  setClaimModalOpen(true);
+                }}
+                className="min-h-11 px-3.5 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF5EF] dark:hover:bg-[#2A1D16] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Claim Project</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddProjError(null);
+                  setNewProjDeveloper(activeAccount.company || activeAccount.name || '');
+                  setAddProjectModalOpen(true);
+                }}
+                className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Project</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoute('tlc-connect')}
+                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                <Users className="w-3.5 h-3.5 text-[#E96932]" />
+                <span>TLC Connect</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDevRefreshTick((t) => t + 1)}
+                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Refresh</span>
+              </button>
+            </>
+          )}
           {!capabilities.isDeveloperMode && (
             <div className="inline-flex rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-0.5 bg-[#F8F7F4] dark:bg-[#121619]">
               <button
@@ -824,6 +1087,30 @@ export const AdminProjectManagementWorkspace: React.FC<
               >
                 <Users className="w-3.5 h-3.5" /> Developers ({developers.length})
               </button>
+              {isSuperAdminWorkspace && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('claims')}
+                  className={`min-h-10 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
+                    activeTab === 'claims'
+                      ? 'bg-white dark:bg-[#20272C] text-[#121619] dark:text-[#F4F2EE] shadow-xs'
+                      : 'text-[#646D72] dark:text-[#9AA3A8]'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Project Claim Requests</span>
+                  <span
+                    data-testid="tab-claim-pending-count"
+                    className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                      pendingClaimCount > 0
+                        ? 'bg-[#E96932] text-[#121619]'
+                        : 'bg-[#E6E3DD] text-[#525A5F] dark:bg-[#2F373D] dark:text-[#C5CCD0]'
+                    }`}
+                  >
+                    {pendingClaimCount}
+                  </span>
+                </button>
+              )}
             </div>
           )}
           {onSwitchToPublicView && (
@@ -879,8 +1166,8 @@ export const AdminProjectManagementWorkspace: React.FC<
       {capabilities.isDeveloperMode && (
         <div role="tablist" aria-label="Developer workspace tabs" className="flex gap-1.5 overflow-x-auto pb-1">
           {[
-            { id: 'tlc-connect' as const, label: 'TLC Connect' },
             { id: 'projects' as const, label: `My Projects (${counts.all})` },
+            { id: 'requests' as const, label: `My Requests (${devClaimCounts.all})` },
             { id: 'reconfirm' as const, label: 'Reconfirmation' },
           ].map((tab) => (
             <button
@@ -901,7 +1188,12 @@ export const AdminProjectManagementWorkspace: React.FC<
         </div>
       )}
 
-      {activeTab === 'developers' && !capabilities.isDeveloperMode ? (
+      {activeTab === 'claims' && isSuperAdminWorkspace ? (
+        <AdminProjectClaimRequestsPanel
+          onPendingCountChange={setPendingClaimCount}
+          onOpenProjectPreview={onOpenPublicPreview}
+        />
+      ) : activeTab === 'developers' && !capabilities.isDeveloperMode ? (
         <AdminDeveloperDirectoryPanel
           capabilities={capabilities}
           onFilterProjectsByDeveloper={(devName) => {
@@ -910,14 +1202,113 @@ export const AdminProjectManagementWorkspace: React.FC<
             setActiveTab('projects');
           }}
         />
-      ) : capabilities.isDeveloperMode && devViewTab === 'tlc-connect' ? (
-        <DeveloperPartnerPortalPanel
-          mode="tlc-connect"
-          associatedProjects={workspaceProjects}
-          selectedProjectId={devSelectedProjectId || workspaceProjects[0]?.id || ''}
-          onSelectProject={setDevSelectedProjectId}
-          onOpenEnquiries={() => setRoute('enquiries')}
-        />
+      ) : capabilities.isDeveloperMode && devViewTab === 'requests' ? (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-[#121619] dark:text-[#F4F2EE]">
+                Submitted, Pending, Approved &amp; Rejected Project Requests
+              </h2>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                Track every project claim, association, and correction request in real time. Approved projects appear under My Projects immediately.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setClaimError(null);
+                  setClaimModalOpen(true);
+                }}
+                className="min-h-10 px-3 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+              >
+                + Claim Project
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {([
+              { id: 'all', label: 'All Requests', count: devClaimCounts.all },
+              { id: 'submitted', label: 'Submitted', count: devClaimCounts.submitted },
+              { id: 'pending', label: 'Pending / Docs', count: devClaimCounts.pending },
+              { id: 'approved', label: 'Approved', count: devClaimCounts.approved },
+              { id: 'rejected', label: 'Rejected', count: devClaimCounts.rejected },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={devClaimsFilter === tab.id}
+                onClick={() => setDevClaimsFilter(tab.id)}
+                className={`rounded-xl border p-2.5 text-left transition-colors ${
+                  devClaimsFilter === tab.id
+                    ? 'border-[#E96932] bg-[#FFF5EF] dark:bg-[#2A1D16]'
+                    : 'border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F7] dark:bg-[#121619]'
+                }`}
+              >
+                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">{tab.label}</div>
+                <div className="mt-0.5 text-xl font-bold tabular-nums">{tab.count}</div>
+              </button>
+            ))}
+          </div>
+
+          {devClaimsLoading ? (
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Loading your project requests…</p>
+          ) : filteredDevClaims.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[#DCD8D0] dark:border-[#2F373D] p-6 text-center space-y-2">
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                No project requests match this filter yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setClaimError(null);
+                  setClaimModalOpen(true);
+                }}
+                className="min-h-10 px-4 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+              >
+                Claim a Commercial Project
+              </button>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-xl border border-[#E6E3DD] dark:border-[#272E34]">
+              {filteredDevClaims.map((claim) => {
+                const badgeClass =
+                  claim.status === 'Approved'
+                    ? 'bg-[#ECFDF5] text-[#065F46] dark:bg-[#0D281E] dark:text-[#6EE7B7]'
+                    : claim.status === 'Rejected'
+                      ? 'bg-[#FEF2F2] text-[#991B1B] dark:bg-[#2C1414] dark:text-[#FCA5A5]'
+                      : claim.status === 'Documents Requested' || claim.status === 'Needs Correction'
+                        ? 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2E2410] dark:text-[#FDE68A]'
+                        : 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#3A2116] dark:text-[#F48A5D]';
+                return (
+                  <div key={claim.id} className="p-3.5 text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-bold text-sm text-[#121619] dark:text-[#F4F2EE]">
+                          {claim.projectName}
+                        </span>
+                        <span className="ml-2 text-[#646D72] dark:text-[#9AA3A8]">
+                          {claim.type} · Submitted {new Date(claim.createdAt).toLocaleDateString('en-IN')}
+                        </span>
+                      </div>
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeClass}`}>
+                        {claim.status}
+                      </span>
+                    </div>
+                    <p className="text-[#444D52] dark:text-[#C5CCD0]">{claim.note}</p>
+                    {claim.adminNote && (
+                      <div className="rounded-lg bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-3 py-2 text-[11px]">
+                        <span className="font-semibold">Super Admin Note: </span>
+                        <span>{claim.adminNote}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       ) : capabilities.isDeveloperMode && devViewTab === 'reconfirm' ? (
         <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4">
           <DeveloperPartnerPortalPanel
@@ -1959,6 +2350,363 @@ export const AdminProjectManagementWorkspace: React.FC<
                 className="min-h-10 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold capitalize"
               >
                 {bulkBusy ? 'Processing…' : `Execute Bulk ${bulkPrompt.action}`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Developer: Inline Project Requests Summary when on My Projects tab */}
+      {capabilities.isDeveloperMode && devViewTab === 'projects' && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[#121619] dark:text-[#F4F2EE]">
+                My Project Requests
+              </h2>
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                Submitted ({devClaimCounts.submitted}) · Pending / Docs ({devClaimCounts.pending}) · Approved ({devClaimCounts.approved}) · Rejected ({devClaimCounts.rejected})
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDevViewTab('requests')}
+              className="min-h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            >
+              View All Requests ({devClaimCounts.all})
+            </button>
+          </div>
+          {devClaims.length === 0 ? (
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              No project claim or addition requests submitted yet. Use <strong>Claim Project</strong> or <strong>Add Project</strong> above.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+              {devClaims.slice(0, 5).map((claim) => {
+                const badgeClass =
+                  claim.status === 'Approved'
+                    ? 'bg-[#ECFDF5] text-[#065F46] dark:bg-[#0D281E] dark:text-[#6EE7B7]'
+                    : claim.status === 'Rejected'
+                      ? 'bg-[#FEF2F2] text-[#991B1B] dark:bg-[#2C1414] dark:text-[#FCA5A5]'
+                      : claim.status === 'Documents Requested' || claim.status === 'Needs Correction'
+                        ? 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2E2410] dark:text-[#FDE68A]'
+                        : 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#3A2116] dark:text-[#F48A5D]';
+                return (
+                  <div key={claim.id} className="px-3 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#121619] dark:text-[#F4F2EE]">{claim.projectName}</span>
+                      <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {claim.type} · {claim.note}</span>
+                      {claim.adminNote && (
+                        <div className="mt-1 text-[11px] text-[#525A5F] dark:text-[#C5CCD0]">
+                          <strong>Super Admin Note:</strong> {claim.adminNote}
+                        </div>
+                      )}
+                    </div>
+                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${badgeClass}`}>
+                      {claim.status}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Developer: Claim Project Modal */}
+      {claimModalOpen && capabilities.isDeveloperMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Claim commercial project"
+        >
+          <div
+            className="fixed inset-0 bg-black/50"
+            onClick={() => {
+              if (!claimBusy) setClaimModalOpen(false);
+            }}
+          />
+          <form
+            onSubmit={submitDeveloperClaim}
+            className="relative z-10 w-full max-w-lg rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Claim Project Association</h3>
+              <button
+                type="button"
+                aria-label="Close claim dialog"
+                onClick={() => {
+                  if (!claimBusy) setClaimModalOpen(false);
+                }}
+                className="min-h-9 min-w-9 inline-flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[#646D72] dark:text-[#9AA3A8]">
+              Select an existing commercial project and provide authorization details. Once approved by Super Admin, the project is linked to My Projects immediately.
+            </p>
+            <label className="block space-y-1">
+              <span className="font-semibold">Search project</span>
+              <input
+                type="search"
+                placeholder="Type project name or locality (e.g. Gagan Grant Bay)…"
+                value={claimQuery}
+                onChange={(e) => setClaimQuery(e.target.value)}
+                className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold">Commercial Project *</span>
+              <select
+                required
+                value={claimProjectId || claimableProjects[0]?.id || ''}
+                onChange={(e) => setClaimProjectId(e.target.value)}
+                className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs"
+              >
+                {claimableProjects.length === 0 ? (
+                  <option value="">No matching commercial projects</option>
+                ) : (
+                  claimableProjects.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.officialName} ({proj.locality})
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold">Request Type</span>
+              <select
+                value={claimType}
+                onChange={(e) => setClaimType(e.target.value as 'Claim' | 'Correction')}
+                className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs"
+              >
+                <option value="Claim">Claim Project Association</option>
+                <option value="Correction">Request Data Correction</option>
+              </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold">Verification Note *</span>
+              <textarea
+                rows={2}
+                required
+                minLength={3}
+                value={claimNote}
+                onChange={(e) => setClaimNote(e.target.value)}
+                placeholder="State your role, developer authority, or RERA association details…"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent p-2.5 text-xs"
+              />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="font-semibold">Document Title (optional)</span>
+                <input
+                  type="text"
+                  value={claimDocLabel}
+                  onChange={(e) => setClaimDocLabel(e.target.value)}
+                  placeholder="e.g. Authority Letter"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Document URL (optional)</span>
+                <input
+                  type="url"
+                  value={claimDocUrl}
+                  onChange={(e) => setClaimDocUrl(e.target.value)}
+                  placeholder="https://…"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+            </div>
+            {claimError && (
+              <div role="alert" className="rounded-lg bg-[#FEF2F2] dark:bg-[#2C1414] text-[#991B1B] dark:text-[#FCA5A5] px-3 py-2">
+                {claimError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={claimBusy}
+                onClick={() => setClaimModalOpen(false)}
+                className="min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={claimBusy || claimableProjects.length === 0}
+                className="min-h-10 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold disabled:opacity-50"
+              >
+                {claimBusy ? 'Submitting…' : 'Submit Claim'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Developer: Add New Project Modal */}
+      {addProjectModalOpen && capabilities.isDeveloperMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add commercial project"
+        >
+          <div
+            className="fixed inset-0 bg-black/50"
+            onClick={() => {
+              if (!addProjBusy) setAddProjectModalOpen(false);
+            }}
+          />
+          <form
+            onSubmit={submitAddDeveloperProject}
+            className="relative z-10 w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Add Commercial Project</h3>
+              <button
+                type="button"
+                aria-label="Close add project dialog"
+                onClick={() => {
+                  if (!addProjBusy) setAddProjectModalOpen(false);
+                }}
+                className="min-h-9 min-w-9 inline-flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[#646D72] dark:text-[#9AA3A8]">
+              Submit a new Pune commercial project not yet in the TLC directory. It is saved as a Draft linked to your account and queued for Super Admin approval.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="block space-y-1">
+                <span className="font-semibold">Official Project Name *</span>
+                <input
+                  type="text"
+                  required
+                  value={newProjName}
+                  onChange={(e) => setNewProjName(e.target.value)}
+                  placeholder="e.g. Gagan Business Hub"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Locality *</span>
+                <input
+                  type="text"
+                  required
+                  value={newProjLocality}
+                  onChange={(e) => setNewProjLocality(e.target.value)}
+                  placeholder="e.g. Kharadi"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Developer / Company</span>
+                <input
+                  type="text"
+                  value={newProjDeveloper}
+                  onChange={(e) => setNewProjDeveloper(e.target.value)}
+                  placeholder="Developer name"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Construction Status *</span>
+                <select
+                  value={newProjStatus}
+                  onChange={(e) => setNewProjStatus(e.target.value)}
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs"
+                >
+                  <option value="Ready to Move">Ready to Move</option>
+                  <option value="Under Construction">Under Construction</option>
+                  <option value="New Launch">New Launch</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Zone</span>
+                <input
+                  type="text"
+                  value={newProjZone}
+                  onChange={(e) => setNewProjZone(e.target.value)}
+                  placeholder="East Pune / West Pune / CBD"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">MahaRERA Number</span>
+                <input
+                  type="text"
+                  value={newProjRera}
+                  onChange={(e) => setNewProjRera(e.target.value)}
+                  placeholder="P521000…"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Area Range</span>
+                <input
+                  type="text"
+                  value={newProjArea}
+                  onChange={(e) => setNewProjArea(e.target.value)}
+                  placeholder="e.g. 1,000 – 15,000 sq.ft."
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">Indicative Price / Rent</span>
+                <input
+                  type="text"
+                  value={newProjPrice}
+                  onChange={(e) => setNewProjPrice(e.target.value)}
+                  placeholder="e.g. ₹85/sq.ft. lease"
+                  className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+                />
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="font-semibold">Verification Document URL (optional)</span>
+              <input
+                type="url"
+                value={newProjDocUrl}
+                onChange={(e) => setNewProjDocUrl(e.target.value)}
+                placeholder="https://…"
+                className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-xs"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold">Submission Note (optional)</span>
+              <textarea
+                rows={2}
+                value={newProjNote}
+                onChange={(e) => setNewProjNote(e.target.value)}
+                placeholder="Project highlights or developer contact reference…"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent p-2.5 text-xs"
+              />
+            </label>
+            {addProjError && (
+              <div role="alert" className="rounded-lg bg-[#FEF2F2] dark:bg-[#2C1414] text-[#991B1B] dark:text-[#FCA5A5] px-3 py-2">
+                {addProjError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={addProjBusy}
+                onClick={() => setAddProjectModalOpen(false)}
+                className="min-h-10 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={addProjBusy}
+                className="min-h-10 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold disabled:opacity-50"
+              >
+                {addProjBusy ? 'Submitting…' : 'Submit New Project'}
               </button>
             </div>
           </form>

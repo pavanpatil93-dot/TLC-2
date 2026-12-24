@@ -34,6 +34,7 @@ import {
   AvailabilityStatus,
   BrokerProfile,
   BrokerVerificationEvidenceType,
+  DirectoryProject,
   FurnishingType,
   PropertyItem,
   UserRole,
@@ -136,7 +137,18 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [editPocRole, setEditPocRole] = useState<'Sourcing manager' | 'Sales' | 'Director'>('Sales');
   const [editPocPhone, setEditPocPhone] = useState('');
   const [editPocEmail, setEditPocEmail] = useState('');
-  const [devClaims, setDevClaims] = useState<Array<{ id: string; projectId: string; projectName: string; type: 'Claim' | 'Correction'; status: string; note: string; createdAt: string }>>([]);
+  const [devClaims, setDevClaims] = useState<Array<{
+    id: string;
+    projectId: string;
+    projectName: string;
+    type: 'Claim' | 'Correction';
+    status: string;
+    note: string;
+    adminNote?: string;
+    reviewedAt?: string;
+    verificationDocuments?: Array<{ label: string; url?: string; ref?: string; type?: string }>;
+    createdAt: string;
+  }>>([]);
   const [claimProjectQuery, setClaimProjectQuery] = useState('');
   const [devClaimsLoading, setDevClaimsLoading] = useState(false);
   const [devClaimsError, setDevClaimsError] = useState<string | null>(null);
@@ -144,12 +156,16 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [claimProjectId, setClaimProjectId] = useState('');
   const [claimType, setClaimType] = useState<'Claim' | 'Correction'>('Claim');
   const [claimNote, setClaimNote] = useState('');
+  const [claimDocLabel, setClaimDocLabel] = useState('');
+  const [claimDocUrl, setClaimDocUrl] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [devMonetization, setDevMonetization] = useState<{ freeLeadThreshold: number; uniqueLeadsUsed: number; freeLeadsRemaining: number; planLabel: string } | null>(null);
   const [devMonetizationLoading, setDevMonetizationLoading] = useState(false);
   const [devMonetizationError, setDevMonetizationError] = useState<string | null>(null);
   const [devPortalReloadTick, setDevPortalReloadTick] = useState(0);
   const [devOpsTab, setDevOpsTab] = useState<'poc' | 'claim' | 'reconfirm'>('poc');
+
+  const [devAssignedProjects, setDevAssignedProjects] = useState<DirectoryProject[]>([]);
 
   const sortedClaimProjects = useMemo(() => {
     const q = claimProjectQuery.trim().toLowerCase();
@@ -160,15 +176,39 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   const devAssociatedProjects = useMemo(() => {
     if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
-    return projects.filter((proj) => {
+    const byId = new Map<string, DirectoryProject>();
+    for (const proj of devAssignedProjects) {
+      byId.set(proj.id, proj);
+    }
+    for (const proj of projects) {
       const p = proj as { submittedById?: string; developerId?: string; authorizedAccountIds?: string[] };
-      return (
+      if (
         p.submittedById === activeAccount.id ||
         p.developerId === activeAccount.id ||
         (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(activeAccount.id))
-      );
+      ) {
+        if (!byId.has(proj.id)) byId.set(proj.id, proj);
+      }
+    }
+    return Array.from(byId.values());
+  }, [devAssignedProjects, projects, activeAccount]);
+
+  useEffect(() => {
+    if (activeAccount?.role !== UserRole.DEVELOPER || activeAccount.status !== 'Active') {
+      setDevAssignedProjects([]);
+      return;
+    }
+    let cancelled = false;
+    void tlcApi.getAssignedProjects().then((res) => {
+      if (cancelled) return;
+      if (res.ok && Array.isArray(res.data?.projects)) {
+        setDevAssignedProjects(res.data.projects);
+      }
     });
-  }, [projects, activeAccount]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccount?.id, activeAccount?.role, activeAccount?.status, devPortalReloadTick]);
 
   useEffect(() => {
     if (activeAccount?.role !== UserRole.DEVELOPER) return;
@@ -1499,7 +1539,15 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 Welcome, {activeAccount.name}
               </h2>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRoute('tlc-connect')}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap"
+              >
+                <Users className="w-3.5 h-3.5 text-[#E96932]" />
+                <span>TLC Connect</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setRoute('project-admin')}
@@ -1903,16 +1951,25 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                       setClaimBusy(true);
                       setDevClaimMessage(null);
                       try {
+                        const docUrl = claimDocUrl.trim();
+                        const docLabel = claimDocLabel.trim();
+                        const verificationDocuments =
+                          docUrl || docLabel
+                            ? [{ label: docLabel || 'Verification Document', ...(docUrl ? { url: docUrl } : {}) }]
+                            : undefined;
                         const res = await tlcApi.createDeveloperClaim({
                           projectId: targetProjectId,
                           projectName: proj?.officialName,
                           type: claimType,
                           note: claimNote.trim(),
+                          ...(verificationDocuments ? { verificationDocuments } : {}),
                         });
                         if (res.ok && res.data?.claim) {
                           setDevClaims((prev) => [res.data!.claim, ...prev]);
                           setClaimNote('');
-                          setDevClaimMessage('Request submitted for TLC Admin verification.');
+                          setClaimDocLabel('');
+                          setClaimDocUrl('');
+                          setDevClaimMessage('Request submitted for Super Admin verification.');
                         } else {
                           setDevClaimMessage(res.message || 'Could not submit project request. Please try again.');
                         }
@@ -1973,6 +2030,22 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                     >
                       {claimBusy ? 'Submitting...' : 'Submit Request'}
                     </button>
+                    <input
+                      type="text"
+                      aria-label="Verification document title (optional)"
+                      placeholder="Document title (optional, e.g. Authorization Letter)"
+                      value={claimDocLabel}
+                      onChange={(e) => setClaimDocLabel(e.target.value)}
+                      className="min-h-10 sm:col-span-1 lg:col-span-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                    <input
+                      type="url"
+                      aria-label="Verification document link (optional)"
+                      placeholder="Document URL (optional, https://...)"
+                      value={claimDocUrl}
+                      onChange={(e) => setClaimDocUrl(e.target.value)}
+                      className="min-h-10 sm:col-span-1 lg:col-span-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                    />
                   </form>
                   {devClaimMessage && (
                     <div role="status" className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]">
@@ -1983,17 +2056,39 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                     <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Loading project claims…</p>
                   ) : devClaims.length > 0 ? (
                     <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
-                      {devClaims.slice(0, 5).map((claim) => (
-                        <div key={claim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-                          <div>
-                            <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{claim.projectName}</span>
-                            <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {claim.type} · {claim.note}</span>
+                      {devClaims.slice(0, 10).map((claim) => {
+                        const badgeClass =
+                          claim.status === 'Approved'
+                            ? 'bg-[#ECFDF5] text-[#065F46] dark:bg-[#0D281E] dark:text-[#6EE7B7]'
+                            : claim.status === 'Rejected'
+                              ? 'bg-[#FEF2F2] text-[#991B1B] dark:bg-[#2C1414] dark:text-[#FCA5A5]'
+                              : claim.status === 'Documents Requested' || claim.status === 'Needs Correction'
+                                ? 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2E2410] dark:text-[#FDE68A]'
+                                : 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#3A2116] dark:text-[#F48A5D]';
+                        const docCount = Array.isArray(claim.verificationDocuments) ? claim.verificationDocuments.length : 0;
+                        return (
+                          <div key={claim.id} className="px-3 py-2.5 text-xs space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{claim.projectName}</span>
+                                <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {claim.type} · {claim.note}</span>
+                                {docCount > 0 && (
+                                  <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {docCount} doc{docCount === 1 ? '' : 's'}</span>
+                                )}
+                              </div>
+                              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold shrink-0 ${badgeClass}`}>
+                                {claim.status}
+                              </span>
+                            </div>
+                            {claim.adminNote && (
+                              <div className="rounded bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-1.5 text-[11px] text-[#525A5F] dark:text-[#C5CCD0]">
+                                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Super Admin Note: </span>
+                                <span>{claim.adminNote}</span>
+                              </div>
+                            )}
                           </div>
-                          <span className="rounded-full bg-[#FFF1EB] px-2 py-0.5 text-[11px] font-semibold text-[#B84514]">
-                            {claim.status}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : !devClaimsError ? (
                     <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">No claim or correction requests submitted yet.</p>
