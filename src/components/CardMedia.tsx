@@ -6,6 +6,7 @@ interface CardMediaProps {
   alt: string;
   placeholderLabel?: string;
   isBuildingFallback?: boolean;
+  fit?: 'cover' | 'contain';
   topLeft?: React.ReactNode;
   topRight?: React.ReactNode;
   className?: string;
@@ -16,6 +17,7 @@ export const CardMedia: React.FC<CardMediaProps> = ({
   alt,
   placeholderLabel = 'Project photos coming soon',
   isBuildingFallback = false,
+  fit = 'cover',
   topLeft,
   topRight,
   className = '',
@@ -34,7 +36,7 @@ export const CardMedia: React.FC<CardMediaProps> = ({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-cover"
+          className={`h-full w-full ${fit === 'contain' ? 'object-contain p-1.5' : 'object-cover'}`}
           onError={() => setFailedSrc(src || null)}
         />
       ) : (
