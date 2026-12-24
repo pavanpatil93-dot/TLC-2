@@ -4,13 +4,13 @@ const rules: [string,RegExp,RegExp,number][] = [
   ['carpet',/^(?:carpet|कार्पेट)(?: area| एरिया| क्षेत्रफळ)?$/iu,sqft,9999999],
   ['built',/^(?:built[ -]?up|बिल्ट[ -]?अप)(?: area| एरिया| क्षेत्रफळ)?$/iu,sqft,9999999],
   ['saleable',/^(?:sale?able|सेलेबल)(?: area| एरिया)?$/iu,sqft,9999999],
-  ['seats',/^(?:work[ -]?stations?|seats?|वर्कस्टेशन|सीट्स|सीट)$/iu,/^$/,9999],
-  ['cabins',/^(?:cabins?|केबिन|कैबिन|केबिन्स)$/iu,/^$/,999],
-  ['washrooms',/^(?:washrooms?|toilets?|वॉशरूम|शौचालय)$/iu,/^$/,999],
+  ['seats',/^(?:work[ -]?stations?|seats?|वर्कस्टेशन|सीट्स|सीट)$/iu,/^(?:$|seats?|work[ -]?stations?|pax|सीट्स|सीट)$/iu,9999],
+  ['cabins',/^(?:cabins?|केबिन|कैबिन|केबिन्स)$/iu,/^(?:$|cabins?|केबिन|कैबिन|केबिन्स)$/iu,999],
+  ['washrooms',/^(?:washrooms?|toilets?|वॉशरूम|शौचालय)$/iu,/^(?:$|washrooms?|toilets?|वॉशरूम|शौचालय)$/iu,999],
   ['tenure',/^(?:lease tenure|tenure|करार कालावधी|अवधि)$/iu,months,600],
   ['lock',/^(?:lock[ -]?in|लॉक[ -]?इन)$/iu,months,600],
   ['free',/^(?:rent[ -]?free|भाडेमुक्त|किराया मुक्त)$/iu,/^(?:days?|दिवस|दिन)$/iu,365],
-  ['power',/^(?:power(?: load)?|पॉवर लोड)$/iu,/^(?:kw|किलोवॅट|किलोवाट)$/iu,99999],
+  ['power',/^(?:power(?: load)?|पॉवर लोड)$/iu,/^(?:kw|kva|किलोवॅट|किलोवाट)$/iu,99999],
   ['height',/^(?:ceiling height|उंची|ऊंचाई)$/iu,/^(?:ft|feet|फुट|फूट|फीट)$/iu,999],
 ];
 

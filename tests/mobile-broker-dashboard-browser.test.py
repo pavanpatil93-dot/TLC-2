@@ -46,6 +46,40 @@ with sync_playwright() as p:
                     route.fulfill(json={'ok':True,'items':[own,foreign]})
                 elif path.endswith(('/api/properties/reverification','/api/brokers','/api/reverification-requests')):
                     route.fulfill(json={'ok':True,'items':[]})
+                elif path.endswith('/api/brokers/me'):
+                    route.fulfill(json={
+                        'ok': True,
+                        'profile': None,
+                        'pendingClaim': None,
+                        'membership': {
+                            'tier': 'Free',
+                            'priceInrMonthly': 0,
+                            'activeListingLimit': 50,
+                            'activeListingCount': 1,
+                            'remainingListings': 49,
+                            'contactCreditsBalance': 0,
+                            'monthlyCreditsIncluded': 0,
+                            'verificationStatus': 'Pending',
+                            'paidActivationEnabled': False,
+                            'creditLedger': [],
+                        },
+                    })
+                elif path.endswith('/api/brokers/membership/me'):
+                    route.fulfill(json={
+                        'ok': True,
+                        'membership': {
+                            'tier': 'Free',
+                            'priceInrMonthly': 0,
+                            'activeListingLimit': 50,
+                            'activeListingCount': 1,
+                            'remainingListings': 49,
+                            'contactCreditsBalance': 0,
+                            'monthlyCreditsIncluded': 0,
+                            'verificationStatus': 'Pending',
+                            'paidActivationEnabled': False,
+                            'creditLedger': [],
+                        },
+                    })
                 elif path.endswith('/api/referrals/my-token'):
                     route.fulfill(json={'ok':True})
                 elif route.request.method == 'GET' and path.endswith('/api/properties/public'):

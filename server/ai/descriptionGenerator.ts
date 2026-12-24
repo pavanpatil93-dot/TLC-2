@@ -175,11 +175,20 @@ function deterministicDescriptionFallback(
 
 function scrubDisallowedCopy(text: string, suppressPrice: boolean): string {
   let out = text
-    .replace(/(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}/g, '[CONTACT_TLC]')
+    .replace(
+      /(?<![A-Za-z0-9])(?:\+?91[\s.-]?)?(?:\(?0\d{2,4}\)?[\s.-]?)?(?:[6-9]\d{4}[\s.-]?\d{5}|[6-9]\d{2}[\s.-]?\d{3}[\s.-]?\d{4}|0\d{2,3}[\s.-]?\d{6,8})(?![A-Za-z0-9])/g,
+      (match) => {
+        const digits = match.replace(/\D/g, '');
+        return digits.length >= 10 && digits.length <= 13 ? '[CONTACT_TLC]' : match;
+      }
+    )
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[CONTACT_TLC]');
 
   if (suppressPrice) {
-    out = out.replace(/₹\s*[\d,.]+\s*(?:cr|crore|crores|lac|lacs|lakh|lakhs|k|\/mo|per\s*month|\/sq\.?\s*ft\.?)?/gi, 'Price on Request');
+    out = out.replace(
+      /(?:₹|rs\.?|inr)\s*[\d,.]+\s*(?:cr|crore|crores|lac|lacs|lakh|lakhs|k|लाख|करोड़|कोटी|\/mo|per\s*month|\/sq\.?\s*ft\.?)?/gi,
+      'Price on Request'
+    );
   }
   return out;
 }

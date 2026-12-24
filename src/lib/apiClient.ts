@@ -1,17 +1,31 @@
 import {
   AccountStatus,
   AvailabilityStatus,
+  BrokerCreditLedgerEntry,
+  BrokerMembershipRequest,
+  BrokerMembershipTier,
   BrokerProfile,
   BrokerRequirement,
+  BrokerVerificationEvidence,
+  ClientRegistrationPhoneMode,
+  CpCommissionType,
+  CpEmpanelmentStatus,
+  CpOfferStatus,
+  DeveloperClientRegistrationTerms,
+  DeveloperCpBrokerageOffer,
+  DeveloperCpEmpanelment,
   DeveloperProfile,
+  DeveloperReadinessSummary,
   DirectoryProject,
   EnquiryStatus,
   PropertyEnquiry,
   PropertyItem,
   PropertyMediaItem,
   ReverificationRequest,
+  SourcingManagerDiscoveryItem,
   UserRole,
 } from '../types/tlc';
+import type { BrokerMembershipSummary } from '../utils/brokerMembership';
 
 export interface ServerPrincipal {
   id: string;
@@ -813,12 +827,100 @@ export const tlcApi = {
     });
   },
 
-  async claimSelfBroker(payload: {
+  async getMyBrokerProfile() {
+    return apiRequest<{
+      ok: boolean;
+      profile: BrokerProfile | null;
+      pendingClaim: {
+        id: string;
+        name: string;
+        company: string;
+        claimStatus: BrokerProfile['claimStatus'];
+        verificationStatus: BrokerProfile['verificationStatus'];
+        claimRejectionReason?: string;
+        claimRequest?: BrokerProfile['claimRequest'];
+        verificationEvidence?: BrokerVerificationEvidence;
+      } | null;
+      membership: BrokerMembershipSummary;
+    }>('/api/brokers/me');
+  },
+
+  async submitMyBrokerVerification(payload: {
     company?: string;
     reraNumber?: string;
+    gstNumber?: string;
+    email?: string;
+    phone?: string;
+    contactSharingEnabled?: boolean;
+    note?: string;
+    verificationEvidence: Omit<BrokerVerificationEvidence, 'submittedAt'>;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      profile: {
+        id: string;
+        claimStatus: string;
+        verificationStatus: string;
+        verificationEvidence?: BrokerVerificationEvidence;
+      };
+    }>('/api/brokers/me/verification', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getMyBrokerMembership() {
+    return apiRequest<{
+      ok: boolean;
+      profileId: string | null;
+      membership: BrokerMembershipSummary;
+    }>('/api/brokers/membership/me');
+  },
+
+  async requestBrokerMembershipUpgrade(payload: {
+    tier: Exclude<BrokerMembershipTier, 'Free'>;
+    note?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      profileId: string;
+      membershipRequest: BrokerMembershipRequest;
+      paidActivationEnabled: false;
+    }>('/api/brokers/membership/request', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async adminUpdateBrokerMembership(
+    id: string,
+    payload: {
+      decision?: 'Approved' | 'Rejected';
+      tier?: BrokerMembershipTier;
+      deltaCredits?: number;
+      entryType?: BrokerCreditLedgerEntry['entryType'];
+      reason: string;
+    }
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      profile: BrokerProfile;
+      entry: BrokerCreditLedgerEntry | null;
+    }>(`/api/admin/brokers/${encodeURIComponent(id)}/membership`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async claimSelfBroker(payload: {
+    phone?: string;
+    company?: string;
+    reraNumber?: string;
+    gstNumber?: string;
     email?: string;
     contactSharingEnabled?: boolean;
     note?: string;
+    verificationEvidence?: Omit<BrokerVerificationEvidence, 'submittedAt'>;
   }) {
     return apiRequest<{
       ok: boolean;
@@ -835,9 +937,11 @@ export const tlcApi = {
       company?: string;
       phone?: string;
       reraNumber?: string;
+      gstNumber?: string;
       email?: string;
       contactSharingEnabled?: boolean;
       note?: string;
+      verificationEvidence?: Omit<BrokerVerificationEvidence, 'submittedAt'>;
     }
   ) {
     return apiRequest<{ ok: boolean; profile: BrokerProfile }>(
@@ -1372,6 +1476,106 @@ export const tlcApi = {
       billingActive: boolean;
       planLabel: string;
     }>('/api/developer/monetization-status');
+  },
+
+  async getDeveloperReadiness() {
+    return apiDataRequest<{ readiness: DeveloperReadinessSummary }>('/api/developer/readiness');
+  },
+
+  async reconfirmDeveloperProjectInventory(
+    projectId: string,
+    payload: { stockStatus: 'Active' | 'Limited' | 'Sold Out'; availableUnitsCount?: number; note?: string },
+  ) {
+    return apiDataRequest<{ reconfirmation: Record<string, unknown> }>(
+      `/api/developer/projects/${encodeURIComponent(projectId)}/reconfirm`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async listDeveloperCpOffers() {
+    return apiDataRequest<{ offers: DeveloperCpBrokerageOffer[] }>('/api/developer/cp-offers');
+  },
+
+  async saveDeveloperCpOffer(payload: {
+    id?: string;
+    projectId: string;
+    commissionType: CpCommissionType;
+    commissionValue: number;
+    paymentTerms: string;
+    notes?: string;
+    status?: CpOfferStatus;
+  }) {
+    return apiDataRequest<{ offer: DeveloperCpBrokerageOffer }>('/api/developer/cp-offers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getDeveloperRegistrationTerms(projectId: string) {
+    return apiDataRequest<{ terms: DeveloperClientRegistrationTerms | null }>(
+      `/api/developer/projects/${encodeURIComponent(projectId)}/registration-terms`,
+    );
+  },
+
+  async saveDeveloperRegistrationTerms(
+    projectId: string,
+    payload: {
+      protectionWindowDays: number;
+      registrationLeadNoticeHours: number;
+      requireJointSiteVisit: boolean;
+      clientPhoneMode: ClientRegistrationPhoneMode;
+      termsSummary: string;
+    },
+  ) {
+    return apiDataRequest<{ terms: DeveloperClientRegistrationTerms }>(
+      `/api/developer/projects/${encodeURIComponent(projectId)}/registration-terms`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async listDeveloperEmpanelments() {
+    return apiDataRequest<{ empanelments: DeveloperCpEmpanelment[] }>('/api/developer/empanelments');
+  },
+
+  async reviewDeveloperEmpanelment(
+    empanelmentId: string,
+    payload: { status: Extract<CpEmpanelmentStatus, 'Approved' | 'Rejected' | 'Suspended'>; decisionReason?: string },
+  ) {
+    return apiDataRequest<{ empanelment: DeveloperCpEmpanelment }>(
+      `/api/developer/empanelments/${encodeURIComponent(empanelmentId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async listBrokerHubCpOffers() {
+    return apiDataRequest<{ offers: DeveloperCpBrokerageOffer[] }>('/api/developer/broker-hub/offers');
+  },
+
+  async listBrokerHubEmpanelments() {
+    return apiDataRequest<{ empanelments: DeveloperCpEmpanelment[] }>('/api/developer/broker-hub/empanelments');
+  },
+
+  async applyDeveloperCpEmpanelment(projectId: string, payload: { note?: string; proposedTeamSize?: number }) {
+    return apiDataRequest<{ empanelment: DeveloperCpEmpanelment }>(
+      `/api/developer/projects/${encodeURIComponent(projectId)}/empanelment`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async listBrokerHubSourcingManagers() {
+    return apiDataRequest<{ projects: SourcingManagerDiscoveryItem[] }>('/api/developer/broker-hub/sourcing-managers');
   },
 
   async updateMyProfile(patch: { name?: string; phone?: string; company?: string; reraNumber?: string }) {

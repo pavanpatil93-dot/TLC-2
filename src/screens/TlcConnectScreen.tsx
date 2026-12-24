@@ -71,13 +71,14 @@ import {
   ShareRequirementWhatsAppModal,
 } from '../components/BrokerNetworkModals';
 import { BrokerCollaborationHub } from '../components/BrokerCollaborationHub';
+import { BrokerDeveloperHubTab } from '../components/BrokerDeveloperHubTab';
 
 interface TlcConnectScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
   onShareProperties: (list: PropertyItem[]) => void;
 }
 
-type ConnectTab = 'directory' | 'properties' | 'requirements' | 'collaborations' | 'admin';
+type ConnectTab = 'directory' | 'properties' | 'requirements' | 'collaborations' | 'developers' | 'admin';
 
 const normalizeMatchText = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -124,6 +125,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
     startUploadProperty,
     setRoute,
     notify,
+    refreshLiveWorkspace,
   } = useTlcStore();
 
   const isAdmin = canManageBrokerNetwork(activeAccount.role);
@@ -158,12 +160,19 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const [myRequirementsOnly, setMyRequirementsOnly] = useState(false);
   const [expandedRequirementId, setExpandedRequirementId] = useState<string | null>(null);
 
-  // Modals
+  // Modals & Admin Governance inputs
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [editingBroker, setEditingBroker] = useState<BrokerProfile | null>(null);
   const [claimingBroker, setClaimingBroker] = useState<BrokerProfile | null>(null);
   const [postReqModalOpen, setPostReqModalOpen] = useState(false);
   const [sharingRequirement, setSharingRequirement] = useState<BrokerRequirement | null>(null);
+  const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
+  const [membershipModalBroker, setMembershipModalBroker] = useState<BrokerProfile | null>(null);
+  const [membershipTierInput, setMembershipTierInput] = useState<'Free' | 'Basic' | 'Pro'>('Free');
+  const [membershipDeltaInput, setMembershipDeltaInput] = useState('0');
+  const [membershipReasonInput, setMembershipReasonInput] = useState('');
+  const [membershipBusy, setMembershipBusy] = useState(false);
+  const [membershipError, setMembershipError] = useState('');
 
   // Admin CSV Import file input refs
   const csvInputRef = useRef<HTMLInputElement | null>(null);
@@ -734,6 +743,20 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         >
           <Handshake className="w-3.5 h-3.5" />
           <span>Collaborations & Disputes</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('developers')}
+          aria-pressed={activeTab === 'developers'}
+          className={`inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'developers'
+              ? 'bg-white dark:bg-[#232A30] text-[#202629] dark:text-[#F5F5F2] shadow-xs'
+              : 'text-[#646D72] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>CP Offers & Developers</span>
         </button>
 
         {isAdmin && (
@@ -1576,6 +1599,8 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         />
       )}
 
+      {activeTab === 'developers' && <BrokerDeveloperHubTab />}
+
       {/* ===================================================================== */}
       {/* TAB 4: ADMIN GOVERNANCE (IMPORT, CLAIMS, DUPLICATES, PERMISSIONS)     */}
       {/* ===================================================================== */}
@@ -1652,12 +1677,38 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                         {b.name} {b.company ? `· ${b.company}` : ''} ({b.directorySheet})
                       </div>
                       {b.claimRequest ? (
-                        <div className="text-[#646D72] dark:text-[#9AA3A8]">
-                          Claimed by {b.claimRequest.requesterName} · Mobile: +91{' '}
-                          {b.claimRequest.requesterPhone} · OTP Verified:{' '}
-                          {b.claimRequest.otpVerified ? 'Yes' : 'No'}
-                          {b.claimRequest.reraNumber ? ` · RERA: ${b.claimRequest.reraNumber}` : ''}
-                          {b.claimRequest.note ? ` · "${b.claimRequest.note}"` : ''}
+                        <div className="space-y-0.5 text-[#646D72] dark:text-[#9AA3A8]">
+                          <div>
+                            Claimed by {b.claimRequest.requesterName} · Mobile: +91{' '}
+                            {b.claimRequest.requesterPhone} · OTP Verified:{' '}
+                            {b.claimRequest.otpVerified ? 'Yes' : 'No'}
+                            {b.claimRequest.reraNumber ? ` · RERA: ${b.claimRequest.reraNumber}` : ''}
+                            {b.claimRequest.gstNumber ? ` · GST: ${b.claimRequest.gstNumber}` : ''}
+                            {b.claimRequest.note ? ` · "${b.claimRequest.note}"` : ''}
+                          </div>
+                          {b.claimRequest.verificationEvidence && (
+                            <div className="text-[#202629] dark:text-[#D1D7DB]">
+                              Evidence: <strong>{b.claimRequest.verificationEvidence.evidenceType}</strong> ·{' '}
+                              {b.claimRequest.verificationEvidence.evidenceReference}
+                              {b.claimRequest.verificationEvidence.documentName
+                                ? ` · File: ${b.claimRequest.verificationEvidence.documentName}`
+                                : ''}
+                              {b.claimRequest.verificationEvidence.documentUrl &&
+                                /^https:\/\//i.test(b.claimRequest.verificationEvidence.documentUrl) && (
+                                  <>
+                                    {' · '}
+                                    <a
+                                      href={b.claimRequest.verificationEvidence.documentUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-[#B84514] dark:text-[#F48A5D] underline"
+                                    >
+                                      View Document
+                                    </a>
+                                  </>
+                                )}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="text-[#646D72] dark:text-[#9AA3A8]">
@@ -1668,9 +1719,21 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        aria-label={`Rejection reason for ${b.name}`}
+                        value={rejectionReasons[b.id] ?? ''}
+                        onChange={(e) =>
+                          setRejectionReasons((prev) => ({ ...prev, [b.id]: e.target.value }))
+                        }
+                        placeholder="Optional rejection reason"
+                        className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                      />
                       <button
                         type="button"
-                        onClick={() => reviewBrokerClaim(b.id, 'Rejected')}
+                        onClick={() =>
+                          reviewBrokerClaim(b.id, 'Rejected', rejectionReasons[b.id]?.trim() || undefined)
+                        }
                         className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] font-medium"
                       >
                         Reject
@@ -1826,6 +1889,20 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              setMembershipModalBroker(b);
+                              setMembershipTierInput(b.membershipTier ?? 'Free');
+                              setMembershipDeltaInput('0');
+                              setMembershipReasonInput('');
+                              setMembershipError('');
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-[11px] font-medium whitespace-nowrap"
+                            aria-label={`Membership and credits for ${b.name}`}
+                          >
+                            {b.membershipTier ?? 'Free'} · {b.contactCreditsBalance ?? 0} cr
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
                               setEditingBroker(b);
                               setProfileModalOpen(true);
                             }}
@@ -1909,6 +1986,107 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
         requirement={sharingRequirement}
         onClose={() => setSharingRequirement(null)}
       />
+
+      {membershipModalBroker && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
+          <div
+            className="fixed inset-0 bg-black/50"
+            onClick={() => setMembershipModalBroker(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-5 space-y-3 text-xs">
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]">
+              <div>
+                <h3 className="text-sm font-bold">
+                  Membership &amp; Contact Credits · {membershipModalBroker.name}
+                </h3>
+                <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                  Current Balance: {membershipModalBroker.contactCreditsBalance ?? 0} credits
+                  {membershipModalBroker.membershipRequest?.status === 'Pending Admin Approval'
+                    ? ` · Requested: ${membershipModalBroker.membershipRequest.requestedTier}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMembershipModalBroker(null)}
+                className="px-2 py-1 rounded border border-[#DCD8D0] dark:border-[#2F373D]"
+              >
+                Close
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              <div>
+                <label className="block font-medium mb-1">Approved Membership Tier</label>
+                <select
+                  value={membershipTierInput}
+                  onChange={(e) => setMembershipTierInput(e.target.value as 'Free' | 'Basic' | 'Pro')}
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2"
+                >
+                  <option value="Free">Free (₹0 · 50 active listings)</option>
+                  <option value="Basic">Basic (₹999/mo · 100 listings · 20 credits)</option>
+                  <option value="Pro">Pro (₹2,499/mo · 250 listings · 60 credits)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Credit Adjustment (+/- integer)</label>
+                <input
+                  type="number"
+                  value={membershipDeltaInput}
+                  onChange={(e) => setMembershipDeltaInput(e.target.value)}
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2 font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Audit Reason *</label>
+                <input
+                  type="text"
+                  value={membershipReasonInput}
+                  onChange={(e) => setMembershipReasonInput(e.target.value)}
+                  placeholder="e.g. Approved Basic plan after verification"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 py-2"
+                />
+              </div>
+              {membershipError && (
+                <div className="rounded-lg bg-[#FEF2F2] text-[#B91C1C] px-3 py-2">{membershipError}</div>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={membershipBusy}
+                  onClick={async () => {
+                    if (!membershipReasonInput.trim()) {
+                      setMembershipError('Audit reason is required.');
+                      return;
+                    }
+                    setMembershipBusy(true);
+                    setMembershipError('');
+                    const { tlcApi } = await import('../lib/apiClient');
+                    const delta = Number(membershipDeltaInput);
+                    const res = await tlcApi.adminUpdateBrokerMembership(membershipModalBroker.id, {
+                      decision: 'Approved',
+                      tier: membershipTierInput,
+                      deltaCredits: Number.isFinite(delta) ? Math.trunc(delta) : 0,
+                      reason: membershipReasonInput.trim(),
+                    });
+                    setMembershipBusy(false);
+                    if (!res.ok) {
+                      setMembershipError(res.message || 'Failed to update broker membership.');
+                      return;
+                    }
+                    notify(`Updated membership & credits for ${membershipModalBroker.name}`, 'success');
+                    setMembershipModalBroker(null);
+                    void refreshLiveWorkspace(false);
+                  }}
+                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
+                >
+                  {membershipBusy ? 'Saving...' : 'Save Membership & Credits'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

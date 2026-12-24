@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildOgMetadataForRoutePath } from '../server/og.js';
+import type { Request } from 'express';
+import { buildOgMetadataForRoutePath, injectOgMetaIntoHtml } from '../server/og.js';
 import { sitemap } from '../server/searchPages.js';
 import { generateCommercialPropertyDescription } from '../server/ai/descriptionGenerator.js';
 import { redactConfidentialContactsForModel } from '../server/ai/security.js';
+import type { ServerRuntimeConfig } from '../server/config.js';
 import type { TlcDataRepository } from '../server/db.js';
-import type { MasterSheetClient } from '../server/masterSheet.js';
+import type { MasterSheetService } from '../server/masterSheet.js';
 import {
   ArchiveStatus,
   AvailabilityStatus,
@@ -65,15 +67,23 @@ const proj = (id: string, overrides: Partial<DirectoryProject> = {}): DirectoryP
   ...overrides,
 } as DirectoryProject);
 
-const mockReq = {} as Parameters<typeof buildOgMetadataForRoutePath>[1];
-const mockConfig = {} as Parameters<typeof buildOgMetadataForRoutePath>[2];
+const mockReq = {
+  headers: {},
+  get: () => '',
+} as unknown as Request;
+
+const mockConfig = {
+  publicHostname: 'https://www.theleasingcompany.in',
+  resolvedAllowedOrigins: ['https://www.theleasingcompany.in'],
+  isProduction: true,
+} as unknown as ServerRuntimeConfig;
 
 const mockMasterSheet = {
   isConfigured: () => false,
   isAuthorizedSheet: () => false,
-} as unknown as MasterSheetClient;
+} as unknown as MasterSheetService;
 
-test('T-006: OG metadata never leaks POR prices, unitNumber, owner contacts, or unapproved/residential listings', async () => {
+test('T-006: OG metadata never leaks POR prices, unitNumber, owner contacts, towers, or unapproved/residential listings', async () => {
   const pubProp = prop('TLC-PUB-1');
   const porProp = prop('TLC-POR-1', { priceMode: 'on-request', priceOrRent: 456789, rent: 456789 });
   const resiProp = prop('TLC-RESI-1', { portfolio: 'Residential', projectName: 'Secret Villa', priceOrRent: 999999 });
@@ -101,7 +111,8 @@ test('T-006: OG metadata never leaks POR prices, unitNumber, owner contacts, or 
   assert.ok(!pubSerialized.includes('Internal remark'));
 
   const porMeta = await buildOgMetadataForRoutePath('/properties/TLC-POR-1', mockReq, mockConfig, mockDb, mockMasterSheet);
-  assert.ok(porMeta && !porMeta.noIndex);
+  assert.ok(porMeta);
+  assert.notEqual(porMeta.noIndex, true);
   assert.ok(porMeta.description.includes('Price on Request'));
   assert.equal((porMeta.structuredData as Record<string, unknown>)?.offers, undefined);
   const porSerialized = JSON.stringify(porMeta);
@@ -111,6 +122,10 @@ test('T-006: OG metadata never leaks POR prices, unitNumber, owner contacts, or 
   assert.ok(!porSerialized.includes('9876543210'));
   assert.ok(!porSerialized.includes('Secret Owner Name'));
   assert.ok(!porSerialized.includes('Internal remark'));
+
+  const porHtml = injectOgMetaIntoHtml('<html><head><title>TLC</title></head><body></body></html>', porMeta);
+  assert.match(porHtml, /RealEstateListing/);
+  assert.ok(!porHtml.includes('456789'));
 
   const resiMeta = await buildOgMetadataForRoutePath('/properties/TLC-RESI-1', mockReq, mockConfig, mockDb, mockMasterSheet);
   assert.equal(resiMeta?.noIndex, true);
