@@ -11,7 +11,7 @@ import {
   primaryAmountForProperty,
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
-import { comparisonSelection, comparisonRows, comparisonDifferences } from '../utils/propertyComparison';
+import { COMPARISON_LIMIT, comparisonSelection, comparisonRows, comparisonDifferences } from '../utils/propertyComparison';
 
 interface CompareScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -43,7 +43,7 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 sm:p-12 text-center space-y-3">
         <h2 className="text-lg font-semibold">{inventoryLoadError ? 'Comparison temporarily unavailable' : unavailableCount > 0 ? 'Selected properties are no longer visible' : 'No properties selected for comparison'}</h2>
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
-          {inventoryLoadError ? 'Retry the inventory refresh before comparing listings.' : 'Select up to 4 properties in Inventory to evaluate built-up rates, furnishing and commercial terms side by side.'}
+          {inventoryLoadError ? 'Retry the inventory refresh before comparing listings.' : `Select up to ${COMPARISON_LIMIT} properties in Inventory to evaluate built-up rates, furnishing and commercial terms side by side.`}
         </p>
         {inventoryLoadError && <button type="button" onClick={() => void refreshLiveWorkspace()} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-xs font-semibold">Retry refresh</button>}
         {unavailableCount > 0 && <button type="button" onClick={clearCompare} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-xs font-semibold">Clear selection</button>}
@@ -102,7 +102,7 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4">
         <div>
           <h2 className="text-base font-semibold">
-            Comparing {items.length} of 4 Properties
+            Comparing {items.length} of {COMPARISON_LIMIT} Properties
           </h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
             Built-up rates · Swipe horizontally to compare

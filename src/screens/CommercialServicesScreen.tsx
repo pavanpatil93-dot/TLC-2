@@ -203,7 +203,7 @@ export const CommercialServicesScreen: React.FC = () => {
           </div>
           <div className="inline-flex items-center gap-2 text-xs font-medium text-[#525A5F] dark:text-[#A5AEB4] bg-[#F8F7F4] dark:bg-[#121619] px-4 py-2.5 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] self-start lg:self-auto">
             <ShieldCheck className="w-4 h-4 text-[#E96932] shrink-0" />
-            <span>TLC Vetted Partner Desk</span>
+            <span>TLC Vetted Partner Desk · Zero online fees in beta</span>
           </div>
         </div>
 
@@ -274,52 +274,75 @@ export const CommercialServicesScreen: React.FC = () => {
         </div>
       </section>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
-        {tracks.map((track) => (
-          <article
-            key={track.id}
-            className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 flex flex-col justify-between gap-4 hover:shadow-md transition-shadow min-w-0"
+      {tracks.length === 0 ? (
+        <div className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 sm:p-10 text-center space-y-3">
+          <Wrench className="w-8 h-8 text-[#E96932] mx-auto" />
+          <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">
+            No commercial service tracks match this filter
+          </h2>
+          <p className="text-xs text-[#525A5F] dark:text-[#A5AEB4] max-w-md mx-auto">
+            Clear your search or category filter to view all 15 vetted partner service tracks, or reach out directly on TLC WhatsApp Desk.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setCategory('All');
+              setCity('All');
+              setQuery('');
+            }}
+            className={`min-h-11 px-4 py-2 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold ${FOCUS_RING}`}
           >
-            <div className="space-y-3 min-w-0">
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]">
-                {track.category}
-              </span>
-              <div>
-                <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2] break-words">
-                  {track.title}
-                </h2>
-                <p className="mt-1 text-xs text-[#525A5F] dark:text-[#A5AEB4] leading-relaxed">
-                  {track.description}
-                </p>
+            Clear Search &amp; Filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+          {tracks.map((track) => (
+            <article
+              key={track.id}
+              className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 flex flex-col justify-between gap-4 hover:shadow-md transition-shadow min-w-0"
+            >
+              <div className="space-y-3 min-w-0">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]">
+                  {track.category}
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2] break-words">
+                    {track.title}
+                  </h2>
+                  <p className="mt-1 text-xs text-[#525A5F] dark:text-[#A5AEB4] leading-relaxed">
+                    {track.description}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {track.deliverables.map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 text-[11px] font-medium text-[#202629] dark:text-[#F5F5F2]"
+                    >
+                      <CheckCircle2 className="w-3 h-3 text-[#E96932] shrink-0" />
+                      <span>{d}</span>
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {track.deliverables.map((d) => (
-                  <span
-                    key={d}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 text-[11px] font-medium text-[#202629] dark:text-[#F5F5F2]"
-                  >
-                    <CheckCircle2 className="w-3 h-3 text-[#E96932] shrink-0" />
-                    <span>{d}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
 
-            <div className="pt-3 border-t border-[#E6E3DD] dark:border-[#272E34] flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">
-                Custom SLA Quote
-              </span>
-              <button
-                type="button"
-                onClick={() => openQuoteModal(track)}
-                className={`min-h-11 px-4 py-2 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold transition-colors whitespace-nowrap ${FOCUS_RING}`}
-              >
-                Request Quote
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
+              <div className="pt-3 border-t border-[#E6E3DD] dark:border-[#272E34] flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">
+                  Custom SLA Quote
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openQuoteModal(track)}
+                  className={`min-h-11 px-4 py-2 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold transition-colors whitespace-nowrap ${FOCUS_RING}`}
+                >
+                  Request Quote
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
 
       {serviceRequests.length > 0 && (
         <section className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">

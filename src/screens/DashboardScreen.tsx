@@ -135,9 +135,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   >('All');
   const [maxBudget, setMaxBudget] = useState<number | null>(null);
   const [areaRangeKey, setAreaRangeKey] = useState<string>('-');
-  const [verificationMode, setVerificationMode] = useState<
-    'All' | 'Verified' | 'Reverification Required'
-  >('All');
   const [sortBy, setSortBy] = useState<'Newest' | 'PriceLowHigh' | 'PriceHighLow' | 'AreaHighLow'>('Newest');
 
   const isAdminView = isStaffSession && portalView === 'admin';
@@ -212,7 +209,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     setPortfolioFilter('All');
     setMaxBudget(null);
     setAreaRangeKey('-');
-    setVerificationMode('All');
     setSortBy('Newest');
     setMoreFilters(false);
   };
@@ -225,8 +221,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     selectedLocation !== null ||
     maxBudget != null ||
     areaRangeKey !== '-' ||
-    furnishingFilter !== null ||
-    verificationMode !== 'All';
+    furnishingFilter !== null;
 
   const homeFilteredProperties = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
@@ -325,7 +320,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     typeFilter,
     selectedLocation,
     canSeeReverification,
-    verificationMode,
     furnishingFilter,
     areaRangeKey,
     maxBudget,
@@ -333,7 +327,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     hasActiveFilters,
   ]);
 
-  useEffect(() => { setVisibleCount(HOME_BATCH_SIZE); }, [quickSearch, txFilter, typeFilter, selectedLocation, maxBudget, areaRangeKey, furnishingFilter, sortBy, portfolioFilter, verificationMode]);
+  useEffect(() => { setVisibleCount(HOME_BATCH_SIZE); }, [quickSearch, txFilter, typeFilter, selectedLocation, maxBudget, areaRangeKey, furnishingFilter, sortBy, portfolioFilter]);
 
   const shortlistedItems = useMemo(
     () => browsableProps.filter(p => shortlistIds.includes(p.id)),
@@ -887,7 +881,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={resetHomeFilters}
-              className="px-3.5 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+              className="inline-flex min-h-11 items-center px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
             >
               Reset Filters
             </button>
@@ -895,7 +889,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               href={requirementUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold"
             >
               <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
             </a>
@@ -1028,7 +1022,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Have a commercial property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Submit your office, shop or showroom for TLC review.</p><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#E96932] px-4 text-sm font-semibold text-[#121619]"><Upload className="w-4 h-4"/>Post property</button></div>
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 space-y-2"><h2 className="font-bold">Looking for a commercial space?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Tell TLC your preferred location, area and budget.</p><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#166534] px-4 text-sm font-semibold text-[#166534] dark:text-[#86EFAC] dark:border-[#86EFAC]"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a></div>
       </section>
-      <section aria-label="Frequently asked questions" className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">
+      <section id="home-faq-section" aria-label="Frequently asked questions" className="rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3 scroll-mt-20">
         <div>
           <h2 className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">Frequently asked questions</h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">How commercial discovery, verification and enquiries work on TLC.</p>
@@ -1072,6 +1066,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button type="button" onClick={() => setRoute('explore')} className="block min-h-11 text-left text-sm hover:underline">Explore properties</button>
             <button type="button" onClick={() => openExploreTransactionShortcut('Pre-Leased')} className="block min-h-11 text-left text-sm hover:underline">Pre-leased investments</button>
             <button type="button" onClick={() => setRoute('projects')} className="block min-h-11 text-left text-sm hover:underline">Commercial projects</button>
+            <button type="button" onClick={() => { try { window.sessionStorage.setItem('tlc.projects.initialTab', 'developers'); } catch {} setRoute('projects'); }} className="block min-h-11 text-left text-sm hover:underline">Developer directory</button>
             <button type="button" onClick={() => setRoute('flex')} className="block min-h-11 text-left text-sm hover:underline">Flex coworking</button>
             <button type="button" onClick={() => setRoute('shorts')} className="block min-h-11 text-left text-sm hover:underline">TLC Shorts &amp; Reels</button>
             <button type="button" onClick={() => setRoute('services')} className="block min-h-11 text-left text-sm hover:underline">Commercial services</button>
@@ -1086,6 +1081,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
           <div className="col-span-2 lg:col-span-1 space-y-2"><h3 className="font-bold text-sm text-[#F48A5D]">Connect with TLC</h3>
             <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">WhatsApp enquiries</a>
+            <button type="button" onClick={() => { document.getElementById('home-faq-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} className="block min-h-11 text-left text-sm hover:underline">Brokerage &amp; verification FAQs</button>
             <button type="button" onClick={() => openAuthModal('signin')} className="block min-h-11 text-left text-sm hover:underline">Partner &amp; Broker sign in</button>
             <button type="button" onClick={() => openAuthModal('team')} className="block min-h-11 text-left text-sm hover:underline">Team Portal</button>
             <div className="pt-1 text-[#202629] dark:text-[#F5F5F2] [&_button]:bg-white/10 [&_button]:text-[#F5F5F2] [&_button]:border-white/25 [&_button]:hover:bg-white/20 [&_p]:text-[#C8CFD3]">

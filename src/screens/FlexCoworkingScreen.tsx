@@ -47,6 +47,7 @@ export const FlexCoworkingScreen: React.FC = () => {
     isStaffSession,
     portalView,
     openAuthModal,
+    openPropertyPage,
     setRoute,
   } = useTlcStore();
   const isStaff = isStaffSession && portalView === 'admin';
@@ -55,6 +56,7 @@ export const FlexCoworkingScreen: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
 
   const [typeFilter, setTypeFilter] = useState<FlexWorkspaceType>('All');
+  const [locationFilter, setLocationFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [seatsNeeded, setSeatsNeeded] = useState<number>(1);
   const [bookingSpace, setBookingSpace] = useState<PropertyItem | null>(null);
@@ -100,24 +102,53 @@ export const FlexCoworkingScreen: React.FC = () => {
   };
 
   // Derive flex/coworking spaces strictly from verified live inventory (no fictional seed data)
-  const liveFlexSpaces = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const allLiveFlexSpaces = useMemo(() => {
     return properties.filter((p: PropertyItem) => {
       if (!isStaff && !isPublicDiscoveryRow(p)) return false;
       if (p.verificationStatus !== 'Verified' || p.availabilityStatus === 'Leased' || p.availabilityStatus === 'Sold') {
         return false;
       }
       const haystack = `${p.propertyType} ${p.subType || ''} ${p.furnishing || ''} ${p.projectName || ''} ${p.location || ''}`.toLowerCase();
-      const isFlex =
+      return (
         haystack.includes('cowork') ||
         haystack.includes('co-work') ||
         haystack.includes('managed') ||
-        haystack.includes('flex');
-      if (!isFlex) return false;
+        haystack.includes('flex')
+      );
+    });
+  }, [properties, isStaff]);
+
+  const flexLocationOptions = useMemo(() => {
+    const locs = new Set<string>();
+    for (const space of allLiveFlexSpaces) {
+      const loc = space.location?.trim();
+      if (loc) locs.add(loc);
+    }
+    return Array.from(locs).sort((a, b) => a.localeCompare(b));
+  }, [allLiveFlexSpaces]);
+
+  const liveFlexSpaces = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allLiveFlexSpaces.filter((p: PropertyItem) => {
+      const haystack = `${p.propertyType} ${p.subType || ''} ${p.furnishing || ''} ${p.projectName || ''} ${p.location || ''}`.toLowerCase();
+      if (locationFilter !== 'All' && (p.location || '').trim() !== locationFilter) {
+        return false;
+      }
       if (typeFilter !== 'All') {
         const matchesCabin = typeFilter === 'Private Cabin' && p.cabins != null && p.cabins > 0;
         const matchesDesk = typeFilter === 'Dedicated Desk' && p.workstations != null && p.workstations > 0;
-        if (!haystack.includes(typeFilter.toLowerCase()) && !matchesCabin && !matchesDesk) {
+        const matchesMeetingRoom = typeFilter === 'Meeting Room' && p.conferenceRooms != null && p.conferenceRooms > 0;
+        const matchesManagedOffice =
+          typeFilter === 'Managed Office' &&
+          (/managed\s*(?:office|workspace)|plug\s*(?:&|and)\s*play|fully\s*furnished/.test(haystack) ||
+            (p.furnishing || '').toLowerCase() === 'furnished');
+        if (
+          !haystack.includes(typeFilter.toLowerCase()) &&
+          !matchesCabin &&
+          !matchesDesk &&
+          !matchesMeetingRoom &&
+          !matchesManagedOffice
+        ) {
           return false;
         }
       }
@@ -130,7 +161,7 @@ export const FlexCoworkingScreen: React.FC = () => {
         (p.location || '').toLowerCase().includes(q)
       );
     });
-  }, [properties, typeFilter, searchQuery, seatsNeeded, isStaff]);
+  }, [allLiveFlexSpaces, typeFilter, locationFilter, searchQuery, seatsNeeded]);
 
   const openBookingModal = (space: PropertyItem | null) => {
     setModalError(null);
@@ -273,7 +304,7 @@ export const FlexCoworkingScreen: React.FC = () => {
         )}
 
         <div className="mt-5 grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-8 relative">
+          <div className="md:col-span-5 relative">
             <Search className="w-4 h-4 text-[#646D72] dark:text-[#9AA3A8] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -283,6 +314,21 @@ export const FlexCoworkingScreen: React.FC = () => {
               aria-label="Search flex coworking spaces"
               className={`w-full min-h-11 pl-10 pr-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] placeholder:text-[#646D72] dark:placeholder:text-[#9AA3A8] ${FOCUS_RING}`}
             />
+          </div>
+          <div className="md:col-span-3">
+            <select
+              aria-label="Filter coworking by micro-market"
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value)}
+              className={`w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] ${FOCUS_RING}`}
+            >
+              <option value="All">All Pune Micro-Markets</option>
+              {flexLocationOptions.map((loc) => (
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="md:col-span-4 flex items-center gap-3 px-3.5 py-2 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]">
             <Users className="w-4 h-4 text-[#E96932] shrink-0" />
@@ -335,6 +381,20 @@ export const FlexCoworkingScreen: React.FC = () => {
             requirement to receive a curated, verified shortlist directly from TLC&apos;s Flex Desk.
           </p>
           <div className="flex flex-wrap justify-center gap-2">
+            {(typeFilter !== 'All' || locationFilter !== 'All' || searchQuery.trim() !== '' || seatsNeeded > 1) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTypeFilter('All');
+                  setLocationFilter('All');
+                  setSearchQuery('');
+                  setSeatsNeeded(1);
+                }}
+                className={`min-h-11 px-4 py-2.5 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] ${FOCUS_RING}`}
+              >
+                Reset Filters
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openBookingModal(null)}
@@ -367,7 +427,8 @@ export const FlexCoworkingScreen: React.FC = () => {
               <div className="space-y-2 min-w-0">
                 <div className="flex items-center justify-between gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
                   <span className="font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
-                    {space.location}
+                    {space.propertyType || 'Flex Workspace'}
+                    {space.furnishing ? ` · ${space.furnishing}` : ''}
                   </span>
                   <span className="inline-flex items-center gap-1 font-semibold text-[#202629] dark:text-[#F5F5F2] shrink-0">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#E96932]" />
@@ -378,9 +439,31 @@ export const FlexCoworkingScreen: React.FC = () => {
                   {space.projectName || space.propertyCode}
                 </h2>
                 <p className="flex items-center gap-1 text-xs text-[#525A5F] dark:text-[#A5AEB4]">
-                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[#646D72] dark:text-[#9AA3A8]" />
+                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[#E96932]" />
                   <span className="truncate">{space.location}</span>
                 </p>
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">
+                  {space.workstations != null && space.workstations > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.workstations} seats
+                    </span>
+                  )}
+                  {space.cabins != null && space.cabins > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.cabins} {space.cabins === 1 ? 'cabin' : 'cabins'}
+                    </span>
+                  )}
+                  {space.conferenceRooms != null && space.conferenceRooms > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.conferenceRooms} meeting {space.conferenceRooms === 1 ? 'room' : 'rooms'}
+                    </span>
+                  )}
+                  {(space.builtUpAreaSqFt || space.carpetAreaSqFt > 0) && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {(space.builtUpAreaSqFt || space.carpetAreaSqFt).toLocaleString('en-IN')} sq.ft.
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="pt-3 border-t border-[#E6E3DD] dark:border-[#272E34] flex flex-wrap items-center justify-between gap-2.5">
                 <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
@@ -388,7 +471,14 @@ export const FlexCoworkingScreen: React.FC = () => {
                     ? `₹${space.priceOrRent.toLocaleString('en-IN')}/mo`
                     : 'Quote on request'}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openPropertyPage(space)}
+                    className={`min-h-11 px-3 py-2 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932] ${FOCUS_RING}`}
+                  >
+                    View Details
+                  </button>
                   <button
                     type="button"
                     aria-pressed={compareIds.includes(space.id)}
@@ -475,6 +565,23 @@ export const FlexCoworkingScreen: React.FC = () => {
                         {s.priceOrRent && s.priceMode !== 'on-request'
                           ? `₹${s.priceOrRent.toLocaleString('en-IN')}/mo`
                           : 'Quote on request'}
+                      </td>
+                    ))}
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 font-semibold text-[#525A5F] dark:text-[#A5AEB4]">Seating &amp; Rooms</td>
+                  {compareIds
+                    .map((id) => liveFlexSpaces.find((s: PropertyItem) => s.id === id))
+                    .filter((s): s is PropertyItem => Boolean(s))
+                    .map((s) => (
+                      <td key={s.id} className="py-2.5 px-3 text-[#202629] dark:text-[#F5F5F2]">
+                        {[
+                          s.workstations ? `${s.workstations} seats` : null,
+                          s.cabins ? `${s.cabins} cabins` : null,
+                          s.conferenceRooms ? `${s.conferenceRooms} meeting` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Flexible'}
                       </td>
                     ))}
                 </tr>

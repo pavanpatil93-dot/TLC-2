@@ -45,7 +45,27 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
     openProjectPage,
   } = useTlcStore();
 
-  const [tab, setTab] = useState<DirectoryTab>('available');
+  const [tab, setTab] = useState<DirectoryTab>(() => {
+    if (typeof window === 'undefined') return 'available';
+    const path = window.location.pathname.toLowerCase();
+    const paramTab = new URLSearchParams(window.location.search).get('tab');
+    let storedTab: string | null = null;
+    try {
+      storedTab = window.sessionStorage.getItem('tlc.projects.initialTab');
+    } catch {
+      storedTab = null;
+    }
+    return path.startsWith('/developers') || paramTab === 'developers' || storedTab === 'developers'
+      ? 'developers'
+      : 'available';
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.removeItem('tlc.projects.initialTab');
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 

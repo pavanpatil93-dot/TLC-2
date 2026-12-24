@@ -12,6 +12,7 @@ export type ServiceCategory =
   | 'Furniture & Office Equipment'
   | 'Signage & Branding'
   | 'Media & 3D Walkthroughs'
+  | 'Managed Offices & Turnkey Suites'
   | 'Commercial Property Maintenance';
 
 export interface ServiceTrack {
@@ -115,6 +116,13 @@ export const SERVICE_TRACKS: readonly ServiceTrack[] = Object.freeze([
     deliverables: ['Architectural Stills', 'Drone Exterior Shoot', '3D Virtual Tour', 'Floor Plan Visuals'],
   },
   {
+    id: 'track-managed-offices',
+    category: 'Managed Offices & Turnkey Suites',
+    title: 'Managed Offices & Enterprise Workspace Setup',
+    description: 'Dedicated managed office floors, turnkey custom suites, and operator-backed workspace SLAs.',
+    deliverables: ['Seat & Cabin Planning', 'Operator Shortlisting', 'All-Inclusive SLA', 'Move-In Readiness'],
+  },
+  {
     id: 'track-maintenance',
     category: 'Commercial Property Maintenance',
     title: 'Commercial Property Maintenance',
@@ -138,6 +146,7 @@ export const SERVICE_CATEGORIES: readonly ('All' | ServiceCategory)[] = Object.f
   'Furniture & Office Equipment',
   'Signage & Branding',
   'Media & 3D Walkthroughs',
+  'Managed Offices & Turnkey Suites',
   'Commercial Property Maintenance',
 ]);
 
