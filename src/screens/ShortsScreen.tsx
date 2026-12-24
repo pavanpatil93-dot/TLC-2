@@ -137,7 +137,7 @@ export const ShortsScreen: React.FC = () => {
     if (!isStaffModerator || available !== true) return;
     setAdminLoading(true);
     try {
-      const res = await apiRequest<{ items?: AdminShortItem[] }>('/api/admin/shorts?limit=50');
+      const res = await apiRequest<{ items?: AdminShortItem[] }>('/api/admin/shorts?limit=100');
       if (res.ok && Array.isArray(res.data?.items)) {
         setAdminItems(res.data.items);
       }

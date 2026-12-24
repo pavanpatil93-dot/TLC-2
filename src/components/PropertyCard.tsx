@@ -111,8 +111,8 @@ export const PropertyCard: React.FC<PropertyCardProps> = ({
   return (
     <article data-card-kind="property" data-canonical-url={buildPropertySeoPath(property)} className={`group flex h-full min-w-0 flex-col justify-between rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] hover:shadow-sm ${compact ? "focus-within:border-[#E96932]" : ""}`}>
       <div className={isStaff ? '' : compact ? 'flex flex-col' : 'flex flex-col'}>
-        {/* Cover photograph: compact side-by-side mobile discovery */}
-        <div className={`relative w-full bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? (resolvedMedia.gallery.length ? "h-32" : "h-20") : compact ? "aspect-[16/9]" : "aspect-[16/9]"}`}>
+        {/* Cover photograph: standardized 16:9 aspect ratio across public and staff cards */}
+        <div className={`relative w-full aspect-[16/9] bg-[#F4F2EE] dark:bg-[#121619] border-b border-[#ECE9E3] dark:border-[#252C32] overflow-hidden ${isStaff ? 'max-h-40' : ''}`}>
           <PhotoSlider key={property.id} photos={resolvedMedia.gallery} title={property.projectName || property.propertyType} open={openListing}/>
           <CardPhotos property={property} />
 
