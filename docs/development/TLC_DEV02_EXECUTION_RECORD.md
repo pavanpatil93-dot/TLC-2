@@ -477,3 +477,62 @@ None of the 3 mobile dashboard failures are present on `main@7620873`. All 3 occ
 3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits founder-approved migration execution & rights-cleared commercial video seed (`Q033`).
 4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
 
+---
+
+## Run `TLC-DEV02-P012` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P012-20261224`
+- **Base `main` SHA:** `85ac8f9` (`Merge pull request #301 from pavanpatil93-dot/release/tlc-live-release-p002`, which consolidated PR `#298` `TLC-DEV02-P011`, PR `#299` `dev06/final-release-p005` incl. `#297` DEV05 Flex/Shorts/Services & `#294` DEV04 local SEO, and PR `#300` `dev04-p010`)
+- **Live Production Verified (`https://www.theleasingcompany.in/api/health`):** Serving `85ac8f9f98ad609c4f2f8de920d920daf8040a87`, `databaseConnected: true`, `databaseSelect1Ok: true` (`83ms`).
+- **Branch:** `dev02/tlc-dev02-p012-20261224`
+- **Status:** Audited `origin/main` (`85ac8f9`) and `dev06/control-ledger` (`status: idle`), verified live public routes/APIs on `85ac8f9`, fixed `/commercial/:slug` SEO-to-Explore filter hydration and `Land / Plot` public discovery filter parity, repaired PR `#297` Flex Coworking counter/filter-reset/tap-target regressions, linked Services scope `<textarea>` accessibility label, hardened Shorts vertical reel modal `Escape` dismissal + IST date validation + `44px` touch targets, and added Homepage `AI Requirement Match` discovery shortcut.
+
+### Completed Work
+1. **Local SEO `/commercial/:slug` Route Hydration & `Land / Plot` Discovery (`src/utils/publicSearchUrl.ts`, `src/utils/publicPropertySearch.ts`, `src/screens/ExploreScreen.tsx`):**
+   - Added `parseCommercialSeoPath()` in `src/utils/publicSearchUrl.ts` parsing `/commercial/{office|retail-shop|showroom|pre-leased-office}-for-{lease|sale}-in-{locality}-pune` into `{ propertyType, transaction, location }`.
+   - Hydrated `ExploreScreen` initial `publicType`, `txMode`, and `filter.locations` once from `parseCommercialSeoPath(window.location.pathname)` so landing on any of the 70 local commercial SEO pages pre-filters matching Pune inventory cleanly.
+   - Extended `buildPublicSearchIndex` and `publicSearchSuggestions` with `{ includeLandOrPlot?: boolean }` (default `false`) and wired `includeLandOrPlot: !isStaff && publicType === 'Land / Plot'` in `ExploreScreen.tsx` so Commercial Land / Plot rows remain excluded from `'All'`/default discovery while becoming discoverable when the user selects `Land / Plot`.
+2. **Flex Coworking Counter, Filter Reset & Tap Target Fixes (`src/screens/FlexCoworkingScreen.tsx`):**
+   - Fixed the PR `#297` merge regression where the live workspace counter displayed `liveFlexSpaces.length` instead of `combinedDirectoryWorkspaces.length` (missing server-managed `FlexWorkspace` records, `maxBudget`, and `shortlistedOnly`).
+   - Aligned the `Reset Flex Filters` button condition & click handler with `hasActiveFilters` so `maxBudget` and `shortlistedOnly` are properly cleared.
+   - Computed `shortlistedWorkspaceCount` consistently across `allLiveFlexSpaces` + `serverWorkspaces` using `flexShortlist` and `shortlistIds`, and upgraded the card shortlist toggle to `min-h-11 min-w-11`.
+3. **Commercial Services Form Accessibility & Vendor Counter (`src/screens/CommercialServicesScreen.tsx`):**
+   - Bound `scopeField = accessibleField(modalScope, 'service-scope')` to the `Project Scope / Timeline Notes (optional)` `<label>` and `<textarea>` in the quote/RFQ modal.
+   - Surfaced `{filteredVendors.length} verified vendor(s)` alongside the live `15` vetted service track status indicator when verified empaneled vendors match.
+4. **Shorts Vertical Reel Modal Accessibility, IST Date Validation & Touch Targets (`src/features/shorts/ShortsVerticalReelDeck.tsx`):**
+   - Added `Escape` key dismissal and `accessibleField` (`useId()`) label linkage for `Full Name`, `Mobile / WhatsApp`, and `Preferred Site Visit Date` in the reel enquiry modal, plus `Asia/Kolkata` past-date rejection.
+   - Upgraded reel player overlay buttons (`Play`/`Pause`, `Mute`, `Previous`, `Next`, `Share`, `View Building`, `Enquire / Visit`), notification dismiss, and modal close buttons to `min-h-11 min-w-11` (`44px` mobile touch target compliance).
+5. **Homepage AI Requirement Match Shortcut (`src/screens/DashboardScreen.tsx`):**
+   - Added `AI Requirement Match` button in `Property assistance` and `AI requirement matcher` in the footer `Discover` links (`setRoute('matcher')`), preserving the 4-step search cascade and 6-card marketplace grid (`Q025` / §2).
+6. **Regression Coverage (`tests/dev02-p012.test.ts`, `package.json`):**
+   - Added `tests/dev02-p012.test.ts` covering `parseCommercialSeoPath`, `includeLandOrPlot` search/suggestion gating, `ExploreScreen` SEO hydration + Land/Plot wiring, `FlexCoworkingScreen` counter/reset/tap-targets, `CommercialServicesScreen` label linkage + vendor count, `ShortsVerticalReelDeck` modal Escape/IST-date/a11y/44px controls, and `DashboardScreen` AI Matcher shortcuts; wired into `npm run test:dev-handoff`.
+
+### Local & Live Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 88/88, `test:ai` 63/63, `test:dev-handoff` 78/78, `tsc --noEmit`, `vite build` 1754 modules in 17.51s): **263/263 passed**, `0` failures.
+- Extended suites (`tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/gia-backend.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`, `tests/dev4-local-seo.test.ts`, `tests/dev4-public-surface-leak-audit.test.ts`): **163/163 passed**, `0` failures.
+- `npx.cmd tsx scripts/test-public-pagination.mts`: **63/63 assertions passed** (`0` failures).
+- **Live Production Read-Only Verification (`https://www.theleasingcompany.in` @ `85ac8f9`):**
+  - `/api/health` HTTP `200` (`releaseCommit=85ac8f9f98ad609c4f2f8de920d920daf8040a87`, `databaseConnected=true`, `databaseSelect1Ok=true`, `83ms`).
+  - `/`, `/properties`, `/projects`, `/flex`, `/services`, `/shorts`, `/compare`, `/saved`, `/calculators`, `/intelligence`, `/manifest.webmanifest`, `/sw.js`, `/commercial/office-for-lease-in-kharadi-pune`: all HTTP `200`.
+  - `/api/properties/public` HTTP `200`, `/api/projects` HTTP `200`, `/api/public/projects/prj-cp-0197` HTTP `200` (`35` units), `/api/public/shorts/status` HTTP `200`, `/api/public/shorts/reels` HTTP `200` (`2` published reels), `/api/flex/workspaces` HTTP `200` (`0` dedicated), `/api/flex/operators` HTTP `200` (`0`), `/api/services/vendors` HTTP `200` (`0`).
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): not runnable locally (`ModuleNotFoundError: No module named 'playwright'`); queued for GitHub Actions CI on the `TLC-DEV02-P012` PR.
+
+### Segment-Wise Status (`TLC-DEV02-P012`)
+| Segment / Area | Baseline (`P011` pre-deploy) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 100% | **+25%** | `P011` merged & verified live on `85ac8f9` (`/`, `/compare`, `/saved`, `/calculators`, `/intelligence` HTTP 200); `P012` adds `AI Requirement Match` shortcut (queued for P012 PR) |
+| 05 Search, Filters & Discovery | 75% | 100% | **+25%** | `P011` merged & verified live on `85ac8f9` (`/properties`, `/api/properties/public`, `/commercial/...` HTTP 200); `P012` adds `/commercial/:slug` SPA filter hydration & `Land / Plot` discovery fix |
+| 03/04 Property & Project Pages (UI) | 75% | 100% | **+25%** | `P011` merged & verified live on `85ac8f9` (`/projects`, `/api/projects`, `/api/public/projects/prj-cp-0197` 35 units HTTP 200) |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier | `/manifest.webmanifest` & `/sw.js` HTTP 200 live on `85ac8f9`; PWA 72/72 pass; physical-device install & P012 mobile CI checks pending |
+| 13 Shorts & Reels | 50% | 75% | **+25%** | PR `#297` deployed live on `85ac8f9` (`/shorts`, `/api/public/shorts/status`, `/api/public/shorts/reels` with `2` live playable reels); `P012` adds Escape/IST-date/44px tap targets; `100%` awaits Q033 200-video rights-cleared content |
+| 14 Flex Coworking | 75% | 75% | +0% tier | `/flex` & `/api/flex/workspaces` HTTP 200 live (`0` dedicated spaces seeded yet); `P012` fixes PR `#297` counter/reset/shortlist/tap-target regressions; operator self-serve availability calendar & seeded operators pending |
+| 19 Map Intelligence / Geo Discovery | 75% | 75% | +0% tier | Split list/map, ~500m pins, corridor summary & recorded asset mix live on `85ac8f9`; P3 evidence-based transit/heatmap layers pending |
+| 20 Services Marketplace | 75% | 75% | +0% tier | `/services` & `/api/services/vendors` HTTP 200 live (`15` CRM tracks, `0` vendors seeded yet); `P012` fixes scope label linkage & vendor count; vendor quotation/order lifecycle & seeded vendors pending |
+
+### Pending Work, Blockers & Next Action
+1. **Review & Merge `TLC-DEV02-P012` PR (DEV06/Operator):** Confirm all GitHub Actions checks (including mobile Playwright suites) pass on `dev02/tlc-dev02-p012-20261224`, merge cleanly into `main`, and close superseded open PR `#217` (`dev2/auto-cycle`).
+2. **Physical-Device PWA & Mobile Smoke:** Verify standalone PWA install/logout on physical Android/iOS devices (`Segment 12`: `75% -> 100%`) and verify `P012` changes after next Render promotion.
+3. **Content & Marketplace Seeding Blockers (`Segments 13, 14, 20`):** Seed rights-cleared commercial reels toward Q033 (`2` of `200` live), register verified coworking operators/workspaces in Flex Desk, and empanel verified service vendors in Commercial Services.
+4. **Post-P0 Blueprint Roadmap (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor order/review/settlement workflow (payment gateway stays disabled until compliance review).
+
+

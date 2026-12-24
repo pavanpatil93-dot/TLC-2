@@ -138,6 +138,7 @@ export const CommercialServicesScreen: React.FC = () => {
   const companyField = accessibleField(modalScope, 'service-company', { required: true });
   const phoneField = accessibleField(modalScope, 'service-phone', { required: true });
   const areaField = accessibleField(modalScope, 'service-area');
+  const scopeField = accessibleField(modalScope, 'service-scope');
   const propertyField = accessibleField(modalScope, 'service-property');
 
   const mayEnquire = canStartEnquiry(isAuthenticated, activeAccount.status, activeAccount.role);
@@ -806,6 +807,7 @@ export const CommercialServicesScreen: React.FC = () => {
         <div className="mt-3 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] flex flex-wrap items-center justify-between gap-2 text-xs">
           <span role="status" aria-live="polite" className="text-[#525A5F] dark:text-[#A5AEB4]">
             Showing <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{tracks.length}</strong> of {SERVICE_TRACKS.length} vetted service tracks
+            {filteredVendors.length > 0 ? ` · ${filteredVendors.length} verified vendor${filteredVendors.length === 1 ? '' : 's'}` : ''}
           </span>
           {(category !== 'All' || city !== 'All' || query.trim() !== '') && (
             <button
@@ -1108,10 +1110,11 @@ export const CommercialServicesScreen: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...scopeField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Project Scope / Timeline Notes (optional)
                 </label>
                 <textarea
+                  {...scopeField.controlProps}
                   rows={2}
                   value={scopeNotes}
                   onChange={(e) => setScopeNotes(e.target.value)}
