@@ -493,6 +493,11 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                             Live
                           </span>
                         )}
+                        {!isArchived && roleCategory !== 'admin' && liveEntry?.isLive === false && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F4F2EE] text-[#646D72] dark:bg-[#20272C] dark:text-[#9AA3A8]">
+                            Not live
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">
                         {item.location} ·{' '}

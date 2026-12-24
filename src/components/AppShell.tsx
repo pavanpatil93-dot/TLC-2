@@ -548,7 +548,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         : activeAccount.role === UserRole.DEVELOPER
           ? 'Post Unit Stock'
           : effectiveRole === 'broker'
-            ? 'Post Property'
+            ? 'List a Property'
             : 'List Property Free';
 
   // Only mounted, permitted destinations; posting remains a separate action.
