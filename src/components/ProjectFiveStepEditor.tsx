@@ -1786,8 +1786,23 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {projectMedia.map((m) => (
-                      <div key={m.id} className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] overflow-hidden bg-[#F8F7F4] dark:bg-[#121619]">
-                        <img src={m.url} alt={`${project.officialName} ${m.category}`} className="w-full h-36 object-cover" />
+                      <div
+                        key={m.id}
+                        className={`rounded-xl border overflow-hidden bg-white dark:bg-[#171C20] ${
+                          m.isProjectCover
+                            ? 'border-[#E96932]'
+                            : 'border-[#E6E3DD] dark:border-[#272E34]'
+                        }`}
+                      >
+                        <div className="relative aspect-[16/9] bg-[#F4F2EE] dark:bg-[#121619] overflow-hidden">
+                          <img
+                            src={m.url}
+                            alt={`${project.officialName} ${m.category}`}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
                         <div className="p-2.5 space-y-2 text-xs">
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-semibold truncate">{m.category}</span>
