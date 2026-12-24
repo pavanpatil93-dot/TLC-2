@@ -60,7 +60,7 @@ eq(screen.split('isStaff ? onOpenProperty(p) : openPropertyPage(p)').length - 1,
 eq(card.includes('openPropertyPage(property)'), true, 'grid canonical routing wiring');
 eq(screen.includes('formatRateForBasis(p, AreaRateBasis.BUILT_UP, false)'), true, 'table built-up PSF wiring');
 eq(card.includes("property.portfolio === 'Commercial' ? AreaRateBasis.BUILT_UP"), true, 'card built-up PSF wiring');
-eq(store.includes('/properties/\x24{encodeURIComponent(slug.toLowerCase())}'), true, 'canonical URL wiring');
+eq(store.includes('/property/${encodeURIComponent(seoSlug)}'), true, 'canonical URL wiring');
 
 import { comparisonSelection, comparisonEconomics, comparisonRows, comparisonShareMessage } from '../src/utils/propertyComparison.ts';
 import { uniqueShortlistInventory } from '../src/utils/publicShortlist.ts';

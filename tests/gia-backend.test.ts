@@ -16,10 +16,10 @@ for (const alias of [project.id, 'gera-imperium-alpha', 'gera-imperium-alpha-kha
   test('canonical lookup: ' + alias, () => assert.equal(findProjectBySlugOrId([project], alias)?.id, project.id));
   test('standard commercial project metadata: ' + alias, async () => {
     const meta = await buildOgMetadataForRoutePath('/projects/' + alias, req, config, db, sheet);
-    assert.equal(meta?.canonicalUrl, 'https://www.theleasingcompany.in/projects/' + project.id);
+    assert.equal(meta?.canonicalUrl, 'https://www.theleasingcompany.in/projects/gera-imperium-alpha-kharadi');
     assert.match(meta?.title ?? '', /Gera Imperium Alpha/);
     assert.doesNotMatch(meta?.title + ' ' + meta?.description, /exclusive|mandate/i);
-    assert.ok(meta?.imageUrl.endsWith('/' + project.id));
+    assert.ok(meta?.imageUrl.endsWith('/gera-imperium-alpha-kharadi'));
   });
 }
 test('unapproved GIA cover falls back to TLC brand', async () => {
@@ -209,7 +209,7 @@ test('route preview replaces multiline shell metadata and never claims unmeasure
 test('property alias shares canonical cover endpoint, not internal database identifier',async()=>{
   const repo={...db,getPropertyByIdOrCode:async()=>listing};
   const meta=await buildOgMetadataForRoutePath('/properties/fixture',req,config,repo,sheet);
-  assert.equal(meta?.canonicalUrl,'https://www.theleasingcompany.in/properties/cp-fixture');
+  assert.equal(meta?.canonicalUrl,'https://www.theleasingcompany.in/property/gera-imperium-alpha-office-for-lease-kharadi-cp-fixture');
   assert.equal(meta?.imageUrl,'https://www.theleasingcompany.in/api/og/image/property/cp-fixture');
   assert.doesNotMatch(JSON.stringify(meta),/PRIVATE_/);
 });
@@ -276,8 +276,8 @@ test('technical SEO meta/noindex rules distinguish public indexable pages from p
   }
 
   const xml = await sitemap(repoWithNonPublic);
-  assert.ok(xml.includes('/projects/' + project.id));
-  assert.ok(xml.includes('/properties/cp-fixture'));
+  assert.ok(xml.includes('/projects/gera-imperium-alpha-kharadi'));
+  assert.ok(xml.includes('/property/gera-imperium-alpha-office-for-lease-kharadi-cp-fixture'));
   assert.ok(xml.includes('/shorts'));
   assert.ok(!xml.includes('prj-archived'));
   assert.ok(!xml.includes('prj-pending'));

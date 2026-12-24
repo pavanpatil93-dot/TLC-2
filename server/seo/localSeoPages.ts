@@ -1,10 +1,12 @@
 import { InventoryTab, type DirectoryProject, type PropertyItem } from '../../src/types/tlc.js';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty, resolveStandardTransactionType } from '../../src/utils/calculations.js';
 import { isPricePrivate } from '../../src/utils/publicPrice.js';
+import { buildPropertySeoPath } from '../../src/utils/seoUrls.js';
 import { escapeHtmlAttr, injectOgMetaIntoHtml, type OgPageMetadata } from '../og.js';
 import { isVerifiedPublicAvailable, projectPublicProperty } from '../projections.js';
 import {
   ASSET_TYPE_LABELS,
+  buildCanonicalDirectoryPath,
   LOCALITY_SEO_CONTENT,
   normalizeLocalityToSeoSlug,
   SEO_ASSET_TYPES,
@@ -53,8 +55,8 @@ export interface LocalSeoPageData {
 
 function matchesAssetType(property: PropertyItem, assetType: SeoAssetTypeSlug): boolean {
   const typeText = `${property.propertyType || ''} ${property.subType || ''} ${property.tab || ''}`.toLowerCase();
-  if (assetType === 'pre-leased-office') {
-    return property.tab === InventoryTab.PRE_LEASED || /pre-leased|preleased/i.test(property.transactionType || '') || /office/i.test(typeText);
+  if (assetType === 'pre-leased-properties') {
+    return property.tab === InventoryTab.PRE_LEASED || /pre[\s-]*leased/i.test(property.transactionType || '') || /pre[\s-]*leased/i.test(typeText);
   }
   if (assetType === 'office') {
     return /office|it|coworking|flex/i.test(typeText) && !/retail|shop|showroom/i.test(typeText);
@@ -70,7 +72,7 @@ function matchesAssetType(property: PropertyItem, assetType: SeoAssetTypeSlug): 
 
 function matchesTransaction(property: PropertyItem, route: ParsedCommercialSeoRoute): boolean {
   const std = resolveStandardTransactionType(property.transactionType, property.tab);
-  if (route.assetType === 'pre-leased-office') {
+  if (route.assetType === 'pre-leased-properties') {
     return std === 'Pre-Leased Sale' || property.tab === InventoryTab.PRE_LEASED;
   }
   if (route.transaction === 'lease') return std === 'Lease';
@@ -86,11 +88,14 @@ export function buildLocalSeoPageData(
   const assetMeta = ASSET_TYPE_LABELS[route.assetType];
   const txMeta = TRANSACTION_LABELS[route.transaction];
   const canonicalUrl = `${CANONICAL_ORIGIN}${route.canonicalPath}`;
+  const isCityWide = route.locality === 'pune';
 
   const matched = allProperties.filter((p) => {
     if (!isVerifiedPublicAvailable(p) || p.portfolio !== 'Commercial') return false;
-    const locSlug = normalizeLocalityToSeoSlug(p.location);
-    if (locSlug !== route.locality) return false;
+    if (!isCityWide) {
+      const locSlug = normalizeLocalityToSeoSlug(p.location);
+      if (locSlug !== route.locality) return false;
+    }
     if (!matchesAssetType(p, route.assetType)) return false;
     if (!matchesTransaction(p, route)) return false;
     return true;
@@ -113,15 +118,15 @@ export function buildLocalSeoPageData(
         psfLabel = `₹${Math.round(rate).toLocaleString('en-IN')}/sq.ft (Built-up)`;
       }
     }
-    const code = (p.propertyCode || p.id).trim().toLowerCase();
+    const locDisplay = scrubPublicPlaceholder(p.location) || profile.displayName;
     return {
       code: (p.propertyCode || p.id).trim(),
-      url: `/properties/${encodeURIComponent(code)}`,
-      title: scrubPublicPlaceholder(`${p.projectName || profile.displayName} · ${p.propertyType || assetMeta.filterValue}`),
-      projectName: scrubPublicPlaceholder(p.projectName) || `${profile.displayName} Commercial`,
-      location: profile.displayName,
+      url: buildPropertySeoPath(p),
+      title: scrubPublicPlaceholder(`${p.projectName || locDisplay} · ${p.propertyType || assetMeta.filterValue}`),
+      projectName: scrubPublicPlaceholder(p.projectName) || `${locDisplay} Commercial`,
+      location: locDisplay,
       propertyType: scrubPublicPlaceholder(p.propertyType) || assetMeta.filterValue,
-      transaction: txMeta.label,
+      transaction: route.assetType === 'pre-leased-properties' ? 'Pre-Leased Sale' : txMeta.label,
       carpetAreaSqFt: carpet,
       builtUpAreaSqFt: builtUp,
       furnishing: scrubPublicPlaceholder(p.furnishing),
@@ -142,7 +147,7 @@ export function buildLocalSeoPageData(
 
   const slugMap = buildProjectSlugMap(allProjects);
   const relatedProjects = allProjects
-    .filter((prj) => isProjectSeoEligible(prj) && normalizeLocalityToSeoSlug(prj.locality) === route.locality)
+    .filter((prj) => isProjectSeoEligible(prj) && (isCityWide || normalizeLocalityToSeoSlug(prj.locality) === route.locality))
     .slice(0, 6)
     .map((prj) => ({
       name: scrubPublicPlaceholder(prj.officialName),
@@ -153,28 +158,39 @@ export function buildLocalSeoPageData(
   const relatedLinks: Array<{ label: string; url: string }> = [];
   for (const at of SEO_ASSET_TYPES) {
     if (at === route.assetType) continue;
-    const tx = at === 'pre-leased-office' ? 'sale' : route.transaction;
+    const tx = at === 'pre-leased-properties' ? 'sale' : route.transaction;
+    const labelSuffix = isCityWide ? 'in Pune' : `in ${profile.displayName}`;
+    const actionText = at === 'pre-leased-properties' ? '' : ` for ${TRANSACTION_LABELS[tx].label}`;
     relatedLinks.push({
-      label: `${ASSET_TYPE_LABELS[at].plural} for ${TRANSACTION_LABELS[tx].label} in ${profile.displayName}`,
-      url: `/commercial/${at}-for-${tx}-in-${route.locality}-pune`,
+      label: `${ASSET_TYPE_LABELS[at].plural}${actionText} ${labelSuffix}`,
+      url: buildCanonicalDirectoryPath(at, tx, route.locality),
     });
   }
-  for (const loc of SEO_LOCALITIES.slice(0, 5)) {
+  for (const loc of SEO_LOCALITIES.slice(0, 6)) {
     if (loc === route.locality) continue;
+    const actionText = route.assetType === 'pre-leased-properties' ? '' : ` for ${txMeta.label}`;
     relatedLinks.push({
-      label: `${assetMeta.plural} for ${txMeta.label} in ${LOCALITY_SEO_CONTENT[loc].displayName}`,
-      url: `/commercial/${route.assetType}-for-${route.transaction}-in-${loc}-pune`,
+      label: `${assetMeta.plural}${actionText} in ${LOCALITY_SEO_CONTENT[loc].displayName}`,
+      url: buildCanonicalDirectoryPath(route.assetType, route.transaction, loc),
     });
   }
 
   const availableCount = matched.length;
   const indexable = availableCount > 0;
   const robots: 'index, follow' | 'noindex, follow' = indexable ? 'index, follow' : 'noindex, follow';
-  const h1 = `${assetMeta.plural} for ${txMeta.label} in ${profile.displayName}, Pune`;
+  const locHeading = isCityWide ? 'Pune' : `${profile.displayName}, Pune`;
+  const h1 =
+    route.assetType === 'pre-leased-properties'
+      ? `${assetMeta.plural} in ${locHeading}`
+      : `${assetMeta.plural} for ${txMeta.label} in ${locHeading}`;
   const title = `${h1} | The Leasing Company`;
+  const actionPhrase =
+    route.assetType === 'pre-leased-properties'
+      ? `${assetMeta.plural.toLowerCase()}`
+      : `${assetMeta.plural.toLowerCase()} for ${txMeta.label.toLowerCase()}`;
   const description = indexable
-    ? `Explore ${availableCount} verified ${assetMeta.plural.toLowerCase()} for ${txMeta.label.toLowerCase()} in ${profile.displayName}, Pune.${psfRangeLabel ? ` Verified asking range: ${psfRangeLabel}.` : ''} Compare built-up areas, specs, and schedule a visit.`
-    : `View ${assetMeta.plural.toLowerCase()} for ${txMeta.label.toLowerCase()} in ${profile.displayName}, Pune. Submit a commercial requirement to receive verified off-market and upcoming options from The Leasing Company.`;
+    ? `Explore ${availableCount} verified ${actionPhrase} in ${locHeading}.${psfRangeLabel ? ` Verified asking range: ${psfRangeLabel}.` : ''} Compare built-up areas, specs, and schedule a visit.`
+    : `View ${actionPhrase} in ${locHeading}. Submit a commercial requirement to receive verified off-market and upcoming options from The Leasing Company.`;
 
   const breadcrumbLd = {
     '@context': 'https://schema.org',
@@ -255,7 +271,7 @@ export function renderLocalSeoHtml(baseHtml: string, data: LocalSeoPageData): st
         `</article>`
       )).join('')
     : `<div style="border:1px solid #E6E3DD;border-radius:12px;padding:16px;background:#FAF8F5;">` +
-      `<p style="margin:0 0 8px;">No active verified ${escapeHtmlAttr(ASSET_TYPE_LABELS[data.route.assetType].plural.toLowerCase())} are currently listed for ${escapeHtmlAttr(data.route.transaction)} in ${escapeHtmlAttr(LOCALITY_SEO_CONTENT[data.route.locality].displayName)}.</p>` +
+      `<p style="margin:0 0 8px;">No active verified ${escapeHtmlAttr(ASSET_TYPE_LABELS[data.route.assetType].plural.toLowerCase())} are currently listed${data.route.assetType === 'pre-leased-properties' ? '' : ` for ${escapeHtmlAttr(data.route.transaction)}`} in ${escapeHtmlAttr(LOCALITY_SEO_CONTENT[data.route.locality].displayName)}.</p>` +
       `<a href="/properties">Explore all verified Pune commercial listings</a>` +
       `</div>`;
 

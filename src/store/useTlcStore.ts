@@ -102,6 +102,16 @@ import {
 } from '../lib/apiClient';
 
 import { parseAuthCallback } from '../lib/authCallback';
+import {
+  buildDirectorySeoPath,
+  buildPropertySeoSlug,
+  buildSingleProjectSeoSlug,
+  findPropertyInListBySlugOrCode,
+  parseDirectorySeoPath,
+  slugifySeoToken,
+  type DirectoryCategorySlug,
+  type ParsedDirectorySeoPath,
+} from '../utils/seoUrls';
 
 const UI_PREFS_STORAGE_KEY = 'tlc_ui_prefs_v2';
 const ACTIVE_REFERRAL_STORAGE_KEY = 'tlc_active_referral_v1';
@@ -128,21 +138,23 @@ function parseBrowserLocationState(): {
   route: AppRoute;
   propertySlug: string | null;
   projectSlug: string | null;
+  directoryRoute: ParsedDirectorySeoPath | null;
   urlRef: string | null;
 } {
   if (typeof window === 'undefined') {
-    return { route: 'dashboard', propertySlug: null, projectSlug: null, urlRef: null };
+    return { route: 'dashboard', propertySlug: null, projectSlug: null, directoryRoute: null, urlRef: null };
   }
   const pathname = window.location.pathname || '/';
   const params = new URLSearchParams(window.location.search || '');
   const urlRef = params.get('ref')?.trim() || null;
 
-  const propMatch = pathname.match(/^\/properties\/([^/?#]+)/i);
+  const propMatch = pathname.match(/^\/propert(?:y|ies)\/([^/?#]+)/i);
   if (propMatch?.[1]) {
     return {
       route: 'property-detail',
       propertySlug: decodeURIComponent(propMatch[1]).trim(),
       projectSlug: null,
+      directoryRoute: null,
       urlRef,
     };
   }
@@ -153,13 +165,25 @@ function parseBrowserLocationState(): {
       route: 'project-detail',
       propertySlug: null,
       projectSlug: decodeURIComponent(projMatch[1]).trim(),
+      directoryRoute: null,
+      urlRef,
+    };
+  }
+
+  const directoryRoute = parseDirectorySeoPath(pathname);
+  if (directoryRoute) {
+    return {
+      route: 'explore',
+      propertySlug: null,
+      projectSlug: null,
+      directoryRoute,
       urlRef,
     };
   }
 
   const page = pathname.replace(/\/$/, '').toLowerCase();
   const route =
-    page === '/properties' || page.startsWith('/commercial/')
+    page === '/properties' || page === '/property' || page.startsWith('/commercial/')
       ? 'explore'
       : page === '/projects' || page === '/developers'
         ? 'projects'
@@ -182,7 +206,7 @@ function parseBrowserLocationState(): {
                       : page === '/intelligence'
                         ? 'pune-intel'
                         : 'dashboard';
-  return { route, propertySlug: null, projectSlug: null, urlRef };
+  return { route, propertySlug: null, projectSlug: null, directoryRoute: null, urlRef };
 }
 
 export interface ProjectDirectoryStats {
@@ -325,6 +349,7 @@ interface TlcContextValue {
   selectedProjectSlug: string | null;
   openPropertyPage: (propertyOrCode: PropertyItem | string) => void;
   openProjectPage: (projectOrId: DirectoryProject | string) => void;
+  openDirectoryPage: (categorySlug: DirectoryCategorySlug, locationSlug?: string) => void;
   activeReferral: VerifiedReferralAttribution | null;
   myReferralToken: string | null;
   theme: 'light' | 'dark';
@@ -664,7 +689,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [activeReferral, setActiveReferral] = useState<VerifiedReferralAttribution | null>(null);
   const [myReferralToken, setMyReferralToken] = useState<string | null>(null);
-  const [filter, setFilter] = useState<SmartFilterCriteria>(DEFAULT_FILTER);
+  const [filter, setFilter] = useState<SmartFilterCriteria>(() => {
+    if (!initialLocation.directoryRoute) return DEFAULT_FILTER;
+    const dir = initialLocation.directoryRoute;
+    return {
+      ...DEFAULT_FILTER,
+      portfolio: 'Commercial',
+      tab: dir.tabFilter,
+      areaBasis: AreaRateBasis.BUILT_UP,
+      locations: dir.locationSlug === 'pune' ? [] : [dir.locationLabel],
+    };
+  });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -707,13 +742,23 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Sync browser back/forward navigation for shareable property/project URLs
+  // Sync browser back/forward navigation for shareable property/project/directory URLs
   useEffect(() => {
     const handlePopState = () => {
       const parsed = parseBrowserLocationState();
       setRouteRaw(parsed.route);
       setSelectedPropertySlug(parsed.propertySlug);
       setSelectedProjectSlug(parsed.projectSlug);
+      if (parsed.directoryRoute) {
+        const dir = parsed.directoryRoute;
+        setFilter({
+          ...DEFAULT_FILTER,
+          portfolio: 'Commercial',
+          tab: dir.tabFilter,
+          areaBasis: AreaRateBasis.BUILT_UP,
+          locations: dir.locationSlug === 'pune' ? [] : [dir.locationLabel],
+        });
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -818,7 +863,10 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects|project-admin|tlc-connect|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname)) {
+    if (
+      /^\/(property|properties|projects|project-admin|tlc-connect|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname) ||
+      parseDirectorySeoPath(window.location.pathname) !== null
+    ) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -827,12 +875,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const openPropertyPage = (propertyOrCode: PropertyItem | string) => {
-    const slug =
+    const matched =
+      typeof propertyOrCode === 'string'
+        ? findPropertyInListBySlugOrCode(state.properties, propertyOrCode)
+        : propertyOrCode;
+    const rawKey =
       typeof propertyOrCode === 'string'
         ? propertyOrCode.trim()
         : (propertyOrCode.propertyCode || propertyOrCode.id).trim();
-    if (!slug) return;
-    setSelectedPropertySlug(slug);
+    if (!rawKey) return;
+    const seoSlug = matched
+      ? buildPropertySeoSlug(matched)
+      : slugifySeoToken(rawKey, 180) || rawKey.toLowerCase();
+    const lookupKey = matched
+      ? (matched.propertyCode || matched.id).trim()
+      : rawKey;
+    setSelectedPropertySlug(lookupKey);
     setSelectedProjectSlug(null);
     setRouteRaw('property-detail');
     if (typeof window !== 'undefined') {
@@ -842,17 +900,28 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.history.pushState(
         null,
         '',
-        `/properties/${encodeURIComponent(slug.toLowerCase())}${refQuery}`
+        `/property/${encodeURIComponent(seoSlug)}${refQuery}`
       );
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
   const openProjectPage = (projectOrId: DirectoryProject | string) => {
-    const slug =
+    const matched =
+      typeof projectOrId === 'string'
+        ? state.projects.find(
+            (p) =>
+              p.id.trim().toLowerCase() === projectOrId.trim().toLowerCase() ||
+              buildSingleProjectSeoSlug(p) === slugifySeoToken(projectOrId, 96)
+          ) ?? null
+        : projectOrId;
+    const rawKey =
       typeof projectOrId === 'string' ? projectOrId.trim() : projectOrId.id.trim();
-    if (!slug) return;
-    setSelectedProjectSlug(slug);
+    if (!rawKey) return;
+    const seoSlug = matched
+      ? buildSingleProjectSeoSlug(matched)
+      : slugifySeoToken(rawKey, 96) || rawKey.toLowerCase();
+    setSelectedProjectSlug(matched ? matched.id : rawKey);
     setSelectedPropertySlug(null);
     setRouteRaw('project-detail');
     if (typeof window !== 'undefined') {
@@ -862,8 +931,33 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.history.pushState(
         null,
         '',
-        `/projects/${encodeURIComponent(slug)}${refQuery}`
+        `/projects/${encodeURIComponent(seoSlug)}${refQuery}`
       );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const openDirectoryPage = (categorySlug: DirectoryCategorySlug, locationSlug = 'pune') => {
+    const path = buildDirectorySeoPath(categorySlug, locationSlug);
+    const parsed = parseDirectorySeoPath(path);
+    setSelectedPropertySlug(null);
+    setSelectedProjectSlug(null);
+    if (parsed) {
+      setFilter({
+        ...DEFAULT_FILTER,
+        portfolio: 'Commercial',
+        tab: parsed.tabFilter,
+        areaBasis: AreaRateBasis.BUILT_UP,
+        locations: parsed.locationSlug === 'pune' ? [] : [parsed.locationLabel],
+      });
+    }
+    setRouteRaw('explore');
+    if (typeof window !== 'undefined') {
+      const refQuery = activeReferral?.refToken
+        ? `?ref=${encodeURIComponent(activeReferral.refToken)}`
+        : '';
+      window.history.pushState(null, '', `${path}${refQuery}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
@@ -3294,6 +3388,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectedProjectSlug,
         openPropertyPage,
         openProjectPage,
+        openDirectoryPage,
         activeReferral,
         myReferralToken,
         theme: state.theme,
