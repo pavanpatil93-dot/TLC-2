@@ -76,6 +76,7 @@ import {
   suggestScopeForCategory,
 } from '../utils/projectMedia';
 import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminPanel';
+import { PropertyMediaCard } from '../components/PropertyMediaCard';
 import { useTlcStore } from '../store/useTlcStore';
 import {
   COMMERCIAL_ASSET_CATEGORIES,
@@ -1545,13 +1546,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           />
           <section aria-label="Property posting method" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs">
-              <strong className="text-[#202629] dark:text-[#F5F5F2]">Posting Method:</strong>{' '}
+              <strong className="text-[#202629] dark:text-[#F5F5F2]">
+                {editingId ? `Editing ${propertyCode} · ` : ''}Posting Method:
+              </strong>{' '}
               <span className="text-[#646D72] dark:text-[#9AA3A8]">
                 {postingMethod === 'quick'
                   ? 'Quick Post (essential fields)'
                   : postingMethod === 'smart'
                     ? 'AI Smart Post (paste text to auto-fill)'
-                    : 'Detailed Listing (full specs & terms)'}
+                    : 'Detailed Post (full specs & terms)'}
               </span>
             </div>
             <div role="group" aria-label="Select posting method" className="flex flex-wrap gap-1.5">
@@ -1559,7 +1562,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 [
                   ['quick', 'Quick Post'],
                   ['smart', 'AI Smart Post'],
-                  ['detailed', 'Detailed Listing'],
+                  ['detailed', 'Detailed Post'],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -1610,7 +1613,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   onClick={() => setPostingMethod('detailed')}
                   className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
                 >
-                  Switch to Detailed Listing
+                  Switch to Detailed Post
                 </button>
               </div>
             </section>
@@ -2594,200 +2597,72 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {mediaItems.map((m, idx) => (
-                    <div
+                    <PropertyMediaCard
                       key={m.id}
-                      draggable={!mediaUploading}
-                      onDragStart={() => setDraggedPhotoIdx(idx)}
-                      onDragOver={(e) => {
-                        if (draggedPhotoIdx == null || draggedPhotoIdx === idx) return;
-                        e.preventDefault();
-                        setDragOverPhotoIdx(idx);
+                      media={m}
+                      index={idx}
+                      total={mediaItems.length}
+                      categories={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap((g) => [...g.categories])}
+                      towerName={towerName}
+                      projectName={projectName}
+                      unitNumber={unitNumber}
+                      disabled={mediaUploading}
+                      canApprove={canApprovePublish(activeAccount.role)}
+                      isDragOver={dragOverPhotoIdx === idx}
+                      onDragStart={(i) => setDraggedPhotoIdx(i)}
+                      onDragOver={(i) => {
+                        if (draggedPhotoIdx == null || draggedPhotoIdx === i) return;
+                        setDragOverPhotoIdx(i);
                       }}
-                      onDragLeave={() => setDragOverPhotoIdx((cur) => (cur === idx ? null : cur))}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        if (draggedPhotoIdx != null && draggedPhotoIdx !== idx) {
-                          reorderMediaByIndex(draggedPhotoIdx, idx);
+                      onDrop={(i) => {
+                        if (draggedPhotoIdx != null && draggedPhotoIdx !== i) {
+                          reorderMediaByIndex(draggedPhotoIdx, i);
                         }
                         setDraggedPhotoIdx(null);
                         setDragOverPhotoIdx(null);
                       }}
-                      onDragEnd={() => {
-                        setDraggedPhotoIdx(null);
-                        setDragOverPhotoIdx(null);
-                      }}
-                      className={`rounded-lg border overflow-hidden bg-[#F8F7F4] dark:bg-[#121619] transition-all ${
-                        dragOverPhotoIdx === idx
-                          ? 'border-[#E96932] ring-2 ring-[#E96932]/40'
-                          : 'border-[#E6E3DD] dark:border-[#272E34]'
-                      }`}
-                    >
-                      <div className="relative aspect-video sm:aspect-auto sm:h-36 bg-[#ECE9E3] dark:bg-[#20272C]">
-                        <img
-                          src={m.url}
-                          alt={m.caption || `${projectName || 'Property'} ${m.category}`}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute top-2 left-2 flex items-center gap-1">
-                          <span
-                            title="Drag to reorder"
-                            className="p-0.5 rounded bg-black/70 text-white cursor-grab active:cursor-grabbing"
-                          >
-                            <GripVertical className="w-3 h-3" />
-                          </span>
-                          {idx === 0 && (
-                            <span className="px-2 py-0.5 rounded bg-[#E96932] text-[#121619] text-[10px] font-bold">
-                              SELECTED COVER
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          className={`absolute top-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                            m.scope === 'PROJECT'
-                              ? 'bg-[#B84514] text-white'
-                              : m.scope === 'TOWER'
-                                ? 'bg-[#1D4ED8] text-white'
-                                : 'bg-[#15803D] text-white'
-                          }`}
-                        >
-                          {m.scope || 'UNIT'}
-                        </span>
-                        <span
-                          className={`absolute bottom-2 left-2 px-1.5 py-0.5 rounded text-[9px] font-semibold ${
-                            m.approvedForPublic
-                              ? 'bg-[#16A34A]/90 text-white'
-                              : 'bg-black/75 text-[#FCD34D]'
-                          }`}
-                        >
-                          {m.approvalStatus || (m.approvedForPublic ? 'Approved' : 'Pending Review')}
-                        </span>
-                        {m.sizeBytes && (
-                          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-mono-num">
-                            {Math.max(1, Math.round(m.sizeBytes / 1024))} KB
-                          </span>
-                        )}
-                      </div>
-                      <div className="p-2.5 space-y-2">
-                        <input
-                          type="text"
-                          value={m.caption || ''}
-                          placeholder="Add photo caption (optional)..."
-                          onChange={(e) =>
-                            setMediaItems((prev) =>
-                              prev.map((x) =>
-                                x.id === m.id ? { ...x, caption: e.target.value } : x
-                              )
+                      onUpdate={(id, patch) =>
+                        setMediaItems((prev) =>
+                          prev.map((x) => {
+                            if (x.id !== id) return x;
+                            const nextCat = patch.category ?? x.category;
+                            const nextScope =
+                              patch.scope ?? (patch.category ? suggestScopeForCategory(nextCat) : x.scope);
+                            return { ...x, ...patch, category: nextCat, scope: nextScope };
+                          })
+                        )
+                      }
+                      onReplaceFile={async (id, file) => {
+                        try {
+                          const compressed = await compressImageFileToDataUrl(file);
+                          setMediaItems((prev) =>
+                            prev.map((x) =>
+                              x.id === id
+                                ? {
+                                    ...x,
+                                    url: compressed.url,
+                                    sizeBytes: compressed.sizeBytes,
+                                    approvedForPublic: false,
+                                    approvalStatus: 'Pending Review',
+                                  }
+                                : x
                             )
-                          }
-                          className="w-full min-h-11 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-2 text-base sm:text-xs"
-                        />
-                        <div className="min-w-0">
-                          <details><summary className="cursor-pointer min-h-11 rounded-lg border px-2 py-3 font-semibold">{m.category} · {m.scope||'UNIT'}</summary>
-                            <Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={m.category} choose={category=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,category:category as MediaCategory,scope:suggestScopeForCategory(category as MediaCategory)}:x))}/>
-                            <Choices label="Photo scope" options={['UNIT','TOWER','PROJECT']} value={m.scope||'UNIT'} choose={scope=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,scope:scope as MediaScope}:x))}/>
-                          </details>
-
-                        </div>
-
-                        <div className="flex items-center justify-between gap-1 text-[11px]">
-                          <span className="text-[#646D72] dark:text-[#9AA3A8] truncate">
-                            {m.scope === 'TOWER'
-                              ? `Tower: ${m.towerName || towerName || 'Not recorded'}`
-                              : m.scope === 'PROJECT'
-                                ? `Project: ${projectName || 'Shared'}`
-                                : `Unit: ${unitNumber || 'Exclusive'}`}
-                          </span>
-                          {canApprovePublish(activeAccount.role) ? (
-                            <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer shrink-0">
-                              <input
-                                type="checkbox"
-                                checked={m.approvedForPublic}
-                                onChange={(e) =>
-                                  setMediaItems((prev) =>
-                                    prev.map((x) =>
-                                      x.id === m.id
-                                        ? {
-                                            ...x,
-                                            approvedForPublic: e.target.checked,
-                                            approvalStatus: e.target.checked
-                                              ? 'Approved'
-                                              : 'Pending Review',
-                                          }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="accent-[#16A34A]"
-                              />
-                              <span>Sharing permitted — approve photo</span>
-                            </label>
-                          ) : (
-                            <span className="text-[10px] text-[#B45309] dark:text-[#FCD34D] shrink-0">
-                              Admin Approval Req.
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-[#E6E3DD] dark:border-[#272E34]">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => moveMedia(idx, -1)}
-                              disabled={mediaUploading || idx === 0}
-                              aria-label="Move photo left"
-                              className="min-h-11 min-w-11 flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
-                            >
-                              <ArrowLeft className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => moveMedia(idx, 1)}
-                              disabled={mediaUploading || idx === mediaItems.length - 1}
-                              aria-label="Move photo right"
-                              className="min-h-11 min-w-11 flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
-                            >
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
-                            {idx > 0 && (
-                              <button
-                                type="button"
-                                disabled={mediaUploading}
-                                onClick={() => setAsCover(idx)}
-                                aria-label={'Make photo ' + (idx + 1) + ' the cover'}
-                              className="min-h-11 rounded-lg border px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
-                              >
-                                Make Cover
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={mediaUploading}
-                              onClick={() => {
-                                setReplacingPhotoId(m.id);
-                                replacePhotoRef.current?.click();
-                              }}
-                              aria-label={'Replace photo ' + (idx + 1)}
-                              className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-2.5 text-xs font-medium"
-                            >
-                              Replace
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMediaItems((prev) => prev.filter((x) => x.id !== m.id).map((item, i) => ({ ...item, isCover: i === 0, displayOrder: i })))
-                            }
-                            disabled={mediaUploading}
-                            aria-label="Remove photo"
-                            className="grid min-h-11 min-w-11 place-items-center rounded text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#2F1515]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
+                          );
+                          notify('Photo replaced and queued for verification', 'success');
+                        } catch {
+                          notify('Could not process replacement photo', 'warning');
+                        }
+                      }}
+                      onMove={moveMedia}
+                      onSetCover={setAsCover}
+                      onRemove={(id) =>
+                        setMediaItems((prev) =>
+                          prev
+                            .filter((x) => x.id !== id)
+                            .map((item, i) => ({ ...item, isCover: i === 0, displayOrder: i }))
+                        )
+                      }
+                    />
                   ))}
                   </div>
                 </div>
@@ -3082,21 +2957,27 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             </div>
           </div>
 
+          {/* Sticky Action Footer for Mobile & Desktop */}
           <div
             role="region"
             aria-label="Sticky listing actions"
-            className="sticky bottom-0 z-30 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur px-3 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2"
+            className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-3 z-30 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur px-3 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs"
           >
-            <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-              <strong className="text-[#202629] dark:text-[#F5F5F2]">{progress}%</strong> complete
-              {editingId ? ` · ${propertyCode}` : ''}
+            <div className="flex items-center gap-2 min-w-0 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{progress}% complete</strong>
+              {editingId && <span>· {propertyCode}</span>}
+              {missingForLive.length > 0 && (
+                <span className="text-[#B45309] dark:text-[#FCD34D] truncate">
+                  · {missingForLive.length} required left
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={paired || saving || loadingEdit || mediaUploading || exactCodeConflict}
                 onClick={() => saveListing('draft')}
-                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold disabled:opacity-50"
+                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] disabled:opacity-50"
               >
                 Save Draft
               </button>
@@ -3115,7 +2996,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   onClick={() => saveListing('publish')}
                   className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-bold disabled:opacity-50"
                 >
-                  Publish
+                  {editingId ? 'Update & Publish' : 'Publish Live'}
                 </button>
               )}
             </div>
