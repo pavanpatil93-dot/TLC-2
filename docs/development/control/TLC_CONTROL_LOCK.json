@@ -1,99 +1,101 @@
-{
-  "schema_version": 1,
-  "controller": "TLC-DEV06-AUTO",
-  "spec_version": "TLC-CONNECT-MASTER-V1.1",
-  "cycle": {
-    "status": "idle",
-    "run_id": null,
-    "started_at": null,
-    "expires_at": null,
-    "last_completed_run_id": "DEV06-20261224T0326Z-P003",
-    "last_completed_at": "2026-12-24T03:31:00Z",
-    "last_fingerprint": "live=3eba86e|main=7620873|merged=284,287|open=285,288,289,290,282,286|live_props=133|live_projs=423|residential=25%",
-    "overnight_launch_completed": true,
-    "overnight_stop_deadline_ist": "2026-12-24T07:30:00+05:30",
-    "mode_of_last_run": "live-acceptance-p003 (verified 3eba86e live on Render -> B-03 resolved; 133 public props, 423 projects, 10/10 401s, 0 PII leaks, 5 mobile routes clean; merged #284 & #287 -> 7620873; gated #285/#288/#289/#290)"
-  },
-  "baseline": {
-    "master_founder_baseline_percent": 58.3,
-    "previous_reported_percent": 75.0,
-    "revised_baseline_v1_1_percent": 56.0,
-    "current_overall_percent": 85.7,
-    "residential_workstream_percent": 25.0,
-    "delta_pp_this_cycle": 10.7,
-    "delta_pp_vs_master_baseline": 27.4,
-    "source": "21-segment arithmetic mean under TLC-CONNECT-MASTER-V1.1 (0/25/50/75/100 evidence scale)"
-  },
-  "protected_branches": [
-    {
-      "pattern": "development/tlc-auth-001",
-      "reason": "PR #221 auth work; frozen pending reconciliation with merged PR #234 (TLC-ULTRA-CYCLE-002).",
-      "owner": "founder decision",
-      "allowed_by_others": "read-only"
-    }
-  ],
-  "reserved_files": [],
-  "leases": [
-    {
-      "task": "C-001",
-      "owner": "DEV3",
-      "branch": "dev03/tlc-dev03-p004-developer-isolation-20261223",
-      "files": [
-        "server/developerPortalRoute.ts",
-        "server/projectManagementRoute.ts"
-      ],
-      "status": "merged-PR-274-0070aaf",
-      "expires_at": "2026-12-24T19:00:00Z"
-    },
-    {
-      "task": "C-005",
-      "owner": "DEV5",
-      "branch": "dev5/master-integration-20261224",
-      "files": [
-        "PR #275 consolidation"
-      ],
-      "status": "merged-PR-275-f59b578",
-      "expires_at": "2026-12-24T19:00:00Z"
-    },
-    {
-      "task": "C-006",
-      "owner": "DEV2",
-      "branch": "dev02/tlc-dev02-p007-20261224",
-      "files": [
-        "PR #279 Portal Listed live-unit visibility & Q032 services"
-      ],
-      "status": "merged-PR-279-527f3ed",
-      "expires_at": "2026-12-24T19:00:00Z"
-    },
-    {
-      "task": "C-007",
-      "owner": "DEV4",
-      "branch": "dev04/tlc-dev04-p006-20261224",
-      "files": [
-        "PR #281 matcher, pre-leased AI, EMI & robots.txt"
-      ],
-      "status": "merged-PR-281-e32c07a",
-      "expires_at": "2026-12-24T19:00:00Z"
-    },
-    {
-      "task": "C-008",
-      "owner": "DEV6",
-      "branch": "dev06/tlc-p002-release-20261224",
-      "files": [
-        "PR #283 B-07 claim-self security, Connector ledger, Residential RBAC, /api/health releaseCommit"
-      ],
-      "status": "merged-PR-283-3eba86e",
-      "expires_at": "2026-12-24T19:00:00Z"
-    },
-    {
-      "task": "C-009",
-      "owner": "DEV1",
-      "branch": "dev01/tlc-dev01-p007-20261224",
-      "files": [
-        "PR #282 completeness headers & broker governance hardening"
-      ],
-      "status": "open-PR-282-11P-needs-rebase-on-3eba86e",
-      "expires_at": "2026-12-24T19:00:00Z"
-    }
-  ]
+﻿{
+    "schema_version":  1,
+    "controller":  "TLC-DEV06-AUTO",
+    "spec_version":  "TLC-CONNECT-MASTER-V1.1",
+    "cycle":  {
+                  "status":  "running",
+                  "run_id":  "DEV06-20261224T0410Z-P005",
+                  "started_at":  "2026-12-24T04:08:49Z",
+                  "expires_at":  "2026-12-24T04:58:49Z",
+                  "last_completed_run_id":  "DEV06-20261224T0326Z-P003",
+                  "last_completed_at":  "2026-12-24T03:31:00Z",
+                  "last_fingerprint":  "live=3eba86e|main=7620873|merged=284,287|open=285,288,289,290,282,286|live_props=133|live_projs=423|residential=25%",
+                  "overnight_launch_completed":  true,
+                  "overnight_stop_deadline_ist":  "2026-12-24T07:30:00+05:30",
+                  "mode_of_last_run":  "live-acceptance-p003 (verified 3eba86e live on Render -\u003e B-03 resolved; 133 public props, 423 projects, 10/10 401s, 0 PII leaks, 5 mobile routes clean; merged #284 \u0026 #287 -\u003e 7620873; gated #285/#288/#289/#290)"
+              },
+    "baseline":  {
+                     "master_founder_baseline_percent":  58.3,
+                     "previous_reported_percent":  75.0,
+                     "revised_baseline_v1_1_percent":  56.0,
+                     "current_overall_percent":  85.7,
+                     "residential_workstream_percent":  25.0,
+                     "delta_pp_this_cycle":  10.7,
+                     "delta_pp_vs_master_baseline":  27.4,
+                     "source":  "21-segment arithmetic mean under TLC-CONNECT-MASTER-V1.1 (0/25/50/75/100 evidence scale)"
+                 },
+    "protected_branches":  [
+                               {
+                                   "pattern":  "development/tlc-auth-001",
+                                   "reason":  "PR #221 auth work; frozen pending reconciliation with merged PR #234 (TLC-ULTRA-CYCLE-002).",
+                                   "owner":  "founder decision",
+                                   "allowed_by_others":  "read-only"
+                               }
+                           ],
+    "reserved_files":  [
+
+                       ],
+    "leases":  [
+                   {
+                       "task":  "C-001",
+                       "owner":  "DEV3",
+                       "branch":  "dev03/tlc-dev03-p004-developer-isolation-20261223",
+                       "files":  [
+                                     "server/developerPortalRoute.ts",
+                                     "server/projectManagementRoute.ts"
+                                 ],
+                       "status":  "merged-PR-274-0070aaf",
+                       "expires_at":  "2026-12-24T19:00:00Z"
+                   },
+                   {
+                       "task":  "C-005",
+                       "owner":  "DEV5",
+                       "branch":  "dev5/master-integration-20261224",
+                       "files":  [
+                                     "PR #275 consolidation"
+                                 ],
+                       "status":  "merged-PR-275-f59b578",
+                       "expires_at":  "2026-12-24T19:00:00Z"
+                   },
+                   {
+                       "task":  "C-006",
+                       "owner":  "DEV2",
+                       "branch":  "dev02/tlc-dev02-p007-20261224",
+                       "files":  [
+                                     "PR #279 Portal Listed live-unit visibility \u0026 Q032 services"
+                                 ],
+                       "status":  "merged-PR-279-527f3ed",
+                       "expires_at":  "2026-12-24T19:00:00Z"
+                   },
+                   {
+                       "task":  "C-007",
+                       "owner":  "DEV4",
+                       "branch":  "dev04/tlc-dev04-p006-20261224",
+                       "files":  [
+                                     "PR #281 matcher, pre-leased AI, EMI \u0026 robots.txt"
+                                 ],
+                       "status":  "merged-PR-281-e32c07a",
+                       "expires_at":  "2026-12-24T19:00:00Z"
+                   },
+                   {
+                       "task":  "C-008",
+                       "owner":  "DEV6",
+                       "branch":  "dev06/tlc-p002-release-20261224",
+                       "files":  [
+                                     "PR #283 B-07 claim-self security, Connector ledger, Residential RBAC, /api/health releaseCommit"
+                                 ],
+                       "status":  "merged-PR-283-3eba86e",
+                       "expires_at":  "2026-12-24T19:00:00Z"
+                   },
+                   {
+                       "task":  "C-009",
+                       "owner":  "DEV1",
+                       "branch":  "dev01/tlc-dev01-p007-20261224",
+                       "files":  [
+                                     "PR #282 completeness headers \u0026 broker governance hardening"
+                                 ],
+                       "status":  "open-PR-282-11P-needs-rebase-on-3eba86e",
+                       "expires_at":  "2026-12-24T19:00:00Z"
+                   }
+               ]
 }
