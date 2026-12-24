@@ -21,6 +21,10 @@ import {
   calculatePsfFromAmount,
   evaluatePropertyDataQuality,
 } from '../utils/propertyDataQuality';
+import {
+  SharedMediaManager,
+  type ManagedMediaItem,
+} from './ui/SharedMediaManager';
 
 interface AddEditPropertyModalProps {
   open: boolean;
@@ -59,6 +63,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
   const [source, setSource] = useState('Direct Owner');
   const [parking, setParking] = useState('');
   const [remarks, setRemarks] = useState('');
+  const [mediaItems, setMediaItems] = useState<ManagedMediaItem[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -88,6 +93,17 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       setSource(editing.source || 'Direct Owner');
       setParking(editing.parking || '');
       setRemarks(editing.remarks || '');
+      setMediaItems(
+        (editing.images ?? []).map((url, idx) => ({
+          id: `existing-${idx}`,
+          url,
+          category: 'Unit Interior',
+          scope: 'Unit',
+          isCover: idx === 0,
+          verificationStatus:
+            editing.verificationStatus === VerificationStatus.VERIFIED ? 'Verified' : 'Pending',
+        }))
+      );
     } else {
       const defaultTab = InventoryTab.OFFICE_LEASE;
       setTab(defaultTab);
@@ -112,6 +128,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       setSource('Direct Owner');
       setParking('');
       setRemarks('');
+      setMediaItems([]);
     }
   }, [open, editing, properties]);
 
@@ -190,7 +207,9 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       source: source.trim(),
       parking: parking.trim() || undefined,
       remarks: remarks.trim(),
-      images: editing?.images ?? [],
+      images: [...mediaItems]
+        .sort((a, b) => (a.isCover ? -1 : b.isCover ? 1 : 0))
+        .map((m) => m.url),
       lastUpdated: today,
       isFavorite: editing?.isFavorite ?? false,
     };
@@ -495,6 +514,14 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
               className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs"
             />
           </div>
+
+          <SharedMediaManager
+            items={mediaItems}
+            onChange={setMediaItems}
+            allowScope={true}
+            defaultCategory="Unit Interior"
+            defaultScope="Unit"
+          />
 
       </form>
     </FullScreenEditorShell>
