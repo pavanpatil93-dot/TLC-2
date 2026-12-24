@@ -53,6 +53,7 @@ import { SegmentedButtons } from './ui/MobileFormControls';
 import {
   PROJECT_EDITOR_SECTIONS,
   evaluateProjectDataQuality,
+  isPlaceholderReraNumber,
 } from '../utils/projectDataQuality';
 
 interface ProjectFiveStepEditorProps {
@@ -630,6 +631,13 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
     if (saving || capabilities.isReadOnly) return null;
     if (!form.officialName.trim() || !form.locality.trim() || !form.constructionStatus) {
       setErrorMsg('Official Project Name, Locality, and Construction Status are required.');
+      setStep(1);
+      return null;
+    }
+    if (form.reraNumber.trim() && isPlaceholderReraNumber(form.reraNumber)) {
+      setErrorMsg(
+        `"${form.reraNumber.trim()}" is not a valid RERA registration number. Leave the number blank and use the RERA status field instead.`
+      );
       setStep(1);
       return null;
     }
