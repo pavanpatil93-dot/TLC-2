@@ -46,6 +46,7 @@ import {
   resolveProjectPublicationState,
 } from './projectDirectoryV1.js';
 import { createPostgresShortsService, ShortsServiceError } from './tlcShortsPostgresService.js';
+import { createDev05DomainRouter } from './dev05DomainRoute.js';
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
@@ -4710,6 +4711,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     db,
     masterSheet,
   });
+
+  app.use(
+    '/api',
+    createDev05DomainRouter({
+      pool: db.getRawPool?.() ?? deps.pgPool ?? null,
+      db,
+      publicDb,
+      masterSheet,
+      requirePermission,
+    })
+  );
 
   app.get('/api/public/shorts/status', async (_req, res) => {
     res.set('Cache-Control', 'private, no-store, max-age=0');
