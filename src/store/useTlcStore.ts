@@ -410,7 +410,8 @@ interface TlcContextValue {
   ) => Promise<{ ok: boolean; message: string }>;
   reviewBrokerClaim: (
     brokerId: string,
-    decision: 'Approved' | 'Rejected'
+    decision: 'Approved' | 'Rejected',
+    reason?: string
   ) => Promise<{ ok: boolean; message: string }>;
   updateBrokerGovernance: (
     brokerId: string,
@@ -2792,38 +2793,76 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (target.claimedByAccountId && target.claimedByAccountId !== activeAccount.id) {
       return { ok: false, message: 'This profile is already claimed by another verified broker.' };
     }
-    if (!claim.otpVerified) {
-      return { ok: false, message: 'Complete mobile OTP verification before submitting claim.' };
+    const isAdminActor = canManageBrokerNetwork(activeAccount.role);
+    if (isAdminActor) {
+      const res = await tlcApi.claimBroker(brokerId, {
+        company: claim.company,
+        phone: claim.requesterPhone,
+        reraNumber: claim.reraNumber,
+        gstNumber: claim.gstNumber,
+        email: claim.requesterEmail,
+        contactSharingEnabled: claim.contactSharingEnabled,
+        note: claim.note,
+        verificationEvidence: claim.verificationEvidence,
+      });
+      if (!res.ok || !res.data?.profile) {
+        const msg = res.message || 'Unable to submit broker claim.';
+        notify(msg, 'warning');
+        return { ok: false, message: msg };
+      }
+      const saved = res.data.profile;
+      setState((s) => ({
+        ...s,
+        brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
+      }));
+      notify(`Claim submitted for ${target.name} — awaiting TLC Admin verification`, 'success');
+      return { ok: true, message: 'Claim request submitted for TLC verification.' };
     }
-    const res = await tlcApi.claimBroker(brokerId, {
-      company: claim.company,
+
+    const res = await tlcApi.claimSelfBroker({
       phone: claim.requesterPhone,
+      company: claim.company,
       reraNumber: claim.reraNumber,
+      gstNumber: claim.gstNumber,
       email: claim.requesterEmail,
+      contactSharingEnabled: claim.contactSharingEnabled,
       note: claim.note,
+      verificationEvidence: claim.verificationEvidence,
     });
     if (!res.ok || !res.data?.profile) {
-      const msg = res.message || 'Unable to submit broker claim.';
+      const msg = res.message || 'Unable to submit broker self-claim.';
       notify(msg, 'warning');
       return { ok: false, message: msg };
     }
-    const saved = res.data.profile;
+    const claimedStatus = res.data.profile;
     setState((s) => ({
       ...s,
-      brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
+      brokerProfiles: s.brokerProfiles.map((b) =>
+        b.id === claimedStatus.id
+          ? {
+              ...b,
+              claimStatus: claimedStatus.claimStatus as BrokerProfile['claimStatus'],
+              verificationStatus: claimedStatus.verificationStatus as BrokerProfile['verificationStatus'],
+            }
+          : b
+      ),
     }));
     notify(`Claim submitted for ${target.name} — awaiting TLC Admin verification`, 'success');
     return { ok: true, message: 'Claim request submitted for TLC verification.' };
   };
 
-  const reviewBrokerClaim: TlcContextValue['reviewBrokerClaim'] = async (brokerId, decision) => {
+  const reviewBrokerClaim: TlcContextValue['reviewBrokerClaim'] = async (
+    brokerId,
+    decision,
+    reason,
+  ) => {
     if (!canManageBrokerNetwork(activeAccount.role)) {
       notify('Only authorized TLC Admins can review broker claims.', 'warning');
       return { ok: false, message: 'Admin permission required.' };
     }
     const target = state.brokerProfiles.find((b) => b.id === brokerId);
     if (!target) return { ok: false, message: 'Broker profile not found.' };
-    const res = await tlcApi.reviewBrokerClaim(brokerId, decision);
+    const res = await tlcApi.reviewBrokerClaim(brokerId, decision, reason);
     if (!res.ok || !res.data?.profile) {
       const msg = res.message || 'Unable to update broker claim review.';
       notify(msg, 'warning');

@@ -31,11 +31,14 @@ import {
 import {
   ArchiveStatus,
   AvailabilityStatus,
+  BrokerProfile,
+  BrokerVerificationEvidenceType,
   FurnishingType,
   PropertyItem,
   UserRole,
   VerificationStatus,
 } from '../types/tlc';
+import type { BrokerMembershipSummary } from '../utils/brokerMembership';
 import { IncompleteInventoryRecord } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
@@ -274,6 +277,53 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [brokerWelcomeDismissed, setBrokerWelcomeDismissed] = useState(false);
+  const [brokerSelfProfile, setBrokerSelfProfile] = useState<BrokerProfile | null>(null);
+  const [brokerPendingClaim, setBrokerPendingClaim] = useState<{
+    id: string;
+    name: string;
+    company: string;
+    claimStatus: BrokerProfile['claimStatus'];
+    verificationStatus: BrokerProfile['verificationStatus'];
+    claimRejectionReason?: string;
+    claimRequest?: BrokerProfile['claimRequest'];
+    verificationEvidence?: BrokerProfile['verificationEvidence'];
+  } | null>(null);
+  const [brokerMembership, setBrokerMembership] = useState<BrokerMembershipSummary | null>(null);
+  const [brokerVerifyOpen, setBrokerVerifyOpen] = useState(false);
+  const [brokerVerifyType, setBrokerVerifyType] = useState<BrokerVerificationEvidenceType>('MahaRERA Certificate');
+  const [brokerVerifyRef, setBrokerVerifyRef] = useState('');
+  const [brokerVerifyGst, setBrokerVerifyGst] = useState('');
+  const [brokerVerifyRera, setBrokerVerifyRera] = useState('');
+  const [brokerVerifyDocName, setBrokerVerifyDocName] = useState('');
+  const [brokerVerifyDocUrl, setBrokerVerifyDocUrl] = useState('');
+  const [brokerVerifyNote, setBrokerVerifyNote] = useState('');
+  const [brokerVerifyBusy, setBrokerVerifyBusy] = useState(false);
+  const [brokerVerifyMessage, setBrokerVerifyMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [brokerPlansOpen, setBrokerPlansOpen] = useState(false);
+  const [brokerPlanBusy, setBrokerPlanBusy] = useState(false);
+  const [brokerPlanMessage, setBrokerPlanMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [brokerSelfReloadTick, setBrokerSelfReloadTick] = useState(0);
+
+  useEffect(() => {
+    if (activeAccount?.role !== UserRole.BROKER || !operationalSessionProvider.getSession()) return;
+    let cancelled = false;
+    tlcApi
+      .getMyBrokerProfile()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.data) {
+          setBrokerSelfProfile(res.data.profile ?? null);
+          setBrokerPendingClaim(res.data.pendingClaim ?? null);
+          setBrokerMembership(res.data.membership ?? null);
+        }
+      })
+      .catch(() => {
+        // Keep graceful offline fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccount?.role, activeAccount?.id, brokerSelfReloadTick]);
   const [adminSection, setAdminSection] = useState<'overview' | 'actions' | 'review' | 'revenue' | 'analytics' | 'legacy'>('overview');
   const superAdmin = activeAccount.role === UserRole.SUPER_ADMIN && activeAccount.status === 'Active';
   const selectedAdminSection = !superAdmin && ['revenue','analytics','legacy'].includes(adminSection) ? 'overview' : adminSection;
@@ -837,6 +887,341 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           </span>
           <span className="text-[#646D72] dark:text-[#9AA3A8]">50:50 net joint-deal split · Beta free access</span>
         </div>
+
+        {/* P0-07 Professional Verification & P1-01 Membership / Contact-Credit Ledger */}
+        <section
+          aria-label="Broker Verification and Membership"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 sm:p-4 space-y-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Verification:
+              </span>
+              <span
+                className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-semibold ${
+                  (brokerSelfProfile?.verificationStatus ?? brokerPendingClaim?.verificationStatus) === 'Verified'
+                    ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#143321] dark:text-[#4ADE80]'
+                    : (brokerPendingClaim?.claimStatus ?? brokerSelfProfile?.claimStatus) === 'Pending Review'
+                      ? 'bg-[#FFF7ED] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                      : 'bg-[#F4F2EE] text-[#525A5F] dark:bg-[#20272C] dark:text-[#B4BDC2]'
+                }`}
+              >
+                {(brokerSelfProfile?.verificationStatus ?? brokerPendingClaim?.verificationStatus) === 'Verified'
+                  ? 'Verified Broker'
+                  : (brokerPendingClaim?.claimStatus ?? brokerSelfProfile?.claimStatus) === 'Pending Review'
+                    ? 'Pending Admin Verification'
+                    : (brokerPendingClaim?.claimStatus ?? brokerSelfProfile?.claimStatus) === 'Rejected'
+                      ? 'Verification Rejected'
+                      : 'Unverified Profile'}
+              </span>
+              <span className="text-[#646D72] dark:text-[#9AA3A8]">·</span>
+              <span>
+                <strong>Plan:</strong> {brokerMembership?.tier ?? 'Free'} (
+                {brokerMembership?.activeListingLimit ?? brokerFreeLimit} active listings ·{' '}
+                <span className="font-mono-num">{brokerMembership?.contactCreditsBalance ?? 0}</span> contact credits)
+              </span>
+              {brokerMembership?.pendingRequest && (
+                <span className="rounded-full bg-[#FEF3C7] dark:bg-[#352A17] px-2 py-0.5 text-[11px] font-semibold text-[#92400E] dark:text-[#FCD34D]">
+                  {brokerMembership.pendingRequest.requestedTier} Pending Admin Approval
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBrokerVerifyOpen((v) => !v);
+                  setBrokerVerifyRera((prev) => prev || activeAccount.reraNumber || '');
+                  setBrokerVerifyRef((prev) => prev || activeAccount.reraNumber || '');
+                  setBrokerVerifyMessage(null);
+                }}
+                className="min-h-11 px-3 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
+              >
+                {(brokerSelfProfile?.verificationStatus ?? brokerPendingClaim?.verificationStatus) === 'Verified'
+                  ? 'Update Verification Evidence'
+                  : 'Submit Verification Evidence'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBrokerPlansOpen((v) => !v);
+                  setBrokerPlanMessage(null);
+                }}
+                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] font-medium"
+              >
+                Membership &amp; Credits
+              </button>
+            </div>
+          </div>
+
+          {brokerPendingClaim?.claimRejectionReason && (
+            <div className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#2B1618] dark:border-[#991B1B] px-3 py-2 text-[#B91C1C] dark:text-[#FCA5A5]">
+              <strong>Rejection Note:</strong> {brokerPendingClaim.claimRejectionReason}
+            </div>
+          )}
+
+          {brokerVerifyOpen && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBrokerVerifyBusy(true);
+                setBrokerVerifyMessage(null);
+                const cleanRef = brokerVerifyRef.trim() || brokerVerifyRera.trim() || brokerVerifyGst.trim();
+                const res = await tlcApi.submitMyBrokerVerification({
+                  company: activeAccount.company || undefined,
+                  reraNumber: brokerVerifyRera.trim() || undefined,
+                  gstNumber: brokerVerifyGst.trim().toUpperCase() || undefined,
+                  phone: activeAccount.phone || undefined,
+                  verificationEvidence: {
+                    evidenceType: brokerVerifyType,
+                    evidenceReference: cleanRef,
+                    ...(brokerVerifyGst.trim() ? { gstNumber: brokerVerifyGst.trim().toUpperCase() } : {}),
+                    ...(brokerVerifyDocName.trim() ? { documentName: brokerVerifyDocName.trim() } : {}),
+                    ...(brokerVerifyDocUrl.trim() ? { documentUrl: brokerVerifyDocUrl.trim() } : {}),
+                  },
+                  note: brokerVerifyNote.trim() || undefined,
+                });
+                setBrokerVerifyBusy(false);
+                if (!res.ok) {
+                  setBrokerVerifyMessage({
+                    type: 'err',
+                    text: res.message || 'Could not submit verification evidence.',
+                  });
+                  return;
+                }
+                setBrokerVerifyMessage({
+                  type: 'ok',
+                  text: 'Verification evidence submitted for TLC Admin review.',
+                });
+                setBrokerSelfReloadTick((t) => t + 1);
+              }}
+              className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-3 space-y-2.5"
+            >
+              <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Broker Professional Verification (Rule 11 — RERA / Visiting Card / GST / Empanelment)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-medium mb-1">Evidence Type</label>
+                  <select
+                    value={brokerVerifyType}
+                    onChange={(e) => setBrokerVerifyType(e.target.value as BrokerVerificationEvidenceType)}
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-2"
+                  >
+                    <option value="MahaRERA Certificate">MahaRERA Certificate</option>
+                    <option value="Visiting Card">Visiting Card</option>
+                    <option value="GST Registration">GST Registration</option>
+                    <option value="Developer Empanelment">Developer Empanelment</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Registration / Evidence Reference *</label>
+                  <input
+                    type="text"
+                    required
+                    value={brokerVerifyRef}
+                    onChange={(e) => setBrokerVerifyRef(e.target.value)}
+                    placeholder="MahaRERA ID, GSTIN, or CP ref"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">GSTIN (Optional)</label>
+                  <input
+                    type="text"
+                    value={brokerVerifyGst}
+                    onChange={(e) => setBrokerVerifyGst(e.target.value)}
+                    placeholder="15-char GSTIN"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-2 uppercase font-mono-num"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-medium mb-1">MahaRERA Number</label>
+                  <input
+                    type="text"
+                    value={brokerVerifyRera}
+                    onChange={(e) => setBrokerVerifyRera(e.target.value)}
+                    placeholder="e.g. A52100028491"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-2 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Attach Card / Certificate (max 1 MB)</label>
+                  <input
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,.pdf"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (file.size > 1_000_000) {
+                        setBrokerVerifyMessage({ type: 'err', text: 'Document must be 1 MB or smaller.' });
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        if (typeof reader.result === 'string') {
+                          setBrokerVerifyDocUrl(reader.result);
+                          setBrokerVerifyDocName(file.name);
+                          setBrokerVerifyMessage(null);
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                    className="w-full text-[11px] text-[#646D72] dark:text-[#9AA3A8]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Note for TLC Admin</label>
+                  <input
+                    type="text"
+                    value={brokerVerifyNote}
+                    onChange={(e) => setBrokerVerifyNote(e.target.value)}
+                    placeholder="Firm details or active micro-markets"
+                    className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-2"
+                  />
+                </div>
+              </div>
+              {brokerVerifyDocName && (
+                <div className="text-[11px] text-[#15803D] dark:text-[#4ADE80]">
+                  Attached file: {brokerVerifyDocName}
+                </div>
+              )}
+              {brokerVerifyMessage && (
+                <div
+                  className={`rounded-lg px-3 py-2 ${
+                    brokerVerifyMessage.type === 'ok'
+                      ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#143321] dark:text-[#4ADE80]'
+                      : 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#2B1618] dark:text-[#FCA5A5]'
+                  }`}
+                >
+                  {brokerVerifyMessage.text}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBrokerVerifyOpen(false)}
+                  className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D]"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={brokerVerifyBusy}
+                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
+                >
+                  {brokerVerifyBusy ? 'Submitting...' : 'Submit for TLC Approval'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {brokerPlansOpen && (
+            <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  TLC Broker Membership Plans &amp; Approve-Only Contact Credits
+                </div>
+                <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                  Paid upgrades require Super Admin / Finance approval · No online charges during beta
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {(brokerMembership?.plans ?? [
+                  { tier: 'Free' as const, label: 'Free', monthlyFeeInr: 0, activeListingLimit: 50, monthlyContactCredits: 0, betaAvailable: true, summary: '50 active commercial listings · Beta free access' },
+                  { tier: 'Basic' as const, label: 'Basic', monthlyFeeInr: 999, activeListingLimit: 100, monthlyContactCredits: 20, betaAvailable: false, summary: '₹999/mo · 100 listings · 20 credits' },
+                  { tier: 'Pro' as const, label: 'Pro', monthlyFeeInr: 2499, activeListingLimit: 250, monthlyContactCredits: 60, betaAvailable: false, summary: '₹2,499/mo · 250 listings · 60 credits' },
+                ]).map((plan) => {
+                  const isCurrent = (brokerMembership?.tier ?? 'Free') === plan.tier;
+                  return (
+                    <div
+                      key={plan.tier}
+                      className={`rounded-lg border p-3 space-y-1.5 bg-white dark:bg-[#171C20] ${
+                        isCurrent ? 'border-[#E96932]' : 'border-[#E6E3DD] dark:border-[#272E34]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm">{plan.label}</span>
+                        <span className="font-mono-num font-semibold">
+                          {plan.monthlyFeeInr === 0 ? '₹0' : `₹${plan.monthlyFeeInr}/mo`}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                        {plan.activeListingLimit} active listings · {plan.monthlyContactCredits} contact credits
+                      </div>
+                      {isCurrent ? (
+                        <div className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                          Current Active Plan
+                        </div>
+                      ) : plan.tier !== 'Free' ? (
+                        <button
+                          type="button"
+                          disabled={brokerPlanBusy}
+                          onClick={async () => {
+                            setBrokerPlanBusy(true);
+                            setBrokerPlanMessage(null);
+                            const res = await tlcApi.requestBrokerMembershipUpgrade({
+                              tier: plan.tier as 'Basic' | 'Pro',
+                            });
+                            setBrokerPlanBusy(false);
+                            if (!res.ok) {
+                              setBrokerPlanMessage({
+                                type: 'err',
+                                text: res.message || 'Unable to request membership upgrade.',
+                              });
+                              return;
+                            }
+                            setBrokerPlanMessage({
+                              type: 'ok',
+                              text: `${plan.tier} plan request submitted for Super Admin / Finance approval.`,
+                            });
+                            setBrokerSelfReloadTick((t) => t + 1);
+                          }}
+                          className="mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] font-semibold"
+                        >
+                          Request {plan.tier} Approval
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+              {brokerPlanMessage && (
+                <div
+                  className={`rounded-lg px-3 py-2 ${
+                    brokerPlanMessage.type === 'ok'
+                      ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#143321] dark:text-[#4ADE80]'
+                      : 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#2B1618] dark:text-[#FCA5A5]'
+                  }`}
+                >
+                  {brokerPlanMessage.text}
+                </div>
+              )}
+              {(brokerMembership?.creditLedger?.length ?? 0) > 0 && (
+                <div className="space-y-1">
+                  <div className="font-semibold text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">
+                    Recent Contact-Credit Ledger
+                  </div>
+                  <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-white dark:bg-[#171C20]">
+                    {brokerMembership!.creditLedger.slice(0, 5).map((entry) => (
+                      <div key={entry.id} className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                        <span>
+                          <strong>{entry.entryType}</strong> · {entry.reason}
+                        </span>
+                        <span className="font-mono-num font-semibold">
+                          {entry.deltaCredits >= 0 ? `+${entry.deltaCredits}` : entry.deltaCredits} (Bal: {entry.balanceAfter})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
         {/* 4-column KPI strip */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
           {[

@@ -245,6 +245,12 @@ export function projectBrokerProfile(
     whatsappPhone: allowDirectContact ? profile.whatsappPhone : undefined,
     email: isAdmin || isOwnerOfProfile ? profile.email : undefined,
     claimRequest: isAdmin || isOwnerOfProfile ? profile.claimRequest : undefined,
+    claimRejectionReason: isAdmin || isOwnerOfProfile ? profile.claimRejectionReason : undefined,
+    verificationEvidence: isAdmin || isOwnerOfProfile ? profile.verificationEvidence : undefined,
+    membershipTier: isAdmin || isOwnerOfProfile ? profile.membershipTier : undefined,
+    contactCreditsBalance: isAdmin || isOwnerOfProfile ? profile.contactCreditsBalance : undefined,
+    membershipRequest: isAdmin || isOwnerOfProfile ? profile.membershipRequest : undefined,
+    creditLedger: isAdmin || isOwnerOfProfile ? profile.creditLedger : undefined,
   };
 }
 
