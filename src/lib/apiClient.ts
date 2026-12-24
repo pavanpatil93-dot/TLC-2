@@ -1729,13 +1729,13 @@ export const tlcApi = {
         createdAt: string;
       }>;
       unreadCount: number;
-    }>('/api/notifications');
+    }>('/api/notifications', {}, false);
   },
 
   async markNotificationRead(id: string) {
     return apiRequest<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
       method: 'POST',
-    });
+    }, false);
   },
 
   async listNewProjectRequests() {

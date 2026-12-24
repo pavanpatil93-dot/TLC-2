@@ -195,22 +195,6 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     };
   }, [activeAccount?.id, activeAccount?.role]);
 
-  useEffect(() => {
-    if (activeAccount?.role !== UserRole.DEVELOPER) return;
-    let cancelled = false;
-    tlcApi
-      .getAssignedProjects()
-      .then((res) => {
-        if (!cancelled && res.ok && Array.isArray(res.data?.projects)) {
-          setDevAssignedProjects(res.data.projects);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeAccount?.id, activeAccount?.role, devPortalReloadTick]);
-
   const devAssociatedProjects = useMemo(() => {
     if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
     const byId = new Map<string, DirectoryProject>();
