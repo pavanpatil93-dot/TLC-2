@@ -235,7 +235,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           {
             label: 'Broker Workspace',
             items: [
-              { id: 'role-dashboard', label: 'Dashboard', icon: LayoutDashboard },
+              { id: 'role-dashboard', label: 'Broker Dashboard', icon: LayoutDashboard },
               { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
               { id: 'explore', label: 'Explore Inventory', icon: Compass },
               { id: 'upload', label: 'Post Property', icon: Upload },

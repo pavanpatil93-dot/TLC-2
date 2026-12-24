@@ -442,7 +442,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap"
           >
             <WhatsAppIcon className="w-3.5 h-3.5" />
-            <span>Share Project</span>
+            <span>Share on WhatsApp</span>
           </button>
         </div>
       </div>
