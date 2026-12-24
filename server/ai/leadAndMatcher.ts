@@ -3,6 +3,7 @@ import {
   InventoryTab,
   type PropertyItem,
   StandardTransactionType,
+  VerificationStatus,
 } from '../../src/types/tlc.js';
 import {
   isClosedOrArchived,
@@ -142,7 +143,7 @@ function deterministicExtractLead(rawWorkingText: string): {
 
   // Enhance EN/HI/MR transaction & asset detection
   let transaction: ExtractedLeadBrief['transaction'] = null;
-  if (/pre[\s-]*leased|preleased|tenanted|रनिंग\s*टेनंट/i.test(normalized)) {
+  if (/pre[\s-]*leased|preleased|tenanted|running\s+tenant|lease\s+rental\s+discount|रनिंग\s*टेनंट/i.test(normalized)) {
     transaction = 'Pre-Leased';
   } else if (baseParsed.transaction === 'Lease' || /(?:rent|lease|किराए|किराया|भाड्याने|भाडे)/i.test(normalized)) {
     transaction = 'Lease';
@@ -152,48 +153,48 @@ function deterministicExtractLead(rawWorkingText: string): {
 
   let assetClass: CommercialAssetClass | null = null;
   let propertyType: string | null = null;
-  if (transaction === 'Pre-Leased') {
-    assetClass = 'Pre-Leased';
-    propertyType = 'Pre-Leased Commercial';
-  } else if (/warehouse|godown|गोदाम/i.test(normalized)) {
+  if (/\b(?:warehouse|godown|logistics\s*park|cold\s*storage)\b|गोदाम|वेअरहाऊस/i.test(normalized)) {
     assetClass = 'Warehouse';
     propertyType = 'Warehouse / Godown';
-  } else if (/industrial|gala|factory|shed|औद्योगिक/i.test(normalized)) {
+  } else if (/\b(?:industrial|gala|factory|shed|midc)\b|कारखाना|औद्योगिक/i.test(normalized)) {
     assetClass = 'Industrial';
     propertyType = 'Industrial Gala / Shed';
-  } else if (/plot|land|भूखंड|जमीन/i.test(normalized)) {
+  } else if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel|plot|land|fsi)\b|भूखंड|जमीन/i.test(normalized)) {
     assetClass = 'Commercial Land';
     propertyType = 'Commercial Land / Plot';
-  } else if (/hotel|hospitality|guest\s*house/i.test(normalized)) {
+  } else if (/\b(?:hotel|hospitality|resort|guest\s*house|banquet)\b|होटल|हॉस्पिटॅलिटी/i.test(normalized)) {
     assetClass = 'Hospitality';
     propertyType = 'Hospitality';
-  } else if (/co-?working|managed\s*office|flexible\s*workspace|flex\s*space/i.test(normalized)) {
+  } else if (/\b(?:co-?working|managed\s*office|flexible\s*workspace|flex\s*space|hot\s*desk)\b|को-?वर्किंग/i.test(normalized)) {
     assetClass = 'Coworking';
     propertyType = 'Coworking / Flexible Workspace';
-  } else if (/food\s*(?:&|and)?\s*beverage|f\s*&\s*b|restaurant|cafe|cloud\s*kitchen|qsr/i.test(normalized)) {
+  } else if (/\b(?:food\s*(?:&|and)?\s*beverage|f\s*&\s*b|restaurant|cafe|cloud\s*kitchen|qsr|bakery)\b|रेस्टॉरंट|कॅफे/i.test(normalized)) {
     assetClass = 'Food & Beverage';
     propertyType = 'Food & Beverage';
-  } else if (/healthcare|wellness|clinic|hospital|diagnostic|dental|pharma/i.test(normalized)) {
+  } else if (/\b(?:healthcare|wellness|clinic|hospital|diagnostic|dental|pharma)\b|क्लिनिक|हॉस्पिटल|दवाखाना/i.test(normalized)) {
     assetClass = 'Healthcare / Wellness';
     propertyType = 'Healthcare / Wellness';
-  } else if (/education|institutional|school|college|coaching|training\s*cent(?:re|er)/i.test(normalized)) {
+  } else if (/\b(?:education|institutional|school|college|coaching|training\s*cent(?:re|er)|academy)\b|शाळा|महाविद्यालय/i.test(normalized)) {
     assetClass = 'Education / Institutional';
     propertyType = 'Education / Institutional';
-  } else if (/data\s*cent(?:re|er)|studio|r\s*&\s*d\s*lab|specialized\s*commercial/i.test(normalized)) {
+  } else if (/\b(?:data\s*cent(?:re|er)|studio|r\s*&\s*d\s*lab|specialized\s*commercial)\b/i.test(normalized)) {
     assetClass = 'Specialized Commercial';
     propertyType = 'Specialized Commercial';
-  } else if (/entire\s*building|standalone\s*building|commercial\s*building|commercial\s*tower/i.test(normalized)) {
+  } else if (/\b(?:entire\s*building|standalone\s*building|commercial\s*building|commercial\s*tower)\b/i.test(normalized)) {
     assetClass = 'Commercial Building';
     propertyType = 'Commercial Building';
-  } else if (/showroom|शोरूम/i.test(normalized)) {
+  } else if (/\bshowroom\b|शोरूम/i.test(normalized)) {
     assetClass = 'Showroom';
     propertyType = 'Showroom';
-  } else if (/shop|retail|दुकान/i.test(normalized)) {
+  } else if (/\b(?:shop|retail|store|outlet|boutique)\b|दुकान/i.test(normalized)) {
     assetClass = 'Shop';
     propertyType = 'Retail Shop';
-  } else if (/office|workstation|it\s*space|ऑफिस|कार्यालय/i.test(normalized)) {
+  } else if (/\b(?:office|workstation|it\s*space)\b|ऑफिस|कार्यालय/i.test(normalized)) {
     assetClass = 'Office';
     propertyType = 'Office';
+  } else if (transaction === 'Pre-Leased') {
+    assetClass = 'Pre-Leased';
+    propertyType = 'Pre-Leased Commercial';
   }
 
   const locationsSet = new Set<string>(baseParsed.locations.map(canonicalizeLocation));
@@ -210,12 +211,25 @@ function deterministicExtractLead(rawWorkingText: string): {
     [/वाकड/, 'Wakad'],
     [/बालेवाडी/, 'Balewadi'],
     [/औंध/, 'Aundh'],
+    [/मुंढवा/, 'Mundhwa'],
+    [/वाघोली/, 'Wagholi'],
+    [/येरवडा/, 'Yerawada'],
+    [/पिंपरी|चिंचवड/, 'PCMC'],
+    [/चाकण/, 'Chakan MIDC'],
+    [/भोसरी/, 'Bhosari MIDC'],
   ];
   for (const [re, name] of devLocs) {
     if (re.test(normalized)) locationsSet.add(name);
   }
-  for (const loc of CANONICAL_PUNE_LOCATIONS) {
-    if (normalized.toLowerCase().includes(loc.toLowerCase())) locationsSet.add(loc);
+  let maskedCanonical = normalized.toLowerCase();
+  const sortedCanonical = [...CANONICAL_PUNE_LOCATIONS].sort((a, b) => b.length - a.length);
+  for (const loc of sortedCanonical) {
+    const escaped = loc.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'gi');
+    if (re.test(maskedCanonical)) {
+      locationsSet.add(loc);
+      maskedCanonical = maskedCanonical.replace(re, '$1 ');
+    }
   }
 
   // Area range (e.g. 2000-3000 sq ft or Hindi/Marathi चौरस फूट)
@@ -241,7 +255,7 @@ function deterministicExtractLead(rawWorkingText: string): {
 
   // Budget extraction across EN/HI/MR
   const budgetMatches = Array.from(
-    normalized.matchAll(/(?:rs\.?|inr|₹|budget|बजट|किंमत|रेंज)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)\b/gi)
+    normalized.matchAll(/(?:rs\.?|inr|₹|budget|बजट|किंमत|रेंज)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)(?=$|[^a-zA-Z0-9\u0900-\u097F])/gi)
   );
   const parsedBudgets = budgetMatches
     .map((m) => {
@@ -537,6 +551,9 @@ export async function matchCommercialInventory(
       p.portfolio === 'Commercial' &&
       !isClosedOrArchived(p) &&
       !isTestOrDummyProperty(p) &&
+      !p.sourceMissingFromMasterSheet &&
+      p.verificationStatus === VerificationStatus.VERIFIED &&
+      (!p.approvalStatus || p.approvalStatus === 'Approved') &&
       !isPreLeasedInvestmentBlockedFromPublic(p) &&
       (allowLandOrPlot || !isCommercialLandOrPlot(p))
   );
@@ -573,7 +590,7 @@ export async function matchCommercialInventory(
         propTypeLower.includes(targetLower) ||
         (targetLower === 'pre-leased' && stdTx === StandardTransactionType.PRE_LEASED_SALE) ||
         (targetLower === 'office' && /office|it\s*park|corporate/.test(propTypeLower)) ||
-        (targetLower === 'shop' && (prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
+        (targetLower === 'shop' && (/shop|retail|store|outlet|boutique/.test(propTypeLower) || prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
         (targetLower === 'coworking' && /cowork|co-work|managed|flex/.test(propTypeLower)) ||
         (targetLower === 'warehouse' && /warehouse|godown|logistics|cold\s*storage/.test(propTypeLower)) ||
         (targetLower === 'industrial' && /industrial|gala|factory|shed|midc/.test(propTypeLower)) ||

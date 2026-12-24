@@ -173,13 +173,20 @@ function parseIndianAmountExpression(numStr: string, unitRaw: string | undefined
   return Math.round(num);
 }
 
+function matchesAsciiBoundary(lowerText: string, token: string): boolean {
+  const escaped = token.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(lowerText);
+}
+
 function detectLocationFromText(normalizedText: string): string | null {
   const lower = normalizedText.toLowerCase();
-  for (const loc of CANONICAL_PUNE_LOCATIONS) {
-    if (lower.includes(loc.toLowerCase())) return loc;
+  const sortedCanonical = [...CANONICAL_PUNE_LOCATIONS].sort((a, b) => b.length - a.length);
+  for (const loc of sortedCanonical) {
+    if (matchesAsciiBoundary(lower, loc)) return loc;
   }
-  for (const [alias, target] of Object.entries(EXTRA_PUNE_INDUSTRIAL_HINTS)) {
-    if (lower.includes(alias)) return target;
+  const sortedHints = Object.entries(EXTRA_PUNE_INDUSTRIAL_HINTS).sort(([a], [b]) => b.length - a.length);
+  for (const [alias, target] of sortedHints) {
+    if (matchesAsciiBoundary(lower, alias)) return target;
   }
   // Devanagari micro-market aliases
   const devanagariMap: Array<[RegExp, string]> = [
@@ -316,10 +323,12 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   if (!priceOnRequest) {
     const rentMatch = text.match(
-      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?/i
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i
+    ) ?? text.match(
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी|\/?\s*mo(?:nth)?|pm|per\s*month)/i
     );
     const trailingPerMonthMatch = text.match(
-      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
+      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख|करोड़|कोटी)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
     );
     const saleMatch = text.match(
       /(?:price|asking(?:\s*price)?|sale(?:\s*price)?|outright|budget|मूल्य|किंमत|बिक्री)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|करोड़|कोटी|लाख)/i
@@ -341,12 +350,24 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   // Fallback currency inference if tx clear
   if (transactionType === 'Lease' && rent === null && !priceOnRequest) {
-    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|l|k)?/i);
+    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)?/i);
     if (bareAmount) rent = parseIndianAmountExpression(bareAmount[1], bareAmount[2]);
   }
   if ((transactionType === 'Sale' || transactionType === 'Pre-Leased Sale') && priceSale === null && !priceOnRequest) {
-    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)/i);
-    if (bareSale) priceSale = parseIndianAmountExpression(bareSale[1], bareSale[2]);
+    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|लाख|करोड़|कोटी)/i);
+    if (bareSale) {
+      priceSale = parseIndianAmountExpression(bareSale[1], bareSale[2]);
+    } else {
+      const fullInrSale = text.match(
+        /(?:asking(?:\s*price)?|sale(?:\s*price)?|outright|price|मूल्य|किंमत)\s*[:=@-]?\s*(?:rs\.?|inr|₹)\s*(\d[\d,]{5,12})(?!\s*(?:sq\.?\s*ft|sqft|sft|\/?\s*mo))/i
+      );
+      if (fullInrSale) {
+        const parsedFull = Number(fullInrSale[1].replace(/,/g, ''));
+        if (Number.isFinite(parsedFull) && parsedFull >= 100_000) {
+          priceSale = Math.round(parsedFull);
+        }
+      }
+    }
   }
 
   const priceOrRent =
@@ -391,9 +412,19 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const heightMatch = text.match(/(?:ceiling\s*height|clear\s*height|height)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|mtr)?/i);
   const powerMatch = text.match(/(?:power(?:\s*load)?)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(?:kw|kva|hp)/i);
   const roadMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|mtr)?\s*(?:wide\s*road|road\s*width)/i);
-  const unitMatch = text.match(/(?:unit|office|shop|gala|plot)\s*(?:no\.?|number|#)?\s*[:=-]?\s*([A-Z]?\d{2,4}[A-Z]?|[A-Z]-\d{2,4})/i);
+  const unitMatch = text.match(
+    /(?:unit\s*(?:no\.?|number|#)?|(?:office|shop|gala|plot)\s*(?:no\.?|number|#))\s*[:=-]?\s*([A-Z]?\d{1,4}[A-Z]?|[A-Z]-\d{1,4})(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|acre|guntha|seat|ws\b|lac|lakh|cr|k\b))/i
+  );
   const floorMatch = text.match(/(\d+(?:st|nd|rd|th)?\s*floor|ground\s*floor|gf\b|mezzanine)/i);
   const projectMatch = text.match(/(?:project|building|park|tower|बिल्डिंग|प्रकल्प)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,45})/i);
+  const rawProjectCandidate = projectMatch?.[1]?.trim() || null;
+  const extractedProjectName =
+    rawProjectCandidate &&
+    !/^(?:for\s+(?:rent|lease|sale)|in\s+|at\s+|on\s+|available\b|with\b)/i.test(rawProjectCandidate) &&
+    !/^(?:office|shop|showroom|space|unit|premises|floor|godown|warehouse|gala|plot|land|hotel|clinic|restaurant|cafe)\b/i.test(rawProjectCandidate) &&
+    !/^\d[\d,.]*\s*(?:sq\.?\s*ft|sqft|sft|ft|acre|guntha)\b/i.test(rawProjectCandidate)
+      ? rawProjectCandidate
+      : null;
   const tenantMatch = text.match(/(?:tenant|leased\s*to|rented\s*to)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,40})/i);
 
   let possession: string | null = null;
@@ -451,7 +482,7 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     assetClass,
     propertyType,
     subType: null,
-    projectName: projectMatch?.[1]?.trim() || null,
+    projectName: extractedProjectName,
     towerName: null,
     location,
     unitNumber: unitMatch?.[1]?.trim() || null,
@@ -549,9 +580,14 @@ function detectConflicts(rawWorkingText: string, data: ExtractedPropertyData): F
   }
 
   // Conflicting explicit monthly rent amounts
-  const rentVals = Array.from(
-    normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख)?/gi)
-  )
+  const rentVals = [
+    ...Array.from(
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/gi)
+    ),
+    ...Array.from(
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)/gi)
+    ),
+  ]
     .map((m) => parseIndianAmountExpression(m[1], m[2]))
     .filter((v): v is number => v !== null && v > 0);
   const uniqueRent = Array.from(new Set(rentVals));
