@@ -366,6 +366,17 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
   return (
     <div className={`max-w-6xl mx-auto space-y-3 sm:space-y-5${!isStaff ? ' pb-24 lg:pb-0' : ''}`}>
+      {/* Branded Print / PDF Brochure Masthead (Q023) */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-[#E96932] pb-3 mb-2 text-xs">
+        <div>
+          <div className="text-base font-bold text-[#202629]">The Leasing Company</div>
+          <div className="text-[#525A5F]">Commercial Real Estate · Pune · +91 9766880099</div>
+        </div>
+        <div className="text-right">
+          <div className="font-mono-num font-bold text-[#202629]">{property.propertyCode}</div>
+          <div className="text-[11px] text-[#525A5F] break-all">{canonicalUrl}</div>
+        </div>
+      </div>
       {/* Top Navigation & Share Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 print:hidden">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-xs sm:w-auto sm:gap-2">
@@ -655,6 +666,39 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             </div>
           </section>
 
+          {/* Location & Approximate Micro-Market Context (Privacy-Safe) */}
+          {mapsUrl && (
+            <section aria-label="Location and micro-market context" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold flex items-center gap-2 text-[#202629] dark:text-[#F5F5F2]">
+                  <MapPin className="w-4 h-4 text-[#E96932]" aria-hidden="true" />
+                  <span>Location &amp; Micro-Market Context</span>
+                </h2>
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] rounded print:hidden"
+                >
+                  <span>Open Approximate Zone</span>
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              </div>
+              <div className="rounded-lg border border-[#ECE9E3] dark:border-[#252C32] bg-[#FAF9F6] dark:bg-[#121619] p-3 text-xs space-y-1">
+                <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  {property.location}, Pune
+                </div>
+                <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                  {isStaff
+                    ? 'Internal micro-market reference for staff coordination.'
+                    : safeMap?.kind === 'recorded'
+                      ? 'Approximate ~500m micro-market zone only. Exact building and unit details unlock after an approved TLC enquiry.'
+                      : 'Canonical Pune micro-market preview. Exact building address is shared after an approved TLC enquiry.'}
+                </p>
+              </div>
+            </section>
+          )}
+
           {/* Parent Building Editorial Summary */}
           {parentProject && (
             <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
@@ -683,7 +727,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           )}
 
           {!isStaff && (
-            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
               <div className="space-y-1">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#737C82] dark:text-[#8E989E]">
                   Post-Lease &amp; Fit-Out Desk
@@ -746,7 +790,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
 
         {/* Sticky Right Enquiry & Site-Visit Column */}
-        <div id="tlc-property-enquiry" className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24">
+        <div id="tlc-property-enquiry" className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24 print:hidden">
           <StickyEnquiryBookingRail
             mode="property"
             property={property}
@@ -792,7 +836,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
         </div>
       )}
       {!isStaff && similarProperties.length > 0 && (
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 print:hidden">
           <h2 className="text-base font-bold">Similar properties in {property.location}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {similarProperties.map((p) => (

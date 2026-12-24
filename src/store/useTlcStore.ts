@@ -37,6 +37,7 @@ import {
   VerificationStatus,
 } from '../types/tlc';
 import { buildSeedInventory } from '../data/seedInventory';
+import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import {
   buildInitialCentralMediaLibrary,
   matchProjectForProperty,
@@ -1821,8 +1822,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (s.compareIds.includes(id)) {
         return { ...s, compareIds: s.compareIds.filter((x) => x !== id) };
       }
-      if (s.compareIds.length >= 4) {
-        notify('Comparison supports up to 4 properties at once.', 'warning');
+      if (s.compareIds.length >= COMPARISON_LIMIT) {
+        notify(`Comparison supports up to ${COMPARISON_LIMIT} properties at once.`, 'warning');
         return s;
       }
       return { ...s, compareIds: [...s.compareIds, id] };

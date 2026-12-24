@@ -881,7 +881,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={resetHomeFilters}
-              className="px-3.5 py-1.5 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
+              className="inline-flex min-h-11 items-center px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold"
             >
               Reset Filters
             </button>
@@ -889,7 +889,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               href={requirementUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold"
             >
               <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
             </a>

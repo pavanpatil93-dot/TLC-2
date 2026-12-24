@@ -352,3 +352,52 @@
 2. **Render Production Deploy & Live Smoke (`www.theleasingcompany.in`):** After operator promotes `main` + PR `#284` on Render, verify live homepage, `/projects`, `/developers`, `/properties`, `/flex`, `/services`, `/compare`, `/saved`, and PWA installability (`75% -> 100%`).
 3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits rights-cleared commercial video seed (`Q033`).
 4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+
+---
+
+## Run `TLC-DEV02-P010` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P010-20261224`
+- **Base `main` SHA:** `3eba86e` (`Merge pull request #283`, including `PR #279` `527f3ed` and `PR #281` `e32c07a`)
+- **Branch:** `dev02/tlc-dev02-p008-20261224` (PR `#284`, continuing from `87fcbeb`)
+- **Status:** Enforced Blueprint V1.0 "compare three properties" limit (`Q023` & §11), expanded `ExploreScreen` to full 12-category commercial discovery + Q025 retail frontage / ceiling height / power load / parking filters and `min-h-11` mobile tap targets, added branded print brochure masthead & privacy-safe Micro-Market Context card on `PropertyDetailPage`, added active micro-market summary & marker tooltips on `GeographicDiscovery`, and verified Issue `#267` mobile dashboard baseline; all local build/regression suites pass (`420/420`).
+
+### Completed Work
+1. **Enforced Blueprint V1.0 Compare-Three Limit (`src/utils/propertyComparison.ts`, `src/store/useTlcStore.ts`, `src/screens/CompareScreen.tsx`, `src/screens/ExploreScreen.tsx`):**
+   - Updated `COMPARISON_LIMIT` from `4` to `3` per `TLC_MASTER_BLUEPRINT_V1.md` §4 (`Q023`) and §11 approved conflict resolutions ("compare three properties"), aligning `toggleCompare` toast limit, `CompareScreen` headings/empty-state copy, and `ExploreScreen` `Compare (N/3)` badge.
+2. **12-Category Commercial Discovery, Q025 Specification Filters & Tap Targets (`src/screens/ExploreScreen.tsx`, `src/screens/DashboardScreen.tsx`):**
+   - Added Blueprint Q021/Q025 category matching & pills for `Industrial`, `Hospitality`, `Food & Beverage`, `Healthcare`, and `Education` alongside `All`, `Office`, `Shop`, `Showroom`, `Coworking / Flex`, `Commercial Building`, `Land / Plot`, and `Warehouse`.
+   - Added Q025 category-specific filters inside `explore-advanced-filters`: Retail Frontage (`15+ ft`, `25+ ft`, `40+ ft`), Minimum Ceiling Height (`12+ ft`, `18+ ft`, `24+ ft`), Minimum Power Load (`25+ kW`, `50+ kW`, `100+ kW`), and Parking Recorded (`parkingOnly`), with removable active chips, `advancedPublicFiltersCount`, `pageScope`, and full `resetAllPublicFilters()` support.
+   - Upgraded `ExploreScreen` (`Review shortlist`, `Clear`, staff Grid/Table buttons) and `DashboardScreen` empty-state buttons (`Reset Filters`, `Send Your Requirement`) to `min-h-11` mobile tap-target compliance.
+3. **Branded Property Brochure Print & Privacy-Safe Micro-Market Context (`src/screens/PropertyDetailPage.tsx`):**
+   - Added a `hidden print:flex` branded brochure masthead (`The Leasing Company`, `+91 9766880099`, `propertyCode`, `canonicalUrl`) and `print:hidden` classes on interactive enquiry/fit-out/similar-properties sections (`Q023`).
+   - Added a `Location & Micro-Market Context` card using `publicDetailMap(property, properties, inventoryLoadError)` (`~500m` approximate zone / canonical micro-market preview; never exposes raw coordinates or exact street/unit numbers).
+4. **Geographic Discovery Corridor Summary & Issue `#267` Baseline Audit (`src/components/GeographicDiscovery.tsx`, `tests/mobile-client-dashboard-browser.test.py`):**
+   - Added active micro-market summary banner with `Show all locations` clear action and accessible marker `title` tooltips on `GeographicDiscovery.tsx`.
+   - Audited Issue `#267`: `TLC mobile broker dashboard acceptance` and `TLC mobile owner dashboard acceptance` both pass in CI on `PR #284` (`87fcbeb`), and all `tests/mobile-client-dashboard-browser.test.py` selectors match current `RoleDashboardScreen.tsx` & `PublicRequirementRecommendations.tsx` (skipped on PR `#284` only because `.github/workflows/mobile-client-dashboard-acceptance.yml` triggers exclusively on changes to `RoleDashboardScreen.tsx` / `ClientMatcherScreen.tsx` / its workflow/test files).
+5. **Regression Coverage (`tests/dev02-p010.test.ts`, `package.json`):**
+   - Added `tests/dev02-p010.test.ts` covering `COMPARISON_LIMIT === 3` unit + share + UI contracts, 12-category & Q025 frontage/ceiling/power/parking filters, `PropertyDetailPage` print masthead & micro-market card, `GeographicDiscovery` summary, and `min-h-11` touch targets; wired into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 74/74, `test:ai` 41/41, `test:dev-handoff` 53/53, `tsc --noEmit`, `vite build` 1746 modules in 9.60s): **202/202 passed**, `0` failures.
+- `npx.cmd tsx scripts/test-public-pagination.mts`: **63/63 assertions passed** (`0` failures).
+- Extended suites (`tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/gia-backend.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`): **155/155 passed**, `0` failures.
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): not runnable locally in Windows sandbox; queued for GitHub Actions verification on PR `#284`.
+
+### Segment-Wise Status (`TLC-DEV02-P010`)
+| Segment / Area | Baseline (`P009`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (`min-h-11` empty-state compliance) | `P007` merged (`527f3ed`/`3eba86e`); `P008`–`P010` on PR `#284` awaiting merge & Render live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier (12 categories + Q025 frontage/ceiling/power/parking + compare-3) | Full Q021/Q025 filter families & compare-3 verified locally; awaiting PR `#284` merge & live smoke (`100%`) |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (print brochure masthead & micro-market card) | Branded print masthead + privacy-safe micro-market context on `PropertyDetailPage`; awaiting PR `#284` merge & live smoke (`100%`) |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier (PWA 72/72 + tap targets + #267 audit) | Mobile tap targets hardened, Issue `#267` baseline verified; awaiting PR `#284` CI + physical-device install check |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on rights-cleared commercial video seed (`Q033`) + Render deploy |
+| 14 Flex Coworking | 75% | 75% | +0% tier | `P007` merged; `P008`–`P009` Flex filters & seating comparison on PR `#284`; awaiting merge & live smoke (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 50% | 50% | +0% tier (micro-market summary + marker tooltips) | Split list/map, ~500m pins, corridor summary ready on PR `#284`; P3 transit/heatmap layers pending; awaiting merge (`75%`) |
+| 20 Services Marketplace | 75% | 75% | +0% tier | `track-managed-offices` (`15` CRM tracks) ready on PR `#284`; awaiting merge & live smoke (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Verify PR `#284` Green CI & Merge via DEV06/Operator:** Confirm all checks (including `detail` + mobile Playwright checks) pass on `TLC-DEV02-P010` head, then merge PR `#284` cleanly into `main` (and close superseded PR `#217` on `dev2/auto-cycle`).
+2. **Render Production Deploy & Live Smoke (`www.theleasingcompany.in`):** Live site is still serving `5d3f7d2` (`B-03`); once operator promotes `main` + PR `#284` on Render, verify live homepage, `/projects`, `/developers`, `/properties`, `/flex`, `/services`, `/compare`, `/saved`, and PWA installability (`75% -> 100%`).
+3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits rights-cleared commercial video seed (`Q033`).
+4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.

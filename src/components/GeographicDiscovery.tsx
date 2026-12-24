@@ -38,7 +38,7 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
           <div className="relative mx-auto aspect-square w-full max-w-[28rem] rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] text-[#202629]" role="group" aria-label="Recorded geographic locations">
             <span className="absolute left-3 top-2 text-xs font-semibold" aria-hidden="true">↑ N</span>
             <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,#dedbd6_1px,transparent_1px),linear-gradient(to_bottom,#dedbd6_1px,transparent_1px)] bg-[size:20%_20%]" aria-hidden="true"/>
-            {plot.map(cell=><button key={cell.key} type="button" aria-label={cell.groups.map(g=>g.name).join(', ')+' — '+cell.groups.length+' approximate recorded project groups'} aria-pressed={pickedGroups.length>0&&cell.groups.every(g=>picked.includes(g.key))} style={{left:cell.x+'%',top:cell.y+'%'}} onClick={()=>setPlotSelection({scope:plotScope,keys:cell.groups.map(g=>g.key)})} className="absolute z-10 -translate-x-1/2 -translate-y-1/2 min-h-11 min-w-11 rounded-full border-2 border-white bg-[#E96932] px-2 text-xs font-bold text-[#202629] shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#202629] aria-pressed:ring-2 aria-pressed:ring-[#202629]">{cell.groups.length}</button>)}
+            {plot.map(cell=><button key={cell.key} type="button" title={cell.groups.map(g=>g.name).join(', ')} aria-label={cell.groups.map(g=>g.name).join(', ')+' — '+cell.groups.length+' approximate recorded project groups'} aria-pressed={pickedGroups.length>0&&cell.groups.every(g=>picked.includes(g.key))} style={{left:cell.x+'%',top:cell.y+'%'}} onClick={()=>setPlotSelection({scope:plotScope,keys:cell.groups.map(g=>g.key)})} className="absolute z-10 -translate-x-1/2 -translate-y-1/2 min-h-11 min-w-11 rounded-full border-2 border-white bg-[#E96932] px-2 text-xs font-bold text-[#202629] shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#202629] aria-pressed:ring-2 aria-pressed:ring-[#202629]">{cell.groups.length}</button>)}
           </div>
           <p role="status" className="text-xs text-[#525A5F] dark:text-[#A5AEB4]">{pickedGroups.length?pickedGroups.length+' project groups selected below.':plot.reduce((n,c)=>n+c.groups.length,0)+' approximate project groups. Select a marker to show its listings.'}</p>
           {pickedGroups.length>0&&<button type="button" onClick={()=>setPlotSelection(null)} className={`min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-sm font-semibold ${focusRing}`}>Show all matching locations</button>}
@@ -101,6 +101,20 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
         </div>
       )}
       <div className="space-y-1"><label htmlFor="geo-market" className="text-xs font-semibold">Micro-market summary</label><select id="geo-market" value={selected} onChange={e=>{setMarket(e.target.value);setPlotSelection(null);}} className={`w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm ${focusRing}`}><option value="All">All matching locations</option>{data.markets.map(m=><option key={m.market} value={m.market}>{m.market} ({m.listingCount} listings)</option>)}</select></div>
+      {selected !== 'All' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E96932]/40 bg-[#FFF5EF] dark:bg-[#2B201B] px-3 py-2 text-xs">
+          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+            Showing micro-market: {selected} ({visibleGroups.length} project {visibleGroups.length === 1 ? 'group' : 'groups'})
+          </span>
+          <button
+            type="button"
+            onClick={() => {setMarket('All');setPlotSelection(null);}}
+            className={`min-h-11 px-2.5 font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline ${focusRing}`}
+          >
+            Show all locations
+          </button>
+        </div>
+      )}
       {data.markets.length>0&&<div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th scope="col" className="p-2">Micro-market</th><th scope="col" className="p-2">Listings</th><th scope="col" className="p-2">Verified &amp; available</th><th scope="col" className="p-2">Project groups</th></tr></thead><tbody>{data.markets.filter(m=>selected==='All'||m.market===selected).map(m=><tr key={m.market} className="border-t border-[#ECE9E3] dark:border-[#252C32]"><th scope="row" className="p-2 font-medium">{m.market}</th><td className="p-2">{m.listingCount}</td><td className="p-2">{m.verifiedAvailableCount}</td><td className="p-2">{m.projectGroupCount}</td></tr>)}</tbody></table></div>}
       {data.excludedCount>0&&<p role="status" className="text-xs">Some matching records were excluded because their public identity could not be safely resolved.</p>}
       <div className="grid gap-2 sm:grid-cols-2">{groupPage.items.map(g=>{
