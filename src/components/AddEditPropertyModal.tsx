@@ -15,6 +15,12 @@ import {
 } from '../utils/calculations';
 import { CANONICAL_PUNE_LOCATIONS } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
+import { FullScreenEditorShell } from './ui/FullScreenEditorShell';
+import { SegmentedButtons } from './ui/MobileFormControls';
+import {
+  calculatePsfFromAmount,
+  evaluatePropertyDataQuality,
+} from '../utils/propertyDataQuality';
 
 interface AddEditPropertyModalProps {
   open: boolean;
@@ -192,47 +198,66 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
     if (await upsertProperty(nextItem, !!editing)) onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
-      <div className="fixed inset-0 bg-black/45" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
-          <h2 className="text-lg font-bold">
-            {editing ? `Edit ${editing.propertyCode}` : 'Add New Property'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="p-1.5 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+  const carpetNum = Number(carpetArea) || 0;
+  const builtUpNum = Number(builtUpArea) || 0;
+  const amtNum = Number(amountStr) || 0;
+  const builtUpPsf = calculatePsfFromAmount(amtNum, builtUpNum || carpetNum);
+  const quality = evaluatePropertyDataQuality({
+    projectName,
+    location,
+    propertyType,
+    carpetAreaSqFt: carpetNum || null,
+    builtUpAreaSqFt: builtUpNum || null,
+    amountInr: amtNum || null,
+    psfRate: builtUpPsf || null,
+    lastUpdatedAt: editing?.lastUpdated ?? null,
+    ownerName,
+    ownerPhone,
+  });
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-sm">
-          {/* Category Picker */}
-          <div>
-            <label className="block text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8] mb-1.5">
-              Inventory Category
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => handleTabChange(t)}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium border ${
-                    tab === t
-                      ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                      : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4]'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
+  const submitForm = async () => {
+    const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+    await handleSubmit(fakeEvent);
+  };
+
+  return (
+    <FullScreenEditorShell
+      title={editing ? `Edit ${editing.propertyCode}` : 'Add New Property'}
+      subtitle={`${meta.label}${builtUpPsf > 0 ? ` · ₹${builtUpPsf}/sq.ft` : ''}`}
+      completionPercent={quality.completionPercent}
+      publicationEligible={quality.publicationEligible && !duplicateCode}
+      missingFields={quality.missingFields}
+      onBack={onClose}
+      onSaveChanges={() => { void submitForm(); }}
+      primaryActionLabel={editing ? 'Save Changes' : 'Create Property'}
+    >
+      {quality.warnings.length > 0 && (
+        <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-3 space-y-1">
+          {quality.warnings.map((w) => (
+            <p key={w.id} className="text-[11px] text-[#92400E] dark:text-[#FCD34D]">
+              {w.message}
+            </p>
+          ))}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+        {/* Category Picker */}
+        <SegmentedButtons
+          label="Inventory Category"
+          value={tab}
+          onChange={(t) => handleTabChange(t)}
+          options={Object.values(InventoryTab)
+            .filter(
+              (t) =>
+                ![
+                  InventoryTab.RESIDENTIAL_RENT,
+                  InventoryTab.RESIDENTIAL_RESALE,
+                  InventoryTab.UNDER_CONSTRUCTION,
+                ].includes(t)
+            )
+            .map((t) => ({ value: t, label: t }))}
+        />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -471,24 +496,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={duplicateCode}
-              className="px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-50"
-            >
-              {editing ? 'Save Changes' : 'Create Property'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </FullScreenEditorShell>
   );
 };
