@@ -692,17 +692,26 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             ]}
           />
 
-          <SegmentedButtons<'Verified' | 'Pending' | 'All Active' | 'Archive'>
-            label="Status Filters"
-            value={filter.verificationFilter}
-            onChange={(status) => setFilter((f) => ({ ...f, verificationFilter: status }))}
-            options={[
-              { value: 'Verified', label: 'Published' },
-              { value: 'Pending', label: 'Verification Pending' },
-              { value: 'Archive', label: 'Archived' },
-              { value: 'All Active', label: 'All Active' },
-            ]}
-          />
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <SegmentedButtons<'Verified' | 'Pending' | 'All Active' | 'Archive'>
+              label="Verification & Archive Status"
+              value={filter.verificationFilter}
+              onChange={(status) => setFilter((f) => ({ ...f, verificationFilter: status }))}
+              options={[
+                { value: 'All Active', label: 'All Active' },
+                { value: 'Verified', label: 'Verified' },
+                { value: 'Pending', label: 'Pending Review' },
+                { value: 'Archive', label: 'Archived' },
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() => setRoute('reverification')}
+              className="min-h-11 px-3 rounded-lg border border-[#E96932] bg-white dark:bg-[#171C20] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] whitespace-nowrap"
+            >
+              Action Required Queue
+            </button>
+          </div>
         </section>
       )}
       {!isStaff ? (
