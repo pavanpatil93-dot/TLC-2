@@ -1648,29 +1648,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (
           (databaseAuthority || req.get('X-TLC-Enforce-Duplicate-Check') === '1') &&
           sanitizedItem.approvalStatus !== 'Draft' &&
+          !isClosedOrArchived(sanitizedItem) &&
           typeof db.listProperties === 'function'
         ) {
-          const duplicateMatches = detectDuplicatePropertyListing(sanitizedItem, await db.listProperties());
-          const codeDup = duplicateMatches.find((m) => m.reason === 'Exact Property Code');
-          if (codeDup) {
-            res.status(409).json({
-              ok: false,
-              code: 'DUPLICATE_PROPERTY_CODE',
-              message: 'A listing with this property code already exists.',
-              matches: [codeDup],
-            });
-            return;
-          }
-          const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
-          const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
-          if (unitDup && !adminConfirmedDistinct) {
-            res.status(409).json({
-              ok: false,
-              code: 'DUPLICATE_UNIT_LISTING',
-              message: 'An active commercial listing already exists for this project, unit, and transaction type.',
-              matches: duplicateMatches.filter((m) => m.severity === 'blocking'),
-            });
-            return;
+          const existingProperties = await db.listProperties();
+          const candidates = companion ? [sanitizedItem, companion] : [sanitizedItem];
+          for (const candidate of candidates) {
+            const duplicateMatches = detectDuplicatePropertyListing(candidate, existingProperties);
+            const codeDup = duplicateMatches.find((m) => m.reason === 'Exact Property Code');
+            if (codeDup) {
+              res.status(409).json({
+                ok: false,
+                code: 'DUPLICATE_PROPERTY_CODE',
+                message: 'A listing with this property code already exists.',
+                matches: [codeDup],
+              });
+              return;
+            }
+            const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
+            const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
+            if (unitDup && !adminConfirmedDistinct) {
+              res.status(409).json({
+                ok: false,
+                code: 'DUPLICATE_UNIT_LISTING',
+                message: 'An active commercial listing already exists for this project, unit, and transaction type.',
+                matches: duplicateMatches.filter((m) => m.severity === 'blocking'),
+              });
+              return;
+            }
           }
         }
         if (databaseAuthority && isVerifiedPublicAvailable(sanitizedItem)) {
@@ -1935,6 +1940,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           !closingOrArchiving &&
           !isAvailabilityOnlyPatch
         ) {
+          const normalizedCategory = resolveCommercialAssetCategory(updated.propertyType);
+          if (!normalizedCategory) {
+            res.status(400).json({
+              ok: false,
+              code: 'INVALID_COMMERCIAL_SUBTYPE',
+              field: 'propertyType',
+              message: 'Select one of the 12 approved commercial asset categories.',
+            });
+            return;
+          }
+          updated.propertyType = normalizedCategory;
           const completeness = evaluateSubmissionCompleteness(updated);
           if (!completeness.ok) {
             res.status(422).json({
@@ -2636,7 +2652,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/projects', async (req, res) => {
     try {
-      const staffViewer = Boolean(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role));
+      const staffViewer = Boolean(
+        req.principal &&
+        req.principal.tokenVerified === true &&
+        req.principal.status === 'Active' &&
+        isStaffRole(req.principal.role)
+      );
       res.setHeader('Cache-Control', 'private, no-store');
       const forceRefresh = staffViewer && req.query.refresh === 'true';
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
@@ -2787,7 +2808,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       });
     } catch (err) {
       // Keep operator-only configuration details out of anonymous responses.
-      if (!(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role))) {
+      if (!(req.principal && req.principal.tokenVerified === true && req.principal.status === 'Active' && isStaffRole(req.principal.role))) {
         const message = err instanceof Error ? err.message : '';
         if (err instanceof DatabaseUnavailableError || /Google OAuth token exchange failed/i.test(message)) {
           res.status(503).json({ ok: false, code: 'PROJECT_DIRECTORY_UNAVAILABLE', message: 'The project directory is temporarily unavailable. Please retry shortly.' });
