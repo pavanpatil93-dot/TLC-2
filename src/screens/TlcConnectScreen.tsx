@@ -109,6 +109,32 @@ function matchesRequirement(property: PropertyItem, req: BrokerRequirement): boo
     fitsRecordedRange(primaryAmountForProperty(property), req.budgetMin, req.budgetMax);
 }
 
+const normalizeMatchText = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+
+function isMatchInventory(property: PropertyItem): boolean {
+  return property.portfolio === 'Commercial' && property.archiveStatus === ArchiveStatus.ACTIVE &&
+    property.verificationStatus === VerificationStatus.VERIFIED && property.approvalStatus === 'Approved' &&
+    property.availabilityStatus === AvailabilityStatus.AVAILABLE && !property.sourceMissingFromMasterSheet;
+}
+
+function fitsRecordedRange(value: number, min: number | null, max: number | null): boolean {
+  if (!Number.isFinite(value) || value <= 0) return false;
+  if ((min !== null && (!Number.isFinite(min) || min < 0)) || (max !== null && (!Number.isFinite(max) || max <= 0))) return false;
+  return (min === null || value >= min) && (max === null || value <= max);
+}
+
+function matchesRequirement(property: PropertyItem, req: BrokerRequirement): boolean {
+  if (!isMatchInventory(property) || req.status !== 'Active' || req.segment === 'Residential') return false;
+  const tx = resolveStandardTransactionType(property.transactionType, property.tab);
+  const expectedTx = req.transactionType === 'Pre-Leased' ? StandardTransactionType.PRE_LEASED_SALE : req.transactionType === 'Lease' ? StandardTransactionType.LEASE : StandardTransactionType.SALE;
+  if (tx !== expectedTx) return false;
+  const type = normalizeMatchText(req.propertyType);
+  if (!type || ![property.propertyType, property.subType].some(value => normalizeMatchText(value || '') === type)) return false;
+  if (!req.locations.length || !req.locations.some(location => normalizeMatchText(location) === normalizeMatchText(property.location))) return false;
+  return fitsRecordedRange(property.carpetAreaSqFt, req.minAreaSqFt, req.maxAreaSqFt) &&
+    fitsRecordedRange(primaryAmountForProperty(property), req.budgetMin, req.budgetMax);
+}
+
 export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   onOpenProperty,
   onShareProperties,
