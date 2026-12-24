@@ -434,3 +434,57 @@
 1. **Merge `TLC-DEV04-P011` PR (`dev04/tlc-dev04-p011-20261224`):** Authorized DEV05/DEV06 operator reviews/merges the `TLC-DEV04-P011` PR onto `main` (reconciling `package.json` `test:ai` cleanly with any concurrent PRs).
 2. **Authenticated Live Free-Tier Gemini & UI Smoke (`https://www.theleasingcompany.in`):** Verify authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` active on Render) and live UI smoke for `18` calculators (`SEG-18`/`SEG-19` `75% -> 100%`).
 3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until an aggregated public-safe CRM active requirement demand feed is exposed.
+
+
+---
+
+## Run `TLC-DEV04-P012` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV04-P012-20261224`
+- **Base `main` SHA:** `3e16a2e` (`Merge pull request #310 from pavanpatil93-dot/fix/tlc-developer-critical-fix-p001`, following `PR #308` `402f529` and `TLC-SEO-URL-FIX-P001` `26646bf`)
+- **Branch:** `dev04/tlc-dev04-p012-20261224` (isolated worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev04-p012`)
+- **Status:** Verified no other active `TLC AI & Intelligence` execution (`ListConversations` confirms `2a4e42e1-327e-40f2-9626-e434da6e413f` is the sole running DEV04 conversation, `70153e51` `DEV 4 Auto` is `RUN_STATE_IDLE`); audited `origin/main` (`3e16a2e`), open PRs (`#282`, `#309`, `#311`–`#314`), and live production (`https://www.theleasingcompany.in` serving `402f52937f83048fd6335e5bdfd0110e3adc400d`); implemented targeted DEV04 P012 fixes across directory SEO project governance parity (`applyProjectEdits` & fail-closed DB error `noindex`), AI property extractor multilingual/shorthand POR & deposit-vs-rent guards, client & lead matcher built-up-on-plot vs `Commercial Land` disambiguation, broker-accessible EN/HI/MR deterministic templates & client-side privacy scrubbing in `TlcMarketingGeneratorPanel`, and `Equity Multiple` + `Annualized Rent + GST` breakdowns in `CommercialCalculatorsPanel`; verified full `npm run build` + extended regression suites (`413/413` local tests PASS).
+
+### Completed Work
+1. **Directory SEO Project Governance Parity & Fail-Closed Indexing (`server/og.ts`, `server/app.ts`, `server/seo/localSeoPages.ts`):**
+   - Applied `db.applyProjectEdits` in `buildOgMetadataForRoutePath` (`server/og.ts`) and `renderDirectorySeoResponse` (`server/app.ts`) for `/{category}/{locality}` directory SEO routes so governed project renames, archive/visibility changes, and verification updates stay consistent with `/sitemap.xml` and `/projects/:slug`.
+   - Set `noIndex: true` and `robots: 'noindex, follow'` on the directory SEO `catch` fallback in `server/og.ts`.
+   - Aligned `relatedProjects` fallback URLs in `server/seo/localSeoPages.ts` to use `buildSingleProjectSeoSlug(prj)` instead of raw `prj.id`.
+2. **AI Property Extractor Precision & Privacy (`server/ai/propertyExtractor.ts`):**
+   - Expanded `priceOnRequest` detection to cover `\bpor\b` and Marathi/Hindi phrases (`किंमत विनंतीवरून`, `भाडे विनंतीवरून`, `मागणीनुसार`, `अनुरोध पर`, `गोपनीय`) so undisclosed listings fail closed with `priceMode: 'on-request'` and `priceOrRent: null`.
+   - Fixed `trailingPerMonthMatch` and `bareAmount` fallback so un-suffixed monthly rent expressions (`₹85,000/month`) extract accurately instead of falling back onto preceding `Security Deposit` / `Maintenance` currency figures.
+   - Trimmed trailing locality prepositions (`in`/`at`/`near`/`for`) from `extractedProjectName` and lease duration suffixes (`for`/`at`/`with`/`since`) from `extractedTenantName`.
+   - Deferred bare `plot`/`land`/`fsi` fallback in `detectAssetClass` behind built-up asset classes (`Office`, `Shop`, `Showroom`, `Commercial Building`) so office buildings mentioning `"FSI potential"` are not misclassified as `Commercial Land`.
+3. **Client Requirement & Lead Matching Disambiguation (`src/utils/matching.ts`, `server/ai/leadAndMatcher.ts`):**
+   - Separated explicit land phrases (`commercial land`, `commercial plot`, `na plot`, `land parcel`, `भूखंड`, `जमीन`) from bare `plot`/`land`/`fsi` in `detectCommercialRequirementCategory` and `deterministicExtractLead`, ensuring queries like `"ground floor shop on corner plot"` or `"office near landmark"` classify as `Retail`/`Office` rather than `Commercial Land`.
+4. **Broker Marketing Automation Privacy & EN/HI/MR Templates (`src/components/TlcMarketingGeneratorPanel.tsx`):**
+   - Added `scrubMarketingCopy` (preserving official TLC `+91 9766880099` while redacting personal 10–13 digit phones, emails, and private prices when `selectedProperty` has `isPricePrivate`) across deterministic templates and edited drafts before clipboard copy or WhatsApp share.
+   - Enabled English (`en`), Hindi (`hi`), and Marathi (`mr`) deterministic `TLC Shorts` and `TLC Flex` templates for all active Broker and Staff users even when `GEMINI_API_KEY` is absent or staff-only Gemini drafting is unavailable.
+5. **Commercial Calculators Breakdowns (`src/components/CommercialCalculatorsPanel.tsx`):**
+   - Added `Equity Multiple` to `17. IRR & NPV` and `Annualized Rent + GST (12 months)` to `18. Commercial GST`.
+6. **Regression Coverage (`tests/dev04-p012.test.ts`, `package.json`):**
+   - Added `tests/dev04-p012.test.ts` (`4` test cases) and wired it into `npm run test:ai`.
+
+### Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 39/39, `test:projects` 92/92, `test:ai` 74/74, `test:dev-handoff` 82/82, `tsc --noEmit` 0 errors, `vite build` 1757 modules in `56.93s`): **287/287 passed**, `0` failures.
+- `node --import tsx --test tests/gia-backend.test.ts tests/release-http-gate.test.mjs tests/pwa-foundation.test.mjs tests/p0-recovery.test.mjs tests/dev06-v11-reconciliation.test.ts`: **126/126 passed**, `0` failures.
+- **Total locally verified:** **413/413 tests PASS** + `tsc --noEmit` + `vite build`.
+- **Live Production Read-Only Probe (`https://www.theleasingcompany.in` @ `402f52937f83048fd6335e5bdfd0110e3adc400d`):**
+  - `GET /api/health` -> `200 OK` (`1085` B, `databaseConnected: true`, `databaseSelect1Ok: true`, `masterSheetAuthorized: true`).
+  - `GET /robots.txt` -> `200 OK` (`400` B).
+  - `GET /sitemap.xml` -> `200 OK` (`60,522` B, serving `PR #308` `402f529` URLs; `PR #309`/`26646bf` `/{category}/{locality}` & `/property/:slug` merged to `main` at `d82eada`/`3e16a2e` awaiting Render rollout).
+  - `GET /calculators`, `GET /intelligence`, `GET /projects/gera-imperium-alpha-kharadi`, `GET /commercial/office-for-lease-in-kharadi-pune` -> `200 OK`, indexable (`noindex=False`).
+  - `GET /api/ai/assistant/status` -> `401` unauthenticated (staff RBAC gate enforced).
+
+### Segment-Wise Status (`TLC-DEV04-P012`, Blueprint §10 Scale)
+| Segment / Area | Baseline (`402f529` live / `3e16a2e` `main`) | Post-Cycle (`dev04/tlc-dev04-p012-20261224`) | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 11 Marketing, SEO & AI Integration (SEG-20) | 100% live (`402f529` `/commercial/*` + `/sitemap.xml` + `robots.txt`) / 75% `3e16a2e` (`26646bf` URL redesign) | 100% (`402f529`) / 75% (`3e16a2e`) / 50% P012 delta on branch | +0 pp live tier (P012 SEO governance parity + broker EN/HI/MR scrubbing ready on branch) | Render deploy of `3e16a2e` + P012 PR merge needed to verify `/office-for-lease/kharadi` & `/property/:slug` live (`75% -> 100%` on `26646bf` URLs) |
+| 15 Market Intelligence (SEG-19) | 75% (`3e16a2e` `main` / `402f529` live `/intelligence`) | 75% (`3e16a2e` `main`) | +0 pp tier | `/intelligence` live (`200`), `isPricePrivate` 4-card benchmarks live; live CRM demand feed pending aggregated public-safe CRM demand API |
+| 18 Commercial Calculators (SEG-19) | 75% (`3e16a2e` `main` / `402f529` live `/calculators`) | 75% (`3e16a2e` `main`) / 50% P012 Equity Multiple & Annual GST delta | +0 pp live tier | `/calculators` live (`200`); all 18 calculators + P011/P012 breakdowns verified locally; awaiting live UI smoke for `100%` |
+| 21 AI Advisor & Matching (SEG-18) | 75% (`3e16a2e` `main` / `402f529` live) | 75% (`3e16a2e` `main`) / 50% P012 extractor & matcher delta | +0 pp live tier | P011 merged on `main` (`1b6587c`/`402f529`); P012 POR/deposit-rent/project-tenant/plot-disambiguation verified locally; awaiting authenticated live `GEMINI_API_KEY` verification |
+
+### Exact Blockers & Next Action
+1. **Merge `TLC-DEV04-P012` PR (`dev04/tlc-dev04-p012-20261224`) & Reconcile Obsolete `PR #311`:** Authorized DEV05/DEV06 operator reviews/merges `TLC-DEV04-P012` onto `main` and closes obsolete/conflicting `PR #311` (`dev04/tlc-dev04-seo-ai-final-p001`, superseded by `26646bf` already on `main`).
+2. **Render Auto-Deploy Verification of `3e16a2e` (`26646bf` SEO URLs) + Authenticated Live Free-Tier Gemini Check:** Once Render rolls out `origin/main` (`3e16a2e` + P012), verify `/office-for-lease/kharadi`, `/property/:slug`, `/sitemap.xml`, and authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` active on Render) to advance DEV04 segments `75% -> 100%`.
+3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until an aggregated public-safe CRM active requirement demand feed is exposed.

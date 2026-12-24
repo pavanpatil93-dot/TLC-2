@@ -1,7 +1,7 @@
 import { InventoryTab, type DirectoryProject, type PropertyItem } from '../../src/types/tlc.js';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty, resolveStandardTransactionType } from '../../src/utils/calculations.js';
 import { isPricePrivate } from '../../src/utils/publicPrice.js';
-import { buildPropertySeoPath } from '../../src/utils/seoUrls.js';
+import { buildPropertySeoPath, buildSingleProjectSeoSlug } from '../../src/utils/seoUrls.js';
 import { escapeHtmlAttr, injectOgMetaIntoHtml, type OgPageMetadata } from '../og.js';
 import { isVerifiedPublicAvailable, projectPublicProperty } from '../projections.js';
 import {
@@ -152,7 +152,7 @@ export function buildLocalSeoPageData(
     .map((prj) => ({
       name: scrubPublicPlaceholder(prj.officialName),
       locality: scrubPublicPlaceholder(prj.locality),
-      url: `/projects/${encodeURIComponent(slugMap.get(prj.id) || prj.id)}`,
+      url: `/projects/${encodeURIComponent(slugMap.get(prj.id) || buildSingleProjectSeoSlug(prj))}`,
     }));
 
   const relatedLinks: Array<{ label: string; url: string }> = [];

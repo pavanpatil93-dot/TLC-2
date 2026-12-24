@@ -556,28 +556,34 @@ export const CommercialCalculatorsPanel: React.FC = () => {
           initialEquityOutflowInr: num(acquisitionCost),
         });
         if (!cf.valid) return { ok: false, error: cf.reason };
+        const acqVal = num(acquisitionCost);
         const irr = investmentIrrAndNpv({
-          initialOutflowInr: num(acquisitionCost),
+          initialOutflowInr: acqVal,
           annualCashFlowsInr: cf.rows.map((r) => r.netCashFlowInr),
           exitProceedsInr: num(resaleValue),
           discountRatePercent: num(discountRatePct),
         });
         if (!irr.valid) return { ok: false, error: irr.reason };
+        const equityMultiple = acqVal > 0 ? (irr.totalNetProfitInr + acqVal) / acqVal : null;
         return {
           ok: true,
           primary: irr.irrPercent !== null ? `${irr.irrPercent.toFixed(2)}% IRR` : 'IRR Not Converged',
           detail: `NPV @ ${num(discountRatePct).toFixed(1)}% discount: ${formatIndianCurrencyFull(Math.round(irr.npvInr))}`,
           breakdown: [
-            { label: 'Initial Outflow', value: formatIndianCurrencyFull(Math.round(num(acquisitionCost))) },
+            { label: 'Initial Outflow', value: formatIndianCurrencyFull(Math.round(acqVal)) },
             { label: `Exit Proceeds (Year ${holdingYears})`, value: formatIndianCurrencyFull(Math.round(num(resaleValue))) },
             { label: 'Total Net Profit', value: formatIndianCurrencyFull(Math.round(irr.totalNetProfitInr)), tone: irr.totalNetProfitInr >= 0 ? 'positive' : 'accent' },
             { label: `NPV (@ ${num(discountRatePct)}%)`, value: formatIndianCurrencyFull(Math.round(irr.npvInr)), tone: irr.npvInr >= 0 ? 'positive' : 'accent' },
+            ...(equityMultiple !== null
+              ? [{ label: 'Equity Multiple', value: `${equityMultiple.toFixed(2)}x`, tone: equityMultiple >= 1 ? ('positive' as const) : ('accent' as const) }]
+              : []),
           ],
         };
       }
       case 'gst': {
         const res = commercialGstCalculation(num(monthlyRent), num(gstRatePct));
         if (!res.valid) return { ok: false, error: res.reason };
+        const annualGst = commercialGstCalculation(num(monthlyRent) * 12, num(gstRatePct));
         return {
           ok: true,
           primary: `${formatIndianCurrencyFull(Math.round(res.totalWithGstInr))} (Incl. GST)`,
@@ -586,6 +592,9 @@ export const CommercialCalculatorsPanel: React.FC = () => {
             { label: 'Taxable Base Amount', value: formatIndianCurrencyFull(Math.round(res.baseAmountInr)) },
             { label: `GST (${res.gstRatePercent}%)`, value: formatIndianCurrencyFull(Math.round(res.gstAmountInr)) },
             { label: 'Total Invoice Amount', value: formatIndianCurrencyFull(Math.round(res.totalWithGstInr)), tone: 'accent' },
+            ...(annualGst.valid
+              ? [{ label: 'Annualized Rent + GST (12 months)', value: formatIndianCurrencyFull(Math.round(annualGst.totalWithGstInr)), tone: 'positive' as const }]
+              : []),
           ],
         };
       }
