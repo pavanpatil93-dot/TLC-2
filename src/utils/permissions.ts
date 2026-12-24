@@ -97,6 +97,7 @@ export function canAccessReverificationInventory(role: UserRole): boolean {
 
 export function canAccessTlcConnect(role: UserRole, status: AccountStatus = 'Active'): boolean {
   if (status === 'Suspended') return false;
+  if (role === UserRole.DEVELOPER) return true;
   const category = getPrimaryRoleCategory(role);
   return category === 'broker' || category === 'admin';
 }

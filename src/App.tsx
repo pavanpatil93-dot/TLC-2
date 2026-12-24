@@ -35,6 +35,7 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { PropertyDetailPage } from './screens/PropertyDetailPage';
 import { ProjectDetailPage } from './screens/ProjectDetailPage';
 import { AdminProjectManagementWorkspace } from './components/AdminProjectManagementWorkspace';
+import { DeveloperProjectsWorkspace } from './components/DeveloperProjectsWorkspace';
 import { canAccessRoute } from './utils/permissions';
 
 export const TlcWorkspaceRouter: React.FC = () => {
@@ -165,6 +166,15 @@ export const TlcWorkspaceRouter: React.FC = () => {
             <ProjectDirectoryScreen
               onOpenProperty={openDetailDrawer}
               onShareProject={openShareProjectModal}
+            />
+          );
+        }
+        if (activeAccount.role === UserRole.DEVELOPER) {
+          return (
+            <DeveloperProjectsWorkspace
+              onOpenUnitStock={() => setRoute('my-listings')}
+              onOpenTlcConnect={() => setRoute('tlc-connect')}
+              onOpenPublicPreview={(prj) => openProjectPage(prj)}
             />
           );
         }
