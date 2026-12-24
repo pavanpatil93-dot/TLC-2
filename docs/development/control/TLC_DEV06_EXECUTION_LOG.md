@@ -152,3 +152,21 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
 * **Live Render check (`https://www.theleasingcompany.in`):** Direct read-only GET probes blocked by VM DNS/egress (`curl: (6) Could not resolve host: www.theleasingcompany.in`). `google:browse` returned homepage snippet only (no `/api/health` access). Prior overnight log (`DEV06-20261223T2148Z-P002`) recorded Render `tlc-pune` serving `5d3f7d2` (contains `b269a01`) awaiting founder manual promote (`B-03`) to `3eba86e`.
 * **GitHub updates:** Commented on #256 and moved label to `status:blocked-founder`; recorded `B-03` + runner egress decision on #269; noted CI auth test gap on #268.
 * **Observations for next run:** PR #232 (`7a5623d`) is `MERGEABLE` with `9/9 SUCCESS` (`p0` pass `51453333251`); new mergeable PRs `#284`–`#290` (+ conflicting `#282`) queued for gating.
+
+---
+
+## DEV06-20261224T0326Z-P003 — Live Acceptance Verification of `3eba86e` (B-03 Resolved) & Sequential PR Integration
+
+* **Prompt:** `TLC-DEV06-LIVE-ACCEPTANCE-P003` · **IST:** `2026-12-24T08:56+05:30`
+* **Locks:** Acquired `agent-dev06` (`DEV06-20261224T0326Z-P003`), cleanly released at close.
+* **Live Release Verification (`https://www.theleasingcompany.in`):**
+  - **B-03 RESOLVED:** `GET /api/health` → HTTP `200`, `releaseCommit="3eba86e1ab19e9b55e5102578e071bfaa170d231"`, `databaseConnected=true`, `databaseSelect1Ok=true` (`cphnghmxnylcmpusmnvl`, `468ms`), `wildcardCorsBlocked=true`.
+  - Root `/` serves `3eba86e` bundle `assets/index-CH6lJ9Bq.js` + `assets/index-GuPgjM4d.css`.
+  - **Public inventory & confidentiality:** `GET /api/properties/public` → HTTP `200`, **`133`** commercial properties (`source=supabase-postgres`, `0` PII field leaks); `GET /api/projects` → HTTP `200`, **`423`** commercial projects (`0` residential, `has_towers=0`, `has_dataQuality=0`; `prj-cp-0197` Gera Imperium Alpha `P52100015242`); `GET /api/public/projects/prj-cp-0197` → HTTP `200` (`0` sensitive field matches); `GET /api/developers` → HTTP `200` (`0` sensitive field matches); `GET /api/public/shorts/status` → HTTP `200` (`available=true`); `/robots.txt` → `200`, `/sitemap.xml` → `200` (`564` URLs), `/manifest.webmanifest` → `200`.
+  - **Protected endpoints (10/10 HTTP `401` anonymously):** `/api/auth/session`, `/api/properties/mine`, `/api/enquiries`, `/api/enquiries/recipient`, `/api/admin/traffic`, `/api/admin/inventory/reconciliation-status`, `/api/admin/project-contacts`, `/api/broker-network/collaborations` (was `404` on `5d3f7d2`), `/api/public/properties/TLC-4D35BCB5-F303-4061-AE43-E385F3CB89F0`, and `POST /api/brokers/claim-self` (B-07 fix live).
+  - **Mobile browser acceptance (Chromium `412x915`):** `/`, `/login`, `/properties`, `/projects`, `/projects/prj-cp-0197` all returned HTTP `200`, `h_overflow=False`, `0` `pageerror`s.
+* **Sequential PR Integration (`3eba86e` → `7620873`):**
+  - Gate-passed & squash-merged **PR #284** (`DEV02 P008–P010 @ 069b90d`, 19/19 checks green → `e28afcc`).
+  - Re-checked & squash-merged **PR #287** (`DEV01 P008 @ 3326611`, 12/12 checks green, `MERGEABLE` after `#284` → `7620873`).
+  - Gate-commented `SUPERSEDED` on `#282` (by `#287`) and `#286` (by `#289`); `HOLD (NEEDS REBASE on 7620873)` on `#285`, `#288`, `#289`, `#290`.
+* **Issues & Scoring:** Closed `#256` and `#262` as `status:done`; updated `#269`. Updated 21-segment score `75.0% → 85.7%` (`+10.7 pp` this cycle, `+27.4 pp` vs `58.3%` master baseline; 9 segments @ 100% live-verified, 12 @ 75% merged); Residential `25.0%`.
