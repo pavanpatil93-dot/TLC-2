@@ -161,7 +161,7 @@ export function PhotoSlider({
               referrerPolicy="no-referrer"
               draggable={false}
               onError={() => setBad((old) => [...old, photo.url])}
-              className="size-full object-cover"
+              className={/floor\s*plan|layout|document|brochure|rera/i.test(photo.category || '') ? 'size-full object-contain p-1.5 bg-[#F4F2EE] dark:bg-[#121619]' : 'size-full object-cover'}
             />
             <span className="absolute bottom-2 left-3 rounded bg-black/75 px-2 py-1 text-[10px] text-white">
               {photo.isInherited

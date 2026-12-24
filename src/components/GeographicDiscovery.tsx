@@ -1,10 +1,13 @@
 import React,{useMemo,useState} from 'react';
-import type {PropertyItem,DirectoryProject} from '../types/tlc';
+import {AreaRateBasis,InventoryTab,type PropertyItem,type DirectoryProject} from '../types/tlc';
 import {buildPublicGeography,type GeographyGroup} from '../utils/publicGeography';
 import {GROUP_PAGE_SIZE,GROUP_LISTING_PAGE_SIZE} from '../utils/publicPagination';
 import {useBoundedPage} from '../utils/useBoundedPage';
 import {PublicPagination} from './PublicPagination';
 import {buildApproximateMapUrl,buildRecordedPlot} from '../utils/geoMap';
+import {calculateRateForBasis,formatRateValue,isRentalTab} from '../utils/calculations';
+import {isPricePrivate} from '../utils/publicPrice';
+import {SEED_METRO_STATIONS,SEED_MICRO_MARKETS} from '../data/seedPuneIntelligence';
 
 interface Props{scope:string;filtered:readonly PropertyItem[];inventory:readonly PropertyItem[];projects:readonly DirectoryProject[];inventoryLoadError:unknown;onOpenProperty:(p:PropertyItem)=>void;}
 export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,projects,inventoryLoadError,onOpenProperty})=>{
@@ -32,6 +35,49 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
     ].filter(x=>x.count>0);
   },[groups]);
   const plot=useMemo(()=>buildRecordedPlot(groups),[groups]);
+  const marketEvidence=useMemo(()=>{
+    const totalListings=Math.max(1,data.markets.reduce((sum,m)=>sum+m.listingCount,0));
+    const map=new Map<string,{sharePct:number;densityLabel:string;leasePsfRange:string|null;salePsfRange:string|null}>();
+    for(const m of data.markets){
+      const mItems=data.groups.filter(g=>g.market===m.market).flatMap(g=>g.items);
+      const leaseRates:number[]=[];
+      const saleRates:number[]=[];
+      for(const item of mItems){
+        if(isPricePrivate(item))continue;
+        const r=calculateRateForBasis(item,AreaRateBasis.BUILT_UP);
+        if(r==null||!Number.isFinite(r)||r<=0)continue;
+        if(isRentalTab(item.tab))leaseRates.push(r);
+        else if(item.tab===InventoryTab.OFFICE_OUTRIGHT||item.tab===InventoryTab.SHOP_OUTRIGHT||item.tab===InventoryTab.PRE_LEASED)saleRates.push(r);
+      }
+      const sharePct=Math.round((m.listingCount/totalListings)*100);
+      const densityLabel=sharePct>=25?'High density':sharePct>=10?'Moderate':'Focused';
+      const fmtRange=(arr:number[])=>{
+        if(arr.length===0)return null;
+        const min=Math.min(...arr),max=Math.max(...arr);
+        return min===max?formatRateValue(min)+'/sq.ft':formatRateValue(min)+' – '+formatRateValue(max)+'/sq.ft';
+      };
+      map.set(m.market,{sharePct,densityLabel,leasePsfRange:fmtRange(leaseRates),salePsfRange:fmtRange(saleRates)});
+    }
+    return map;
+  },[data]);
+  const selectedMarketContext=useMemo(()=>{
+    if(selected==='All')return null;
+    const needle=selected.toLowerCase();
+    const intel=SEED_MICRO_MARKETS.find(m=>m.name.toLowerCase().split('/').some(part=>{
+      const t=part.trim();
+      return t&&(needle.includes(t)||t.includes(needle));
+    }))??null;
+    const metro=SEED_METRO_STATIONS.filter(st=>{
+      const s=st.name.toLowerCase();
+      if(s.includes(needle)||needle.includes(s))return true;
+      if(needle.includes('viman')&&s.includes('ramwadi'))return true;
+      if(needle.includes('shivaji')&&s.includes('shivaji'))return true;
+      if(needle.includes('pcmc')&&(s.includes('pcmc')||s.includes('kasarwadi')||s.includes('sant tukaram')))return true;
+      return false;
+    });
+    if(!intel&&metro.length===0)return null;
+    return {intel,metro};
+  },[selected]);
   const plotScope=JSON.stringify([scope,selected]);
   const picked=plotSelection?.scope===plotScope?plotSelection.keys:[];
   const plottedKeys=new Set(plot.flatMap(cell=>cell.groups.map(g=>g.key)));
@@ -68,23 +114,33 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
             <span className="text-[#646D72] dark:text-[#9AA3A8]">Select a location to filter</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {data.markets.slice(0, 8).map((m) => (
+            {data.markets.slice(0, 8).map((m) => {
+              const ev=marketEvidence.get(m.market);
+              return (
               <button
                 key={`pin-${m.market}`}
                 type="button"
                 onClick={() => {setMarket(m.market);setPlotSelection(null);}}
-                className={`flex min-h-11 items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition-colors ${focusRing} ${
+                className={`flex min-h-11 flex-col justify-between gap-1 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${focusRing} ${
                   selected === m.market
                     ? 'bg-[#E96932] border-[#E96932] text-[#121619] font-semibold'
                     : 'bg-white dark:bg-[#171C20] border-[#DCD8D0] dark:border-[#2F373D] text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]'
                 }`}
               >
-                <span className="truncate">{m.market}</span>
-                <span className="ml-1.5 rounded-full bg-black/10 dark:bg-white/10 px-1.5 py-0.5 text-[10px] font-bold">
-                  {m.listingCount}
+                <span className="flex w-full items-center justify-between gap-1">
+                  <span className="truncate font-semibold">{m.market}</span>
+                  <span className="ml-1 rounded-full bg-black/10 dark:bg-white/10 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                    {m.listingCount}
+                  </span>
                 </span>
+                {ev && (
+                  <span className={`block w-full truncate text-[10px] ${selected === m.market ? 'text-[#121619]/85' : 'text-[#646D72] dark:text-[#9AA3A8]'}`}>
+                    {ev.densityLabel} ({ev.sharePct}%){ev.leasePsfRange ? ` · ${ev.leasePsfRange}` : ev.salePsfRange ? ` · ${ev.salePsfRange}` : ''}
+                  </span>
+                )}
               </button>
-            ))}
+              );
+            })}
           </div>
           {assetMix.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]" aria-label="Evidence-based asset layer summary">
@@ -94,6 +150,22 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
                   {layer.label}: <strong className="font-mono-num">{layer.count}</strong>
                 </span>
               ))}
+            </div>
+          )}
+          {selectedMarketContext && (
+            <div aria-label="Recorded transit and commercial hubs" className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 text-[11px] space-y-1">
+              {selectedMarketContext.intel && (
+                <div>
+                  <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Recorded commercial hubs: </span>
+                  <span className="text-[#525A5F] dark:text-[#A5AEB4]">{selectedMarketContext.intel.keyHubs.join(' · ')}</span>
+                </div>
+              )}
+              {selectedMarketContext.metro.length > 0 && (
+                <div>
+                  <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Operational Pune Metro: </span>
+                  <span className="text-[#525A5F] dark:text-[#A5AEB4]">{selectedMarketContext.metro.map(st=>`${st.name} (${st.line})`).join(', ')}</span>
+                </div>
+              )}
             </div>
           )}
         </div>

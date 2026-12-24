@@ -544,18 +544,18 @@ const AuthDialog: React.FC<{
       }}
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-2">
-          <TlcLogo className="w-28 sm:w-32" />
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
+        <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-2">
+          <TlcLogo className="w-24 sm:w-32" />
           <div>
             <h2
               id={titleId}
-              className="text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]"
+              className="text-xl sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]"
             >
               {headingText}
             </h2>
             {subtitleText && (
-              <p className="mt-1 text-sm text-[#5A6368] dark:text-[#9AA3A8]">{subtitleText}</p>
+              <p className="mt-0.5 sm:mt-1 text-xs sm:text-sm text-[#5A6368] dark:text-[#9AA3A8]">{subtitleText}</p>
             )}
           </div>
         </div>
@@ -636,11 +636,11 @@ const AuthDialog: React.FC<{
             </div>
           )}
 
-          {/* Inline Feedback Alert */}
+          {/* Inline Feedback Alert (sticky on mobile so errors & verification stay visible) */}
           {feedback && (
             <div
               role={feedback.type === 'error' ? 'alert' : 'status'}
-              className={`rounded-xl px-3.5 py-3 text-sm font-medium border ${
+              className={`sticky top-0 z-10 shadow-xs rounded-xl px-3.5 py-2.5 sm:py-3 text-xs sm:text-sm font-medium border ${
                 feedback.type === 'error'
                   ? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#2B1616] dark:border-[#7F1D1D] dark:text-[#FCA5A5]'
                   : 'border-[#86EFAC] bg-[#F0FDF4] text-[#166534] dark:bg-[#132A1B] dark:border-[#166534] dark:text-[#86EFAC]'
@@ -832,10 +832,10 @@ const AuthDialog: React.FC<{
 
           {/* SCREEN 02 — Email Verification / Reset Confirmation */}
           {isVerifyView && verifyInfo && mailApp && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3 rounded-xl bg-[#FFF4EF] dark:bg-[#2B201B] border border-[#F8D0BE] dark:border-[#5C3422] p-4">
-                <div className="w-11 h-11 rounded-full bg-[#E96932]/15 text-[#E96932] grid place-items-center shrink-0">
-                  <MailCheck className="w-6 h-6" />
+            <div className="space-y-3 sm:space-y-4">
+              <div className="flex items-center gap-3 rounded-xl bg-[#FFF4EF] dark:bg-[#2B201B] border border-[#F8D0BE] dark:border-[#5C3422] p-3 sm:p-4">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#E96932]/15 text-[#E96932] grid place-items-center shrink-0">
+                  <MailCheck className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-[#5A6368] dark:text-[#B4BDC2]">
@@ -849,7 +849,7 @@ const AuthDialog: React.FC<{
                 </div>
               </div>
 
-              <p className="text-sm text-[#444D52] dark:text-[#C4CCD0] leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#444D52] dark:text-[#C4CCD0] leading-relaxed">
                 {verifyInfo.purpose === 'reset'
                   ? 'Open the link in your email to choose a new password.'
                   : 'Tap the confirmation link in your email to activate your account and complete setup.'}{' '}
