@@ -167,6 +167,29 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
           </div>
         </div>
 
+        <details className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1.5">
+          <summary className="cursor-pointer text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2]">
+            {media.category} · {scope}
+          </summary>
+          <div className="mt-2 flex flex-wrap gap-1">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={media.category === cat}
+                onClick={() => onUpdate(media.id, { category: cat as MediaCategory })}
+                className={`min-h-8 rounded-md border px-2 text-[10px] font-medium ${
+                  media.category === cat
+                    ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F]'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </details>
+
         <div className="flex items-center justify-between gap-1.5 text-[11px]">
           <span className="text-[#646D72] dark:text-[#9AA3A8] truncate">
             {scope === 'TOWER'
@@ -218,7 +241,7 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
                 type="button"
                 disabled={disabled}
                 onClick={() => onSetCover(index)}
-                aria-label={`Set photo ${index + 1} as cover`}
+                aria-label={`Make photo ${index + 1} the cover`}
                 className="min-h-9 rounded-lg border border-[#E96932]/50 bg-white dark:bg-[#171C20] px-2.5 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]"
               >
                 Set Cover
