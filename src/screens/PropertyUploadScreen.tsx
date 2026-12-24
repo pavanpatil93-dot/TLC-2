@@ -121,6 +121,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     activeAccount,
     editingUploadProperty,
     clearEditingUploadProperty,
+    refreshOwnListingSummaries,
     notify,
     setRoute,
   } = useTlcStore();
@@ -193,6 +194,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [bhk, setBhk] = useState('');
   const [bathrooms, setBathrooms] = useState('');
   const [balconies, setBalconies] = useState('');
+  const [landAreaGuntha, setLandAreaGuntha] = useState('');
+  const [landAreaAcres, setLandAreaAcres] = useState('');
+  const [fsiPotential, setFsiPotential] = useState('');
+  const [zoningType, setZoningType] = useState('');
+  const [submittingNewProject, setSubmittingNewProject] = useState(false);
   const [facing, setFacing] = useState('East');
   const [familyOrBachelor, setFamilyOrBachelor] = useState('Family');
   const [petFriendly, setPetFriendly] = useState(true);
@@ -306,6 +312,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         return;
       }
       item = response.data.item;
+    } else if (item.id) {
+      setLoadingEdit(true);
+      const response = await tlcApi.getMyPropertyEditor(item.id).catch(() => null);
+      if (request !== requestId.current) return;
+      setLoadingEdit(false);
+      if (getSessionGeneration() !== session) return;
+      if (response?.ok && response.data?.item?.id === item.id) {
+        item = response.data.item;
+      }
     }
     setMode('single');
     setEditingId(item.id);setOriginalEdit(item);
@@ -357,6 +372,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setBhk(item.bhk || '');
     setBathrooms(item.bathrooms ? String(item.bathrooms) : '');
     setBalconies(item.balconies ? String(item.balconies) : '');
+    setLandAreaGuntha(item.landAreaGuntha ? String(item.landAreaGuntha) : '');
+    setLandAreaAcres(item.landAreaAcres ? String(item.landAreaAcres) : '');
+    setFsiPotential(item.fsiPotential || '');
+    setZoningType(item.zoningType || '');
     setFacing(item.facing || 'East');
     setFamilyOrBachelor(item.familyOrBachelor || 'Family');
     setPetFriendly(item.petFriendly ?? true);
@@ -402,8 +421,26 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     if (editingUploadProperty) {
       loadPropertyIntoForm(editingUploadProperty);
       clearEditingUploadProperty();
+    } else if (typeof window !== 'undefined') {
+      const prefillId = window.sessionStorage.getItem('tlc_prefill_project_id');
+      if (prefillId) {
+        window.sessionStorage.removeItem('tlc_prefill_project_id');
+        const found = projects.find((p) => p.id === prefillId);
+        if (found) {
+          setSelectedProjectId(found.id);
+          setProjectName(found.officialName);
+          setProjectSearch(found.officialName);
+          setDeveloperName(found.developerName || '');
+          if (found.locality) {
+            setLocation(found.locality);
+            setLocalSearch(false);
+          }
+          setPicked(true);
+          setKindPicked(true);
+        }
+      }
     }
-  }, [editingUploadProperty]);
+  }, [editingUploadProperty, projects]);
 
   const resetForm = (nextTab: InventoryTab = InventoryTab.OFFICE_LEASE) => {
     requestId.current++;
@@ -451,18 +488,26 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setBhk('');
     setBathrooms('');
     setBalconies('');
+    setLandAreaGuntha('');
+    setLandAreaAcres('');
+    setFsiPotential('');
+    setZoningType('');
     setStampDutyPct('7');
     setGstApplicable(false);
     setGstIncluded('');
     setDuplicateAcknowledged(false);
     setServerDuplicateMatches([]);
     setOwnerName(
-      activeAccount.role === UserRole.OWNER || activeAccount.role === UserRole.BROKER
+      activeAccount.role === UserRole.OWNER ||
+        activeAccount.role === UserRole.BROKER ||
+        activeAccount.role === UserRole.DEVELOPER
         ? activeAccount.name || ''
         : ''
     );
     setOwnerPhone(
-      activeAccount.role === UserRole.OWNER || activeAccount.role === UserRole.BROKER
+      activeAccount.role === UserRole.OWNER ||
+        activeAccount.role === UserRole.BROKER ||
+        activeAccount.role === UserRole.DEVELOPER
         ? activeAccount.phone || ''
         : ''
     );
@@ -476,6 +521,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const isRental = isRentalTab(tab);
   const meta = TAB_METADATA[tab];
   const isShop = tab === InventoryTab.SHOP_LEASE || tab === InventoryTab.SHOP_OUTRIGHT || (tab===InventoryTab.PRE_LEASED && /retail|shop|showroom|food/i.test(propertyType));
+  const isLand = /land|plot/i.test(propertyType);
   const isResi = meta.portfolio === 'Residential';
   const canApprove = canApprovePublish(activeAccount.role);
 
@@ -557,20 +603,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
   const handleArchiveToggle = async () => {
     if (!editingId || !originalEdit || archiveUpdating) return;
-    const nextArchive =
-      originalEdit.archiveStatus === ArchiveStatus.ARCHIVED
-        ? ArchiveStatus.ACTIVE
-        : ArchiveStatus.ARCHIVED;
+    const willArchive = originalEdit.archiveStatus !== ArchiveStatus.ARCHIVED;
     setArchiveUpdating(true);
     try {
-      const res = await tlcApi.updateProperty(originalEdit.id, {
-        archiveStatus: nextArchive,
-      });
+      const res = await tlcApi.archiveProperty(originalEdit.id, willArchive);
       if (res.ok && res.data?.item) {
-        upsertProperty(res.data.item);
         setOriginalEdit(res.data.item);
+        void refreshOwnListingSummaries?.();
         notify(
-          nextArchive === ArchiveStatus.ARCHIVED ? 'Listing archived' : 'Listing restored to active',
+          willArchive ? 'Listing archived' : 'Listing restored for TLC review',
           'success'
         );
       } else {
@@ -795,6 +836,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       facing: isResi ? facing : undefined,
       familyOrBachelor: isResi ? familyOrBachelor : undefined,
       petFriendly: isResi ? petFriendly : undefined,
+      landAreaGuntha: isLand && landAreaGuntha ? Number(landAreaGuntha) || undefined : undefined,
+      landAreaAcres: isLand && landAreaAcres ? Number(landAreaAcres) || undefined : undefined,
+      fsiPotential: isLand && fsiPotential.trim() ? fsiPotential.trim() : undefined,
+      zoningType: isLand && zoningType.trim() ? zoningType.trim() : undefined,
       projectId: selectedProjectId || undefined,
       developerName: developerName.trim() || undefined,
       buildingGrade: !isResi ? buildingGrade : undefined,
@@ -863,6 +908,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     gstIncluded,
     bathrooms,
     balconies,
+    landAreaGuntha,
+    landAreaAcres,
+    fsiPotential,
+    zoningType,
+    isLand,
     facing,
     familyOrBachelor,
     petFriendly,
@@ -983,9 +1033,30 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     );
   };
 
-  const handleCreateInlineProject = () => {
-    notify('Enter the building name without a directory ID. TLC can register the project separately from Add Project in the project directory.','info');
-    setShowNewProject(false);
+  const handleCreateInlineProject = async () => {
+    if (!projectName.trim() || !location.trim()) {
+      notify('Enter both the project/building name and locality before requesting a new directory project.', 'warning');
+      return;
+    }
+    if (submittingNewProject) return;
+    setSubmittingNewProject(true);
+    try {
+      const res = await tlcApi.submitNewProjectRequest({
+        officialName: projectName.trim(),
+        locality: location.trim(),
+        developerName: developerName.trim() || undefined,
+        reraNumber: newProjRera.trim() || undefined,
+        category: propertyType || 'Commercial',
+      });
+      if (res.ok) {
+        notify(`New project request for "${projectName.trim()}" submitted to TLC Super Admin for directory review.`, 'success');
+        setShowNewProject(false);
+      } else {
+        notify(res.message || 'Could not submit new project request right now.', 'warning');
+      }
+    } finally {
+      setSubmittingNewProject(false);
+    }
   };
 
   // Reusable approved Project & Tower photographs for the currently selected project
@@ -1854,10 +1925,11 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={handleCreateInlineProject}
-                      className="px-3 py-1.5 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+                      disabled={submittingNewProject}
+                      onClick={() => void handleCreateInlineProject()}
+                      className="min-h-11 px-3 py-1.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
                     >
-                      Continue without directory link
+                      {submittingNewProject ? 'Submitting…' : 'Submit New Project Request'}
                     </button>
                   </div>
                 )}
@@ -1937,7 +2009,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     min="1"
                     step="any"
                     value={carpetArea}
-                    onChange={(e) => setCarpetArea(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCarpetArea(val);
+                      const c = Number(val);
+                      if (Number.isFinite(c) && c > 0 && loadingPreset > 0) {
+                        const nextBua = calculateBuiltUpFromCarpet(c, loadingPreset);
+                        if (nextBua) setBuiltUpArea(String(nextBua));
+                      }
+                    }}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
                 </div>
@@ -2202,8 +2282,61 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <p className="text-xs text-slate-500 lg:col-span-2">Compliance status is an internal record, not a certification. Confirm source documents before verification.</p>
                 </fieldset>
               )}
+              {/* Dynamic Commercial Land / Plot Specs */}
+              {isLand && (
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">Land Area (Guntha)</label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={landAreaGuntha}
+                      onChange={(e) => setLandAreaGuntha(e.target.value)}
+                      placeholder="e.g. 40"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Land Area (Acres)</label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={landAreaAcres}
+                      onChange={(e) => setLandAreaAcres(e.target.value)}
+                      placeholder="e.g. 1.5"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">FSI Potential</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={fsiPotential}
+                      onChange={(e) => setFsiPotential(e.target.value)}
+                      placeholder="e.g. 2.5 FSI"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Zoning / Land Use</label>
+                    <input
+                      type="text"
+                      value={zoningType}
+                      onChange={(e) => setZoningType(e.target.value)}
+                      placeholder="Commercial / IT / MIDC"
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                    />
+                  </div>
+                </div>
+              )}
+
               {/* Dynamic Commercial Office Specs */}
-              {!isResi && !isShop && (
+              {!isResi && !isShop && !isLand && (
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block font-medium mb-1">Building Grade</label>
@@ -2929,7 +3062,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 const publicMedia=mediaItems.filter(m=>m.approvedForPublic&&m.approvalStatus==='Approved');
                 const cover=publicMedia.find(m=>m.isCover)??publicMedia[0];
                 return <article key={index} className="rounded-xl border p-3 space-y-2">
-                  {cover && <img src={cover.url} alt="Listing cover" className="w-full h-40 object-cover rounded-lg"/>}
+                  {cover && <img src={cover.url} alt="Listing cover" className="w-full aspect-[16/9] object-cover rounded-lg"/>}
                   <b>{projectName} · {location}</b><p>{propertyType} · {index?(lease?'Lease':'Sale'):transaction}</p>
                   <p>{carpetNum} sq.ft. carpet · {buaNum?buaNum+' sq.ft. built-up · ':''}{furnishing}</p>
                   <strong>{(!canApprove||priceMode==='on-request')?'Price on request':amount>0?formatIndianCurrency(amount,lease):'Enter asking amount'}</strong>

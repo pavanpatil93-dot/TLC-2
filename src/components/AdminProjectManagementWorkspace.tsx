@@ -30,6 +30,7 @@ import { ResponsiveDataList } from './ResponsiveDataList';
 import { ProjectFiveStepEditor } from './ProjectFiveStepEditor';
 import { AdminDeveloperDirectoryPanel } from './AdminDeveloperDirectoryPanel';
 import { DeveloperPartnerPortalPanel } from './DeveloperPartnerPortalPanel';
+import { DeveloperProjectsWorkspace } from './DeveloperProjectsWorkspace';
 import {
   ProjectAuditHistoryModal,
   ProjectDataQualitySidePanel,
@@ -779,7 +780,8 @@ export const AdminProjectManagementWorkspace: React.FC<
 
   return (
     <div className="space-y-4">
-      {/* Workspace Header + Directory Toggle */}
+      {/* Workspace Header + Directory Toggle (Admin only; Developers use DeveloperProjectsWorkspace header) */}
+      {!capabilities.isDeveloperMode && (
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -858,6 +860,7 @@ export const AdminProjectManagementWorkspace: React.FC<
           )}
         </div>
       </section>
+      )}
 
       {workspaceNotice && (
         <div
@@ -876,32 +879,13 @@ export const AdminProjectManagementWorkspace: React.FC<
         </div>
       )}
 
-      {capabilities.isDeveloperMode && (
-        <div role="tablist" aria-label="Developer workspace tabs" className="flex gap-1.5 overflow-x-auto pb-1">
-          {[
-            { id: 'tlc-connect' as const, label: 'TLC Connect' },
-            { id: 'projects' as const, label: `My Projects (${counts.all})` },
-            { id: 'reconfirm' as const, label: 'Reconfirmation' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              role="tab"
-              type="button"
-              aria-selected={devViewTab === tab.id}
-              onClick={() => setDevViewTab(tab.id)}
-              className={`min-h-10 rounded-lg px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                devViewTab === tab.id
-                  ? 'bg-[#E96932] text-[#121619]'
-                  : 'bg-[#F4F2EE] dark:bg-[#20272C] text-[#525A5F] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {activeTab === 'developers' && !capabilities.isDeveloperMode ? (
+      {capabilities.isDeveloperMode ? (
+        <DeveloperProjectsWorkspace
+          assignedProjects={workspaceProjects}
+          onEditProject={(proj) => setEditorState({ mode: 'edit', project: proj, initialStep: 1 })}
+          onOpenPublicPreview={onOpenPublicPreview}
+        />
+      ) : activeTab === 'developers' ? (
         <AdminDeveloperDirectoryPanel
           capabilities={capabilities}
           onFilterProjectsByDeveloper={(devName) => {
@@ -910,23 +894,6 @@ export const AdminProjectManagementWorkspace: React.FC<
             setActiveTab('projects');
           }}
         />
-      ) : capabilities.isDeveloperMode && devViewTab === 'tlc-connect' ? (
-        <DeveloperPartnerPortalPanel
-          mode="tlc-connect"
-          associatedProjects={workspaceProjects}
-          selectedProjectId={devSelectedProjectId || workspaceProjects[0]?.id || ''}
-          onSelectProject={setDevSelectedProjectId}
-          onOpenEnquiries={() => setRoute('enquiries')}
-        />
-      ) : capabilities.isDeveloperMode && devViewTab === 'reconfirm' ? (
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4">
-          <DeveloperPartnerPortalPanel
-            mode="reconfirmation"
-            associatedProjects={workspaceProjects}
-            selectedProjectId={devSelectedProjectId || workspaceProjects[0]?.id || ''}
-            onSelectProject={setDevSelectedProjectId}
-          />
-        </section>
       ) : (
         <>
           {/* Primary governance and health counters */}

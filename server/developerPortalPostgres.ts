@@ -216,6 +216,71 @@ export function createPostgresDeveloperPortalStore(pool: Pool): DeveloperPortalS
       }));
     },
 
+    async listAllClaims(): Promise<DeveloperProjectClaim[]> {
+      const res = await pool.query(
+        `SELECT id, project_id, project_name, developer_id, claim_type, status, note, created_at, updated_at
+         FROM tlc_developer_project_claims
+         ORDER BY created_at DESC`,
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        projectId: String(r.project_id),
+        projectName: String(r.project_name),
+        developerId: String(r.developer_id),
+        type: (r.claim_type === 'Correction' ? 'Correction' : 'Claim') as DeveloperProjectClaim['type'],
+        status: String(r.status) as DeveloperProjectClaim['status'],
+        note: String(r.note),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+      }));
+    },
+
+    async getClaimById(id: string): Promise<DeveloperProjectClaim | null> {
+      const res = await pool.query(
+        `SELECT id, project_id, project_name, developer_id, claim_type, status, note, created_at, updated_at
+         FROM tlc_developer_project_claims
+         WHERE id = $1`,
+        [id],
+      );
+      if (res.rows.length === 0) return null;
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        projectId: String(r.project_id),
+        projectName: String(r.project_name),
+        developerId: String(r.developer_id),
+        type: (r.claim_type === 'Correction' ? 'Correction' : 'Claim') as DeveloperProjectClaim['type'],
+        status: String(r.status) as DeveloperProjectClaim['status'],
+        note: String(r.note),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+      };
+    },
+
+    async updateClaimStatus(id: string, status: DeveloperProjectClaim['status']): Promise<DeveloperProjectClaim | null> {
+      const now = new Date().toISOString();
+      const res = await pool.query(
+        `UPDATE tlc_developer_project_claims
+         SET status = $2, updated_at = $3
+         WHERE id = $1
+         RETURNING id, project_id, project_name, developer_id, claim_type, status, note, created_at, updated_at`,
+        [id, status, now],
+      );
+      if (res.rows.length === 0) return null;
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        projectId: String(r.project_id),
+        projectName: String(r.project_name),
+        developerId: String(r.developer_id),
+        type: (r.claim_type === 'Correction' ? 'Correction' : 'Claim') as DeveloperProjectClaim['type'],
+        status: String(r.status) as DeveloperProjectClaim['status'],
+        note: String(r.note),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+      };
+    },
+
     async createClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim> {
       await pool.query(
         `INSERT INTO tlc_developer_project_claims

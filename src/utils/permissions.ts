@@ -79,8 +79,20 @@ export function canAccessRoute(role: UserRole, route: AppRoute): boolean {
     return UPLOAD_ROLES.has(role);
   }
 
-  if (route === 'tlc-connect' || route === 'reverification') {
+  if (route === 'tlc-connect') {
+    return category === 'broker' || category === 'admin' || role === UserRole.DEVELOPER;
+  }
+
+  if (route === 'reverification') {
     return category === 'broker' || category === 'admin';
+  }
+
+  if (route === 'pipeline') {
+    return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.BROKER;
+  }
+
+  if (route === 'settings') {
+    return category !== 'guest';
   }
 
   if (route === 'project-admin') {
@@ -98,7 +110,7 @@ export function canAccessReverificationInventory(role: UserRole): boolean {
 export function canAccessTlcConnect(role: UserRole, status: AccountStatus = 'Active'): boolean {
   if (status === 'Suspended') return false;
   const category = getPrimaryRoleCategory(role);
-  return category === 'broker' || category === 'admin';
+  return category === 'broker' || category === 'admin' || role === UserRole.DEVELOPER;
 }
 
 export function canManageBrokerNetwork(role: UserRole): boolean {

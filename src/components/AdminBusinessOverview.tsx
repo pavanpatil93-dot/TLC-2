@@ -28,6 +28,13 @@ export function AdminBusinessOverview({ summary, inventoryError, canPost, canApp
     { label: 'Broker directory', value: s?.brokersDirectoryTotal, Icon: Users, route: 'tlc-connect' },
   ] as const;
   const notices = [
+    ...(canApprove ? [
+      { label: 'Developer project claims pending', value: s?.pendingDeveloperClaims, action: onReview },
+      { label: 'New project requests pending', value: s?.pendingNewProjectRequests, action: onReview },
+      { label: 'Developer project updates pending', value: s?.pendingDeveloperProposals, action: onReview },
+      { label: 'Broker verifications pending', value: s?.pendingBrokerVerifications, action: onReview },
+      { label: 'Property & media approvals pending', value: typeof s?.pendingPropertyApprovals === 'number' && typeof s?.pendingMediaApprovals === 'number' ? s.pendingPropertyApprovals + s.pendingMediaApprovals : s?.propertiesVerifiedUnpublished, action: onReview },
+    ] : []),
     { label: 'Verified, not published', value: s?.propertiesVerifiedUnpublished, action: onReview },
     { label: 'Reverification required', value: s?.propertiesReverification, action: () => onRoute('reverification') },
     { label: 'Open reverification requests', value: s?.reverificationRequestsOpen, action: () => onRoute('reverification') },

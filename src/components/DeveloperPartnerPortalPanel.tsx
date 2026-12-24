@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   BadgeCheck,
+  BarChart3,
   Handshake,
   MessageSquare,
   RefreshCw,
+  Search,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -19,7 +21,7 @@ import type {
   DirectoryProject,
 } from '../types/tlc';
 
-export type DeveloperConnectTab = 'cp-network' | 'cp-offers' | 'empanelment' | 'enquiries';
+export type DeveloperConnectTab = 'cp-network' | 'cp-offers' | 'empanelment' | 'performance' | 'enquiries';
 
 interface DeveloperPartnerPortalPanelProps {
   associatedProjects: DirectoryProject[];
@@ -47,6 +49,32 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   const [readiness, setReadiness] = useState<DeveloperReadinessSummary | null>(null);
   const [cpOffers, setCpOffers] = useState<DeveloperCpBrokerageOffer[]>([]);
   const [empanelments, setEmpanelments] = useState<DeveloperCpEmpanelment[]>([]);
+  const [verifiedBrokers, setVerifiedBrokers] = useState<
+    Array<{
+      id: string;
+      name: string;
+      company: string;
+      locality: string;
+      specializations: string[];
+      reraNumber?: string;
+      verified: boolean;
+      activeListingsCount?: number;
+    }>
+  >([]);
+  const [cpPerformance, setCpPerformance] = useState<
+    Array<{
+      brokerUserId: string;
+      brokerName: string;
+      brokerCompany: string;
+      brokerRera?: string;
+      empanelmentStatus: string;
+      projectsEmpaneled: string[];
+      enquiriesCount: number;
+      siteVisitsCount: number;
+      dealsCount: number;
+    }>
+  >([]);
+  const [brokerSearch, setBrokerSearch] = useState('');
   const [regTerms, setRegTerms] = useState<DeveloperClientRegistrationTerms | null>(null);
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -58,7 +86,8 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   const [reconfirmNote, setReconfirmNote] = useState('');
   const [reconfirmBusy, setReconfirmBusy] = useState(false);
 
-  // CP offer form state
+  // CP offer form state (create or edit existing offer)
+  const [editingOfferId, setEditingOfferId] = useState<string | null>(null);
   const [commissionType, setCommissionType] = useState<CpCommissionType>('SALE_PERCENT');
   const [commissionValue, setCommissionValue] = useState('2');
   const [paymentTerms, setPaymentTerms] = useState('Within 15 working days of agreement execution');
@@ -76,6 +105,7 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   );
   const [termsBusy, setTermsBusy] = useState(false);
   const [empanelmentBusyId, setEmpanelmentBusyId] = useState<string | null>(null);
+  const [empanelmentNote, setEmpanelmentNote] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -87,12 +117,16 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
       mode === 'reconfirmation' || !activeProjectId
         ? Promise.resolve({ ok: false as const })
         : tlcApi.getDeveloperRegistrationTerms(activeProjectId),
+      mode === 'reconfirmation' ? Promise.resolve({ ok: false as const }) : tlcApi.listDeveloperVerifiedBrokers(),
+      mode === 'reconfirmation' ? Promise.resolve({ ok: false as const }) : tlcApi.listDeveloperCpPerformance(),
     ])
-      .then(([rRes, oRes, eRes, tRes]) => {
+      .then(([rRes, oRes, eRes, tRes, bRes, pRes]) => {
         if (cancelled) return;
         if (rRes.ok && rRes.data?.readiness) setReadiness(rRes.data.readiness);
         if (oRes.ok && 'data' in oRes && oRes.data?.offers) setCpOffers(oRes.data.offers);
         if (eRes.ok && 'data' in eRes && eRes.data?.empanelments) setEmpanelments(eRes.data.empanelments);
+        if (bRes.ok && 'data' in bRes && bRes.data?.brokers) setVerifiedBrokers(bRes.data.brokers);
+        if (pRes.ok && 'data' in pRes && pRes.data?.performance) setCpPerformance(pRes.data.performance);
         if (tRes.ok && 'data' in tRes && tRes.data?.terms) {
           const t = tRes.data.terms;
           setRegTerms(t);
@@ -127,7 +161,7 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
     setReconfirmBusy(false);
     if (res.ok) {
       setReconfirmNote('');
-      setStatusMessage('30-day inventory reconfirmation recorded.');
+      setStatusMessage('30-day inventory reconfirmation recorded and synced.');
       setReloadTick((t) => t + 1);
     } else {
       setStatusMessage(res.message || 'Could not record inventory reconfirmation.');
@@ -140,6 +174,7 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
     setOfferBusy(true);
     setStatusMessage(null);
     const res = await tlcApi.saveDeveloperCpOffer({
+      ...(editingOfferId ? { id: editingOfferId } : {}),
       projectId: activeProjectId,
       commissionType,
       commissionValue: Number(commissionValue),
@@ -149,11 +184,32 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
     });
     setOfferBusy(false);
     if (res.ok && res.data?.offer) {
+      setEditingOfferId(null);
       setOfferNotes('');
       setStatusMessage('CP brokerage offer saved (visible to TLC-verified Brokers only).');
       setReloadTick((t) => t + 1);
     } else {
       setStatusMessage(res.message || 'Could not save CP brokerage offer.');
+    }
+  };
+
+  const handleQuickOfferStatus = async (offer: DeveloperCpBrokerageOffer, nextStatus: CpOfferStatus) => {
+    setOfferBusy(true);
+    const res = await tlcApi.saveDeveloperCpOffer({
+      id: offer.id,
+      projectId: offer.projectId,
+      commissionType: offer.commissionType,
+      commissionValue: offer.commissionValue,
+      paymentTerms: offer.paymentTerms,
+      notes: offer.notes,
+      status: nextStatus,
+    });
+    setOfferBusy(false);
+    if (res.ok) {
+      setStatusMessage(`CP offer for ${offer.projectName} marked ${nextStatus}.`);
+      setReloadTick((t) => t + 1);
+    } else {
+      setStatusMessage(res.message || 'Could not update CP offer.');
     }
   };
 
@@ -184,11 +240,14 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   ) => {
     setEmpanelmentBusyId(empanelmentId);
     setStatusMessage(null);
-    const res = await tlcApi.reviewDeveloperEmpanelment(empanelmentId, { status });
+    const res = await tlcApi.reviewDeveloperEmpanelment(empanelmentId, {
+      status,
+      decisionReason: empanelmentNote[empanelmentId]?.trim() || undefined,
+    });
     setEmpanelmentBusyId(null);
     if (res.ok && res.data?.empanelment) {
       setEmpanelments((prev) => prev.map((item) => (item.id === empanelmentId ? res.data!.empanelment : item)));
-      setStatusMessage(`CP empanelment marked ${status}.`);
+      setStatusMessage(`CP empanelment marked ${status} and broker notified.`);
     } else {
       setStatusMessage(res.message || 'Could not update empanelment.');
     }
@@ -198,22 +257,33 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   const activeOffersCount = cpOffers.filter((o) => o.status === 'Active').length;
   const inputClass =
     'min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-[#E96932]';
+  const chipClass = (active: boolean) =>
+    `min-h-9 px-3 rounded-lg border text-xs font-semibold transition-colors ${
+      active
+        ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+        : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#9AA3A8]'
+    }`;
 
-  const renderProjectSelector = (label: string) =>
-    associatedProjects.length > 0 && onSelectProject ? (
-      <select
-        aria-label={label}
-        value={activeProjectId}
-        onChange={(e) => onSelectProject(e.target.value)}
-        className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] max-w-full sm:max-w-[260px]"
-      >
+  // Tap-to-select Project Chips (Zero dropdowns)
+  const renderProjectChips = (label: string) =>
+    associatedProjects.length > 1 && onSelectProject ? (
+      <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
         {associatedProjects.map((proj) => (
-          <option key={proj.id} value={proj.id}>
-            {proj.officialName} ({proj.locality})
-          </option>
+          <button
+            key={proj.id}
+            type="button"
+            aria-pressed={activeProjectId === proj.id}
+            onClick={() => onSelectProject(proj.id)}
+            className={chipClass(activeProjectId === proj.id)}
+          >
+            {proj.officialName}
+          </button>
         ))}
-      </select>
+      </div>
     ) : null;
+
+  const projectReadiness = readiness?.projectChecks.find((p) => p.projectId === activeProjectId);
+  const projectReconfirm = readiness?.reconfirmations.find((p) => p.projectId === activeProjectId);
 
   const renderReconfirmationForm = () => (
     <div className="space-y-3">
@@ -222,13 +292,20 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
           <div className="flex items-center gap-2 text-[#202629] dark:text-[#F5F5F2]">
             <RefreshCw className="w-4 h-4 text-[#E96932] shrink-0" />
             <span>
-              <strong>{readiness.dueReconfirmationCount}</strong> project(s) due · {readiness.reconfirmationCycleDays}-day cycle
+              <strong>{projectReconfirm ? (projectReconfirm.reconfirmationDue ? 'Due now' : 'Up to date') : `${readiness.dueReconfirmationCount} project(s) due`}</strong> · {readiness.reconfirmationCycleDays}-day cycle
             </span>
           </div>
           <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8]">
-            Completeness: {readiness.overallCompletenessPct}%
+            Completeness: {projectReadiness ? projectReadiness.completenessPct : readiness.overallCompletenessPct}%
+            {readiness.unlimitedEligibleDiscovery ? ' · >90% Unlocked' : ' · Target >90%'}
           </span>
         </div>
+      )}
+
+      {projectReadiness && projectReadiness.missingFields.length > 0 && (
+        <p className="text-[11px] text-[#B45309] dark:text-[#FCD34D]">
+          Missing fields to reach &gt;90% completeness: {projectReadiness.missingFields.join(', ')}
+        </p>
       )}
 
       {!activeProjectId ? (
@@ -237,25 +314,35 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
         </p>
       ) : (
         <form onSubmit={handleReconfirm} className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {renderProjectChips('Select project for stock reconfirmation')}
+          <div className="space-y-1.5">
             <span className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
-              Confirm Current Stock Status (30-Day Cycle)
+              Current Stock Status (30-Day Reconfirmation)
             </span>
-            {renderProjectSelector('Select project for stock reconfirmation')}
+            <div role="group" aria-label="Project stock reconfirmation status" className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['Active', 'Active Inventory'],
+                  ['Limited', 'Limited Units'],
+                  ['Sold Out', 'Sold Out (Routes to TLC)'],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={reconfirmStatus === val}
+                  onClick={() => setReconfirmStatus(val)}
+                  className={chipClass(reconfirmStatus === val)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <select
-              aria-label="Project stock reconfirmation status"
-              value={reconfirmStatus}
-              onChange={(e) => setReconfirmStatus(e.target.value as 'Active' | 'Limited' | 'Sold Out')}
-              className={inputClass}
-            >
-              <option value="Active">Active Inventory</option>
-              <option value="Limited">Limited Units</option>
-              <option value="Sold Out">Sold Out (Routes to TLC)</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <input
               type="number"
+              inputMode="numeric"
               min={0}
               aria-label="Available units count"
               placeholder="Available units (optional)"
@@ -274,7 +361,7 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
             <button
               type="submit"
               disabled={reconfirmBusy}
-              className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#E96932]"
+              className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] disabled:opacity-60"
             >
               {reconfirmBusy ? 'Confirming…' : 'Confirm 30-Day Stock'}
             </button>
@@ -284,49 +371,80 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
     </div>
   );
 
+  const filteredVerifiedBrokers = verifiedBrokers.filter((b) => {
+    const q = brokerSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${b.name} ${b.company} ${b.locality} ${b.reraNumber || ''} ${b.specializations.join(' ')}`
+      .toLowerCase()
+      .includes(q);
+  });
+
   const renderCpNetworkTab = () => (
     <div className="space-y-4">
-      {readiness && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
-            <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Completeness</div>
-            <div className="mt-1 text-lg font-bold tabular-nums text-[#202629] dark:text-[#F5F5F2]">
-              {readiness.overallCompletenessPct}%
-            </div>
-            <div className="text-[11px] font-medium mt-0.5">
-              {readiness.unlimitedEligibleDiscovery ? (
-                <span className="text-[#15803D] dark:text-[#4ADE80]">Unlimited Discovery Unlocked</span>
-              ) : (
-                <span className="text-[#B84514] dark:text-[#FDBA74]">
-                  {readiness.thresholdPct}%+ required to unlock
-                </span>
-              )}
-            </div>
+      {/* Verified Broker Network Directory */}
+      <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold text-[#202629] dark:text-[#F5F5F2]">
+              TLC Verified Commercial Broker Network ({verifiedBrokers.length})
+            </h3>
+            <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              Verified Pune commercial Channel Partners eligible for your project CP offers and empanelment.
+            </p>
           </div>
-          <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
-            <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Empanelled / Pending CPs</div>
-            <div className="mt-1 text-lg font-bold tabular-nums text-[#202629] dark:text-[#F5F5F2]">
-              {empanelments.filter((i) => i.status === 'Approved').length}{' '}
-              <span className="text-xs font-normal text-[#646D72] dark:text-[#9AA3A8]">
-                ({pendingEmpanelments} pending)
-              </span>
-            </div>
-            <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] mt-0.5">
-              {activeOffersCount} active brokerage offer(s)
-            </div>
-          </div>
-          <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
-            <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Missing to Unlock &gt;90%</div>
-            <div className="mt-1 text-xs text-[#202629] dark:text-[#F5F5F2] line-clamp-2">
-              {readiness.missingProfileFields.length > 0
-                ? readiness.missingProfileFields.join(', ')
-                : readiness.projectChecks.flatMap((p) => p.missingFields).slice(0, 4).join(', ') ||
-                  'All core fields complete'}
-            </div>
+          <div className="relative w-full sm:w-60">
+            <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={brokerSearch}
+              onChange={(e) => setBrokerSearch(e.target.value)}
+              placeholder="Search broker, firm, locality"
+              className="w-full min-h-10 pl-8 pr-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-xs"
+            />
           </div>
         </div>
-      )}
 
+        {filteredVerifiedBrokers.length === 0 ? (
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+            {verifiedBrokers.length === 0
+              ? 'Verified Channel Partners will appear here as brokers complete TLC verification.'
+              : 'No verified brokers match that search.'}
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredVerifiedBrokers.slice(0, 10).map((b) => (
+              <div
+                key={b.id}
+                className="rounded-lg border border-[#ECE9E3] dark:border-[#272E34] bg-[#FBF9F5] dark:bg-[#242B30] p-2.5 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">{b.name}</span>
+                  <span className="rounded-full bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC] px-2 py-0.5 text-[10px] font-semibold">
+                    TLC Verified
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                  {[b.company, b.locality, b.reraNumber ? `RERA ${b.reraNumber}` : ''].filter(Boolean).join(' · ')}
+                </div>
+                {b.specializations.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {b.specializations.slice(0, 3).map((sp) => (
+                      <span
+                        key={sp}
+                        className="rounded bg-white dark:bg-[#171C20] border border-[#E6E3DD] dark:border-[#2F373D] px-1.5 py-0.5 text-[10px]"
+                      >
+                        {sp}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Client Registration & Protection Terms (Tap-to-select chips, zero dropdowns) */}
       {activeProjectId ? (
         <form onSubmit={handleSaveTerms} className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -340,36 +458,54 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
               <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Rev {regTerms.revision}</span>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input
-              type="number"
-              min={1}
-              max={365}
-              aria-label="Protection window days"
-              placeholder="Protection days"
-              value={protectionDays}
-              onChange={(e) => setProtectionDays(e.target.value)}
-              className={inputClass}
-            />
-            <input
-              type="number"
-              min={0}
-              max={168}
-              aria-label="Registration lead notice hours"
-              placeholder="Notice hours"
-              value={leadNoticeHours}
-              onChange={(e) => setLeadNoticeHours(e.target.value)}
-              className={inputClass}
-            />
-            <select
-              aria-label="Client phone registration mode"
-              value={phoneMode}
-              onChange={(e) => setPhoneMode(e.target.value as ClientRegistrationPhoneMode)}
-              className={inputClass}
-            >
-              <option value="MASKED_LAST4">Masked Last 4 Digits</option>
-              <option value="FULL_ON_VISIT_CONFIRM">Full on Visit Confirm</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="text-[11px] space-y-1">
+              <span className="font-semibold">Protection Window (Days)</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={365}
+                aria-label="Protection window days"
+                value={protectionDays}
+                onChange={(e) => setProtectionDays(e.target.value)}
+                className={`w-full ${inputClass}`}
+              />
+            </label>
+            <label className="text-[11px] space-y-1">
+              <span className="font-semibold">Advance Lead Notice (Hours)</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={168}
+                aria-label="Registration lead notice hours"
+                value={leadNoticeHours}
+                onChange={(e) => setLeadNoticeHours(e.target.value)}
+                className={`w-full ${inputClass}`}
+              />
+            </label>
+          </div>
+          <div className="space-y-1">
+            <span className="text-[11px] font-semibold">Client Phone Registration Mode</span>
+            <div role="group" aria-label="Client phone registration mode" className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['MASKED_LAST4', 'Masked Last 4 Digits'],
+                  ['FULL_ON_VISIT_CONFIRM', 'Full Mobile on Visit Confirm'],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={phoneMode === val}
+                  onClick={() => setPhoneMode(val)}
+                  className={chipClass(phoneMode === val)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           </div>
           <label className="flex items-center gap-2 text-xs text-[#202629] dark:text-[#F5F5F2]">
             <input
@@ -400,7 +536,7 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
         </form>
       ) : (
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-          Link a commercial project to configure client registration and broker protection terms.
+          Link a commercial project in My Projects to configure client registration terms.
         </p>
       )}
     </div>
@@ -410,44 +546,79 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
     <div className="space-y-3">
       {!activeProjectId ? (
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-          Claim or link a commercial project to publish CP brokerage offers for TLC-verified brokers.
+          Claim or link a commercial project in My Projects to publish CP brokerage offers for TLC-verified brokers.
         </p>
       ) : (
-        <form onSubmit={handleSaveOffer} className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3.5 space-y-2.5">
-          <div className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
-            Publish CP Brokerage Offer (Verified Brokers Only)
+        <form onSubmit={handleSaveOffer} className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              {editingOfferId ? 'Update CP Brokerage Offer' : 'Publish CP Brokerage Offer (Verified Brokers Only)'}
+            </span>
+            {editingOfferId && (
+              <button
+                type="button"
+                onClick={() => setEditingOfferId(null)}
+                className="text-[11px] font-semibold text-[#B84514]"
+              >
+                Cancel edit
+              </button>
+            )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select
-              aria-label="CP commission type"
-              value={commissionType}
-              onChange={(e) => setCommissionType(e.target.value as CpCommissionType)}
-              className={inputClass}
-            >
-              <option value="SALE_PERCENT">Sale %</option>
-              <option value="LEASE_MONTHS">Lease (Months Rent)</option>
-              <option value="HYBRID">Hybrid %</option>
-            </select>
-            <input
-              type="number"
-              step="0.1"
-              min="0.1"
-              aria-label="Commission value"
-              placeholder="Value"
-              value={commissionValue}
-              onChange={(e) => setCommissionValue(e.target.value)}
-              className={inputClass}
-            />
-            <select
-              aria-label="CP offer status"
-              value={offerStatus}
-              onChange={(e) => setOfferStatus(e.target.value as CpOfferStatus)}
-              className={inputClass}
-            >
-              <option value="Active">Active</option>
-              <option value="Paused">Paused</option>
-              <option value="Archived">Archived</option>
-            </select>
+          <div className="space-y-1">
+            <span className="text-[11px] font-semibold">Commission Structure</span>
+            <div role="group" aria-label="CP commission type" className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['SALE_PERCENT', 'Sale %'],
+                  ['LEASE_MONTHS', 'Lease (Months Rent)'],
+                  ['HYBRID', 'Hybrid %'],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={commissionType === val}
+                  onClick={() => setCommissionType(val)}
+                  className={chipClass(commissionType === val)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="text-[11px] space-y-1">
+              <span className="font-semibold">
+                {commissionType === 'LEASE_MONTHS' ? 'Months Rent Value' : 'Commission % Value'}
+              </span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                min="0.1"
+                aria-label="Commission value"
+                placeholder="e.g. 2"
+                value={commissionValue}
+                onChange={(e) => setCommissionValue(e.target.value)}
+                className={`w-full ${inputClass}`}
+              />
+            </label>
+            <div className="space-y-1">
+              <span className="text-[11px] font-semibold">Offer Status</span>
+              <div role="group" aria-label="CP offer status" className="flex flex-wrap gap-1.5">
+                {(['Active', 'Paused', 'Archived'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    aria-pressed={offerStatus === st}
+                    onClick={() => setOfferStatus(st)}
+                    className={chipClass(offerStatus === st)}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
@@ -472,7 +643,7 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
             disabled={offerBusy}
             className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] disabled:opacity-60"
           >
-            {offerBusy ? 'Publishing…' : 'Save CP Offer'}
+            {offerBusy ? 'Saving…' : editingOfferId ? 'Update CP Offer' : 'Save CP Offer'}
           </button>
         </form>
       )}
@@ -489,9 +660,45 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
                   {o.commissionType === 'LEASE_MONTHS' ? ' mo rent' : '%'} · {o.paymentTerms}
                 </span>
               </div>
-              <span className="shrink-0 rounded-full bg-[#F4F2EE] dark:bg-[#242B30] px-2.5 py-0.5 text-[11px] font-semibold">
-                {o.status}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full bg-[#F4F2EE] dark:bg-[#242B30] px-2.5 py-0.5 text-[11px] font-semibold">
+                  {o.status}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectProject?.(o.projectId);
+                    setEditingOfferId(o.id);
+                    setCommissionType(o.commissionType);
+                    setCommissionValue(String(o.commissionValue));
+                    setPaymentTerms(o.paymentTerms);
+                    setOfferNotes(o.notes || '');
+                    setOfferStatus(o.status);
+                  }}
+                  className="min-h-9 px-2.5 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold"
+                >
+                  Edit
+                </button>
+                {o.status === 'Active' ? (
+                  <button
+                    type="button"
+                    disabled={offerBusy}
+                    onClick={() => void handleQuickOfferStatus(o, 'Paused')}
+                    className="min-h-9 px-2.5 rounded-md border border-amber-300 text-amber-800 text-[11px] font-semibold"
+                  >
+                    Pause
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={offerBusy}
+                    onClick={() => void handleQuickOfferStatus(o, 'Active')}
+                    className="min-h-9 px-2.5 rounded-md border border-emerald-400 text-emerald-700 text-[11px] font-semibold"
+                  >
+                    Activate
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -510,35 +717,99 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
       ) : (
         <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
           {empanelments.map((item) => (
-            <div key={item.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="min-w-0">
-                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{item.brokerName}</span>
-                {item.brokerCompany && <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {item.brokerCompany}</span>}
-                {item.brokerRera && <span className="text-[#646D72] dark:text-[#9AA3A8]"> · RERA {item.brokerRera}</span>}
-                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                  {item.projectName} · <strong>{item.status}</strong>
+            <div key={item.id} className="p-3 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{item.brokerName}</span>
+                  {item.brokerCompany && <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {item.brokerCompany}</span>}
+                  {item.brokerRera && <span className="text-[#646D72] dark:text-[#9AA3A8]"> · RERA {item.brokerRera}</span>}
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                    {item.projectName} · <strong>{item.status}</strong>
+                    {item.proposedTeamSize ? ` · Team: ${item.proposedTeamSize}` : ''}
+                  </div>
+                  {item.note && <div className="text-[11px] text-[#525A5F] mt-0.5">{item.note}</div>}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {item.status === 'Pending' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={empanelmentBusyId === item.id}
+                        onClick={() => void handleEmpanelmentDecision(item.id, 'Approved')}
+                        className="min-h-10 rounded-lg bg-[#15803D] px-3 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                      >
+                        Approve CP
+                      </button>
+                      <button
+                        type="button"
+                        disabled={empanelmentBusyId === item.id}
+                        onClick={() => void handleEmpanelmentDecision(item.id, 'Rejected')}
+                        className="min-h-10 rounded-lg border border-red-300 text-red-700 px-3 text-xs font-semibold disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                  {item.status === 'Approved' && (
+                    <button
+                      type="button"
+                      disabled={empanelmentBusyId === item.id}
+                      onClick={() => void handleEmpanelmentDecision(item.id, 'Suspended')}
+                      className="min-h-10 rounded-lg border border-amber-300 text-amber-800 px-3 text-xs font-semibold disabled:opacity-50"
+                    >
+                      Suspend
+                    </button>
+                  )}
                 </div>
               </div>
-              {item.status === 'Pending' && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={empanelmentBusyId === item.id}
-                    onClick={() => handleEmpanelmentDecision(item.id, 'Approved')}
-                    className="min-h-10 rounded-lg bg-[#15803D] px-3 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
-                  >
-                    Approve CP
-                  </button>
-                  <button
-                    type="button"
-                    disabled={empanelmentBusyId === item.id}
-                    onClick={() => handleEmpanelmentDecision(item.id, 'Rejected')}
-                    className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] disabled:opacity-50"
-                  >
-                    Reject
-                  </button>
-                </div>
+              {item.status !== 'Rejected' && (
+                <input
+                  type="text"
+                  value={empanelmentNote[item.id] ?? ''}
+                  onChange={(e) => setEmpanelmentNote((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                  placeholder="Optional decision note for broker notification"
+                  className="w-full min-h-9 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-[11px]"
+                />
               )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderPerformanceTab = () => (
+    <div className="space-y-3">
+      <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+        Recorded Channel Partner activity across your linked commercial projects (enquiries, scheduled visits, and deals).
+      </p>
+      {cpPerformance.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-[#DCD8D0] dark:border-[#2F373D] p-4 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+          CP performance metrics will appear automatically as empaneled brokers bring enquiries and site visits.
+        </p>
+      ) : (
+        <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+          {cpPerformance.map((row) => (
+            <div key={row.brokerUserId} className="p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="min-w-0">
+                <div className="font-bold text-[#202629] dark:text-[#F5F5F2]">
+                  {row.brokerName} {row.brokerCompany ? `· ${row.brokerCompany}` : ''}
+                </div>
+                <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                  {row.empanelmentStatus} · Projects: {row.projectsEmpaneled.join(', ') || 'Linked'}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] px-2.5 py-1 font-mono-num">
+                  Enquiries: <strong>{row.enquiriesCount}</strong>
+                </span>
+                <span className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] px-2.5 py-1 font-mono-num">
+                  Visits: <strong>{row.siteVisitsCount}</strong>
+                </span>
+                <span className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] px-2.5 py-1 font-mono-num">
+                  Deals: <strong>{row.dealsCount}</strong>
+                </span>
+              </div>
             </div>
           ))}
         </div>
@@ -552,7 +823,7 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#FBF9F5] dark:bg-[#242B30] p-4">
         <div className="space-y-0.5">
           <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
-            {enquiriesCount} Project &amp; TLC-Routed Enquiries
+            {enquiriesCount} Project &amp; Broker Enquiries
           </div>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
             Qualified client and broker requests on your projects. Sold-out project enquiries route to TLC.
@@ -588,10 +859,11 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   }
 
   const tabs: Array<{ id: DeveloperConnectTab; label: string; badge?: number; Icon: React.FC<{ className?: string }> }> = [
-    { id: 'cp-network', label: 'CP Network', Icon: Users },
+    { id: 'cp-network', label: 'Verified Brokers', badge: verifiedBrokers.length || undefined, Icon: Users },
     { id: 'cp-offers', label: 'CP Offers', badge: activeOffersCount || undefined, Icon: Handshake },
     { id: 'empanelment', label: 'Empanelment', badge: pendingEmpanelments || empanelments.length || undefined, Icon: BadgeCheck },
-    { id: 'enquiries', label: 'Enquiries', badge: enquiriesCount || undefined, Icon: MessageSquare },
+    { id: 'performance', label: 'CP Performance', badge: cpPerformance.length || undefined, Icon: BarChart3 },
+    { id: 'enquiries', label: 'Broker Enquiries', badge: enquiriesCount || undefined, Icon: MessageSquare },
   ];
 
   return (
@@ -618,13 +890,12 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
             <span className="rounded-full bg-[#E96932]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#B84514] dark:text-[#F48A5D]">
               Primary Hub
             </span>
-            {loading && <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Syncing…</span>}
           </div>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-            Manage your CP Network, brokerage offers, empanelment requests and project enquiries.
+            Verified broker network, CP offers, empanelment, CP performance, and broker enquiries.
           </p>
         </div>
-        {renderProjectSelector('Select active project for TLC Connect')}
+        {renderProjectChips('Select project for TLC Connect')}
       </div>
 
       <div className={mode === 'tlc-connect' ? 'p-4 sm:p-5 space-y-4' : 'space-y-4'}>
@@ -642,18 +913,18 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
                 type="button"
                 aria-selected={active}
                 onClick={() => setConnectTab(id)}
-                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-10 inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                   active
                     ? 'bg-[#E96932] text-[#121619]'
                     : 'bg-[#F4F2EE] dark:bg-[#20272C] text-[#525A5F] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{label}</span>
                 {badge !== undefined && (
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                      active ? 'bg-[#121619]/15 text-[#121619]' : 'bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2]'
+                      active ? 'bg-[#121619]/15 text-[#121619]' : 'bg-white/80 dark:bg-[#171C20] text-[#525A5F] dark:text-[#C5CDD2]'
                     }`}
                   >
                     {badge}
@@ -673,15 +944,21 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
           </div>
         )}
 
-        {connectTab === 'cp-network' && renderCpNetworkTab()}
-        {connectTab === 'cp-offers' && renderCpOffersTab()}
-        {connectTab === 'empanelment' && renderEmpanelmentTab()}
-        {connectTab === 'enquiries' && renderEnquiriesTab()}
-
-        {mode === 'full' && (
-          <div className="border-t border-[#ECE9E3] dark:border-[#252C32] pt-4">
-            {renderReconfirmationForm()}
-          </div>
+        {loading && !readiness ? (
+          <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Loading TLC Connect…</div>
+        ) : (
+          <>
+            {connectTab === 'cp-network' && renderCpNetworkTab()}
+            {connectTab === 'cp-offers' && renderCpOffersTab()}
+            {connectTab === 'empanelment' && renderEmpanelmentTab()}
+            {connectTab === 'performance' && renderPerformanceTab()}
+            {connectTab === 'enquiries' && renderEnquiriesTab()}
+            {mode === 'full' && (
+              <div className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32]">
+                {renderReconfirmationForm()}
+              </div>
+            )}
+          </>
         )}
       </div>
     </section>

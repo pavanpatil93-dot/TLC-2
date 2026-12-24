@@ -740,7 +740,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
     }
   };
 
-  const handleProposalDecision = async (decision: 'apply' | 'dismiss') => {
+  const handleProposalDecision = async (decision: 'apply' | 'dismiss' | 'request_documents') => {
     if (!project || proposalBusy) return;
     setProposalBusy(true);
     setErrorMsg('');
@@ -748,7 +748,12 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
       const res = await tlcApi.decideDeveloperProjectProposal(
         project.id,
         decision,
-        decision === 'apply' ? 'Approved & applied via 5-step Project Editor' : 'Dismissed after review'
+        decision === 'apply'
+          ? 'Approved & applied via 5-step Project Editor'
+          : decision === 'request_documents'
+            ? 'Please upload MahaRERA certificate, official brochure, or authorization letter.'
+            : 'Dismissed after review',
+        decision === 'request_documents' ? ['MahaRERA Certificate / Official Brochure'] : undefined,
       );
       if (!res.ok || !res.data?.project) {
         setErrorMsg(res.message || 'Could not process developer proposal.');
@@ -1982,6 +1987,14 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
                         className="min-h-9 px-3 rounded bg-[#166534] text-white font-semibold"
                       >
                         Approve &amp; Apply Changes
+                      </button>
+                      <button
+                        type="button"
+                        disabled={proposalBusy}
+                        onClick={() => void handleProposalDecision('request_documents')}
+                        className="min-h-9 px-3 rounded border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold"
+                      >
+                        Request Documents
                       </button>
                       <button
                         type="button"

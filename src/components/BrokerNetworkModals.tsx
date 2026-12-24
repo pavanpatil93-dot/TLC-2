@@ -14,6 +14,7 @@ import {
   SUPPORTED_BROKER_SEGMENTS,
 } from '../utils/brokerNetwork';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
+import { redactWhatsAppShareText } from './WhatsAppShareModal';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -980,43 +981,58 @@ export const PostRequirementModal: React.FC<PostRequirementModalProps> = ({ open
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block font-medium mb-1">Segment *</label>
-              <select
-                value={segment}
-                onChange={(e) => setSegment(e.target.value as BrokerSegment)}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-              >
-                {SUPPORTED_BROKER_SEGMENTS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="space-y-3">
             <div>
               <label className="block font-medium mb-1">Transaction *</label>
-              <select
-                value={transactionType}
-                onChange={(e) =>
-                  setTransactionType(e.target.value as 'Lease' | 'Sale' | 'Pre-Leased')
-                }
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
-              >
-                <option value="Lease">Lease / Rent</option>
-                <option value="Sale">Buy / Outright</option>
-                <option value="Pre-Leased">Pre-Leased Investment</option>
-              </select>
+              <div role="group" aria-label="Requirement transaction type" className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['Lease', 'Lease / Rent'],
+                    ['Sale', 'Buy / Outright'],
+                    ['Pre-Leased', 'Pre-Leased Investment'],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={transactionType === val}
+                    onClick={() => setTransactionType(val)}
+                    className={`min-h-10 px-3 rounded-lg border text-xs font-semibold ${
+                      transactionType === val
+                        ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514]'
+                        : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </div>
             <div>
-              <label className="block font-medium mb-1">Property Type *</label>
+              <label className="block font-medium mb-1">Commercial Asset Type *</label>
+              <div role="group" aria-label="Requirement property type" className="flex flex-wrap gap-1.5 mb-2">
+                {['Office', 'Retail', 'Showroom', 'Warehouse', 'Industrial', 'Commercial Land', 'Coworking'].map((pt) => (
+                  <button
+                    key={pt}
+                    type="button"
+                    aria-pressed={propertyType === pt}
+                    onClick={() => setPropertyType(pt)}
+                    className={`min-h-9 px-2.5 rounded-md border text-[11px] font-semibold ${
+                      propertyType === pt
+                        ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514]'
+                        : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]'
+                    }`}
+                  >
+                    {pt}
+                  </button>
+                ))}
+              </div>
               <input
                 type="text"
                 value={propertyType}
                 onChange={(e) => setPropertyType(e.target.value)}
-                placeholder="Office / Retail / 3 BHK / Plot"
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2"
+                placeholder="Or enter specific commercial category"
+                className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5"
               />
             </div>
           </div>
@@ -1050,22 +1066,24 @@ export const PostRequirementModal: React.FC<PostRequirementModalProps> = ({ open
               <label className="block font-medium mb-1">Min Carpet (sq.ft)</label>
               <input
                 type="number"
+                inputMode="numeric"
                 min={0}
                 value={minArea}
                 onChange={(e) => setMinArea(e.target.value)}
                 placeholder="1000"
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
               />
             </div>
             <div>
               <label className="block font-medium mb-1">Max Carpet (sq.ft)</label>
               <input
                 type="number"
+                inputMode="numeric"
                 min={0}
                 value={maxArea}
                 onChange={(e) => setMaxArea(e.target.value)}
                 placeholder="3000"
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
               />
             </div>
             <div>
@@ -1074,11 +1092,12 @@ export const PostRequirementModal: React.FC<PostRequirementModalProps> = ({ open
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 min={0}
                 value={budgetMin}
                 onChange={(e) => setBudgetMin(e.target.value)}
                 placeholder={transactionType === 'Lease' ? '100000' : '15000000'}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
               />
             </div>
             <div>
@@ -1087,11 +1106,12 @@ export const PostRequirementModal: React.FC<PostRequirementModalProps> = ({ open
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 min={0}
                 value={budgetMax}
                 onChange={(e) => setBudgetMax(e.target.value)}
                 placeholder={transactionType === 'Lease' ? '250000' : '30000000'}
-                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+                className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
               />
             </div>
           </div>
@@ -1201,16 +1221,18 @@ export const ShareRequirementWhatsAppModal: React.FC<ShareRequirementWhatsAppMod
           role: activeAccount.role,
         }
       : undefined;
-    setText(formatRequirementForWhatsApp(requirement, sender));
+    setText(redactWhatsAppShareText(formatRequirementForWhatsApp(requirement, sender), [activeAccount.phone || '']));
     setRecipientPhone('');
     setCopied(false);
   }, [requirement, isAuthenticated, activeAccount]);
 
   if (!requirement) return null;
 
+  const safeReqText = redactWhatsAppShareText(text, [activeAccount.phone || '']);
+
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(safeReqText);
       setCopied(true);
       notify('Requirement WhatsApp share message copied', 'success');
     } catch {

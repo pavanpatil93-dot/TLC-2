@@ -4,7 +4,6 @@ import { DirectoryProject, PropertyItem, UserRole } from './types/tlc';
 import { TlcProvider, useTlcStore } from './store/useTlcStore';
 import { AppShell } from './components/AppShell';
 import { PropertyDetailDrawer } from './components/PropertyDetailDrawer';
-import { AddEditPropertyModal } from './components/AddEditPropertyModal';
 import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
@@ -41,8 +40,6 @@ export const TlcWorkspaceRouter: React.FC = () => {
   const { route, filter, properties, startUploadProperty, openAuthModal } = useTlcStore();
 
   const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
-  const [addEditOpen, setAddEditOpen] = useState(false);
-  const [editingProperty, setEditingProperty] = useState<PropertyItem | null>(null);
   const [shareProperties, setShareProperties] = useState<PropertyItem[]>([]);
   const [shareProject, setShareProject] = useState<{
     project: DirectoryProject;
@@ -263,15 +260,6 @@ export const TlcWorkspaceRouter: React.FC = () => {
         onClose={() => setDetailPropertyId(null)}
         onEdit={openEditModal}
         onShareWhatsApp={(p) => openShareProperties([p])}
-      />
-
-      <AddEditPropertyModal
-        open={addEditOpen}
-        editing={editingProperty}
-        onClose={() => {
-          setAddEditOpen(false);
-          setEditingProperty(null);
-        }}
       />
 
       <WhatsAppShareModal

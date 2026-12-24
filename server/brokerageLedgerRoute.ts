@@ -71,6 +71,31 @@ export function canManageBrokerageLedger(principal: BrokerageLedgerPrincipal | n
   return ALLOWED_ROLES.has(principal.role);
 }
 
+export function isActiveBrokerParticipant(principal: BrokerageLedgerPrincipal | null | undefined): boolean {
+  if (!principal || principal.tokenVerified !== true) return false;
+  if (principal.status !== 'Active' || !principal.userId?.trim()) return false;
+  return principal.role === UserRole.BROKER;
+}
+
+function isDealOwnedByBroker(deal: PersistentDealRecord, brokerUserId: string): boolean {
+  return (
+    deal.brokerId === brokerUserId ||
+    deal.coBrokerId === brokerUserId ||
+    deal.assignedTo === brokerUserId
+  );
+}
+
+function redactDealForBroker(deal: PersistentDealRecord): PersistentDealRecord {
+  const copy = structuredClone(deal);
+  if (copy.commissionSplit) {
+    copy.commissionSplit = {
+      ...copy.commissionSplit,
+      tlcNetAfterReferralInr: 0,
+    };
+  }
+  return copy;
+}
+
 function withCommissionSplit(deal: PersistentDealRecord): PersistentDealRecord {
   const connectorSplit = computeConnectorSplitSummary(deal);
   return {
@@ -145,14 +170,20 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     }
   };
 
-  const requireLedgerAccess = (req: Request, res: Response): BrokerageLedgerPrincipal | null => {
+  const requireLedgerAccess = (
+    req: Request,
+    res: Response,
+    allowBrokerSelf = false,
+  ): (BrokerageLedgerPrincipal & { isBrokerScoped: boolean }) | null => {
     res.set('Cache-Control', 'private, no-store');
     const principal = deps.getPrincipal(req);
     if (!principal) {
       res.status(401).json({ error: 'Authentication required.' });
       return null;
     }
-    if (!canManageBrokerageLedger(principal)) {
+    const isStaff = canManageBrokerageLedger(principal);
+    const isBroker = allowBrokerSelf && isActiveBrokerParticipant(principal);
+    if (!isStaff && !isBroker) {
       res.status(403).json({ error: 'Insufficient permissions for brokerage ledger.' });
       return null;
     }
@@ -164,7 +195,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       });
       return null;
     }
-    return principal;
+    return { ...principal, isBrokerScoped: !isStaff && isBroker };
   };
 
   const safe = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -194,14 +225,20 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
   };
 
   router.get('/deals', safe(async (req: Request, res: Response) => {
-    if (!requireLedgerAccess(req, res)) return;
-    const deals = (await deps.store!.listDeals()).map(withCommissionSplit);
+    const principal = requireLedgerAccess(req, res, true);
+    if (!principal) return;
+    let deals = (await deps.store!.listDeals()).map(withCommissionSplit);
+    if (principal.isBrokerScoped && principal.userId) {
+      deals = deals
+        .filter((d) => isDealOwnedByBroker(d, principal.userId!))
+        .map(redactDealForBroker);
+    }
     const summary = summarizeBrokerageLedger(deals);
     res.json({ deals, summary });
   }));
 
   router.post('/deals', safe(async (req: Request, res: Response) => {
-    const principal = requireLedgerAccess(req, res);
+    const principal = requireLedgerAccess(req, res, true);
     if (!principal) return;
 
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -307,7 +344,9 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       leadId: typeof body.leadId === 'string' ? body.leadId.trim() || undefined : undefined,
       clientId: typeof body.clientId === 'string' ? body.clientId.trim() || undefined : undefined,
       propertyId: typeof body.propertyId === 'string' ? body.propertyId.trim() || undefined : undefined,
-      brokerId: typeof body.brokerId === 'string' ? body.brokerId.trim() || undefined : undefined,
+      brokerId: principal.isBrokerScoped
+        ? principal.userId
+        : (typeof body.brokerId === 'string' ? body.brokerId.trim() || undefined : undefined),
       clientName,
       propertyCode,
       projectName,
@@ -357,16 +396,20 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     };
 
     const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
-    res.status(201).json({ deal: saved });
+    res.status(201).json({ deal: principal.isBrokerScoped ? redactDealForBroker(saved) : saved });
   }));
 
   router.patch('/deals/:dealId/stage', safe(async (req: Request, res: Response) => {
-    const principal = requireLedgerAccess(req, res);
+    const principal = requireLedgerAccess(req, res, true);
     if (!principal) return;
 
     const deal = await deps.store!.getDeal(String(req.params.dealId));
     if (!deal) {
       res.status(404).json({ error: 'Deal not found.' });
+      return;
+    }
+    if (principal.isBrokerScoped && (!principal.userId || !isDealOwnedByBroker(deal, principal.userId))) {
+      res.status(403).json({ error: 'You can only update stages on your own deals.' });
       return;
     }
 
@@ -391,11 +434,11 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     });
 
     const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
-    res.json({ deal: saved });
+    res.json({ deal: principal.isBrokerScoped ? redactDealForBroker(saved) : saved });
   }));
 
   router.post('/deals/:dealId/receipts', safe(async (req: Request, res: Response) => {
-    const principal = requireLedgerAccess(req, res);
+    const principal = requireLedgerAccess(req, res, true);
     if (!principal) return;
 
     const dealId = String(req.params.dealId);
@@ -403,6 +446,10 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       const deal = await deps.store!.getDeal(dealId);
       if (!deal) {
         res.status(404).json({ error: 'Deal not found.' });
+        return;
+      }
+      if (principal.isBrokerScoped && (!principal.userId || !isDealOwnedByBroker(deal, principal.userId))) {
+        res.status(403).json({ error: 'You can only record receipts on your own deals.' });
         return;
       }
       if (String(deal.stage) === 'Closed Lost') {
@@ -450,8 +497,9 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
       });
 
       const saved = withCommissionSplit(await deps.store!.saveDeal(deal));
-      const summary = summarizeBrokerageLedger([saved]);
-      res.status(201).json({ deal: saved, payment, summary });
+      const outDeal = principal.isBrokerScoped ? redactDealForBroker(saved) : saved;
+      const summary = summarizeBrokerageLedger([outDeal]);
+      res.status(201).json({ deal: outDeal, payment, summary });
     });
   }));
 

@@ -1754,6 +1754,21 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={async () => {
+                          const res = await tlcApi.reviewBrokerClaim(
+                            b.id,
+                            'Documents Requested',
+                            rejectionReasons[b.id]?.trim() || 'Please upload MahaRERA certificate, GST registration, or firm visiting card.',
+                          );
+                          if (res.ok) notify(`Requested verification documents from ${b.name}.`, 'success');
+                          else notify(res.message || 'Could not request documents.', 'warning');
+                        }}
+                        className="min-h-11 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-medium"
+                      >
+                        Request Documents
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => reviewBrokerClaim(b.id, 'Approved')}
                         className="inline-flex min-h-11 items-center gap-1 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold"
                       >
