@@ -276,16 +276,36 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         ];
 
       case 'owner':
+        if (activeAccount.role === UserRole.DEVELOPER) {
+          return [
+            {
+              label: 'Developer Workspace',
+              items: [
+                { id: 'role-dashboard', label: 'Dashboard', icon: LayoutDashboard },
+                { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
+                { id: 'project-admin', label: 'My Projects', icon: Building2 },
+                {
+                  id: 'my-listings',
+                  label: 'Unit Stock',
+                  icon: ListChecks,
+                  badge: myListings.length || undefined,
+                },
+                {
+                  id: 'enquiries',
+                  label: 'Enquiries',
+                  icon: MessageSquare,
+                  badge: roleEnquiryCount || undefined,
+                },
+                { id: 'settings', label: 'Settings', icon: Settings },
+              ],
+            },
+          ];
+        }
         return [
           {
-            label: activeAccount.role === UserRole.DEVELOPER ? 'Developer Workspace' : 'Owner Workspace',
+            label: 'Owner Workspace',
             items: [
-              { id: 'role-dashboard', label: activeAccount.role === UserRole.DEVELOPER ? 'Developer Dashboard' : 'Owner Dashboard', icon: LayoutDashboard },
-              ...(activeAccount.role === UserRole.DEVELOPER
-                ? [
-                    { id: 'project-admin' as AppRoute, label: 'Projects', icon: Building2 },
-                  ]
-                : []),
+              { id: 'role-dashboard', label: 'Owner Dashboard', icon: LayoutDashboard },
               { id: 'upload', label: 'Post Property', icon: Upload },
               {
                 id: 'my-listings',
@@ -402,16 +422,16 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     explore: effectiveRole === 'broker' || isAdminView ? 'Confirmed Inventory' : 'Explore Properties',
     reverification: 'Reverification Required Inventory',
     upload: isAdminView ? 'Verification & Publication' : 'Post Property',
-    'my-listings': 'My Property Listings',
+    'my-listings': activeAccount.role === UserRole.DEVELOPER ? 'Unit Stock' : 'My Property Listings',
     'tlc-connect': 'TLC Connect',
     enquiries:
-      effectiveRole === 'owner'
+      effectiveRole === 'owner' && activeAccount.role !== UserRole.DEVELOPER
         ? 'Enquiries Received'
         : effectiveRole === 'client'
           ? 'Enquiries & Site Visits'
           : 'Enquiries',
     projects: 'Projects & Developments',
-    'project-admin': 'Project Governance Directory',
+    'project-admin': activeAccount.role === UserRole.DEVELOPER ? 'My Projects' : 'Project Governance Directory',
     'property-detail': 'Property Profile',
     'project-detail': 'Project Profile',
     calls: 'Calls',
@@ -427,7 +447,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     'pune-intel': 'Pune Micro-Markets',
     'brokerage-calc': 'Brokerage Calculator',
     'daily-ops': 'Daily Operations',
-    settings: 'Users & Access Management',
+    settings: activeAccount.role === UserRole.DEVELOPER ? 'Settings' : 'Users & Access Management',
   };
 
   const quickHeaderLinks: [AppRoute, string][] = useMemo(() => {
@@ -447,6 +467,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           ['tlc-connect', 'TLC Connect'],
         ];
       case 'owner':
+        if (activeAccount.role === UserRole.DEVELOPER) {
+          return [
+            ['role-dashboard', 'Dashboard'],
+            ['tlc-connect', 'TLC Connect'],
+            ['project-admin', 'My Projects'],
+            ['enquiries', 'Enquiries'],
+          ];
+        }
         return [
           ['role-dashboard', 'Dashboard'],
           ['my-listings', 'My Listings'],

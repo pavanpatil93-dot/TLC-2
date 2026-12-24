@@ -72,6 +72,9 @@ import {
 } from '../components/BrokerNetworkModals';
 import { BrokerCollaborationHub } from '../components/BrokerCollaborationHub';
 import { BrokerDeveloperHubTab } from '../components/BrokerDeveloperHubTab';
+import { DeveloperPartnerPortalPanel } from '../components/DeveloperPartnerPortalPanel';
+import { tlcApi } from '../lib/apiClient';
+import type { DirectoryProject } from '../types/tlc';
 
 interface TlcConnectScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
@@ -129,6 +132,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   } = useTlcStore();
 
   const isAdmin = canManageBrokerNetwork(activeAccount.role);
+  const isDeveloper = activeAccount.role === UserRole.DEVELOPER && activeAccount.status !== 'Suspended';
   const canAccess = canAccessTlcConnect(activeAccount.role, activeAccount.status);
 
   const [activeTab, setActiveTab] = useState<ConnectTab>('properties');
@@ -178,7 +182,17 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const [csvImportSheet, setCsvImportSheet] = useState<BrokerDirectorySheet>('Commercial Brokers');
 
-  // Access guard
+  // Access guard (Developers see their own TLC Connect workspace using authorized developer APIs)
+  if (isDeveloper) {
+    return (
+      <DeveloperTlcConnectView
+        activeAccountId={activeAccount.id}
+        enquiriesCount={enquiries.length}
+        onOpenEnquiries={() => setRoute('enquiries')}
+      />
+    );
+  }
+
   if (!canAccess) {
     return (
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-3">
@@ -2087,6 +2101,62 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
           </div>
         </div>
       )}
+    </div>
+  );
+};
+
+interface DeveloperTlcConnectViewProps {
+  activeAccountId: string;
+  enquiriesCount: number;
+  onOpenEnquiries: () => void;
+}
+
+const DeveloperTlcConnectView: React.FC<DeveloperTlcConnectViewProps> = ({
+  activeAccountId,
+  enquiriesCount,
+  onOpenEnquiries,
+}) => {
+  const { projects } = useTlcStore();
+  const [assignedProjects, setAssignedProjects] = useState<DirectoryProject[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+
+  React.useEffect(() => {
+    let cancelled = false;
+    void tlcApi.getAssignedProjects().then((res) => {
+      if (cancelled || !res.ok || !Array.isArray(res.data?.projects)) return;
+      setAssignedProjects(res.data.projects);
+      if (res.data.projects.length > 0) {
+        setSelectedProjectId((prev) => prev || res.data!.projects[0].id);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccountId]);
+
+  const associatedProjects = useMemo(() => {
+    if (assignedProjects.length > 0) return assignedProjects;
+    return projects.filter((p) => {
+      const candidate = p as DirectoryProject & { submittedById?: string; developerId?: string };
+      return (
+        (Array.isArray(candidate.authorizedAccountIds) &&
+          candidate.authorizedAccountIds.includes(activeAccountId)) ||
+        candidate.submittedById === activeAccountId ||
+        candidate.developerId === activeAccountId
+      );
+    });
+  }, [assignedProjects, projects, activeAccountId]);
+
+  return (
+    <div className="space-y-4">
+      <DeveloperPartnerPortalPanel
+        mode="tlc-connect"
+        associatedProjects={associatedProjects}
+        selectedProjectId={selectedProjectId || associatedProjects[0]?.id || ''}
+        enquiriesCount={enquiriesCount}
+        onOpenEnquiries={onOpenEnquiries}
+        onSelectProject={setSelectedProjectId}
+      />
     </div>
   );
 };
