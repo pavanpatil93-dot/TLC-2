@@ -21,7 +21,12 @@ import {
   createPostgresResidentialExchangeStore,
   createResidentialExchangeRouter,
 } from './residentialExchangeRoute.js';
-import { evaluateBrokerListingQuota, isCountableActiveBrokerListing } from './brokerQuota.js';
+import {
+  evaluateBrokerListingQuota,
+  isCountableActiveBrokerListing,
+  resolveBrokerAccountListingLimit,
+} from './brokerQuota.js';
+import { buildOwnPropertiesCsv, selectOwnExportableProperties } from './propertyExport.js';
 import {
   applyBrokerMembershipDecision,
   canApproveBrokerMembership,
@@ -1337,8 +1342,55 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
       const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
         isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
-      const quota = principal.role === UserRole.BROKER ? evaluateBrokerListingQuota(allRows, principal.id, 0) : undefined;
+      const brokerProfiles =
+        principal.role === UserRole.BROKER && typeof db.listBrokerProfiles === 'function'
+          ? await db.listBrokerProfiles().catch(() => [])
+          : [];
+      const brokerLimit =
+        principal.role === UserRole.BROKER
+          ? resolveBrokerAccountListingLimit(brokerProfiles, principal.id)
+          : undefined;
+      const quota =
+        principal.role === UserRole.BROKER
+          ? evaluateBrokerListingQuota(allRows, principal.id, 0, brokerLimit)
+          : undefined;
       res.json({ok:true,items,...(quota ? {quota} : {})});
+    } catch (err) { handleRouteError(res, err); }
+  });
+
+  // P1-05 (Rule 40): Broker / contributor own-only property CSV export (never returns other users' data).
+  app.get('/api/properties/mine/export', requirePermission(
+    p => p.tokenVerified === true && p.status === 'Active' &&
+      [UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER].includes(p.role),
+    'Only active registered Brokers, Owners, or Developers may export their own properties.'
+  ), async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    try {
+      const principal = req.principal!;
+      const allRows = await db.listProperties();
+      const ownRows = selectOwnExportableProperties(allRows, principal.id);
+      const csv = buildOwnPropertiesCsv(ownRows);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const filename = `tlc-my-properties-${dateStr}.csv`;
+      if (typeof db.recordAuditLog === 'function') {
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'ACCOUNT_OWN_PROPERTIES_EXPORTED',
+          resourceType: 'property_export',
+          resourceId: principal.id,
+          metadata: { count: ownRows.length, format: req.query.format === 'json' ? 'json' : 'csv' },
+        });
+      }
+      if (req.query.format === 'json') {
+        res.json({ ok: true, filename, count: ownRows.length, csv });
+        return;
+      }
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(csv);
     } catch (err) { handleRouteError(res, err); }
   });
 
@@ -1634,12 +1686,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         if (principal.role === UserRole.BROKER && sanitizedItem.approvalStatus !== 'Draft') {
           const requestedSlots = companion ? 2 : 1;
-          const quota = evaluateBrokerListingQuota(await db.listProperties(), principal.id, requestedSlots);
+          const [allProps, brokerProfiles] = await Promise.all([
+            db.listProperties(),
+            typeof db.listBrokerProfiles === 'function'
+              ? db.listBrokerProfiles().catch(() => [])
+              : Promise.resolve([]),
+          ]);
+          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
+          const quota = evaluateBrokerListingQuota(allProps, principal.id, requestedSlots, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
               code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
-              message: `Free beta brokers are limited to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing, or save as Draft.`,
+              message: `Your broker plan allows up to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing, or save as Draft.`,
               quota,
             });
             return;
@@ -2006,12 +2065,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           !isCountableActiveBrokerListing(existing) &&
           isCountableActiveBrokerListing(updated)
         ) {
-          const quota = evaluateBrokerListingQuota(await db.listProperties(), principal.id, 1);
+          const [allProps, brokerProfiles] = await Promise.all([
+            db.listProperties(),
+            typeof db.listBrokerProfiles === 'function'
+              ? db.listBrokerProfiles().catch(() => [])
+              : Promise.resolve([]),
+          ]);
+          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
+          const quota = evaluateBrokerListingQuota(allProps, principal.id, 1, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
               code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
-              message: `Free beta brokers are limited to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing before activating another.`,
+              message: `Your broker plan allows up to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing before activating another.`,
               quota,
             });
             return;

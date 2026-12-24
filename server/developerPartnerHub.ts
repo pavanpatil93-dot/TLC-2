@@ -361,3 +361,119 @@ export function projectSourcingManagerDiscovery<
     sourcingManagers: contacts.filter((c) => c.role === 'Sourcing manager'),
   };
 }
+
+// =========================================================================
+// P1-05 (Rule 28): Paid Authorized Developer Broker-Database Export Infrastructure
+// Pricing and instant download remain disabled until founder/finance approval.
+// =========================================================================
+
+export type DeveloperBrokerExportPackageCode =
+  | 'VERIFIED_CP_ROSTER_EXPORT'
+  | 'LOCALITY_CP_SHORTLIST_EXPORT';
+
+export type DeveloperBrokerExportStatus =
+  | 'Pending Super Admin Approval'
+  | 'Approved (Awaiting Paid Activation)'
+  | 'Rejected';
+
+export interface DeveloperBrokerExportPackage {
+  code: DeveloperBrokerExportPackageCode;
+  label: string;
+  description: string;
+  priceInr: null;
+  pricingStatus: 'Disabled during beta (Super Admin approval required)';
+  paidExportEnabled: false;
+  requiresSuperAdminApproval: true;
+}
+
+export interface DeveloperBrokerExportRequest {
+  id: string;
+  developerUserId: string;
+  developerName: string;
+  developerCompany: string;
+  packageCode: DeveloperBrokerExportPackageCode;
+  targetLocalities: string[];
+  segments: string[];
+  businessPurpose: string;
+  readinessPctAtRequest: number;
+  status: DeveloperBrokerExportStatus;
+  paidExportEnabled: false;
+  decisionReason?: string;
+  decidedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const DEVELOPER_BROKER_EXPORT_PACKAGES: readonly DeveloperBrokerExportPackage[] = [
+  {
+    code: 'VERIFIED_CP_ROSTER_EXPORT',
+    label: 'Verified Commercial Channel Partner Roster',
+    description:
+      'Authorized export of TLC-verified, consent-enabled Pune & PCMC commercial broker partners once paid monetization is enabled.',
+    priceInr: null,
+    pricingStatus: 'Disabled during beta (Super Admin approval required)',
+    paidExportEnabled: false,
+    requiresSuperAdminApproval: true,
+  },
+  {
+    code: 'LOCALITY_CP_SHORTLIST_EXPORT',
+    label: 'Micro-Market Channel Partner Shortlist',
+    description:
+      'Corridor-scoped active broker roster filtered by commercial asset class and verified RERA status.',
+    priceInr: null,
+    pricingStatus: 'Disabled during beta (Super Admin approval required)',
+    paidExportEnabled: false,
+    requiresSuperAdminApproval: true,
+  },
+] as const;
+
+const VALID_EXPORT_PACKAGE_CODES = new Set<DeveloperBrokerExportPackageCode>([
+  'VERIFIED_CP_ROSTER_EXPORT',
+  'LOCALITY_CP_SHORTLIST_EXPORT',
+]);
+
+export function validateDeveloperBrokerExportInput(body: Record<string, unknown>):
+  | {
+      ok: true;
+      value: {
+        packageCode: DeveloperBrokerExportPackageCode;
+        targetLocalities: string[];
+        segments: string[];
+        businessPurpose: string;
+      };
+    }
+  | { ok: false; message: string } {
+  const packageCode = String(body.packageCode || '').trim() as DeveloperBrokerExportPackageCode;
+  if (!VALID_EXPORT_PACKAGE_CODES.has(packageCode)) {
+    return {
+      ok: false,
+      message: 'Select a valid broker-database export package (VERIFIED_CP_ROSTER_EXPORT or LOCALITY_CP_SHORTLIST_EXPORT).',
+    };
+  }
+  const rawLocalities = Array.isArray(body.targetLocalities) ? body.targetLocalities : [];
+  const targetLocalities = rawLocalities
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean)
+    .slice(0, 10);
+  const rawSegments = Array.isArray(body.segments) ? body.segments : ['Commercial'];
+  const segments = rawSegments
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean)
+    .slice(0, 5);
+  const businessPurpose = typeof body.businessPurpose === 'string' ? body.businessPurpose.trim() : '';
+  if (businessPurpose.length < 10 || businessPurpose.length > 300) {
+    return {
+      ok: false,
+      message: 'Provide a clear commercial project outreach purpose (10 to 300 characters).',
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      packageCode,
+      targetLocalities,
+      segments: segments.length > 0 ? segments : ['Commercial'],
+      businessPurpose,
+    },
+  };
+}
