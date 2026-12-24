@@ -221,3 +221,17 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
   - **Main `85ac8f9` push checks:** `CRM Android Build Check` (`51522876700`) & `TLC V2 Production Build & TypeCheck` (`51522876735`) both `SUCCESS`.
 * **Live production check:** Read-only `GET https://www.theleasingcompany.in/api/health` blocked by VM egress DNS (`curl: (6) Could not resolve host: www.theleasingcompany.in`).
 * **Next queue observed (not touched this bounded run):** `#268` (P1 `owner:dev06` `status:ready` — add P0 + key mobile acceptance to `push:main`), open PR `#302` (`dev01/tlc-dev01-p011-20261224` @ `a4d9341`), review-stage tasks `#260`, `#261`, `#264`, `#265`, `#266`, `#267`, and founder decisions `#269`.
+
+---
+
+## DEV06-20261224T1001Z — Task #268: Push:main CI Triggers + `npm run test:auth` (PR #319)
+
+* **Prompt:** `TLC-DEV06-AUTO` · **IST:** `2026-12-24 15:46 IST` (before 19:00 IST; daily founder report skipped)
+* **Locks:** `agent-dev06` & `task-268` acquired (`DEV06-20261224T1001Z`), `health-check` cycle verified, 0 stale locks; posted `HEALTH` on `#270`. Legacy `TLC_CONTROL_LOCK.json` `cycle.status="idle"`.
+* **Task #268 (`status:ready` → `status:blocked-founder`, workflow-only PR awaiting founder merge approval):**
+  - Confirmed `push: main` on `main@3e16a2e` ran only `CRM Android Build Check` (`51557306859`) and `TLC V2 Production Build & TypeCheck` (`51557306847`).
+  - Opened **PR #319** (`dev06/ci-push-main-triggers-20261224` @ `819badf`, base `main@3e16a2e`, 6 workflow files, `+14/-1` lines, `NO_CONFLICT` vs open PRs #309–#315 & `reserved_files`): added `push: { branches: [main] }` to `tlc-p0-consolidated.yml` (also wired in `npm run test:auth`, removing duplicate `tests/auth-session.test.ts`) and 5 core mobile acceptance suites (`homepage`, `auth`, `explore`, `property-detail`, `project-directory`).
+  - **PR #319 CI on `819badf`:** **14/14 PASS** (`MERGEABLE` / `CLEAN`) — `p0` (`51561530513`, 31s), `mobile-auth` (`51561530440`, 2m20s), `mobile-property-detail` (`51561530457`, 1m34s), `mobile-project-directory` (`51561530478`, 2m17s), `mobile-explore` (`51561530537`, 1m32s), `mobile-homepage` (`51561530452` attempt 2 after attempt 1 hung in `playwright install --with-deps`), `validate-web` (`51561530431`, 1m16s), `compile` (`51561530474`, 6s), `detail` (`51561530617`, 21s), `parity` (`51561530451`, 27s), `GIA` (`51561530447`, 12s), `Inventory` (`51561530541`, 2m16s), `Vercel` & `Vercel Preview Comments`.
+  - **Not merged** per #268 policy; founder approval requested on **#269** and gate comment posted on **PR #319** & **#268**.
+* **Live production check:** Read-only `GET https://www.theleasingcompany.in/api/health` blocked by VM egress DNS (`curl: (6) Could not resolve host: www.theleasingcompany.in`).
+* **Next queue observed (not touched this bounded run):** `status:review` tasks `#258`, `#260`, `#261`, `#264`, `#265`, `#266`, `#267`; open PRs `#309`, `#311`, `#312`, `#313`, `#314`, `#315`, `#319`; founder decisions `#269`.
