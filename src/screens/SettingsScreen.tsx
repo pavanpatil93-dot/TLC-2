@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCircle2, Download, FileQuestion, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
+import { Bell, Download, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
 import { AccountStatus, UserRole } from '../types/tlc';
 import { AdminManagedUserRecord, apiRequest, tlcApi } from '../lib/apiClient';
 import { AdminDeveloperSalesApprovalsPanel } from '../components/AdminDeveloperSalesApprovalsPanel';
@@ -22,7 +22,7 @@ function matchesAccount(account: AdminManagedUserRecord, query: string, status: 
 export const SettingsScreen: React.FC = () => {
   const {
     settings, updateSettings, activeAccount, isAuthenticated, isStaffSession, canRevealPhones,
-    updateAccountStatus, updateAccountRole, exportInventoryCsv, properties, leads,
+    updateAccountStatus, updateAccountRole, updateOwnProfile, exportInventoryCsv, properties, leads,
     inventoryLoadError, adminSummary, refreshLiveWorkspace, signOut, notify, setRoute,
   } = useTlcStore();
 
@@ -30,14 +30,18 @@ export const SettingsScreen: React.FC = () => {
   const canManage = canChangeAccess(activeAccount.role, activeAccount.status, isAuthenticated);
   const canReadDirectory = isAuthenticated && isStaffSession && activeAccount.status === 'Active' && canApprovePublish(activeAccount.role);
   const canSetPhonePreference = isAuthenticated && activeAccount.status === 'Active' && canRevealConfidentialPhones(activeAccount.role, true);
+  const showStaffControls = isAuthenticated && isStaffSession && activeAccount.status === 'Active';
 
-  // Self-profile editing (Broker, Developer, Owner, Client, Staff)
+  // Self-profile editing & account deletion request (Broker, Developer, Owner, Client, Staff)
   const [profileName, setProfileName] = useState(activeAccount.name || '');
   const [profileCompany, setProfileCompany] = useState(activeAccount.company || '');
   const [profilePhone, setProfilePhone] = useState(activeAccount.phone || '');
   const [profileRera, setProfileRera] = useState(activeAccount.reraNumber || '');
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileStatusMsg, setProfileStatusMsg] = useState<string | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteFeedback, setDeleteFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Persistent user notifications
   const [notifications, setNotifications] = useState<Array<{
@@ -56,6 +60,9 @@ export const SettingsScreen: React.FC = () => {
     setProfileCompany(activeAccount.company || '');
     setProfilePhone(activeAccount.phone || '');
     setProfileRera(activeAccount.reraNumber || '');
+    setProfileFeedback(null);
+    setDeleteReason('');
+    setDeleteFeedback(null);
   }, [activeAccount.id, activeAccount.name, activeAccount.company, activeAccount.phone, activeAccount.reraNumber]);
 
   useEffect(() => {
@@ -71,22 +78,46 @@ export const SettingsScreen: React.FC = () => {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (profileSaving) return;
-    setProfileSaving(true);
-    setProfileStatusMsg(null);
-    const res = await tlcApi.updateMyProfile({
+    if (profileBusy || !isAuthenticated || activeAccount.status === 'Suspended') return;
+    if (profileName.trim().length < 2) {
+      setProfileFeedback({ type: 'err', text: 'Full name must be at least 2 characters.' });
+      return;
+    }
+    setProfileBusy(true);
+    setProfileFeedback(null);
+    const res = await updateOwnProfile({
       name: profileName.trim(),
-      company: profileCompany.trim(),
       phone: profilePhone.trim(),
+      company: profileCompany.trim(),
       reraNumber: profileRera.trim(),
     });
-    setProfileSaving(false);
+    setProfileBusy(false);
     if (res.ok) {
-      setProfileStatusMsg('Profile saved.');
+      setProfileFeedback({ type: 'ok', text: 'Profile saved to your TLC account.' });
       notify('Account profile updated.', 'success');
-      await refreshLiveWorkspace(false);
     } else {
-      setProfileStatusMsg(res.message || 'Could not save profile.');
+      setProfileFeedback({ type: 'err', text: res.message || 'Could not save profile.' });
+    }
+  };
+
+  const handleRequestDeletion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (deleteBusy || !isAuthenticated || activeAccount.status === 'Suspended') return;
+    setDeleteBusy(true);
+    setDeleteFeedback(null);
+    const res = await tlcApi.requestAccountDeletion(deleteReason.trim());
+    setDeleteBusy(false);
+    if (res.ok && res.data) {
+      setDeleteReason('');
+      setDeleteFeedback({
+        type: 'ok',
+        text: `${res.data.message} Reference: ${res.data.requestId}`,
+      });
+    } else {
+      setDeleteFeedback({
+        type: 'err',
+        text: res.message || 'Unable to log account deletion request.',
+      });
     }
   };
 
@@ -106,6 +137,16 @@ export const SettingsScreen: React.FC = () => {
   const daysValid = /^\d+$/.test(verificationDays.trim()) && Number(verificationDays) >= 15 && Number(verificationDays) <= 180;
   const inputClass = 'w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm disabled:opacity-60';
   const actionClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-semibold text-xs disabled:opacity-50';
+
+  useEffect(() => {
+    setProfileName(activeAccount.name || '');
+    setProfilePhone(activeAccount.phone || '');
+    setProfileCompany(activeAccount.company || '');
+    setProfileRera(activeAccount.reraNumber || '');
+    setProfileFeedback(null);
+    setDeleteReason('');
+    setDeleteFeedback(null);
+  }, [activeAccount.id, activeAccount.name, activeAccount.phone, activeAccount.company, activeAccount.reraNumber]);
 
   useEffect(() => {
     setPending(null);
@@ -196,11 +237,11 @@ export const SettingsScreen: React.FC = () => {
           </button>
         </div>
 
-        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4">
+        <section aria-label="My Profile and Account" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-[#E96932]" />
-              <h3 className="text-sm font-bold">Profile &amp; Organization</h3>
+              <h3 className="text-sm font-bold">My Profile &amp; Account</h3>
             </div>
             <span
               className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
@@ -215,10 +256,12 @@ export const SettingsScreen: React.FC = () => {
 
           <form onSubmit={(e) => void handleSaveProfile(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label className="space-y-1">
-              <span className="font-semibold">Full Name</span>
+              <span className="font-semibold">Full Name *</span>
               <input
                 type="text"
                 required
+                minLength={2}
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
                 value={profileName}
                 onChange={(e) => setProfileName(e.target.value)}
                 className={inputClass}
@@ -234,6 +277,7 @@ export const SettingsScreen: React.FC = () => {
               </span>
               <input
                 type="text"
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
                 value={profileCompany}
                 onChange={(e) => setProfileCompany(e.target.value)}
                 placeholder={activeAccount.role === UserRole.DEVELOPER ? 'e.g. Gagan Developers' : 'e.g. Pune Commercial Advisory'}
@@ -241,13 +285,14 @@ export const SettingsScreen: React.FC = () => {
               />
             </label>
             <label className="space-y-1">
-              <span className="font-semibold">Mobile Number</span>
+              <span className="font-semibold">Mobile Number (10-digit Indian)</span>
               <input
                 type="tel"
                 inputMode="numeric"
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
                 value={profilePhone}
                 onChange={(e) => setProfilePhone(e.target.value)}
-                placeholder="10-digit mobile number"
+                placeholder="e.g. 9822012345"
                 className={inputClass}
               />
             </label>
@@ -256,6 +301,7 @@ export const SettingsScreen: React.FC = () => {
                 <span className="font-semibold">MahaRERA Registration Number</span>
                 <input
                   type="text"
+                  disabled={profileBusy || activeAccount.status === 'Suspended'}
                   value={profileRera}
                   onChange={(e) => setProfileRera(e.target.value)}
                   placeholder="e.g. A521000XXXXX or P521000XXXXX"
@@ -264,10 +310,10 @@ export const SettingsScreen: React.FC = () => {
               </label>
             )}
             <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-              {profileStatusMsg ? (
-                <span role="status" className="text-xs font-medium text-[#16A34A]">
-                  {profileStatusMsg}
-                </span>
+              {profileFeedback ? (
+                <p role={profileFeedback.type === 'err' ? 'alert' : 'status'} className={profileFeedback.type === 'err' ? 'text-xs font-medium text-[#B84514] dark:text-[#F48A5D]' : 'text-xs font-medium text-[#15803D] dark:text-[#4ADE80]'}>
+                  {profileFeedback.text}
+                </p>
               ) : (
                 <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
                   Changes sync directly to your TLC account profile.
@@ -275,13 +321,45 @@ export const SettingsScreen: React.FC = () => {
               )}
               <button
                 type="submit"
-                disabled={profileSaving}
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
                 className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-60"
               >
-                {profileSaving ? 'Saving…' : 'Save Profile'}
+                {profileBusy ? 'Saving…' : 'Save Profile'}
               </button>
             </div>
           </form>
+
+          {isAuthenticated && (
+            <form onSubmit={(e) => void handleRequestDeletion(e)} className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2 text-xs">
+              <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Account Deletion Request</div>
+              <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                Submit a formal account deletion request for TLC Admin review. Existing deal and audit records remain preserved per compliance policy.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  maxLength={500}
+                  placeholder="Optional reason for account deletion request"
+                  disabled={deleteBusy || activeAccount.status === 'Suspended'}
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  className={inputClass}
+                />
+                <button
+                  type="submit"
+                  disabled={deleteBusy || activeAccount.status === 'Suspended'}
+                  className={actionClass + ' whitespace-nowrap'}
+                >
+                  {deleteBusy ? 'Submitting…' : 'Request Account Deletion'}
+                </button>
+              </div>
+              {deleteFeedback && (
+                <p role={deleteFeedback.type === 'err' ? 'alert' : 'status'} className={deleteFeedback.type === 'err' ? 'text-[#B84514] dark:text-[#F48A5D]' : 'text-[#15803D] dark:text-[#4ADE80]'}>
+                  {deleteFeedback.text}
+                </p>
+              )}
+            </form>
+          )}
         </section>
 
         {/* Notifications & Status Updates */}
@@ -348,6 +426,110 @@ export const SettingsScreen: React.FC = () => {
   return (
     <div className="space-y-5 max-w-5xl">
       <div><h2 className="text-xl font-bold">Workspace controls</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Current access, account verification &amp; administration, and operational readiness</p></div>
+      {isAuthenticated && (
+        <section aria-label="Staff Profile and Account" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-semibold">
+              <UserCheck className="w-4 h-4 text-[#E96932]" /> My Profile &amp; Account
+            </h3>
+            <span className="text-[#646D72] dark:text-[#9AA3A8]">
+              {activeAccount.email} · {activeAccount.role} · {activeAccount.status}
+            </span>
+          </div>
+          <form onSubmit={(e) => void handleSaveProfile(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span>Full name *</span>
+              <input
+                type="text"
+                required
+                minLength={2}
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span>Mobile number (10-digit Indian)</span>
+              <input
+                type="tel"
+                inputMode="numeric"
+                placeholder="e.g. 9822012345"
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
+                value={profilePhone}
+                onChange={(e) => setProfilePhone(e.target.value)}
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span>Company / Brokerage / Developer Name</span>
+              <input
+                type="text"
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
+                value={profileCompany}
+                onChange={(e) => setProfileCompany(e.target.value)}
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span>MahaRERA Registration (optional)</span>
+              <input
+                type="text"
+                placeholder="e.g. A52100028491"
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
+                value={profileRera}
+                onChange={(e) => setProfileRera(e.target.value)}
+                className={inputClass}
+              />
+            </label>
+            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="submit"
+                disabled={profileBusy || activeAccount.status === 'Suspended'}
+                className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 font-semibold text-[#121619] disabled:opacity-50"
+              >
+                {profileBusy ? 'Saving…' : 'Save Profile'}
+              </button>
+              {profileFeedback && (
+                <p role={profileFeedback.type === 'err' ? 'alert' : 'status'} className={profileFeedback.type === 'err' ? 'text-[#B84514] dark:text-[#F48A5D]' : 'text-[#15803D] dark:text-[#4ADE80]'}>
+                  {profileFeedback.text}
+                </p>
+              )}
+            </div>
+          </form>
+          {activeAccount.role !== UserRole.SUPER_ADMIN && (
+            <form onSubmit={(e) => void handleRequestDeletion(e)} className="pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] space-y-2">
+              <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Account Deletion Request</div>
+              <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                Submit a formal account deletion request for TLC Admin review. Existing deal and audit records remain preserved per compliance policy.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  maxLength={500}
+                  placeholder="Optional reason for account deletion request"
+                  disabled={deleteBusy || activeAccount.status === 'Suspended'}
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  className={inputClass}
+                />
+                <button
+                  type="submit"
+                  disabled={deleteBusy || activeAccount.status === 'Suspended'}
+                  className={actionClass + ' whitespace-nowrap'}
+                >
+                  {deleteBusy ? 'Submitting…' : 'Request Account Deletion'}
+                </button>
+              </div>
+              {deleteFeedback && (
+                <p role={deleteFeedback.type === 'err' ? 'alert' : 'status'} className={deleteFeedback.type === 'err' ? 'text-[#B84514] dark:text-[#F48A5D]' : 'text-[#15803D] dark:text-[#4ADE80]'}>
+                  {deleteFeedback.text}
+                </p>
+              )}
+            </form>
+          )}
+        </section>
+      )}
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
         <h3 className="flex items-center gap-2 text-base font-semibold"><ShieldCheck className="w-4 h-4" /> Current session permissions</h3>
         <p>{activeAccount.name} · {activeAccount.role} · {activeAccount.status}</p>
@@ -362,6 +544,8 @@ export const SettingsScreen: React.FC = () => {
           ] as const).map(([label, allowed]) => <div key={label} className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] p-3"><p>{label}</p><p className="mt-1 font-semibold">{allowed ? 'Available' : 'Not available'}</p></div>)}
         </div>
       </section>
+      {showStaffControls && (
+      <>
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
         <h3 className="text-base font-semibold">Workspace preferences</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -442,6 +626,8 @@ export const SettingsScreen: React.FC = () => {
         <p>Server summary: {adminSummary ? 'Loaded' : 'Not available'} · Last reported sync: {adminSummary?.masterSheetSync?.lastSyncAt || 'Not recorded'} · Sync status: {adminSummary?.masterSheetSync?.lastSyncStatus || 'Not recorded'}</p>
         {canEdit && <button type="button" disabled={!!inventoryLoadError || busy} onClick={() => { if (window.confirm('Export the loaded inventory? This file may contain confidential unit identifiers. Keep it private.')) exportInventoryCsv(); }} className={actionClass}><Download className="w-4 h-4" /> Export loaded inventory CSV</button>}
       </section>
+      </>
+      )}
     </div>
   );
 };
