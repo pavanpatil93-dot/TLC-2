@@ -777,6 +777,47 @@ export type BrokerDataSource =
   | 'Broker Registration'
   | 'Admin Added';
 
+export type BrokerVerificationEvidenceType =
+  | 'MahaRERA Certificate'
+  | 'Visiting Card'
+  | 'GST Registration'
+  | 'Developer Empanelment';
+
+export interface BrokerVerificationEvidence {
+  evidenceType: BrokerVerificationEvidenceType;
+  evidenceReference: string;
+  gstNumber?: string;
+  documentName?: string;
+  documentUrl?: string;
+  submittedAt: string;
+}
+
+export type BrokerMembershipTier = 'Free' | 'Basic' | 'Pro';
+
+export interface BrokerCreditLedgerEntry {
+  id: string;
+  entryType: 'Grant' | 'Tier Allocation' | 'Adjustment' | 'Debit';
+  deltaCredits: number;
+  balanceAfter: number;
+  reason: string;
+  actorId: string;
+  actorName: string;
+  actorRole: UserRole;
+  createdAt: string;
+}
+
+export interface BrokerMembershipRequest {
+  requestedTier: Exclude<BrokerMembershipTier, 'Free'>;
+  requestedByAccountId: string;
+  requestedByName: string;
+  note?: string;
+  status: 'Pending Admin Approval' | 'Approved' | 'Rejected';
+  requestedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  reviewNote?: string;
+}
+
 export interface BrokerClaimRequest {
   accountId: string;
   requesterName: string;
@@ -784,8 +825,10 @@ export interface BrokerClaimRequest {
   requesterEmail?: string;
   company?: string;
   reraNumber?: string;
+  gstNumber?: string;
   contactSharingEnabled?: boolean;
   note?: string;
+  verificationEvidence?: BrokerVerificationEvidence;
   otpVerified: boolean;
   requestedAt: string;
 }
@@ -798,6 +841,7 @@ export interface BrokerProfile {
   whatsappPhone?: string;
   email?: string;
   reraNumber?: string;
+  gstNumber?: string;
   segments: BrokerSegment[];
   directorySheet: BrokerDirectorySheet;
   workingLocations: string[];
@@ -810,6 +854,12 @@ export interface BrokerProfile {
   claimedByAccountId?: string;
   claimStatus: 'None' | 'Pending Review' | 'Approved' | 'Rejected';
   claimRequest?: BrokerClaimRequest;
+  claimRejectionReason?: string;
+  verificationEvidence?: BrokerVerificationEvidence;
+  membershipTier?: BrokerMembershipTier;
+  contactCreditsBalance?: number;
+  membershipRequest?: BrokerMembershipRequest;
+  creditLedger?: BrokerCreditLedgerEntry[];
   dataSource: BrokerDataSource;
   sourceRef?: string;
   betaPriorityTier?: 'P1 - Commercial & Hybrid' | 'P2 - Residential' | 'P3 - Enrichment Queue';
@@ -874,3 +924,92 @@ export type AppRoute =
   | 'brokerage-calc'
   | 'daily-ops'
   | 'settings';
+
+export type CpCommissionType = 'SALE_PERCENT' | 'LEASE_MONTHS' | 'HYBRID';
+export type CpOfferStatus = 'Active' | 'Paused' | 'Archived';
+export type CpEmpanelmentStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended';
+export type ClientRegistrationPhoneMode = 'MASKED_LAST4' | 'FULL_ON_VISIT_CONFIRM';
+
+export interface DeveloperReadinessSummary {
+  profileCompletenessPct: number;
+  projectCompletenessPct: number;
+  overallCompletenessPct: number;
+  thresholdPct: number;
+  unlimitedEligibleDiscovery: boolean;
+  contactAccessTier: 'UNLIMITED_ELIGIBLE' | 'PROGRESSIVE_GATED';
+  paidServicesEnabled: false;
+  missingProfileFields: string[];
+  projectChecks: Array<{
+    projectId: string;
+    projectName: string;
+    completenessPct: number;
+    missingFields: string[];
+    hasPoc: boolean;
+  }>;
+  reconfirmations: Array<{
+    projectId: string;
+    projectName: string;
+    stockStatus: string;
+    lastReconfirmedAt: string | null;
+    nextDueAt: string | null;
+    daysSinceReconfirmation: number | null;
+    reconfirmationDue: boolean;
+  }>;
+  reconfirmationCycleDays: number;
+  dueReconfirmationCount: number;
+}
+
+export interface DeveloperClientRegistrationTerms {
+  projectId: string;
+  projectName: string;
+  revision: number;
+  protectionWindowDays: number;
+  registrationLeadNoticeHours: number;
+  requireJointSiteVisit: boolean;
+  clientPhoneMode: ClientRegistrationPhoneMode;
+  termsSummary: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface DeveloperCpBrokerageOffer {
+  id: string;
+  projectId: string;
+  projectName: string;
+  developerId: string;
+  commissionType: CpCommissionType;
+  commissionValue: number;
+  paymentTerms: string;
+  notes: string;
+  status: CpOfferStatus;
+  createdAt: string;
+  updatedAt: string;
+  registrationTerms?: DeveloperClientRegistrationTerms | null;
+}
+
+export interface DeveloperCpEmpanelment {
+  id: string;
+  projectId: string;
+  projectName: string;
+  brokerUserId: string;
+  brokerProfileId?: string;
+  brokerName: string;
+  brokerCompany: string;
+  brokerRera: string;
+  proposedTeamSize?: number;
+  note: string;
+  status: CpEmpanelmentStatus;
+  decisionReason?: string;
+  decidedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SourcingManagerDiscoveryItem {
+  projectId: string;
+  projectName: string;
+  locality: string;
+  soldOutTlcRouting: boolean;
+  routedTo: string | null;
+  sourcingManagers: Array<{ id: string; name: string; role: string; phone: string; email?: string }>;
+}

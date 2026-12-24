@@ -192,3 +192,57 @@ export function canAccessResidentialExchange(
   }
   return false;
 }
+
+export interface ResidentialExchangeRequestLike {
+  principal?: AuthenticatedPrincipal | null;
+}
+
+export interface ResidentialExchangeResponseLike {
+  setHeader(name: string, value: string): unknown;
+  status(code: number): { json(payload: unknown): unknown };
+}
+
+/**
+ * Reusable Express-compatible RBAC guard for Private Residential Exchange endpoints.
+ * Sets X-Robots-Tag: noindex, nofollow, noarchive and fails closed (401/403) before any data access.
+ */
+export function createResidentialExchangeMiddleware(
+  resolveProfile: (
+    principal: AuthenticatedPrincipal,
+  ) => Promise<ResidentialProfileVerification | null>,
+) {
+  return async (
+    req: ResidentialExchangeRequestLike,
+    res: ResidentialExchangeResponseLike,
+    next: () => void,
+  ): Promise<void> => {
+    res.setHeader('X-Robots-Tag', RESIDENTIAL_EXCHANGE_ROBOTS_HEADER);
+    const principal = req.principal ?? null;
+    if (!principal || principal.tokenVerified !== true) {
+      res.status(401).json({
+        ok: false,
+        code: 'RESIDENTIAL_AUTH_REQUIRED',
+        message: 'Verified authentication is required to access Private Residential Exchange.',
+      });
+      return;
+    }
+    if (RESIDENTIAL_EXCHANGE_STAFF_ROLES.has(principal.role) && principal.status === 'Active') {
+      next();
+      return;
+    }
+    const profile =
+      principal.role === UserRole.BROKER || principal.role === UserRole.DEVELOPER
+        ? await resolveProfile(principal)
+        : null;
+    if (!canAccessResidentialExchange(principal, profile)) {
+      res.status(403).json({
+        ok: false,
+        code: 'RESIDENTIAL_EXCHANGE_FORBIDDEN',
+        message:
+          'Private Residential Exchange is restricted to verified active Brokers, Developers, and authorized TLC staff.',
+      });
+      return;
+    }
+    next();
+  };
+}
