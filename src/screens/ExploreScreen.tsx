@@ -62,6 +62,7 @@ import { PUBLIC_PAGE_SIZE, searchPageScope, sortPublicResults } from '../utils/p
 import { useBoundedPage } from '../utils/useBoundedPage';
 import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import { useTlcStore } from '../store/useTlcStore';
+import { SegmentedButtons } from '../components/ui/MobileFormControls';
 import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import { PropertyCard } from '../components/PropertyCard';
 import { AdminCard } from '../components/AdminCard';
@@ -624,6 +625,86 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const advancedStaffFiltersActive = filter.verificationFilter !== 'All Active' || filter.tab !== 'All';
   return (
     <div className="space-y-3.5">
+      {isStaff && (
+        <section
+          aria-label="Admin inventory quick tabs"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-base sm:text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
+                Admin Inventory
+              </h1>
+              <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                {properties.length} total records · filter by transaction or status
+              </p>
+            </div>
+          </div>
+
+          <SegmentedButtons<'all' | 'lease' | 'sale' | 'archived'>
+            label="Inventory Tabs"
+            value={
+              filter.verificationFilter === 'Archive'
+                ? 'archived'
+                : filter.tab === InventoryTab.OFFICE_LEASE || filter.tab === InventoryTab.SHOP_LEASE
+                  ? 'lease'
+                  : filter.tab === InventoryTab.OFFICE_OUTRIGHT ||
+                      filter.tab === InventoryTab.SHOP_OUTRIGHT ||
+                      filter.tab === InventoryTab.PRE_LEASED
+                    ? 'sale'
+                    : 'all'
+            }
+            onChange={(next) => {
+              if (next === 'archived') {
+                setFilter((f) => ({ ...f, verificationFilter: 'Archive', tab: 'All' }));
+              } else if (next === 'lease') {
+                setFilter((f) => ({ ...f, verificationFilter: 'All Active', tab: InventoryTab.OFFICE_LEASE }));
+              } else if (next === 'sale') {
+                setFilter((f) => ({ ...f, verificationFilter: 'All Active', tab: InventoryTab.OFFICE_OUTRIGHT }));
+              } else {
+                setFilter((f) => ({ ...f, verificationFilter: 'All Active', tab: 'All' }));
+              }
+            }}
+            options={[
+              { value: 'all', label: 'All', count: properties.length },
+              {
+                value: 'lease',
+                label: 'Lease',
+                count: properties.filter(
+                  (p) => p.tab === InventoryTab.OFFICE_LEASE || p.tab === InventoryTab.SHOP_LEASE
+                ).length,
+              },
+              {
+                value: 'sale',
+                label: 'Sale',
+                count: properties.filter(
+                  (p) =>
+                    p.tab === InventoryTab.OFFICE_OUTRIGHT ||
+                    p.tab === InventoryTab.SHOP_OUTRIGHT ||
+                    p.tab === InventoryTab.PRE_LEASED
+                ).length,
+              },
+              {
+                value: 'archived',
+                label: 'Archived',
+                count: properties.filter((p) => p.archiveStatus === ArchiveStatus.ARCHIVED).length,
+              },
+            ]}
+          />
+
+          <SegmentedButtons<'Verified' | 'Pending' | 'All Active' | 'Archive'>
+            label="Status Filters"
+            value={filter.verificationFilter}
+            onChange={(status) => setFilter((f) => ({ ...f, verificationFilter: status }))}
+            options={[
+              { value: 'Verified', label: 'Published' },
+              { value: 'Pending', label: 'Verification Pending' },
+              { value: 'Archive', label: 'Archived' },
+              { value: 'All Active', label: 'All Active' },
+            ]}
+          />
+        </section>
+      )}
       {!isStaff ? (
         <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-5 space-y-2.5 sm:space-y-4 shadow-sm">
           <div className="px-0.5 sm:hidden"><h1 className="text-xl font-bold tracking-tight">Explore properties</h1><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Find verified commercial spaces in Pune.</p></div>
