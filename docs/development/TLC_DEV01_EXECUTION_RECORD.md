@@ -204,10 +204,11 @@ Monitor GitHub Actions CI on the `dev01/tlc-dev01-p003-20261223` PR, coordinate 
 
 ---
 
-## Run `TLC-DEV01-P008-20261224` — 2026-12-24 IST
+## Run `TLC-DEV01-P008-20261224` (Merged via `PR #287` as `7620873`) — 2026-12-24 IST
 
 - **Run ID:** `TLC-DEV01-P008-20261224`
 - **Base `main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224`)
+- **Merged Commit:** `7620873` (`PR #287`)
 - **Branch:** `dev01/tlc-dev01-p008-20261224`
 - **Worktree:** `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev01-p008`
 
@@ -228,26 +229,83 @@ Monitor GitHub Actions CI on the `dev01/tlc-dev01-p003-20261223` PR, coordinate 
 
 | Segment | Baseline (`main` `3eba86e`) | Post-Cycle | Gained | Notes & Remaining Gate |
 |---|---|---|---|---|
-| 03 Property Intake & Inventory | 75% | 75% | +0% tier (P07 rebased + closing/archiving bypass fixed) | `X-TLC-Enforce-Completeness`, `PATCH` duplicate check, Admin override, and closing/archiving bypass verified locally; awaiting PR merge & Render deploy |
-| 04 Commercial Projects | 75% | 75% | +0% tier (draft-project central media lock hardened) | Public privacy, Master Sheet overlay, search parity, `423 === 423` DB/public parity, and central media draft lock verified; awaiting Render deploy & live acceptance |
-| 06 Super Admin / Operations | 75% | 75% | +0% tier (P07 RBAC + central-media Active-status guard) | Active-status RBAC, enum/claim-safe broker governance, central media RBAC, and 15-migration schema/RLS audit wired; awaiting PR merge & Render deploy |
-| 22 Data Quality & Reliability | 75% | 75% | +0% tier (15-migration audit rebased onto `3eba86e`) | All 15 additive migrations audited read-only in `server/db.ts` & `TLC_DATABASE_AUTHORITY_MATRIX.md` (with `DEV06` confirming `#3`–`#15` present in live DB); awaiting PR merge & live `/api/admin/schema-status` confirmation |
+| 03 Property Intake & Inventory | 75% | 75% | +0% tier (P07 rebased + closing/archiving bypass fixed) | `X-TLC-Enforce-Completeness`, `PATCH` duplicate check, Admin override, and closing/archiving bypass verified locally; merged in `PR #287` (`7620873`) |
+| 04 Commercial Projects | 75% | 75% | +0% tier (draft-project central media lock hardened) | Public privacy, Master Sheet overlay, search parity, `423 === 423` DB/public parity, and central media draft lock verified; merged in `PR #287` (`7620873`) |
+| 06 Super Admin / Operations | 75% | 75% | +0% tier (P07 RBAC + central-media Active-status guard) | Active-status RBAC, enum/claim-safe broker governance, central media RBAC, and 15-migration schema/RLS audit wired; merged in `PR #287` (`7620873`) |
+| 22 Data Quality & Reliability | 75% | 75% | +0% tier (15-migration audit rebased onto `3eba86e`) | All 15 additive migrations audited read-only in `server/db.ts` & `TLC_DATABASE_AUTHORITY_MATRIX.md`; merged in `PR #287` (`7620873`) |
 
-### Verification Evidence (Local on `dev01/tlc-dev01-p008-20261224`)
+---
+
+## Run `TLC-DEV01-P009-20261224` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV01-P009-20261224`
+- **Base `main` SHA:** `3eba86e` (subsequently merged with `origin/main` `7620873` in `TLC-DEV01-P010-20261224`)
+- **Branch:** `dev01/tlc-dev01-p009-20261224`
+- **Worktree:** `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev01-p009`
+
+### Completed Work
+1. **CORS Preflight Parity for Property Posting Gate Headers (`server/app.ts`):**
+   - Added `X-TLC-Enforce-Duplicate-Check`, `X-TLC-Confirm-Distinct-Unit`, and `X-TLC-Enforce-Completeness` to the `/api` CORS `allowedHeaders` allowlist so cross-origin `POST /api/properties` and `PATCH /api/properties/:id` preflight requests from `src/lib/apiClient.ts` succeed without preflight rejection.
+2. **Governance Overlay Parity in Public Property Detail & Property Project Linking (`server/app.ts`):**
+   - Extracted `listEffectiveCommercialProjects()` in `server/app.ts` (applying `db.applyProjectEdits` over `db.listProjects()`) and wired it into `POST /api/properties`, `PATCH /api/properties/:id`, `POST /api/admin/central-media`, and `GET /api/public/properties/:codeOrId`.
+   - Updated `GET /api/public/properties/:codeOrId` to resolve canonical `prop.projectId` links via `doesPropertyLinkToProject` before name/locality fallback so projects archived or merged in `tlc_metrics.project_edits` are never exposed on public property detail responses and cannot be newly linked during intake.
+3. **Project-Scoped & Central Media Governance Hardening (`server/projectManagementRoute.ts`, `server/app.ts`):**
+   - Closed a cross-project media approval hijack in `POST /api/admin/projects/:id/media/:mediaId/approval` by requiring project-name ownership matching when `mediaItem.projectId` is absent, and blocked public media approval (`409 PROJECT_MEDIA_LOCKED`) for `Archived` or merged (`mergedIntoProjectId`) projects.
+   - Hardened `POST /api/admin/central-media` so `isApprover` requires `isApprovalRole(principal.role) && principal.status === 'Active' && principal.tokenVerified === true`, rejected public approval on unpublished `TLC-PRJ-DRAFT-*` (`409 DRAFT_PROJECT_MEDIA_LOCKED`) or `Archived`/merged (`409 PROJECT_MEDIA_LOCKED`) projects, and ensured `isProjectCover` / `setProjectCoverMedia` only trigger when `approveNow === true`.
+4. **Staff Session Verification Parity (`server/projectManagementRoute.ts`, `server/developerRoute.ts`):**
+   - Required `tokenVerified === true` in `getActivePrincipal` and `requireActiveStaff` (`server/projectManagementRoute.ts`) and `requireStaff` (`server/developerRoute.ts`), aligning staff project-search, project-detail, and developer-directory routes with `requireApprovalStaff` and `requireVerifiedSuperAdmin`.
+5. **Regression Coverage (`tests/dev01-p009.test.ts`, `package.json`):**
+   - Added 5 end-to-end regression tests covering CORS `X-TLC-*` preflight headers, `applyProjectEdits` governance parity across public property detail and property project linking, cross-project media hijack + archived project lock, `POST /api/admin/central-media` cover/project-lock gating, and `tokenVerified` enforcement; wired into `npm run test:projects`.
+
+---
+
+## Run `TLC-DEV01-P010-20261224` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV01-P010-20261224`
+- **Base `main` SHA:** `7620873` (`fix(dev01): reconcile P007 onto main, allow close/archive PATCH bypass & harden central media RBAC (TLC-DEV01-P008) (#287)`)
+- **Branch:** `dev01/tlc-dev01-p009-20261224` (`PR #290`, reconciled cleanly onto `origin/main` `7620873`)
+- **Worktree:** `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev01-p009`
+
+### Completed Work
+1. **Reconciled `PR #290` (`TLC-DEV01-P009`) onto Latest `main` (`7620873`):**
+   - Merged `origin/main` (`7620873`, including `PR #284` DEV02 P008–P010 and `PR #287` DEV01 P008) cleanly into `dev01/tlc-dev01-p009-20261224`, resolving `package.json` and `docs/development/TLC_DEV01_EXECUTION_RECORD.md` conflicts while preserving all `P007`/`P008`/`P009` and `DEV02` tests.
+2. **Centralized Media `PATCH` Lock, Cover Integrity & Shared Lock Helper (`server/app.ts`):**
+   - Extracted shared `checkProjectMediaApprovalLock(projectId)` in `server/app.ts` and wired it into both `POST /api/admin/central-media` and `PATCH /api/admin/central-media/:id` so `PATCH` also checks `listEffectiveCommercialProjects()` (honoring `tlc_metrics.project_edits`) and blocks public media approval on `Archived` or merged (`mergedIntoProjectId`) projects (`409 PROJECT_MEDIA_LOCKED`) in addition to unpublished `TLC-PRJ-DRAFT-*` projects (`409 DRAFT_PROJECT_MEDIA_LOCKED`).
+   - Enforced cover-approval integrity in `PATCH /api/admin/central-media/:id` so `isProjectCover` is cleared (`false`) whenever `nextApprovedForPublic` is false and `db.setProjectCoverMedia` only executes when `saved.isProjectCover && saved.approvedForPublic && patch.isProjectCover === true`.
+3. **Staff Session `tokenVerified === true` Parity Across Remaining Project & Central-Media Admin Routes (`server/app.ts`):**
+   - Required `p.tokenVerified === true` on `POST /api/admin/projects`, `POST /api/admin/projects/:id/publication`, `PATCH /api/admin/projects/:id`, `GET /api/admin/central-media`, `PATCH /api/admin/central-media/:id`, `POST /api/admin/central-media/reorder`, and `DELETE /api/admin/central-media/:id`.
+4. **Public Project Detail `applyProjectEdits` & Visibility Parity (`server/app.ts`):**
+   - Updated `GET /api/public/projects/:idOrSlug` to resolve `publicUnits` against `edited` (post-`applyProjectEdits`) filtered to visible commercial projects (`!isPrivateProjectDraft(row) && isProjectPubliclyVisible(row)`), preventing archived/merged project stubs from intercepting alias matches and ensuring post-edit `alternateName`/merge metadata applies consistently.
+5. **Regression Coverage (`tests/dev01-p010.test.ts`, `package.json`):**
+   - Added 3 end-to-end regression tests covering `PATCH /api/admin/central-media/:id` merged/archived lock + cover-approval gating, `tokenVerified === true` enforcement across central-media & project admin routes, and `GET /api/public/projects/:idOrSlug` post-edit unit resolution + merged hiding; wired into `npm run test:projects`.
+
+### Segment-Wise Status (`TLC-DEV01-P010-20261224`)
+*Note: Blueprint §10 scale (`0%` not implemented · `25%` partial · `50%` implemented & locally tested · `75%` integrated onto `main` · `100%` live acceptance verified).*
+
+| Segment | Baseline (`main` `7620873`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 02 Master Sheet `HE5-0` Sync & Reconciliation | 75% | 75% | +0% tier | Live `/api/admin/inventory/reconciliation-status` protected `401` on `3eba86e`; Render promotion to `7620873`+ pending |
+| 04 Commercial Projects (Directory) | 75% | 75% | +0% tier (`P009` rebased + `/api/public/projects/:idOrSlug` edit/visibility fix) | `GET /api/projects` live (`423 === 423` on `3eba86e`); `P009` + `P010` PR `#290` rebased & verified locally (`262/262` P0 suite pass); awaiting CI, merge & live verification |
+| 05 Project Governance, Cleanup & Audit | 75% | 75% | +0% tier (`PATCH /api/admin/central-media/:id` lock & cover integrity) | Media hijack, archived/merged `POST`+`PATCH` lock, cover-approval gating, and `tokenVerified` parity verified locally; awaiting PR `#290` merge & Render deploy |
+| 07 Property Posting & Photo Uploads | 75% | 75% | +0% tier (`P009` CORS gate headers & project-linking parity rebased) | `X-TLC-*` CORS preflight & `applyProjectEdits` linking rebased onto `7620873`; `P1` `Issue #266` (`PR #223` Intake V2) queued after `#290` |
+| 17 Operational Dashboard & POC Directory | 75% | 75% | +0% tier | `/api/admin/project-contacts` & `/api/admin/operational-dashboard` verified; `tokenVerified` parity added across `POST/PATCH /api/admin/projects*` |
+| 22 Data Quality & Reliability | 75% | 75% | +0% tier | Zero destructive DDL; 15-migration schema/RLS audit merged in `7620873` (DEV06 confirmed `#3`–`#15` present on live DB); awaiting Render deploy of `7620873`+ & live `/api/admin/schema-status` confirmation |
+
+### Verification Evidence (Local on `dev01/tlc-dev01-p009-20261224`)
 - `npm.cmd run build`: **PASS (exit 0)**
   - `test:auth`: **34/34 PASS** (0 failed, 0 skipped)
-  - `test:projects` (incl. `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`, `tests/dev01-p008.test.ts`): **80/80 PASS** (0 failed, 0 skipped)
+  - `test:projects` (incl. `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`, `tests/dev01-p008.test.ts`, `tests/dev01-p009.test.ts`, `tests/dev01-p010.test.ts`): **88/88 PASS** (0 failed, 0 skipped)
   - `test:ai`: **41/41 PASS** (0 failed, 0 skipped)
-  - `test:dev-handoff`: **42/42 PASS** (0 failed, 0 skipped)
+  - `test:dev-handoff`: **53/53 PASS** (0 failed, 0 skipped)
   - `tsc --noEmit`: **PASS**
-  - `vite build`: **PASS** (`7.76s`)
-- Extended 23-file P0 & DEV01 regression suite (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`, `tests/auth-session.test.ts`, `tests/project-directory.test.ts`, `tests/project-draft.test.ts`, `tests/project-contact-directory.test.ts`, `tests/dev3-server-brokerage-ledger.test.ts`, `tests/dev3-sprint14-auth-portals.test.ts`, `tests/dev3-sprint21-full-closure.test.ts`, `tests/dev3-cycle04-integration.test.ts`, `tests/intake-v2-gst-maintenance-parking-inheritance.test.ts`, `tests/super-admin-submission.test.ts`, `tests/super-admin-transactional-publication.test.ts`, `tests/phase10-reconciliation-followup.test.ts`, `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`, `tests/dev01-p008.test.ts`): **250/250 PASS (0 failed, 0 skipped)**.
-- PostgreSQL-backed CI suites & Playwright mobile browser suites require CI services (`TEST_DATABASE_URL` / Playwright) and run via GitHub Actions on PR.
+  - `vite build`: **PASS** (`22.75s`)
+- Extended 26-file P0 & DEV01 regression suite (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`, `tests/auth-session.test.ts`, `tests/project-directory.test.ts`, `tests/project-draft.test.ts`, `tests/project-contact-directory.test.ts`, `tests/dev3-server-brokerage-ledger.test.ts`, `tests/dev3-sprint14-auth-portals.test.ts`, `tests/dev3-sprint21-full-closure.test.ts`, `tests/dev3-cycle04-integration.test.ts`, `tests/intake-v2-gst-maintenance-parking-inheritance.test.ts`, `tests/super-admin-submission.test.ts`, `tests/super-admin-transactional-publication.test.ts`, `tests/phase10-reconciliation-followup.test.ts`, `tests/dev3-developer-isolation.test.ts`, `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`, `tests/dev01-p008.test.ts`, `tests/dev01-p009.test.ts`, `tests/dev01-p010.test.ts`): **262/262 PASS (0 failed, 0 skipped)**.
+- PostgreSQL fixture suites (`TEST_DATABASE_URL`) & Playwright mobile browser suites require CI services and run via GitHub Actions on PR.
 
 ### Pending Work & Exact Blockers
-1. **PR Review, CI & Merge (`75% -> 100%`):** Open PR from `dev01/tlc-dev01-p008-20261224` awaits GitHub Actions CI, DEV5/DEV6/founder review, and merge (supersedes conflicting `PR #282`; never merged or deployed independently).
-2. **Render Production Deployment Lag:** Live `https://www.theleasingcompany.in` still serves `5d3f7d2` pending 1-click Render Manual Deploy of `3eba86e` (and subsequently this PR after merge).
-3. **Founder Commercial Policy & Verification Queue:** `171` active verification-queue properties (`23` restricted + `148` incomplete/pending) remain held from public display pending field verification; `PR #223` (`tlc/intake-v2-compact-ui`) remains `CONFLICTING` pending founder priority decision.
+1. **PR Review, CI & Merge (`75% -> 100%`):** Updated `PR #290` (`dev01/tlc-dev01-p009-20261224`, now `TLC-DEV01-P009` + `TLC-DEV01-P010` cleanly rebased on `7620873`) awaits GitHub Actions CI, DEV06/founder review, and merge to `main` (never merged or deployed independently); superseded conflicting `PR #282` awaits founder/DEV06 closure.
+2. **Render Production Promotion to `7620873`+:** Live `https://www.theleasingcompany.in` verified at `3eba86e` (`DEV06-20261224T0326Z-P003`) and awaits promotion to `7620873`+ (and `PR #290` post-merge) to reach `100%` live acceptance for DEV01 P008–P010 changes.
+3. **`P1` Task `#266` (`PR #223` Property Intake V2 Recovery) & Verification Queue:** `171` active verification-queue properties remain held pending field verification (`DEV06` P002 log); `P1` `PR #223` (`tlc/intake-v2-compact-ui`) remains `CONFLICTING` and queued after P0 `PR #290` lands.
 
 ### Next Action
-Verify GitHub Actions CI passes on the `TLC-DEV01-P008-20261224` PR, close superseded `PR #282` (`dev01/tlc-dev01-p007-20261224`), merge via DEV5/DEV6/founder, trigger Render Manual Deploy on `tlc-pune`, and confirm live `/api/health` (`releaseCommit`) + authenticated Super Admin `/api/admin/schema-status` (`migrationAudit`) on `https://www.theleasingcompany.in`.
+Verify GitHub Actions CI passes on updated `PR #290` (`dev01/tlc-dev01-p009-20261224`), merge via DEV06/founder (and close superseded `PR #282`), confirm live Render deployment of `7620873` + `#290` on `https://www.theleasingcompany.in`, and then proceed to `P1` `Issue #266` (`PR #223` Intake V2 recovery).

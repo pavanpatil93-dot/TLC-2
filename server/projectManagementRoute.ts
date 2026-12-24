@@ -54,7 +54,7 @@ export interface ProjectManagementRouterDeps {
 
 function getActivePrincipal(req: express.Request) {
   const principal = req.principal;
-  if (!principal) return null;
+  if (!principal || principal.tokenVerified !== true) return null;
   if (principal.status !== 'Active') return null;
   return principal;
 }
@@ -78,7 +78,7 @@ function requireActiveStaff(
   isStaffRole: (role: UserRole) => boolean
 ) {
   const principal = req.principal;
-  if (!principal) {
+  if (!principal || principal.tokenVerified !== true) {
     res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
     return null;
   }
@@ -1139,8 +1139,30 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         });
         return;
       }
+      if (
+        decision === 'Approved' &&
+        (resolveProjectPublicationState(project) === 'Archived' ||
+          (typeof project.mergedIntoProjectId === 'string' && project.mergedIntoProjectId.trim().length > 0))
+      ) {
+        res.status(409).json({
+          ok: false,
+          code: 'PROJECT_MEDIA_LOCKED',
+          message: 'Media cannot be approved for public display for an archived or merged project.',
+        });
+        return;
+      }
+      const norm = (value: unknown) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
       const mediaItem = centralMedia.find((m) => m.id === mediaId);
-      if (!mediaItem || (mediaItem.projectId && mediaItem.projectId !== project.id) || mediaItem.propertyId || mediaItem.propertyCode) {
+      const belongsToProject =
+        Boolean(mediaItem) &&
+        !mediaItem!.propertyId &&
+        !mediaItem!.propertyCode &&
+        (mediaItem!.projectId
+          ? mediaItem!.projectId === project.id
+          : Boolean(norm(mediaItem!.projectName)) &&
+            (norm(mediaItem!.projectName) === norm(project.officialName) ||
+              (Boolean(norm(project.alternateName)) && norm(mediaItem!.projectName) === norm(project.alternateName))));
+      if (!mediaItem || !belongsToProject) {
         res.status(404).json({ ok: false, code: 'MEDIA_NOT_FOUND', message: 'Project-scoped media item not found for this project.' });
         return;
       }
