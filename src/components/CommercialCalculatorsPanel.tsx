@@ -447,16 +447,33 @@ export const CommercialCalculatorsPanel: React.FC = () => {
         };
       }
       case 'pre-leased': {
+        const rentVal = num(monthlyRent);
+        const costVal = num(acquisitionCost);
+        const maintVal = num(monthlyMaint);
+        const otherVal = num(annualOtherExp);
+        const vacVal = num(vacancyMonths);
         const res = preLeasedInvestmentAnalysis({
-          monthlyRentInr: num(monthlyRent),
-          allInAcquisitionCostInr: num(acquisitionCost),
-          monthlyMaintenanceInr: num(monthlyMaint),
-          annualOtherExpensesInr: num(annualOtherExp),
-          annualVacancyMonths: num(vacancyMonths),
+          monthlyRentInr: rentVal,
+          allInAcquisitionCostInr: costVal,
+          monthlyMaintenanceInr: maintVal,
+          annualOtherExpensesInr: otherVal,
+          annualVacancyMonths: vacVal,
         });
-        return res.valid
-          ? { ok: true, primary: `${res.grossYieldPercent.toFixed(2)}% Gross / ${res.netYieldPercent.toFixed(2)}% Net`, detail: res.paybackYears ? `Payback: ${res.paybackYears.toFixed(1)} years` : 'No positive payback.' }
-          : { ok: false, error: res.reason };
+        if (!res.valid) return { ok: false, error: res.reason };
+        const annualGross = rentVal * (12 - vacVal);
+        const annualCosts = maintVal * 12 + otherVal;
+        const annualNoi = annualGross - annualCosts;
+        return {
+          ok: true,
+          primary: `${res.grossYieldPercent.toFixed(2)}% Gross / ${res.netYieldPercent.toFixed(2)}% Net`,
+          detail: res.paybackYears ? `Payback: ${res.paybackYears.toFixed(1)} years` : 'No positive payback.',
+          breakdown: [
+            { label: `Annual Gross Rent (${12 - vacVal}m)`, value: formatIndianCurrencyFull(Math.round(annualGross)) },
+            { label: 'Annual Operating Costs', value: formatIndianCurrencyFull(Math.round(annualCosts)) },
+            { label: 'Annual Net Operating Income', value: formatIndianCurrencyFull(Math.round(annualNoi)), tone: annualNoi >= 0 ? 'positive' : 'accent' },
+            { label: 'Estimated Payback', value: res.paybackYears ? `${res.paybackYears.toFixed(1)} years` : 'N/A', tone: 'accent' },
+          ],
+        };
       }
       case 'coworking': {
         const res = coworkingVsConventionalComparison({
@@ -467,9 +484,21 @@ export const CommercialCalculatorsPanel: React.FC = () => {
           conventionalMonthlyUtilitiesInr: num(utilitiesMonthly),
           conventionalFitOutAmortizedMonthlyInr: num(amortizedFitOut),
         });
-        return res.valid
-          ? { ok: true, primary: `${formatIndianCurrencyFull(Math.round(res.coworkingMonthlyTotalInr))} vs ${formatIndianCurrencyFull(Math.round(res.conventionalMonthlyTotalInr))}`, detail: `Monthly coworking delta: ${formatIndianCurrencyFull(Math.round(res.monthlySavingsWithCoworkingInr))}` }
-          : { ok: false, error: res.reason };
+        if (!res.valid) return { ok: false, error: res.reason };
+        return {
+          ok: true,
+          primary: `${formatIndianCurrencyFull(Math.round(res.coworkingMonthlyTotalInr))} vs ${formatIndianCurrencyFull(Math.round(res.conventionalMonthlyTotalInr))}`,
+          detail: `Monthly coworking delta: ${formatIndianCurrencyFull(Math.round(res.monthlySavingsWithCoworkingInr))}`,
+          breakdown: [
+            { label: `Coworking Monthly (${seats} seats)`, value: formatIndianCurrencyFull(Math.round(res.coworkingMonthlyTotalInr)) },
+            { label: 'Conventional Monthly All-In', value: formatIndianCurrencyFull(Math.round(res.conventionalMonthlyTotalInr)) },
+            {
+              label: res.monthlySavingsWithCoworkingInr >= 0 ? 'Monthly Savings with Coworking' : 'Monthly Savings with Conventional',
+              value: formatIndianCurrencyFull(Math.round(Math.abs(res.monthlySavingsWithCoworkingInr))),
+              tone: 'positive',
+            },
+          ],
+        };
       }
       case 'cash-flow': {
         const annualRent = num(monthlyRent) * 12;

@@ -288,3 +288,49 @@
 1. **Render Auto-Deploy Verification for Merged `main` (`3eba86e`):** Live `https://www.theleasingcompany.in` is still serving pre-`#275`/`#283` bundle (`/sitemap.xml` `240` B, `/calculators` `noindex`, `/api/health` missing `releaseCommit`). Once an authorized operator deploys `main` on Render, verify `/api/health`, `/sitemap.xml`, `/robots.txt`, `/calculators`, `/intelligence`, `/properties/:code` JSON-LD, and authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` free-tier active) to advance DEV04 segments `75% -> 100%`.
 2. **Merge DEV04 PRs (`#286` + `TLC-DEV04-P008` PR) & Close Superseded PR `#233`:** Authorized DEV05/DEV06 operator reviews/merges `PR #286` (`dev04/tlc-dev04-p007-20261224`) and `TLC-DEV04-P008` (`dev04/tlc-dev04-p008-20261224`, stacked on `e8b7745`), and closes superseded PR `#233`.
 3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until an aggregated public-safe CRM active requirement demand feed is exposed.
+
+---
+
+## Run `TLC-DEV04-P009` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV04-P009-20261224`
+- **Base `main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224`; stacked on open `MERGEABLE` PR `#289` `622d51a` / PR `#286` `e8b7745`)
+- **Branch:** `dev04/tlc-dev04-p009-20261224` (isolated worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev04-p009`)
+- **Status:** Verified no other active `TLC AI & Intelligence` execution via Antigravity `ListConversations` (`fe92b1e3-402f-4249-8445-f8f9e173225c` is the sole running conversation); audited `origin/main` (`3eba86e`), open DEV04 PRs (`#286`, `#289`), non-DEV04 PR file overlaps (`#284`, `#285`, `#287`, `#288`, `#290`), and live production (`https://www.theleasingcompany.in`); implemented targeted DEV04 P009 fixes across AI property/lead extractors, Devanagari budget matching, `Pre-Leased` Retail-to-Shop matching, Gemini & OG phone/price scrubbing, marketing generator manual-price sync, and Pre-Leased/Coworking calculator breakdowns; verified full `npm run build` + extended regression suites (`329/329` local tests PASS).
+
+### Completed Work
+1. **AI Property Extractor Hardening (`server/ai/propertyExtractor.ts`):**
+   - Fixed `rentMatch` in `deterministicExtractProperty` and `rentVals` in `detectConflicts` so area/duration numbers immediately following `rent`/`lease` (e.g., `"Office for rent 1500 sq ft ... Rent: ₹1.2 Lac/mo"`, `"lease 5 years"`) are never misparsed as rent or flagged as false rent conflicts.
+   - Added Devanagari currency suffixes (`लाख`, `करोड़`, `कोटी`) to `bareAmount` and `bareSale` fallback patterns so Hindi/Marathi listings without explicit `rent:`/`price:` prefixes scale accurately.
+   - Guarded `projectMatch` against capturing phrases starting with generic asset nouns (e.g. `"IT Park Office for rent in Baner"`) as `projectName`.
+2. **Multilingual Client Matching & Lead Extraction (`src/utils/matching.ts`, `server/ai/leadAndMatcher.ts`):**
+   - Replaced trailing `\b` after Devanagari currency units (`लाख`, `करोड़`, `कोटी`) in both `parseClientRequirementText` and `deterministicExtractLead` with `(?=$|[^a-zA-Z0-9\u0900-\u097F])` because JS `\b` fails on non-ASCII Devanagari boundaries.
+   - Added `\b` word boundaries on English asset keywords in `deterministicExtractLead` so `"direct landlord"` never misclassifies as `'Commercial Land'`; aligned `Pre-Leased` synonyms (`running tenant`, `lease rental discount`) and preserved specific asset class detection for pre-leased queries; expanded `devLocs` with `मुंढवा`, `वाघोली`, `येरवडा`, `पिंपरी|चिंचवड`, `चाकण`, and `भोसरी`.
+   - Updated `matchCommercialInventory` `'Shop'` matching to also recognize `'Retail'` / `'Store'` / `'Outlet'` / `'Boutique'` types (including `InventoryTab.PRE_LEASED` retail assets).
+3. **Gemini Copy & SEO Privacy Scrubbing (`server/ai/descriptionGenerator.ts`, `server/og.ts`):**
+   - Aligned phone scrubbing in `scrubDisallowedCopy` and `scrubPublicSeoText` with `server/ai/security.ts` to redact `3-3-4` mobile numbers (`987-654-3210`) and STD landlines (`020-26123456`) while preserving alphanumeric RERA IDs.
+   - Expanded `scrubDisallowedCopy` (`priceMode === 'on-request'`) to also scrub `Rs.` and `INR` price expressions alongside `₹`.
+4. **Marketing Automation & Commercial Calculators (`src/components/TlcMarketingGeneratorPanel.tsx`, `src/components/CommercialCalculatorsPanel.tsx`):**
+   - Cleared sticky property fields when switching back to `"Manual entry"` (`propId === ""`) in `TlcMarketingGeneratorPanel.tsx`, and wired `parseCurrencyInput(priceLabel)` into `generateWithGemini()` so manually entered/edited public prices pass accurately while preserving `on-request` privacy when blank or private.
+   - Added structured breakdown rows to `14. Pre-Leased Analysis` (Annual Gross Rent, Operating Costs, Annual NOI, Estimated Payback) and `15. Coworking vs Office` (Coworking vs Conventional Monthly Total & Monthly Savings) in `CommercialCalculatorsPanel.tsx`.
+5. **Regression Coverage (`tests/dev04-p009.test.ts`, `package.json`):**
+   - Added `tests/dev04-p009.test.ts` (`4` test cases) and wired it into `npm run test:ai`.
+
+### Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 74/74, `test:ai` 53/53, `test:dev-handoff` 42/42, `tsc --noEmit` 0 errors, `vite build` 1746 modules): **203/203 passed**, `0` failures.
+- `node --import tsx --test tests/gia-backend.test.ts tests/release-http-gate.test.mjs tests/pwa-foundation.test.mjs tests/p0-recovery.test.mjs tests/dev06-v11-reconciliation.test.ts`: **126/126 passed**, `0` failures.
+- **Total locally verified:** **329/329 tests PASS** + `tsc --noEmit` + `vite build`.
+- **Live Production Read-Only Probe (`https://www.theleasingcompany.in`):** `GET /api/health` -> `200 OK` (`967` B, `databaseConnected: true`); `/sitemap.xml` (`200`, `240` B), `/robots.txt` (`200`, `78` B), `/calculators` (`200`, `noindex=True`), `/intelligence` (`200`, `noindex=True`), and `/api/ai/assistant/status` (`401`) confirm Render has not yet deployed merged `main` `3eba86e`.
+
+### Segment-Wise Status (`TLC-DEV04-P009`, Blueprint §10 Scale)
+| Segment / Area | Baseline (`main` `3eba86e`) | Post-Cycle (`dev04/tlc-dev04-p009-20261224`) | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 11 Marketing, SEO & AI Integration (SEG-20) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) / 50% stacked delta (`#286` + `#289` + P009) | +0 pp live tier | `3-3-4`/STD phone & `Rs.`/`INR` scrubbing + manual-price marketing sync verified locally; awaiting Render deploy of `main` + PR merges & live SEO smoke (`75% -> 100%`) |
+| 15 Market Intelligence (SEG-19) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) | +0 pp live tier | `isPricePrivate` parity & 4-card benchmarks merged on `main`; live CRM demand feed pending aggregated public-safe CRM demand API |
+| 18 Commercial Calculators (SEG-19) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) / 50% delta (`#286` + `#289` + P009) | +0 pp live tier | 18/18 tools + Pre-Leased & Coworking breakdowns (P009) verified locally; awaiting Render deploy & PR merges for `100%` |
+| 21 AI Advisor & Matching (SEG-18) | 75% (merged to `main` via `#281`/`#283`) | 75% (`main`) / 50% delta (`#286` + `#289` + P009) | +0 pp live tier | Area-after-rent false conflict fix, Devanagari budget matching, `landlord` boundary & `Pre-Leased` Retail-to-Shop fix verified locally; awaiting Render deploy & authenticated `GEMINI_API_KEY` check |
+
+### Exact Blockers & Next Action
+1. **Render Auto-Deploy Verification for Merged `main` (`3eba86e`):** Live `https://www.theleasingcompany.in` is still serving the pre-`#275`/`#281`/`#283` bundle (`/sitemap.xml` `240` B, `/calculators` `noindex`, `/api/health` `967` B without `releaseCommit`). Once an authorized operator deploys `main` on Render, verify `/api/health`, `/sitemap.xml`, `/robots.txt`, `/calculators`, `/intelligence`, `/properties/:code` JSON-LD, and authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` free-tier active) to advance DEV04 segments `75% -> 100%`.
+2. **Merge DEV04 PRs (`#286` -> `#289` -> `TLC-DEV04-P009` PR) & Close Superseded PR `#233`:** Authorized DEV05/DEV06 operator reviews/merges `PR #286` (`e8b7745`), `PR #289` (`622d51a`), and `TLC-DEV04-P009` (`dev04/tlc-dev04-p009-20261224`), and closes superseded PR `#233`.
+3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until an aggregated public-safe CRM active requirement demand feed is exposed.

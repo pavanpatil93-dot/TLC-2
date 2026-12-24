@@ -297,7 +297,7 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
 
   // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000, ₹75,000, लाख, करोड़, कोटी)
   let targetBudget: number | null = null;
-  const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)\b/);
+  const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)(?=$|[^a-z0-9\u0900-\u097F])/);
   if (budgetMatch) {
     const unit = budgetMatch[2]
       .replace(/लाख/, 'lac')

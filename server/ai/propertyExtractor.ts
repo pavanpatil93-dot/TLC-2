@@ -323,10 +323,12 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   if (!priceOnRequest) {
     const rentMatch = text.match(
-      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?/i
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i
+    ) ?? text.match(
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी|\/?\s*mo(?:nth)?|pm|per\s*month)/i
     );
     const trailingPerMonthMatch = text.match(
-      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
+      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख|करोड़|कोटी)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
     );
     const saleMatch = text.match(
       /(?:price|asking(?:\s*price)?|sale(?:\s*price)?|outright|budget|मूल्य|किंमत|बिक्री)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|करोड़|कोटी|लाख)/i
@@ -348,11 +350,11 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   // Fallback currency inference if tx clear
   if (transactionType === 'Lease' && rent === null && !priceOnRequest) {
-    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|l|k)?/i);
+    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)?/i);
     if (bareAmount) rent = parseIndianAmountExpression(bareAmount[1], bareAmount[2]);
   }
   if ((transactionType === 'Sale' || transactionType === 'Pre-Leased Sale') && priceSale === null && !priceOnRequest) {
-    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)/i);
+    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|लाख|करोड़|कोटी)/i);
     if (bareSale) {
       priceSale = parseIndianAmountExpression(bareSale[1], bareSale[2]);
     } else {
@@ -419,6 +421,7 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const extractedProjectName =
     rawProjectCandidate &&
     !/^(?:for\s+(?:rent|lease|sale)|in\s+|at\s+|on\s+|available\b|with\b)/i.test(rawProjectCandidate) &&
+    !/^(?:office|shop|showroom|space|unit|premises|floor|godown|warehouse|gala|plot|land|hotel|clinic|restaurant|cafe)\b/i.test(rawProjectCandidate) &&
     !/^\d[\d,.]*\s*(?:sq\.?\s*ft|sqft|sft|ft|acre|guntha)\b/i.test(rawProjectCandidate)
       ? rawProjectCandidate
       : null;
@@ -577,9 +580,14 @@ function detectConflicts(rawWorkingText: string, data: ExtractedPropertyData): F
   }
 
   // Conflicting explicit monthly rent amounts
-  const rentVals = Array.from(
-    normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख)?/gi)
-  )
+  const rentVals = [
+    ...Array.from(
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/gi)
+    ),
+    ...Array.from(
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)/gi)
+    ),
+  ]
     .map((m) => parseIndianAmountExpression(m[1], m[2]))
     .filter((v): v is number => v !== null && v > 0);
   const uniqueRent = Array.from(new Set(rentVals));

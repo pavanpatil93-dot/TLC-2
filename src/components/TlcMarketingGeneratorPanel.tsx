@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Copy, Share2, Sparkles } from 'lucide-react';
 import { useTlcStore } from '../store/useTlcStore';
 import { ArchiveStatus, AvailabilityStatus, VerificationStatus } from '../types/tlc';
-import { formatIndianCurrency, isRentalTab, primaryAmountForProperty } from '../utils/calculations';
+import { formatIndianCurrency, isRentalTab, parseCurrencyInput, primaryAmountForProperty } from '../utils/calculations';
 import { isPricePrivate } from '../utils/publicPrice';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
 import { apiRequest } from '../lib/apiClient';
@@ -71,7 +71,15 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
     setAiError(null);
     setApprovedCopy('');
     const p = prefillInventory.find((item) => item.id === propId);
-    if (!p) return;
+    if (!p) {
+      setProjectName('');
+      setLocation('');
+      setAssetType('');
+      setAreaSqFt('');
+      setSeats('');
+      setPriceLabel('');
+      return;
+    }
     setProjectName(p.projectName || '');
     setLocation(p.location || '');
     setAssetType(p.propertyType || 'Commercial Office');
@@ -128,6 +136,15 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
     const areaVal = Number(areaSqFt);
     const hasCustomArea = Number.isFinite(areaVal) && areaVal > 0;
     const seatsVal = Number(seats);
+    const parsedManualPrice = !isPrivate ? parseCurrencyInput(priceLabel) : null;
+    const effectivePublicPrice =
+      !isPrivate
+        ? (parsedManualPrice && parsedManualPrice > 0
+            ? parsedManualPrice
+            : p
+              ? primaryAmountForProperty(p)
+              : undefined)
+        : undefined;
     const payload = {
       projectName: projectName.trim() || undefined,
       location: location.trim(),
@@ -136,7 +153,7 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
       builtUpAreaSqFt: hasCustomArea ? areaVal : p?.builtUpAreaSqFt ?? undefined,
       carpetAreaSqFt: p?.carpetAreaSqFt ?? undefined,
       priceMode: isPrivate ? 'on-request' : 'public',
-      priceOrRent: !isPrivate && p ? primaryAmountForProperty(p) : undefined,
+      priceOrRent: effectivePublicPrice && effectivePublicPrice > 0 ? effectivePublicPrice : undefined,
       workstations: Number.isSafeInteger(seatsVal) && seatsVal > 0 ? seatsVal : p?.workstations,
       furnishing: p?.furnishing,
       buildingGrade: p?.buildingGrade,
