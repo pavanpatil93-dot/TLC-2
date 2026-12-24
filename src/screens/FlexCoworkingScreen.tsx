@@ -348,6 +348,24 @@ export const FlexCoworkingScreen: React.FC = () => {
     flexShortlist.includes(ws.id) ||
     (ws.linkedPropertyId ? shortlistIds.includes(ws.linkedPropertyId) : false);
 
+  const shortlistedWorkspaceCount = useMemo(() => {
+    const derivedAll = allLiveFlexSpaces
+      .map((p) => deriveFlexWorkspaceFromProperty(p, isStaff))
+      .filter((w): w is FlexWorkspace => Boolean(w));
+    const map = new Map<string, FlexWorkspace>();
+    for (const w of serverWorkspaces) map.set(w.id, w);
+    for (const d of derivedAll) {
+      if (!serverWorkspaces.some((w) => w.linkedPropertyId && w.linkedPropertyId === d.linkedPropertyId)) {
+        map.set(d.id, d);
+      }
+    }
+    return Array.from(map.values()).filter(
+      (w) =>
+        flexShortlist.includes(w.id) ||
+        (w.linkedPropertyId ? shortlistIds.includes(w.linkedPropertyId) : false)
+    ).length;
+  }, [allLiveFlexSpaces, serverWorkspaces, isStaff, flexShortlist, shortlistIds]);
+
   const handleToggleShortlist = (ws: FlexWorkspace) => {
     if (ws.linkedPropertyId) {
       toggleShortlist(ws.linkedPropertyId);
@@ -1164,7 +1182,7 @@ export const FlexCoworkingScreen: React.FC = () => {
               }`}
             >
               <Bookmark className="w-3.5 h-3.5" />
-              <span>Shortlist ({flexShortlist.length})</span>
+              <span>Shortlist ({shortlistedWorkspaceCount})</span>
             </button>
             <button
               type="button"
@@ -1281,9 +1299,9 @@ export const FlexCoworkingScreen: React.FC = () => {
         </div>
         <div className="mt-3 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] flex flex-wrap items-center justify-between gap-2 text-xs">
           <span role="status" aria-live="polite" className="text-[#525A5F] dark:text-[#A5AEB4]">
-            Showing <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{liveFlexSpaces.length}</strong> verified flex workspace{liveFlexSpaces.length === 1 ? '' : 's'}
+            Showing <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{combinedDirectoryWorkspaces.length}</strong> verified flex workspace{combinedDirectoryWorkspaces.length === 1 ? '' : 's'}
           </span>
-          {(typeFilter !== 'All' || locationFilter !== 'All' || searchQuery.trim() !== '' || seatsNeeded > 1) && (
+          {hasActiveFilters && (
             <button
               type="button"
               onClick={() => {
@@ -1291,6 +1309,8 @@ export const FlexCoworkingScreen: React.FC = () => {
                 setLocationFilter('All');
                 setSearchQuery('');
                 setSeatsNeeded(1);
+                setMaxBudget(null);
+                setShortlistedOnly(false);
               }}
               className={`min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#B84514] dark:text-[#F48A5D] hover:border-[#E96932] ${FOCUS_RING}`}
             >
@@ -1433,7 +1453,7 @@ export const FlexCoworkingScreen: React.FC = () => {
                         aria-label={saved ? 'Remove from shortlist' : 'Save workspace to shortlist'}
                         aria-pressed={saved}
                         onClick={() => handleToggleShortlist(ws)}
-                        className={`min-h-9 min-w-9 inline-flex items-center justify-center rounded-lg border ${FOCUS_RING} ${
+                        className={`min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border ${FOCUS_RING} ${
                           saved
                             ? 'bg-[#FFF1EB] dark:bg-[#2B201B] border-[#E96932] text-[#B84514] dark:text-[#F48A5D]'
                             : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72]'

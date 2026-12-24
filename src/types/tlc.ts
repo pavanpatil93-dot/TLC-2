@@ -1013,3 +1013,40 @@ export interface SourcingManagerDiscoveryItem {
   routedTo: string | null;
   sourcingManagers: Array<{ id: string; name: string; role: string; phone: string; email?: string }>;
 }
+
+export type DeveloperBrokerExportPackageCode =
+  | 'VERIFIED_CP_ROSTER_EXPORT'
+  | 'LOCALITY_CP_SHORTLIST_EXPORT';
+
+export type DeveloperBrokerExportStatus =
+  | 'Pending Super Admin Approval'
+  | 'Approved (Awaiting Paid Activation)'
+  | 'Rejected';
+
+export interface DeveloperBrokerExportPackage {
+  code: DeveloperBrokerExportPackageCode;
+  label: string;
+  description: string;
+  priceInr: null;
+  pricingStatus: string;
+  paidExportEnabled: false;
+  requiresSuperAdminApproval: true;
+}
+
+export interface DeveloperBrokerExportRequest {
+  id: string;
+  developerUserId: string;
+  developerName: string;
+  developerCompany: string;
+  packageCode: DeveloperBrokerExportPackageCode;
+  targetLocalities: string[];
+  segments: string[];
+  businessPurpose: string;
+  readinessPctAtRequest: number;
+  status: DeveloperBrokerExportStatus;
+  paidExportEnabled: false;
+  decisionReason?: string;
+  decidedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -11,6 +11,9 @@ import {
   CpCommissionType,
   CpEmpanelmentStatus,
   CpOfferStatus,
+  DeveloperBrokerExportPackage,
+  DeveloperBrokerExportPackageCode,
+  DeveloperBrokerExportRequest,
   DeveloperClientRegistrationTerms,
   DeveloperCpBrokerageOffer,
   DeveloperCpEmpanelment,
@@ -662,6 +665,15 @@ export const tlcApi = {
         paidSlotsEnabled: boolean;
       };
     }>('/api/properties/mine');
+  },
+
+  async exportMyPropertiesCsv() {
+    return apiRequest<{
+      ok: boolean;
+      filename: string;
+      count: number;
+      csv: string;
+    }>('/api/properties/mine/export?format=json', { cache: 'no-store' });
   },
 
   async getReverificationProperties() {
@@ -1576,6 +1588,38 @@ export const tlcApi = {
 
   async listBrokerHubSourcingManagers() {
     return apiDataRequest<{ projects: SourcingManagerDiscoveryItem[] }>('/api/developer/broker-hub/sourcing-managers');
+  },
+
+  async getDeveloperBrokerExportStatus() {
+    return apiDataRequest<{
+      paidServicesEnabled: false;
+      paidExportEnabled: false;
+      requiresSuperAdminApproval: true;
+      eligibility: {
+        eligible: boolean;
+        overallCompletenessPct: number;
+        thresholdPct: number;
+        contactAccessTier: 'UNLIMITED_ELIGIBLE' | 'PROGRESSIVE_GATED';
+      };
+      packages: DeveloperBrokerExportPackage[];
+      requests: DeveloperBrokerExportRequest[];
+    }>('/api/developer/broker-export/status');
+  },
+
+  async requestDeveloperBrokerExport(payload: {
+    packageCode: DeveloperBrokerExportPackageCode;
+    targetLocalities: string[];
+    segments: string[];
+    businessPurpose: string;
+  }) {
+    return apiDataRequest<{
+      request: DeveloperBrokerExportRequest;
+      paidExportEnabled: false;
+      message: string;
+    }>('/api/developer/broker-export/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   async updateMyProfile(patch: { name?: string; phone?: string; company?: string; reraNumber?: string }) {

@@ -382,3 +382,55 @@
 1. **Merge `TLC-DEV04-P010` PR (`dev04/tlc-dev04-p010-20261224`) & Close Superseded Open DEV04 PRs:** Authorized DEV06 operator reviews/merges the `TLC-DEV04-P010` PR onto `main` and closes already-consolidated open PRs (`#233`, `#291`, `#294`, `#286`, `#289`, which were merged into `main` via `PR #299` `b3ffdc1`).
 2. **Render Deploy & Live Verification of `b3ffdc1` + P010:** Once Render deploys `b3ffdc1` (and P010), verify `/commercial/office-for-lease-in-kharadi-pune`, canonical project slugs, 18 calculator breakdowns, and authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` active on Render).
 3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until an aggregated public-safe CRM active requirement demand feed is exposed.
+
+
+---
+
+## Run `TLC-DEV04-P011` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV04-P011-20261224`
+- **Base `main` SHA:** `d578221` (`Merge pull request #304 from pavanpatil93-dot/feat/tlc-property-ui-fix-p001`, following live release `85ac8f9` which integrated `TLC-DEV04-P010` PR `#300`)
+- **Branch:** `dev04/tlc-dev04-p011-20261224` (isolated worktree `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev04-p011`)
+- **Status:** Verified no other active `TLC AI & Intelligence` execution (`refs/tlc-locks/agent-dev04` released; Antigravity `ListConversations` confirms sole running DEV04 conversation `9334ad8c-0f7f-4347-907c-40eab12d0718`); audited `origin/main` (`d578221`), open PRs (`#302`, `#303`, `#305`, `#306`), and live production (`https://www.theleasingcompany.in` serving `85ac8f9f98ad609c4f2f8de920d920daf8040a87`); implemented targeted DEV04 P011 fixes across AI property/lead extraction, client area-range matching, `/api/ai/assistant/match-requirements` `includeLandOrPlot` routing, and Commercial Calculators / Market Intelligence mobile numeric UX & Lease+Sale Built-Up PSF; verified full `npm run build` + extended regression suites (`386/386` local tests PASS).
+
+### Completed Work
+1. **AI Property Extractor Transaction Inference & Locality/Tenant Guards (`server/ai/propertyExtractor.ts`):**
+   - Inferred `transactionType` (`Lease`, `Sale`, `Pre-Leased Sale`) and `tab` when explicit `Rent:` or `Asking Price:`/`Sale Price:` figures are present without `"for rent"`/`"for sale"`/`"/mo"` phrasing (e.g. `"Office in IT Park Kharadi, 1200 sq ft carpet, Rent: ₹95,000"`).
+   - Guarded `extractedProjectName` against capturing bare Pune locality names (`CANONICAL_PUNE_LOCATIONS`, `EXTRA_PUNE_INDUSTRIAL_HINTS`, `'Pune'`) from phrases like `"IT Park Kharadi"`.
+   - Tightened `tenantMatch` and guarded `extractedTenantName` against prepositional/status false positives (`"running tenant in Kharadi"` -> `null`).
+2. **AI Lead Extraction & Router Land-Exclusion Parity (`server/ai/leadAndMatcher.ts`, `server/ai/routes.ts`):**
+   - Added negative lookahead against area units (`sq ft`, `sqft`, `sft`, `sf`, `ft`) to `budgetMatches` in `deterministicExtractLead` so phrases like `"10k sq ft warehouse ... budget ₹2.5 Lac/mo"` never create a false `budgetMaxInr` conflict.
+   - Reordered `deterministicExtractLead` asset-class matching so `"office in Commercial Building"` classifies as `'Office'` while `"entire/standalone/full building"` (or building-only queries) classify as `'Commercial Building'`.
+   - Forwarded `includeLandOrPlot` from `POST /api/ai/assistant/match-requirements` (`server/ai/routes.ts`) to `matchCommercialInventory`.
+3. **Client Matcher Area-Range Midpoint (`src/utils/matching.ts`):**
+   - Added explicit area-range parsing (`1500-2500 sq ft` / `to` / `–`) to `parseClientRequirementText`, computing the midpoint (`2000`) consistently with `deterministicExtractLead`.
+4. **Commercial Calculators & Market Intelligence Mobile UX (`src/components/CommercialCalculatorsPanel.tsx`, `src/screens/PuneIntelligenceScreen.tsx`):**
+   - Added both `Lease PSF (Monthly Rent / Built-Up)` and `Sale PSF (Acquisition Value / Built-Up)` breakdowns to `3. Built-Up PSF` in `CommercialCalculatorsPanel.tsx`.
+   - Added `inputMode="decimal"` and `text-base sm:text-sm` to numeric inputs in `CommercialCalculatorsPanel.tsx` and `PuneIntelligenceScreen.tsx` ROI simulator for mobile decimal keyboards and iOS anti-zoom parity.
+5. **Regression Coverage (`tests/dev04-p011.test.ts`, `package.json`):**
+   - Added `tests/dev04-p011.test.ts` (`4` test cases) and wired it into `npm run test:ai`.
+
+### Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 88/88, `test:ai` 67/67, `test:dev-handoff` 71/71, `tsc --noEmit` 0 errors, `vite build` 1754 modules): **260/260 passed**, `0` failures.
+- `node --import tsx --test tests/gia-backend.test.ts tests/release-http-gate.test.mjs tests/pwa-foundation.test.mjs tests/p0-recovery.test.mjs tests/dev06-v11-reconciliation.test.ts`: **126/126 passed**, `0` failures.
+- **Total locally verified:** **386/386 tests PASS** + `tsc --noEmit` + `vite build`.
+- **Live Production Read-Only Probe (`https://www.theleasingcompany.in` @ `85ac8f9f98ad609c4f2f8de920d920daf8040a87`):**
+  - `GET /api/health` -> `200 OK` (`1085` B, `databaseConnected: true`, `databaseSelect1Ok: true`, `masterSheetAuthorized: true`).
+  - `GET /robots.txt` -> `200 OK` (`400` B).
+  - `GET /sitemap.xml` -> `200 OK` (`60,522` B, `579` `<url>` entries including `15` `/commercial/*` local SEO routes).
+  - `GET /calculators` & `GET /intelligence` -> `200 OK`, indexable (`noindex=False`).
+  - `GET /commercial/office-for-lease-in-kharadi-pune` -> `200 OK`, indexable (`noindex=False`), `H1` + `application/ld+json` verified live.
+  - `GET /api/ai/assistant/status` -> `401` unauthenticated (staff RBAC gate enforced).
+
+### Segment-Wise Status (`TLC-DEV04-P011`, Blueprint §10 Scale)
+| Segment / Area | Baseline (`85ac8f9` live / `d578221` `main`) | Post-Cycle (`dev04/tlc-dev04-p011-20261224`) | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 11 Marketing, SEO & AI Integration (SEG-20) | 100% live (`85ac8f9` `/commercial/*` local SEO + `/sitemap.xml` 579 URLs + `robots.txt`) | 100% live (`85ac8f9`) | +0 pp (`TLC-DEV04-P010` & `TLC-SEO-LOCAL-P001` verified live) | `85ac8f9` live-verified with `15` `/commercial/*` sitemap URLs & SSR H1/JSON-LD |
+| 15 Market Intelligence (SEG-19) | 75% (`d578221` `main` / `85ac8f9` live `/intelligence`) | 75% (`main`) / 50% P011 ROI mobile input delta | +0 pp live tier | `/intelligence` live (`200`), `inputMode="decimal"` added; live CRM demand feed pending aggregated public-safe CRM demand API |
+| 18 Commercial Calculators (SEG-19) | 75% (`d578221` `main` / `85ac8f9` live `/calculators`) | 75% (`main`) / 50% P011 Built-Up PSF & mobile input delta | +0 pp live tier | `/calculators` live (`200`); Lease+Sale Built-Up PSF & `inputMode="decimal"` verified locally; awaiting PR merge & live UI smoke (`75% -> 100%`) |
+| 21 AI Advisor & Matching (SEG-18) | 75% (`d578221` `main` / `85ac8f9` live) | 75% (`main`) / 50% P011 extractor & matcher delta | +0 pp live tier | Transaction inference, locality/tenant guards, `10k sq ft` budget fix, `includeLandOrPlot` & area-range midpoint verified locally; awaiting PR merge & authenticated live `GEMINI_API_KEY` verification |
+
+### Exact Blockers & Next Action
+1. **Merge `TLC-DEV04-P011` PR (`dev04/tlc-dev04-p011-20261224`):** Authorized DEV05/DEV06 operator reviews/merges the `TLC-DEV04-P011` PR onto `main` (reconciling `package.json` `test:ai` cleanly with any concurrent PRs).
+2. **Authenticated Live Free-Tier Gemini & UI Smoke (`https://www.theleasingcompany.in`):** Verify authenticated `GET /api/ai/assistant/status` (`GEMINI_API_KEY` active on Render) and live UI smoke for `18` calculators (`SEG-18`/`SEG-19` `75% -> 100%`).
+3. **Live CRM Demand Summary (`PuneIntelligenceScreen`):** `summarizeSupplyDemand` remains `demand unavailable` until an aggregated public-safe CRM active requirement demand feed is exposed.
