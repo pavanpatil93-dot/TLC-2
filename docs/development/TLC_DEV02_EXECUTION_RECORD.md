@@ -535,4 +535,64 @@ None of the 3 mobile dashboard failures are present on `main@7620873`. All 3 occ
 3. **Content & Marketplace Seeding Blockers (`Segments 13, 14, 20`):** Seed rights-cleared commercial reels toward Q033 (`2` of `200` live), register verified coworking operators/workspaces in Flex Desk, and empanel verified service vendors in Commercial Services.
 4. **Post-P0 Blueprint Roadmap (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor order/review/settlement workflow (payment gateway stays disabled until compliance review).
 
+---
+
+## Run TLC-DEV02-P013 — 2026-12-24 IST
+- **Unique Run ID:** `TLC-DEV02-P013-20261224`
+- **Owner / Scope:** `DEV02` — Website & Mobile (Homepage, UI/UX, search, filters, property and project pages, mobile responsiveness, PWA, Shorts, coworking, maps, and services marketplace) against `TLC_MASTER_BLUEPRINT_V1.md` V1.0 (`Q001`–`Q040`)
+- **Base `main` SHA:** `3e16a2e` (`Merge pull request #310 from pavanpatil93-dot/fix/tlc-developer-critical-fix-p001`)
+- **Live Production Baseline Verified:** `https://www.theleasingcompany.in/api/health` -> HTTP `200` (`releaseCommit: "402f52937f83048fd6335e5bdfd0110e3adc400d"`, `databaseConnected: true`, `databaseSelect1Ok: true`); all `17` live DEV02 routes & public APIs (`/`, `/properties`, `/projects`, `/flex`, `/services`, `/shorts`, `/compare`, `/saved`, `/calculators`, `/intelligence`, `/manifest.webmanifest`, `/sw.js`, `/commercial/office-for-lease-in-kharadi-pune`, `/api/public/shorts/status`, `/api/public/shorts/reels`, `/api/flex/workspaces`, `/api/services/vendors`) returned HTTP `200`, confirming `TLC-DEV02-P012` is live in production.
+- **Branch:** `dev02/tlc-dev02-p013-20261224` (coordinated to avoid file/line overlap with open UX PR `#312` on `dev02/tlc-dev02-final-ux-p001` and PR `#314` on `dev5/final-integration-p001-r2`)
+
+### Completed Work (`TLC-DEV02-P013`)
+1. **Discovery, SEO Popstate & Pre-Leased Filter Integrity (`src/screens/ExploreScreen.tsx`):**
+   - Parsed `/commercial/:slug` routes on browser `popstate` via `parseCommercialSeoPath` so Back/Forward navigation stays synchronized with discovery filters.
+   - Expanded `shareSearchUrl` `hasAdvancedBounds` guard to include Q025/Q026 discovery parameters (`selectedProject`, `maxBuiltUpPsf`, `buildingGradeFilter`, `minWorkstations`, `minYieldPercent`, `availabilityMode`, `minFrontageFt`, `minCeilingHeightFt`, `minPowerLoadKw`, `parkingOnly`).
+   - Preserved `InventoryTab.PRE_LEASED` when clicking Property Type pills and rendered a removable `Pre-Leased` chip in `Active:` when `filter.tab === InventoryTab.PRE_LEASED`.
+2. **Property Detail Video Walkthrough (`src/screens/PropertyDetailPage.tsx`):**
+   - Added `safeHttpsVideoUrl()` helper and rendered the `Recorded Property Video Walkthrough` card (`aria-label="Property video walkthrough"`, `Watch Video` external `https:` link, `print:hidden`) below `ArchitecturalMediaShowcase` (`Q023`).
+3. **Shorts Discovery, Bookmarking & Issue Reporting (`src/features/shorts/ShortsVerticalReelDeck.tsx`, `src/screens/ShortsScreen.tsx`):**
+   - Added `tlc-deck-shorts-projects` and `tlc-deck-shorts-properties` `<datalist>` pickers and `Escape` key dismissal for `uploadOpen` without altering `enquiryReel` behavior.
+   - Added client-side `Bookmark` reel toggle persisted in `localStorage` (`tlc.shorts.savedReelIds`), `Saved ({savedReelIds.length})` filter pill, and `Report Issue` WhatsApp moderation link.
+   - Added `coworking-tour` (`Coworking & Flex`) category pill in `ShortsScreen.tsx`.
+4. **Flex Coworking Pricing Cadence & Services Issue Reporting (`src/screens/FlexCoworkingScreen.tsx`, `src/screens/CommercialServicesScreen.tsx`):**
+   - Added `pricingCadence` filter (`All Pricing`, `Monthly Plans`, `Hourly / Day Pass`, `Enterprise Quote` using `'on_request' || (minPrice == null && maxPrice == null)`) wired into `hasActiveFilters` and both Reset controls in `FlexCoworkingScreen.tsx`.
+   - Added `Report Service Issue` moderation link in `CommercialServicesScreen.tsx`.
+5. **Map Intelligence Density, PSF & Metro Context (`src/components/GeographicDiscovery.tsx`):**
+   - Added evidence-based `marketEvidence` (listing density badge `High density`/`Moderate`/`Focused` + share %, plus non-POR built-up PSF range split by Lease vs Sale/Pre-Leased) to `Corridor Map` micro-market cards.
+   - Added `selectedMarketContext` showing matched `Recorded commercial hubs` and `Operational Pune Metro` stations derived strictly from `SEED_MICRO_MARKETS` and `SEED_METRO_STATIONS`.
+6. **Regression Coverage (`tests/dev02-p013.test.ts`, `package.json`):**
+   - Added 5 unit/static verification assertions for all `DEV02-P013` additions and registered `tests/dev02-p013.test.ts` inside `test:dev-handoff`.
+
+### Test & Build Verification (`dev02/tlc-dev02-p013-20261224` @ `3e16a2e`)
+- `npm.cmd run test:auth`: `39/39` pass (`0` fail)
+- `npm.cmd run test:projects`: `92/92` pass (`0` fail)
+- `npm.cmd run test:ai`: `70/70` pass (`0` fail)
+- `npm.cmd run test:dev-handoff`: `87/87` pass (`0` fail, includes `dev02-p013.test.ts`)
+- Combined core npm test suites (`test:auth` + `test:projects` + `test:ai` + `test:dev-handoff`): `288/288` pass
+- `scripts/test-public-pagination.mts`: `63` assertions pass (`0` fail)
+- `scripts/test-public-discovery-privacy.mts`: `67` assertions pass (`0` fail)
+- Extended 11-file suite (`tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`, `tests/dev4-local-seo.test.ts`, `tests/dev4-public-surface-leak-audit.test.ts`): `134/134` pass (`0` fail)
+- TypeScript & Production Build (`node ./node_modules/typescript/bin/tsc --noEmit` + `node ./node_modules/vite/bin/vite.js build`): Exit code `0` (`1757 modules transformed`, built in `34.62s`)
+- Local Playwright Python mobile suite: Not executed locally (requires CI workflow runner on PR)
+
+### Segment-Wise Status (`TLC-DEV02-P013`)
+| Segment / Area | Baseline (`P012` live on `402f529`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 100% | 100% | +0% tier | Live at `402f529` (`/`, `/compare`, `/saved`, `/calculators`, `/intelligence` HTTP 200); open PR `#312` addresses logo/select polish |
+| 05 Search, Filters & Discovery | 100% | 100% | +0% tier | Live at `402f529`; `P013` adds `popstate` SEO slug sync, full Q025/Q026 `shareSearchUrl` serialization & `Pre-Leased` tab/chip preservation |
+| 03/04 Property & Project Pages (UI) | 100% | 100% | +0% tier | Live at `402f529`; `P013` adds `Recorded Property Video Walkthrough` UI card (`Q023`) on `PropertyDetailPage` |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier | `/manifest.webmanifest` & `/sw.js` HTTP 200 live; awaits physical-device Android/iOS install smoke & CI Playwright mobile checks |
+| 13 Shorts & Reels | 75% | 75% | +0% tier | `2` live playable reels; `P013` adds `<datalist>` pickers, `Escape` upload dismissal, `localStorage` Saved bookmarking/filter, `Report Issue` & `coworking-tour`; `100%` awaits Q033 `200`-video catalog |
+| 14 Flex Coworking | 75% | 75% | +0% tier | Live `200` (`0` dedicated spaces seeded yet); `P013` adds `pricingCadence` filter & Reset parity; `100%` awaits seeded coworking spaces & operator availability calendar |
+| 19 Map Intelligence / Geo Discovery | 75% | 75% | +0% tier | `P013` adds evidence-based density badges, Lease vs Sale/Pre-Leased PSF ranges & matched Pune Metro/hub cards; awaits PR deploy & true parcel-level telemetry |
+| 20 Services Marketplace | 75% | 75% | +0% tier | Live `200` (`15` CRM tracks, `0` vendors seeded yet); `P013` adds `Report Service Issue` link; `100%` awaits seeded vendors & quotation/order lifecycle |
+
+### Pending Work, Blockers & Next Action
+1. **Review & Merge `TLC-DEV02-P013` PR (DEV06/Operator):** Verify GitHub Actions checks (including Playwright mobile suites) on `dev02/tlc-dev02-p013-20261224` and coordinate alongside open UX PR `#312` (`dev02/tlc-dev02-final-ux-p001`) and PR `#314` before merging. Close superseded open PR `#217` (`dev2/auto-cycle`).
+2. **Physical-Device PWA & Mobile Smoke (`Segment 12`):** Verify standalone PWA install/logout and Playwright mobile checks after PR CI & Render deploy (`75% -> 100%`).
+3. **Content & Marketplace Seeding Blockers (`Segments 13, 14, 20`):** Seed rights-cleared reels toward Q033 (`2` of `200` live), onboard verified coworking spaces/operators in `/flex`, and onboard verified service vendors in `/services`.
+4. **Post-P0 Blueprint Roadmap (`Q031`, `Q032`):** Coworking operator self-serve availability calendar and vendor quotation/order/review settlement workflow (payment gateway stays disabled until compliance review).
+
+
 
