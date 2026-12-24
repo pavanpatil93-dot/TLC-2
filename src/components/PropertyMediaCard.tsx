@@ -83,7 +83,7 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
       <div className="relative aspect-[16/9] w-full bg-[#EFECE6] dark:bg-[#0D1012] overflow-hidden">
         <img
           src={media.url}
-          alt={media.caption || `${media.category} photo ${index + 1}`}
+          alt={media.caption || `${projectName ? `${projectName} ` : ''}${media.category}`}
           loading="lazy"
           decoding="async"
           className={`w-full h-full ${isPlanOrDoc ? 'object-contain p-1.5' : 'object-cover'}`}
@@ -91,7 +91,7 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
         <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1">
           {index === 0 && (
             <span className="rounded-md bg-[#E96932] px-2 py-0.5 text-[10px] font-bold text-[#121619] shadow-xs">
-              Cover
+              SELECTED COVER
             </span>
           )}
           <span
