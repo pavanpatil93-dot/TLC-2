@@ -323,17 +323,17 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   if (!priceOnRequest) {
     const rentMatch = text.match(
-      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i
     ) ?? text.match(
-      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी|\/?\s*mo(?:nth)?|pm|per\s*month)/i
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी|\/?\s*mo(?:nth)?|pm|per\s*month)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i
     );
     const trailingPerMonthMatch = text.match(
-      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख|करोड़|कोटी)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
+      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख|करोड़|कोटी)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
     );
     const saleMatch = text.match(
-      /(?:price|asking(?:\s*price)?|sale(?:\s*price)?|outright|budget|मूल्य|किंमत|बिक्री)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|करोड़|कोटी|लाख)/i
+      /(?:price|asking(?:\s*price)?|sale(?:\s*price)?|outright|budget|मूल्य|किंमत|बिक्री)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|करोड़|कोटी|लाख)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i
     );
-    const croreDefaultMatch = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|कोटी|करोड़)/i);
+    const croreDefaultMatch = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|कोटी|करोड़)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i);
 
     if (rentMatch) {
       rent = parseIndianAmountExpression(rentMatch[1], rentMatch[2]);
@@ -350,16 +350,16 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   // Fallback currency inference if tx clear
   if (transactionType === 'Lease' && rent === null && !priceOnRequest) {
-    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)?/i);
+    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i);
     if (bareAmount) rent = parseIndianAmountExpression(bareAmount[1], bareAmount[2]);
   }
   if ((transactionType === 'Sale' || transactionType === 'Pre-Leased Sale') && priceSale === null && !priceOnRequest) {
-    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|लाख|करोड़|कोटी)/i);
+    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|लाख|करोड़|कोटी)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i);
     if (bareSale) {
       priceSale = parseIndianAmountExpression(bareSale[1], bareSale[2]);
     } else {
       const fullInrSale = text.match(
-        /(?:asking(?:\s*price)?|sale(?:\s*price)?|outright|price|मूल्य|किंमत)\s*[:=@-]?\s*(?:rs\.?|inr|₹)\s*(\d[\d,]{5,12})(?!\s*(?:sq\.?\s*ft|sqft|sft|\/?\s*mo))/i
+        /(?:asking(?:\s*price)?|sale(?:\s*price)?|outright|price|मूल्य|किंमत)\s*[:=@-]?\s*(?:rs\.?|inr|₹)\s*(\d[\d,]{5,12})(?!\d)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|\/?\s*mo))/i
       );
       if (fullInrSale) {
         const parsedFull = Number(fullInrSale[1].replace(/,/g, ''));
@@ -582,10 +582,10 @@ function detectConflicts(rawWorkingText: string, data: ExtractedPropertyData): F
   // Conflicting explicit monthly rent amounts
   const rentVals = [
     ...Array.from(
-      normalized.matchAll(/(?:rent|rental|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/gi)
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/gi)
     ),
     ...Array.from(
-      normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)/gi)
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/gi)
     ),
   ]
     .map((m) => parseIndianAmountExpression(m[1], m[2]))

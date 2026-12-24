@@ -590,9 +590,9 @@ export async function matchCommercialInventory(
         propTypeLower.includes(targetLower) ||
         (targetLower === 'pre-leased' && stdTx === StandardTransactionType.PRE_LEASED_SALE) ||
         (targetLower === 'office' && /office|it\s*park|corporate/.test(propTypeLower)) ||
-        (targetLower === 'shop' && (/shop|retail|store|outlet|boutique/.test(propTypeLower) || prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
-        (targetLower === 'coworking' && /cowork|co-work|managed|flex/.test(propTypeLower)) ||
-        (targetLower === 'warehouse' && /warehouse|godown|logistics|cold\s*storage/.test(propTypeLower)) ||
+        ((targetLower === 'shop' || targetLower === 'retail') && (/shop|retail|store|outlet|boutique/.test(propTypeLower) || prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
+        ((targetLower === 'coworking' || targetLower === 'coworking / flexible workspace') && /cowork|co-work|managed|flex/.test(propTypeLower)) ||
+        ((targetLower === 'warehouse' || targetLower === 'warehouse / logistics') && /warehouse|godown|logistics|cold\s*storage/.test(propTypeLower)) ||
         (targetLower === 'industrial' && /industrial|gala|factory|shed|midc/.test(propTypeLower)) ||
         (targetLower === 'commercial land' && /land|plot|fsi/.test(propTypeLower)) ||
         (targetLower === 'hospitality' && /hospitality|hotel|resort|guest\s*house/.test(propTypeLower)) ||
@@ -600,7 +600,7 @@ export async function matchCommercialInventory(
         (targetLower === 'healthcare / wellness' && /health|clinic|hospital|wellness|medical|dental/.test(propTypeLower)) ||
         (targetLower === 'education / institutional' && /educat|institut|school|college|academy|coaching/.test(propTypeLower)) ||
         (targetLower === 'specialized commercial' && /special|data\s*cent|studio|lab/.test(propTypeLower)) ||
-        (targetLower === 'commercial building' && /building|tower|complex|development/.test(propTypeLower)) ||
+        ((targetLower === 'commercial building' || targetLower === 'commercial building / development') && /building|tower|complex|development/.test(propTypeLower)) ||
         (targetLower === 'showroom' && propTypeLower.includes('showroom'));
       if (assetMatch) {
         score += 15;
@@ -653,7 +653,16 @@ export async function matchCommercialInventory(
 
     // 4. Area fit (weight 20)
     const refArea = prop.carpetAreaSqFt > 0 ? prop.carpetAreaSqFt : prop.builtUpAreaSqFt ?? 0;
-    if (parsedRequirement.targetAreaSqFt && refArea > 0) {
+    if (
+      parsedRequirement.minAreaSqFt != null &&
+      parsedRequirement.maxAreaSqFt != null &&
+      refArea > 0 &&
+      refArea >= parsedRequirement.minAreaSqFt &&
+      refArea <= parsedRequirement.maxAreaSqFt
+    ) {
+      score += 20;
+      reasons.push('Within requested area range');
+    } else if (parsedRequirement.targetAreaSqFt && refArea > 0) {
       const diffPct = Math.abs(refArea - parsedRequirement.targetAreaSqFt) / parsedRequirement.targetAreaSqFt;
       if (diffPct <= 0.15) {
         score += 20;

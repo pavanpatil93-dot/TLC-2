@@ -171,6 +171,9 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
       setAiError(res.message || 'Gemini copy generation unavailable. Using deterministic template instead.');
       return;
     }
+    if (res.data.result.usedFallback) {
+      setAiError('Gemini live copy unavailable; deterministic draft generated. Review before sharing.');
+    }
     setAiDraftText(res.data.result.whatsappMessage);
   };
 
