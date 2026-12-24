@@ -35,6 +35,7 @@ import {
   AvailabilityStatus,
   BrokerProfile,
   BrokerVerificationEvidenceType,
+  DirectoryProject,
   FurnishingType,
   PropertyItem,
   UserRole,
@@ -137,7 +138,18 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [editPocRole, setEditPocRole] = useState<'Sourcing manager' | 'Sales' | 'Director'>('Sales');
   const [editPocPhone, setEditPocPhone] = useState('');
   const [editPocEmail, setEditPocEmail] = useState('');
-  const [devClaims, setDevClaims] = useState<Array<{ id: string; projectId: string; projectName: string; type: 'Claim' | 'Correction'; status: string; note: string; createdAt: string }>>([]);
+  const [devClaims, setDevClaims] = useState<Array<{
+    id: string;
+    projectId: string;
+    projectName: string;
+    type: 'Claim' | 'Correction';
+    status: string;
+    note: string;
+    adminNote?: string;
+    reviewedAt?: string;
+    verificationDocuments?: Array<{ label: string; url?: string; ref?: string; type?: string }>;
+    createdAt: string;
+  }>>([]);
   const [claimProjectQuery, setClaimProjectQuery] = useState('');
   const [devClaimsLoading, setDevClaimsLoading] = useState(false);
   const [devClaimsError, setDevClaimsError] = useState<string | null>(null);
@@ -145,12 +157,16 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [claimProjectId, setClaimProjectId] = useState('');
   const [claimType, setClaimType] = useState<'Claim' | 'Correction'>('Claim');
   const [claimNote, setClaimNote] = useState('');
+  const [claimDocLabel, setClaimDocLabel] = useState('');
+  const [claimDocUrl, setClaimDocUrl] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [devMonetization, setDevMonetization] = useState<{ freeLeadThreshold: number; uniqueLeadsUsed: number; freeLeadsRemaining: number; planLabel: string } | null>(null);
   const [devMonetizationLoading, setDevMonetizationLoading] = useState(false);
   const [devMonetizationError, setDevMonetizationError] = useState<string | null>(null);
   const [devPortalReloadTick, setDevPortalReloadTick] = useState(0);
   const [devOpsTab, setDevOpsTab] = useState<'poc' | 'claim' | 'reconfirm'>('poc');
+
+  const [devAssignedProjects, setDevAssignedProjects] = useState<DirectoryProject[]>([]);
 
   const sortedClaimProjects = useMemo(() => {
     const q = claimProjectQuery.trim().toLowerCase();
@@ -159,7 +175,6 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       .sort((a, b) => a.officialName.localeCompare(b.officialName));
   }, [projects, claimProjectQuery]);
 
-  const [devAssignedProjects, setDevAssignedProjects] = useState<typeof projects>([]);
   const [portalNotifs, setPortalNotifs] = useState<
     Array<{ id: string; title: string; message: string; status?: string; actionRoute?: string; read: boolean; createdAt: string }>
   >([]);
@@ -198,16 +213,39 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
   const devAssociatedProjects = useMemo(() => {
     if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
-    if (devAssignedProjects.length > 0) return devAssignedProjects;
-    return projects.filter((proj) => {
+    const byId = new Map<string, DirectoryProject>();
+    for (const proj of devAssignedProjects) {
+      byId.set(proj.id, proj);
+    }
+    for (const proj of projects) {
       const p = proj as { submittedById?: string; developerId?: string; authorizedAccountIds?: string[] };
-      return (
+      if (
         p.submittedById === activeAccount.id ||
         p.developerId === activeAccount.id ||
         (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(activeAccount.id))
-      );
-    });
+      ) {
+        if (!byId.has(proj.id)) byId.set(proj.id, proj);
+      }
+    }
+    return Array.from(byId.values());
   }, [devAssignedProjects, projects, activeAccount]);
+
+  useEffect(() => {
+    if (activeAccount?.role !== UserRole.DEVELOPER || activeAccount.status !== 'Active') {
+      setDevAssignedProjects([]);
+      return;
+    }
+    let cancelled = false;
+    void tlcApi.getAssignedProjects().then((res) => {
+      if (cancelled) return;
+      if (res.ok && Array.isArray(res.data?.projects)) {
+        setDevAssignedProjects(res.data.projects);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccount?.id, activeAccount?.role, activeAccount?.status, devPortalReloadTick]);
 
   useEffect(() => {
     if (activeAccount?.role !== UserRole.DEVELOPER) return;
@@ -1533,7 +1571,15 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 Welcome, {activeAccount.name}
               </h2>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRoute('tlc-connect')}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap"
+              >
+                <Users className="w-3.5 h-3.5 text-[#E96932]" />
+                <span>TLC Connect</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setRoute('project-admin')}

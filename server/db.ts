@@ -272,6 +272,18 @@ export const ADDITIVE_MIGRATION_MANIFEST: readonly AdditiveMigrationEntry[] = [
       { schema: 'public', table: 'tlc_developer_registration_terms' },
     ],
   },
+  {
+    order: 17,
+    file: '20261224130000_project_claim_requests_workflow.sql',
+    requiredTables: [{ schema: 'public', table: 'tlc_developer_project_claims' }],
+    requiredColumns: [
+      { table: 'tlc_developer_project_claims', column: 'developer_name' },
+      { table: 'tlc_developer_project_claims', column: 'verification_documents' },
+      { table: 'tlc_developer_project_claims', column: 'admin_note' },
+      { table: 'tlc_developer_project_claims', column: 'audit_history' },
+    ],
+    rlsTables: [{ schema: 'public', table: 'tlc_developer_project_claims' }],
+  },
 ];
 
 export function evaluateAdditiveMigrationAudit(
@@ -427,6 +439,32 @@ export interface TlcDataRepository {
   ): Promise<PropertyItem | null>;
   listProjects(): Promise<DirectoryProject[]>;
   sourcing?(project:DirectoryProject,actor:string,email:string,target:string|null,action:string,revision:number,note:string):Promise<{account_id:string;state:string}[]>;
+  listAllSourcingRequests?(): Promise<
+    Array<{
+      projectId: string;
+      projectName: string;
+      locality: string;
+      accountId: string;
+      accountEmail: string;
+      affiliation: string;
+      state: 'Pending' | 'Approved' | 'Declined' | 'Revoked';
+      proposal: string;
+      revision: number;
+      updatedAt: string;
+      lastActor: string;
+    }>
+  >;
+  listApprovalReviewNotes?(): Promise<
+    Array<{
+      resourceType: string;
+      resourceId: string;
+      action: string;
+      actorId: string;
+      actorEmail: string;
+      note: string;
+      createdAt: string;
+    }>
+  >;
   listPrivateProjectContactRows?(projectIds:readonly string[]):Promise<ProjectContactRow[]>;
   privateContacts?(project: DirectoryProject, change?: {revision:number;contacts:unknown[];actor:string}): Promise<{revision:number;contacts:unknown[]}|null>;
   createProjectDraft(project: DirectoryProject): Promise<boolean>;
@@ -1413,6 +1451,84 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       };
       await this.upsertProperty(updated);
       return updated;
+    },
+
+    async listAllSourcingRequests() {
+      if (!pool) return [];
+      try {
+        const rows = await safeQuery<{
+          project_id: string;
+          source_name: string;
+          locality: string;
+          account_id: string;
+          account_email: string;
+          affiliation: string;
+          state: 'Pending' | 'Approved' | 'Declined' | 'Revoked';
+          proposal: string;
+          revision: number;
+          updated_at: Date | string;
+          last_actor: string;
+        }>(
+          `SELECT project_id, source_name, locality, account_id, account_email, affiliation,
+                  state, proposal, revision, updated_at, last_actor
+           FROM tlc_metrics.sourcing_requests
+           ORDER BY updated_at DESC`
+        );
+        return rows.map((r) => ({
+          projectId: String(r.project_id),
+          projectName: String(r.source_name),
+          locality: String(r.locality),
+          accountId: String(r.account_id),
+          accountEmail: String(r.account_email),
+          affiliation: String(r.affiliation ?? ''),
+          state: r.state,
+          proposal: String(r.proposal ?? ''),
+          revision: Number(r.revision ?? 1),
+          updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+          lastActor: String(r.last_actor ?? ''),
+        }));
+      } catch {
+        return [];
+      }
+    },
+
+    async listApprovalReviewNotes() {
+      if (!pool) return [];
+      try {
+        const rows = await safeQuery<{
+          resource_type: string;
+          resource_id: string;
+          action: string;
+          actor_id: string;
+          actor_email: string;
+          metadata: Record<string, unknown> | null;
+          created_at: Date | string;
+        }>(
+          `SELECT resource_type, resource_id, action, actor_id, actor_email, metadata, created_at
+           FROM tlc_audit_logs
+           WHERE action IN (
+             'ADMIN_DEVELOPER_ACCOUNT_APPROVED',
+             'ADMIN_DEVELOPER_ACCOUNT_REJECTED',
+             'ADMIN_DEVELOPER_DOCUMENTS_REQUESTED',
+             'ADMIN_SOURCING_APPROVED',
+             'ADMIN_SOURCING_REJECTED',
+             'ADMIN_SOURCING_DOCUMENTS_REQUESTED'
+           )
+           ORDER BY created_at DESC
+           LIMIT 300`
+        );
+        return rows.map((r) => ({
+          resourceType: String(r.resource_type),
+          resourceId: String(r.resource_id),
+          action: String(r.action),
+          actorId: String(r.actor_id),
+          actorEmail: String(r.actor_email ?? ''),
+          note: typeof r.metadata?.note === 'string' ? r.metadata.note : '',
+          createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        }));
+      } catch {
+        return [];
+      }
     },
 
     async sourcing(project,actor,email,target,action,revision,note) {

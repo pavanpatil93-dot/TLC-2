@@ -162,7 +162,7 @@ export function rolePermissionsList(role: UserRole): string[] {
     case UserRole.OWNER:
       return ['Post Properties', 'Manage My Listings', 'Receive Property Enquiries'];
     case UserRole.DEVELOPER:
-      return ['Post Project Inventory', 'Manage Listings', 'Receive Enquiries'];
+      return ['Post Project Inventory', 'Manage My Projects & Listings', 'TLC Connect & Enquiries'];
     case UserRole.CLIENT:
       return ['Explore Properties & Projects', 'Shortlist Properties', 'Enquiries & Site Visits'];
     case UserRole.READ_ONLY:

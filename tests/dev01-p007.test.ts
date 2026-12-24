@@ -261,9 +261,9 @@ test('ADDITIVE_MIGRATION_MANIFEST matches supabase/migrations files 1:1 and audi
     { tlc_projects: [{ column: 'id', type: 'text' }] },
     new Set(['tlc_metrics.project_contacts', 'tlc_metrics.sourcing_requests'])
   );
-  assert.equal(partialAudit.totalMigrations, 16);
+  assert.equal(partialAudit.totalMigrations, ADDITIVE_MIGRATION_MANIFEST.length);
   assert.equal(partialAudit.appliedCount, 2);
-  assert.equal(partialAudit.pendingCount, 14);
+  assert.equal(partialAudit.pendingCount, ADDITIVE_MIGRATION_MANIFEST.length - 2);
   assert.equal(partialAudit.migrations[2].file, '20261218220500_project_governance_audit.sql');
   assert.equal(partialAudit.migrations[2].applied, false);
   assert.deepEqual(partialAudit.migrations[2].tablesMissing, ['public.project_governance_audit']);
@@ -272,11 +272,12 @@ test('ADDITIVE_MIGRATION_MANIFEST matches supabase/migrations files 1:1 and audi
   // Full migration parity with missing RLS detected on #15
   const fullTables = new Set<string>(['public.tlc_projects']);
   const fullRls = new Set<string>();
-  const projectCols: Array<{ column: string; type: string }> = [];
+  const tableCols: Record<string, Array<{ column: string; type: string }>> = {};
   for (const m of ADDITIVE_MIGRATION_MANIFEST) {
     for (const t of m.requiredTables) fullTables.add(`${t.schema}.${t.table}`);
     for (const c of m.requiredColumns ?? []) {
-      if (c.table === 'tlc_projects') projectCols.push({ column: c.column, type: 'text' });
+      tableCols[c.table] = tableCols[c.table] ?? [];
+      tableCols[c.table].push({ column: c.column, type: 'text' });
     }
     for (const r of m.rlsTables ?? []) {
       if (m.order !== 15) fullRls.add(`${r.schema}.${r.table}`);
@@ -284,10 +285,10 @@ test('ADDITIVE_MIGRATION_MANIFEST matches supabase/migrations files 1:1 and audi
   }
   const missingRlsAudit = evaluateAdditiveMigrationAudit(
     fullTables,
-    { tlc_projects: projectCols },
+    tableCols,
     fullRls
   );
-  assert.equal(missingRlsAudit.appliedCount, 15);
+  assert.equal(missingRlsAudit.appliedCount, ADDITIVE_MIGRATION_MANIFEST.length - 1);
   assert.equal(missingRlsAudit.pendingCount, 1);
   assert.deepEqual(missingRlsAudit.migrations[14].rlsMissing, [
     'public.tlc_residential_exchange_aggregates',

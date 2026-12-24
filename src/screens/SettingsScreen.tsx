@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCircle2, Download, FileQuestion, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
 import { AccountStatus, UserRole } from '../types/tlc';
 import { AdminManagedUserRecord, apiRequest, tlcApi } from '../lib/apiClient';
+import { AdminDeveloperSalesApprovalsPanel } from '../components/AdminDeveloperSalesApprovalsPanel';
 import { useTlcStore } from '../store/useTlcStore';
 import { canApprovePublish, canRevealConfidentialPhones, canSubmitUpload, isInternalStaffRole } from '../utils/permissions';
 
@@ -369,6 +370,14 @@ export const SettingsScreen: React.FC = () => {
           <label className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={!canSetPhonePreference} checked={canSetPhonePreference && settings.revealConfidentialPhones} onChange={e => updateSettings({ revealConfidentialPhones: e.target.checked })} className="accent-[#E96932]" /> Show full contacts where already permitted</label>
         </div>
       </section>
+      {canManage && (
+        <AdminDeveloperSalesApprovalsPanel
+          onApprovalsUpdated={() => {
+            setDirectory(null);
+            setReload((n) => n + 1);
+          }}
+        />
+      )}
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-base font-semibold">User accounts &amp; verification approvals</h3><p className="text-[#646D72] dark:text-[#9AA3A8]">Approve, reject, or request documents from Broker and Developer accounts.</p></div>{canReadDirectory && <button type="button" disabled={busy} onClick={() => { setDirectory(null); setReload(n => n + 1); }} className={actionClass}><RefreshCw className="w-4 h-4" /> Refresh accounts</button>}</div>
         {!canReadDirectory ? <p>Account directory unavailable for this role or session.</p> : error ? <p role="alert" className="text-[#B84514] dark:text-[#F48A5D]">{error}</p> : !rows ? <p role="status">Loading account directory…</p> : <>

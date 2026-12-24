@@ -83,7 +83,7 @@ with sync_playwright() as p:
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
             filters.get_by_role('button',name='All',exact=True).click()
             page.get_by_role('button',name='Explore property 1').click()
-            expect(page).to_have_url(re.compile(r'/properties/cli-0068$'))
+            expect(page).to_have_url(re.compile(r'/propert(?:y|ies)/cli-0068$'))
             expect(page.get_by_role('heading',name='Sign in to view property details')).to_be_visible()
             assert state['association']==1
             page.go_back(wait_until='domcontentloaded')

@@ -109,7 +109,36 @@ function matchesRequirement(property: PropertyItem, req: BrokerRequirement): boo
     fitsRecordedRange(primaryAmountForProperty(property), req.budgetMin, req.budgetMax);
 }
 
-export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
+export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = (props) => {
+  const { activeAccount, enquiries, setRoute } = useTlcStore();
+
+  if (activeAccount.role === UserRole.DEVELOPER) {
+    if (activeAccount.status === 'Suspended') {
+      return (
+        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-3">
+          <AlertTriangle className="w-6 h-6 text-[#D97706] mx-auto" />
+          <h2 className="text-base font-bold">TLC CONNECT — Account Suspended</h2>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
+            Your Developer account access is currently suspended. Contact TLC Admin for assistance.
+          </p>
+        </div>
+      );
+    }
+    return (
+      <DeveloperTlcConnectView
+        activeAccountId={activeAccount.id}
+        accountStatus={activeAccount.status}
+        enquiriesCount={enquiries.length}
+        onOpenEnquiries={() => setRoute('enquiries')}
+        onOpenMyProjects={() => setRoute('project-admin')}
+      />
+    );
+  }
+
+  return <BrokerAdminTlcConnectScreen {...props} />;
+};
+
+const BrokerAdminTlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   onOpenProperty,
   onShareProperties,
 }) => {
@@ -132,7 +161,6 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   } = useTlcStore();
 
   const isAdmin = canManageBrokerNetwork(activeAccount.role);
-  const isDeveloper = activeAccount.role === UserRole.DEVELOPER && activeAccount.status !== 'Suspended';
   const canAccess = canAccessTlcConnect(activeAccount.role, activeAccount.status);
 
   const [activeTab, setActiveTab] = useState<ConnectTab>('properties');
@@ -182,26 +210,15 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const [csvImportSheet, setCsvImportSheet] = useState<BrokerDirectorySheet>('Commercial Brokers');
 
-  // Access guard (Developers see their own TLC Connect workspace using authorized developer APIs)
-  if (isDeveloper) {
-    return (
-      <DeveloperTlcConnectView
-        activeAccountId={activeAccount.id}
-        enquiriesCount={enquiries.length}
-        onOpenEnquiries={() => setRoute('enquiries')}
-      />
-    );
-  }
-
   if (!canAccess) {
     return (
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-3">
         <AlertTriangle className="w-6 h-6 text-[#D97706] mx-auto" />
-        <h2 className="text-base font-bold">TLC CONNECT — Registered Brokers &amp; Admins Only</h2>
+        <h2 className="text-base font-bold">TLC CONNECT — Registered Brokers, Developers &amp; Admins Only</h2>
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
           {activeAccount.status === 'Suspended'
             ? 'Your account access is currently suspended. Contact TLC Admin for assistance.'
-            : 'Sign in with an active Broker or TLC Admin account to access the broker directory, co-brokerage inventory, and active client requirements.'}
+            : 'Sign in with an active Broker, Developer, or TLC Admin account to access TLC Connect.'}
         </p>
         <button
           type="button"
@@ -2122,48 +2139,118 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = ({
 
 interface DeveloperTlcConnectViewProps {
   activeAccountId: string;
+  accountStatus: string;
   enquiriesCount: number;
   onOpenEnquiries: () => void;
+  onOpenMyProjects: () => void;
 }
 
 const DeveloperTlcConnectView: React.FC<DeveloperTlcConnectViewProps> = ({
   activeAccountId,
+  accountStatus,
   enquiriesCount,
   onOpenEnquiries,
+  onOpenMyProjects,
 }) => {
   const { projects } = useTlcStore();
   const [assignedProjects, setAssignedProjects] = useState<DirectoryProject[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(accountStatus === 'Active');
   const [selectedProjectId, setSelectedProjectId] = useState('');
 
   React.useEffect(() => {
+    if (accountStatus !== 'Active') {
+      setLoadingProjects(false);
+      return;
+    }
     let cancelled = false;
-    void tlcApi.getAssignedProjects().then((res) => {
-      if (cancelled || !res.ok || !Array.isArray(res.data?.projects)) return;
-      setAssignedProjects(res.data.projects);
-      if (res.data.projects.length > 0) {
-        setSelectedProjectId((prev) => prev || res.data!.projects[0].id);
-      }
-    });
+    setLoadingProjects(true);
+    void tlcApi
+      .getAssignedProjects()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && Array.isArray(res.data?.projects)) {
+          setAssignedProjects(res.data.projects);
+          if (res.data.projects.length > 0) {
+            setSelectedProjectId((prev) =>
+              prev && res.data!.projects.some((p) => p.id === prev) ? prev : res.data!.projects[0].id
+            );
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingProjects(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [activeAccountId]);
+  }, [activeAccountId, accountStatus]);
 
   const associatedProjects = useMemo(() => {
-    if (assignedProjects.length > 0) return assignedProjects;
-    return projects.filter((p) => {
+    const byId = new Map<string, DirectoryProject>();
+    for (const p of assignedProjects) byId.set(p.id, p);
+    for (const p of projects) {
       const candidate = p as DirectoryProject & { submittedById?: string; developerId?: string };
-      return (
+      if (
         (Array.isArray(candidate.authorizedAccountIds) &&
           candidate.authorizedAccountIds.includes(activeAccountId)) ||
         candidate.submittedById === activeAccountId ||
         candidate.developerId === activeAccountId
-      );
-    });
+      ) {
+        if (!byId.has(p.id)) byId.set(p.id, p);
+      }
+    }
+    return Array.from(byId.values());
   }, [assignedProjects, projects, activeAccountId]);
+
+  if (accountStatus === 'Pending Approval') {
+    return (
+      <div className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-[#2A2112] p-5 space-y-3">
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle className="w-5 h-5 text-amber-700 dark:text-[#FCD34D] shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-amber-950 dark:text-[#FDE68A]">
+              TLC Connect — Pending Super Admin Approval
+            </h2>
+            <p className="text-xs text-amber-900 dark:text-[#FCD34D]">
+              Your Developer account is awaiting TLC Super Admin verification. Once approved, full TLC Connect CP empanelment, brokerage offers, and client registration terms will activate immediately.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={onOpenMyProjects}
+            className="min-h-10 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619]"
+          >
+            Open My Projects
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
+      {!loadingProjects && associatedProjects.length === 0 && (
+        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              No approved commercial projects linked yet
+            </div>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              Claim an existing Pune commercial building or add your project under My Projects to publish CP offers and manage empanelment requests.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenMyProjects}
+            className="min-h-10 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] whitespace-nowrap"
+          >
+            Go to My Projects
+          </button>
+        </div>
+      )}
+
       <DeveloperPartnerPortalPanel
         mode="tlc-connect"
         associatedProjects={associatedProjects}
