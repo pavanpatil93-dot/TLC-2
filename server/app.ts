@@ -1,4 +1,5 @@
 import { createAdminRevenueRouter, postgresRevenueTargets } from './adminRevenue.js';
+import { resolveCommercialAssetCategory } from '../src/utils/commercialCategories.js';
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
@@ -12,6 +13,8 @@ import { createDeveloperPortalRouter, createInMemoryDeveloperPortalStore } from 
 import { createPostgresDeveloperPortalStore } from './developerPortalPostgres.js';
 import { createWhatsAppCommRouter, createInMemoryWhatsAppCommStore } from './whatsappCommRoute.js';
 import { createPostgresWhatsAppCommStore } from './whatsappCommPostgres.js';
+import { createBrokerCollaborationRouter, createInMemoryBrokerCollaborationStore } from './brokerCollaborationRoute.js';
+import { createPostgresBrokerCollaborationStore } from './brokerCollaborationPostgres.js';
 import { evaluateBrokerListingQuota, isCountableActiveBrokerListing } from './brokerQuota.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
@@ -24,7 +27,7 @@ import { databasePublicRowsWithHistoricalRecovery } from './historicalRecoveryPu
 import { databasePublicationEnabled, databaseProjectAuthorityEnabled, databasePublicEligible, databasePublicationReady, databasePublicRows, stampDatabaseApproval, clearDatabaseApproval } from './databasePublication.js';
 import { unitSpecificationFields, specificationStates, legalEvidenceStates, legalSpecificationField } from '../src/utils/operationalSpecificationFields.js';
 import { approvedRecord, validSource, parseProjectDraft, projectDraftDuplicate, isPrivateProjectDraft } from './projectDraft.js';
-import { directoryProjects, directoryMedia, projectDirectoryMedia } from './publicDirectory.js';
+import { directoryProjects, directoryMedia, projectDirectoryMedia, overlayStoredProjectGovernance } from './publicDirectory.js';
 import { mountCandidate, type CandidateAuthority } from './superAdminCandidate.js';
 import { createSuperAdminRuntime } from './superAdminRuntime.js';
 import { confirmRegistrationProfile } from './authRegistration.js';
@@ -45,6 +48,7 @@ import { createPostgresShortsService, ShortsServiceError } from './tlcShortsPost
 import type { OperationalSourceReader } from './superAdminOperationalAssembler.js';
 import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } from './enquiryStatus.js';
 import { canSubmitEnquiry, validEnquiryInput } from './enquiryIngressPolicy.js';
+import { resolveDeskEnquiryTarget } from '../src/utils/deskEnquiryTargets.js';
 import { canReceivePartnerLead, enquiryRetryIdentity, validRetryKey, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { createPartnerOffer, deliveryFromOffer, StalePartnerConsent } from './enquiryPartnerOffer.js';
 import { validateProjectShortlist } from './projectShortlist.js';
@@ -80,6 +84,7 @@ import {
   getSafeIntegrationStatus,
   inspectDatabaseEnvDiagnosticsSafe,
   OFFICIAL_TLC_WHATSAPP_NUMBER,
+  resolveSafeReleaseCommit,
   ServerRuntimeConfig,
 } from './config.js';
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
@@ -89,7 +94,8 @@ import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
 import { bindPropertyMedia } from './propertyMediaBinding.js';
-import { sanitizeNonAdminPropertyPayload } from './superAdminSubmissionPolicy.js';
+import { sanitizeNonAdminPropertyPayload, validatePhotoCountLimit } from './superAdminSubmissionPolicy.js';
+import { MAX_PROPERTY_PHOTOS, evaluateSubmissionCompleteness, isClosedOrArchived } from '../src/utils/calculations.js';
 import { validateCommercialTerms } from './propertyTermsPolicy.js';
 import { detectDuplicatePropertyListing } from './propertyDuplicatePolicy.js';
 import { applyServerProjectInheritance } from '../src/utils/projectInheritance.js';
@@ -433,9 +439,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       }
     }
 
+    const releaseCommit = resolveSafeReleaseCommit();
     res.json({
       ok: true,
       service: 'the-leasing-company-api',
+      releaseCommit,
       timestamp: new Date().toISOString(),
       integrations: {
         ...getSafeIntegrationStatus(config),
@@ -455,8 +463,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/schema-status',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Database schema diagnostics are restricted to authorized TLC Admins.'
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Database schema diagnostics are restricted to authorized active TLC Admins.'
     ),
     async (_req, res) => {
       try {
@@ -471,8 +479,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/dashboard-summary',
     requirePermission(
-      (p) => isStaffRole(p.role),
-      'Admin operations dashboard summary is restricted to authorized TLC staff.'
+      (p) => p.status === 'Active' && isStaffRole(p.role),
+      'Admin operations dashboard summary is restricted to authorized active TLC staff.'
     ),
     async (_req, res) => {
       try {
@@ -526,8 +534,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/users',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'User account management is restricted to authorized TLC Admins and Managers.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'User account management is restricted to active authorized TLC Admins and Managers.'
     ),
     async (_req, res) => {
       try {
@@ -1415,6 +1423,21 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           });
           return;
         }
+        if (payload.propertyType !== undefined || (req.get('X-TLC-Enforce-Completeness') === '1' && payload.approvalStatus !== 'Draft')) {
+          if (typeof payload.propertyType !== 'string') {
+            res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+            return;
+          }
+          const trimmedType = payload.propertyType.trim();
+          if (trimmedType || payload.approvalStatus !== 'Draft') {
+            const normalizedCategory = resolveCommercialAssetCategory(trimmedType);
+            if (!normalizedCategory) {
+              res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+              return;
+            }
+            payload.propertyType = normalizedCategory;
+          }
+        }
 
         const isAdmin = isApprovalRole(principal.role);
         if (isAdmin && payload.priceMode !== undefined && !['public','on-request'].includes(payload.priceMode)) {
@@ -1439,6 +1462,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const clean=sanitizeNonAdminPropertyPayload(payload,{mode:'create',propertyId:generatedId,propertyCode:generatedCode,actorName:principal.name,actorRole:principal.role,today});
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid submission field.',field:clean.field});return;}
           payload=clean.patch;
+        }
+        if (!validatePhotoCountLimit(payload.mediaItems)) {
+          res.status(400).json({
+            ok: false,
+            code: 'MAX_PHOTOS_EXCEEDED',
+            field: 'mediaItems',
+            message: `A property listing can include at most ${MAX_PROPERTY_PHOTOS} photos.`,
+          });
+          return;
         }
         const termsCheck = validateCommercialTerms(payload as Record<string, unknown>);
         if (!termsCheck.ok) {
@@ -1499,6 +1531,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const mapped = bindPropertyMedia(sanitizedItem.mediaItems, sanitizedItem, principal, undefined, req.body?.propertyCode);
           if (!mapped) {res.status(422).json({ok:false,code:'MEDIA_IDENTITY_REVIEW_REQUIRED',message:'Review photo ownership, scope and sharing approval.'});return;}
           sanitizedItem.mediaItems = mapped;
+        }
+        if (req.get('X-TLC-Enforce-Completeness') === '1' && sanitizedItem.approvalStatus !== 'Draft') {
+          const completeness = evaluateSubmissionCompleteness(sanitizedItem);
+          if (!completeness.ok) {
+            res.status(422).json({
+              ok: false,
+              code: 'COMPLETENESS_BELOW_THRESHOLD',
+              completenessPercent: completeness.percent,
+              minPercent: completeness.minPercent,
+              missingFields: completeness.missingFields,
+              message: `Complete at least ${completeness.minPercent}% of applicable listing details before submitting (currently ${completeness.percent}%).`,
+            });
+            return;
+          }
         }
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(sanitizedItem))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
@@ -1616,7 +1662,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         let patch = { ...(req.body ?? {}) } as Partial<PropertyItem>;
-        if ((patch.id !== undefined && patch.id !== existing.id) || (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) || (patch.projectId !== undefined && patch.projectId !== existing.projectId)) {
+        // A never-published, unlinked draft may select its first verified commercial project.
+        const firstDraftProjectId =
+          databaseAuthority &&
+          !existing.projectId &&
+          existing.archiveStatus !== ArchiveStatus.ARCHIVED &&
+          !existing.databasePublicationApprovedAt &&
+          existing.approvalStatus === 'Draft' &&
+          typeof patch.projectId === 'string' &&
+          patch.projectId.trim()
+            ? patch.projectId.trim()
+            : undefined;
+        if (
+          (patch.id !== undefined && patch.id !== existing.id) ||
+          (patch.propertyCode !== undefined && patch.propertyCode !== existing.propertyCode) ||
+          (patch.projectId !== undefined && patch.projectId !== existing.projectId && !firstDraftProjectId)
+        ) {
           res.status(409).json({ok:false,message:'Canonical property identity and project mapping require dedicated review.'});return;
         }
         if (isAdmin && patch.priceMode !== undefined && !['public','on-request'].includes(patch.priceMode)) {
@@ -1642,10 +1703,50 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             (patch.tab!==undefined && patch.tab!==existing.tab) || (patch.transactionType!==undefined && patch.transactionType!==existing.transactionType)) {
           res.status(409).json({ok:false,message:'Commercial portfolio and transaction identity require dedicated review.'});return;
         }
+        let saveAsDraft = false;
         if (!isAdmin) {
           const clean=sanitizeNonAdminPropertyPayload(patch,{mode:'patch',existing,propertyId:existing.id,propertyCode:existing.propertyCode,actorName:principal.name,actorRole:principal.role,today});
           if(!clean.ok){res.status(400).json({ok:false,message:'Invalid edit field.',field:clean.field});return;}
+          saveAsDraft = existing.approvalStatus === 'Draft' && clean.draftRequested;
           patch=clean.patch;
+        }
+        if (firstDraftProjectId) {
+          const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+          const candidateName = patch.projectName ?? existing.projectName;
+          const candidateLoc = patch.location ?? existing.location;
+          const matches = (await db.listProjects()).filter(p => p.id === firstDraftProjectId &&
+            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const project = matches.length === 1 ? matches[0] : null;
+          if (!project || norm(project.officialName) !== norm(candidateName) ||
+              !norm(project.locality) || norm(project.locality) !== norm(candidateLoc)) {
+            res.status(409).json({ok:false,code:'PROJECT_MAPPING_REVIEW_REQUIRED',message:'The selected project and building/location do not match the active commercial directory. Review your selection.'});return;
+          }
+          patch = applyServerProjectInheritance({ ...patch, projectId: project.id }, project);
+        }
+        if (Object.hasOwn(patch, 'propertyType') && patch.propertyType !== undefined) {
+          if (typeof patch.propertyType !== 'string') {
+            res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+            return;
+          }
+          const trimmedType = patch.propertyType.trim();
+          const stayingDraft = isAdmin ? (patch.approvalStatus ?? existing.approvalStatus) === 'Draft' : saveAsDraft;
+          if (trimmedType || !stayingDraft) {
+            const normalizedCategory = resolveCommercialAssetCategory(trimmedType);
+            if (!normalizedCategory) {
+              res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
+              return;
+            }
+            patch.propertyType = normalizedCategory;
+          }
+        }
+        if (!validatePhotoCountLimit(patch.mediaItems)) {
+          res.status(400).json({
+            ok: false,
+            code: 'MAX_PHOTOS_EXCEEDED',
+            field: 'mediaItems',
+            message: `A property listing can include at most ${MAX_PROPERTY_PHOTOS} photos.`,
+          });
+          return;
         }
         const patchTerms = validateCommercialTerms(patch as Record<string, unknown>, existing);
         if (!patchTerms.ok) {
@@ -1657,6 +1758,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const pricing=commercialFormPrice(patch,existing);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         patch={...patch,...pricing};
+        const isAvailabilityOnlyPatch =
+          patch.availabilityStatus !== undefined &&
+          Object.keys(patch).every((k) => k === 'availabilityStatus');
         let updated: PropertyItem;
         if (isAdmin) {
           const nextVerification = patch.verificationStatus ?? existing.verificationStatus;
@@ -1725,7 +1829,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             submittedByName: existing.submittedByName,
             submittedByRole: existing.submittedByRole,
             verificationStatus: availabilityOnly ? existing.verificationStatus : VerificationStatus.PENDING,
-            approvalStatus: availabilityOnly ? existing.approvalStatus : 'Pending Review',
+            approvalStatus: availabilityOnly ? existing.approvalStatus : saveAsDraft ? 'Draft' : 'Pending Review',
             lastUpdated: today,
           };
         }
@@ -1744,6 +1848,26 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const mapped = bindPropertyMedia(updated.mediaItems, updated, principal, existing.id, existing.propertyCode);
           if (!mapped) {res.status(422).json({ok:false,code:'MEDIA_IDENTITY_REVIEW_REQUIRED',message:'Review photo ownership, scope and sharing approval.'});return;}
           updated.mediaItems = mapped;
+        }
+        const closingOrArchiving = isClosedOrArchived(updated);
+        if (
+          req.get('X-TLC-Enforce-Completeness') === '1' &&
+          updated.approvalStatus !== 'Draft' &&
+          !closingOrArchiving &&
+          !isAvailabilityOnlyPatch
+        ) {
+          const completeness = evaluateSubmissionCompleteness(updated);
+          if (!completeness.ok) {
+            res.status(422).json({
+              ok: false,
+              code: 'COMPLETENESS_BELOW_THRESHOLD',
+              completenessPercent: completeness.percent,
+              minPercent: completeness.minPercent,
+              missingFields: completeness.missingFields,
+              message: `Complete at least ${completeness.minPercent}% of applicable listing details before submitting (currently ${completeness.percent}%).`,
+            });
+            return;
+          }
         }
         if (!isAdmin && !isVerifiedPublicAvailable(existing) && isVerifiedPublicAvailable(updated)) {
           updated.verificationStatus=VerificationStatus.PENDING;updated.approvalStatus='Pending Review';
@@ -1770,6 +1894,33 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (req.get('X-TLC-Publish') === '1' && (!isAdmin || !isVerifiedPublicAvailable(updated))) {
           res.status(422).json({ok:false,message:'Cannot go live. Check availability, archive status, source, price and area.'});
           return;
+        }
+        const identityEdited =
+          updated.unitNumber !== existing.unitNumber ||
+          updated.towerName !== existing.towerName ||
+          updated.floor !== existing.floor ||
+          updated.projectName !== existing.projectName ||
+          updated.location !== existing.location ||
+          updated.projectId !== existing.projectId;
+        if (
+          (databaseAuthority || req.get('X-TLC-Enforce-Duplicate-Check') === '1') &&
+          updated.approvalStatus !== 'Draft' &&
+          !closingOrArchiving &&
+          (existing.approvalStatus === 'Draft' || identityEdited) &&
+          typeof db.listProperties === 'function'
+        ) {
+          const duplicateMatches = detectDuplicatePropertyListing(updated, await db.listProperties());
+          const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
+          const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
+          if (unitDup && !adminConfirmedDistinct) {
+            res.status(409).json({
+              ok: false,
+              code: 'DUPLICATE_UNIT_LISTING',
+              message: 'An active commercial listing already exists for this project, unit, and transaction type.',
+              matches: duplicateMatches.filter((m) => m.severity === 'blocking'),
+            });
+            return;
+          }
         }
         if (
           principal.role === UserRole.BROKER &&
@@ -2468,16 +2619,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const live = await masterSheet.fetchActiveProjects(forceRefresh);
 
           const dbById = new Map(dbProjects.map((p) => [p.id, p]));
-          const liveWithGovernance = live.projects.map((lp) => {
-            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
-            if (!stored) return lp;
-            return {
-              ...lp,
-              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            } as DirectoryProject;
-          });
+          const liveWithGovernance = live.projects.map((lp) =>
+            overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+          );
           const customProjects = dbProjects.filter((p) => !p.id.startsWith('prj-'));
           const directory = (
             customProjects.length > 0
@@ -2581,8 +2725,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/central-media',
     requirePermission(
-      (p) => isStaffRole(p.role),
-      'Centralized Media Library governance is restricted to authorized TLC staff.'
+      (p) => p.status === 'Active' && isStaffRole(p.role),
+      'Centralized Media Library governance is restricted to active authorized TLC staff.'
     ),
     async (_req, res) => {
       try {
@@ -2697,8 +2841,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/central-media/:id',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can moderate or update Centralized Project Media.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active authorized TLC Admins and Managers can moderate or update Centralized Project Media.'
     ),
     async (req, res) => {
       try {
@@ -2712,6 +2856,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const patch = (req.body ?? {}) as Partial<PropertyMediaItem>;
+        if (
+          patch.approvalStatus !== undefined &&
+          !['Approved', 'Rejected', 'Pending Review'].includes(patch.approvalStatus)
+        ) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_APPROVAL_STATUS',
+            message: 'approvalStatus must be Approved, Rejected, or Pending Review.',
+          });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
         const nextCategory = (patch.category ?? existing.category) as MediaCategory;
         const nextScope = (patch.scope ?? existing.scope ?? suggestScopeForCategory(nextCategory)) as MediaScope;
@@ -2720,6 +2875,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           patch.approvedForPublic !== undefined
             ? Boolean(patch.approvedForPublic) && nextApproval === 'Approved'
             : nextApproval === 'Approved';
+        const nextProjectId =
+          patch.projectId !== undefined ? patch.projectId.trim() || undefined : existing.projectId;
+        if (nextApprovedForPublic && nextProjectId && nextProjectId.startsWith('TLC-PRJ-DRAFT-')) {
+          const draftProj =
+            typeof db.listProjects === 'function'
+              ? (await db.listProjects()).find((p) => p.id === nextProjectId)
+              : undefined;
+          if (!draftProj || resolveProjectPublicationState(draftProj) !== 'Published') {
+            res.status(409).json({
+              ok: false,
+              code: 'DRAFT_PROJECT_MEDIA_LOCKED',
+              message: 'Media cannot be approved for public display while linked to an unpublished private project draft.',
+            });
+            return;
+          }
+        }
 
         const updated: PropertyMediaItem = {
           ...existing,
@@ -2768,8 +2939,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/central-media/reorder',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can reorder Centralized Project Media.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active authorized TLC Admins and Managers can reorder Centralized Project Media.'
     ),
     async (req, res) => {
       try {
@@ -2801,8 +2972,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.delete(
     '/api/admin/central-media/:id',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can delete Centralized Project Media.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active authorized TLC Admins and Managers can delete Centralized Project Media.'
     ),
     async (req, res) => {
       try {
@@ -2886,16 +3057,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) {
           const dbById = new Map(dbStored.map((p) => [p.id, p]));
-          const mergedLive = live.projects.map((lp) => {
-            const stored = dbById.get(lp.id) as Record<string, unknown> | undefined;
-            if (!stored) return lp;
-            return {
-              ...lp,
-              ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-              ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-              ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            } as DirectoryProject;
-          });
+          const mergedLive = live.projects.map((lp) =>
+            overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+          );
           projects = [...mergedLive, ...dbStored.filter((p) => !p.id.startsWith('prj-'))];
         }
       }
@@ -3128,10 +3292,148 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const principal = req.principal!;
         const profiles = await db.listBrokerProfiles();
-        const projected = profiles
+        let projected = profiles
           .filter((p) => (principal.status === 'Active' && isApprovalRole(principal.role)) || p.claimedByAccountId === principal.id)
           .map((p) => projectBrokerProfile(p, principal));
-        res.json({ ok: true, count: projected.length, items: projected });
+
+        const q = String(req.query.q || '').trim().toLowerCase();
+        const segment = String(req.query.segment || '').trim();
+        const tier = String(req.query.tier || '').trim();
+        const verif = String(req.query.verificationStatus || '').trim();
+        if (q) {
+          projected = projected.filter((p) =>
+            p.name.toLowerCase().includes(q) ||
+            (p.company || '').toLowerCase().includes(q) ||
+            (p.phone || '').includes(q) ||
+            (p.reraNumber || '').toLowerCase().includes(q) ||
+            p.workingLocations.some((l) => l.toLowerCase().includes(q))
+          );
+        }
+        if (segment && segment !== 'All') {
+          projected = projected.filter((p) => p.segments.includes(segment as BrokerProfile['segments'][number]));
+        }
+        if (tier && tier !== 'All') {
+          projected = projected.filter((p) => p.betaPriorityTier === tier);
+        }
+        if (verif && verif !== 'All') {
+          projected = projected.filter((p) => p.verificationStatus === verif);
+        }
+        const totalMatched = projected.length;
+        const limitRaw = Number(req.query.limit);
+        const offsetRaw = Number(req.query.offset);
+        if (Number.isFinite(limitRaw) && limitRaw > 0) {
+          const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0;
+          projected = projected.slice(offset, offset + Math.min(Math.floor(limitRaw), 500));
+        }
+
+        res.json({ ok: true, count: projected.length, total: totalMatched, items: projected });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  // Safe self-service broker profile-claim request matched strictly by the caller's own verified mobile number.
+  // Never exposes other brokers' profiles or contact numbers, and never mutates live fields before Admin review.
+  app.post(
+    '/api/brokers/claim-self',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
+      'Only active registered Brokers or TLC Admins may submit a profile claim.'
+    ),
+    async (req, res) => {
+      try {
+        const principal = req.principal!;
+        const body = (req.body ?? {}) as {
+          phone?: string;
+          company?: string;
+          reraNumber?: string;
+          email?: string;
+          contactSharingEnabled?: boolean;
+          note?: string;
+        };
+        const principalPhone = String(principal.phone || '').replace(/\D/g, '').slice(-10);
+        if (!/^[6-9]\d{9}$/.test(principalPhone)) {
+          res.status(400).json({
+            ok: false,
+            code: 'VERIFIED_PHONE_REQUIRED',
+            message: 'A valid 10-digit Indian mobile number on your verified account is required to claim your profile.',
+          });
+          return;
+        }
+        const suppliedPhone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '').slice(-10) : '';
+        if (suppliedPhone && suppliedPhone !== principalPhone) {
+          res.status(403).json({
+            ok: false,
+            code: 'PHONE_MISMATCH',
+            message: 'Self-claim must match your own verified account mobile number.',
+          });
+          return;
+        }
+        const cleanPhone = principalPhone;
+        const profiles = await db.listBrokerProfiles();
+        const existing = profiles.find(
+          (p) => (p.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone ||
+                 (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === cleanPhone
+        );
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'No matching unclaimed broker profile was found for your account mobile number.' });
+          return;
+        }
+        if (existing.claimedByAccountId && existing.claimedByAccountId !== principal.id) {
+          res.status(409).json({ ok: false, message: 'This broker profile has already been claimed by another registered account.' });
+          return;
+        }
+        if (
+          existing.claimStatus === 'Pending Review' &&
+          existing.claimRequest?.accountId &&
+          existing.claimRequest.accountId !== principal.id
+        ) {
+          res.status(409).json({ ok: false, message: 'A claim request for this broker profile is already pending review.' });
+          return;
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const otpVerified = principal.authProvider === 'otp';
+        const updated: BrokerProfile = {
+          ...existing,
+          verificationStatus:
+            existing.verificationStatus === 'Verified' ? 'Verified' : 'Pending Verification',
+          claimStatus: 'Pending Review',
+          claimRequest: {
+            accountId: principal.id,
+            requesterName: principal.name,
+            requesterPhone: cleanPhone,
+            requesterEmail: body.email?.trim() || principal.email,
+            company: body.company?.trim() || existing.company || principal.company,
+            reraNumber: body.reraNumber?.trim() || existing.reraNumber || principal.reraNumber,
+            contactSharingEnabled:
+              body.contactSharingEnabled !== undefined
+                ? Boolean(body.contactSharingEnabled)
+                : existing.contactSharingEnabled,
+            note: body.note?.trim() || undefined,
+            otpVerified,
+            requestedAt: today,
+          },
+          updatedAt: today,
+        };
+        const saved = await db.upsertBrokerProfile(updated);
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'BROKER_SELF_CLAIM_REQUESTED',
+          resourceType: 'broker_profile',
+          resourceId: saved.id,
+          metadata: { otpVerified },
+        });
+        res.json({
+          ok: true,
+          profile: {
+            id: saved.id,
+            claimStatus: saved.claimStatus,
+            verificationStatus: saved.verificationStatus,
+          },
+        });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -3329,8 +3631,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/claim',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can approve or reject broker profile claims.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can approve or reject broker profile claims.'
     ),
     async (req, res) => {
       try {
@@ -3363,6 +3665,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                   existing.claimRequest?.requesterPhone?.replace(/\D/g, '').slice(-10) ||
                   existing.whatsappPhone,
                 email: existing.claimRequest?.requesterEmail?.trim() || existing.email,
+                contactSharingEnabled:
+                  typeof existing.claimRequest?.contactSharingEnabled === 'boolean'
+                    ? existing.claimRequest.contactSharingEnabled
+                    : existing.contactSharingEnabled,
                 claimedByAccountId:
                   existing.claimRequest?.accountId || existing.claimedByAccountId,
                 verificationStatus: 'Verified',
@@ -3377,7 +3683,6 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                 verificationStatus: existing.claimedByAccountId ? existing.verificationStatus : 'Unclaimed',
                 claimStatus: 'Rejected',
                 claimRequest: undefined,
-                bio: reason?.trim() ? existing.bio : existing.bio,
                 updatedAt: today,
               };
 
@@ -3389,7 +3694,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           action: decision === 'Approved' ? 'ADMIN_APPROVE_BROKER_CLAIM' : 'ADMIN_REJECT_BROKER_CLAIM',
           resourceType: 'broker_profile',
           resourceId: saved.id,
-          metadata: { decision, name: saved.name },
+          metadata: {
+            decision,
+            name: saved.name,
+            ...(decision === 'Rejected' && typeof reason === 'string' && reason.trim()
+              ? { reason: reason.trim().slice(0, 300) }
+              : {}),
+          },
         });
         res.json({ ok: true, profile: projectBrokerProfile(saved, principal) });
       } catch (err) {
@@ -3401,8 +3712,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/governance',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can update broker verification and governance controls.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can update broker verification and governance controls.'
     ),
     async (req, res) => {
       try {
@@ -3418,6 +3729,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           accessStatus?: BrokerProfile['accessStatus'];
           contactSharingEnabled?: boolean;
         };
+        const allowedVerification = new Set(['Verified', 'Pending Verification', 'Unclaimed', 'Suspended']);
+        const allowedAccess = new Set(['Active', 'Restricted', 'Suspended']);
+        if (patch.verificationStatus !== undefined && !allowedVerification.has(patch.verificationStatus)) {
+          res.status(400).json({ ok: false, code: 'INVALID_VERIFICATION_STATUS', message: 'Invalid broker verificationStatus.' });
+          return;
+        }
+        if (patch.accessStatus !== undefined && !allowedAccess.has(patch.accessStatus)) {
+          res.status(400).json({ ok: false, code: 'INVALID_ACCESS_STATUS', message: 'Invalid broker accessStatus.' });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
         const nextVerification = patch.verificationStatus ?? existing.verificationStatus;
         const updated: BrokerProfile = {
@@ -3428,8 +3749,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             patch.contactSharingEnabled !== undefined
               ? Boolean(patch.contactSharingEnabled)
               : existing.contactSharingEnabled,
-          verifiedAt: nextVerification === 'Verified' ? existing.verifiedAt || today : existing.verifiedAt,
-          verifiedBy: nextVerification === 'Verified' ? existing.verifiedBy || principal.name : existing.verifiedBy,
+          verifiedAt: nextVerification === 'Verified' ? existing.verifiedAt || today : undefined,
+          verifiedBy: nextVerification === 'Verified' ? existing.verifiedBy || principal.name : undefined,
           updatedAt: today,
         };
         const saved = await db.upsertBrokerProfile(updated);
@@ -3456,8 +3777,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/brokers/merge',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can merge duplicate broker profiles.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can merge duplicate broker profiles.'
     ),
     async (req, res) => {
       try {
@@ -3478,7 +3799,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Broker profile not found for merge.' });
           return;
         }
+        if (
+          primary.claimedByAccountId &&
+          dup.claimedByAccountId &&
+          primary.claimedByAccountId !== dup.claimedByAccountId
+        ) {
+          res.status(409).json({
+            ok: false,
+            code: 'CLAIM_CONFLICT',
+            message: 'Cannot merge two broker profiles claimed by different user accounts.',
+          });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
+        const adoptDupClaim = !primary.claimedByAccountId && Boolean(dup.claimedByAccountId);
         const merged: BrokerProfile = {
           ...primary,
           company: primary.company || dup.company,
@@ -3487,6 +3821,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           email: primary.email || dup.email,
           reraNumber: primary.reraNumber || dup.reraNumber,
           bio: primary.bio || dup.bio,
+          claimedByAccountId: primary.claimedByAccountId || dup.claimedByAccountId,
+          claimStatus: adoptDupClaim ? dup.claimStatus : primary.claimStatus,
+          verificationStatus:
+            primary.verificationStatus === 'Verified' || dup.verificationStatus === 'Verified'
+              ? 'Verified'
+              : adoptDupClaim
+                ? dup.verificationStatus
+                : primary.verificationStatus,
+          verifiedAt: primary.verifiedAt || dup.verifiedAt,
+          verifiedBy: primary.verifiedBy || dup.verifiedBy,
           segments: Array.from(new Set([...primary.segments, ...dup.segments])),
           workingLocations: Array.from(new Set([...primary.workingLocations, ...dup.workingLocations])),
           specializations: Array.from(new Set([...primary.specializations, ...dup.specializations])),
@@ -3514,13 +3858,27 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.delete(
     '/api/admin/brokers/:id',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can remove broker records.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can remove broker records.'
     ),
     async (req, res) => {
       try {
         const principal = req.principal!;
         const id = String(req.params.id || '').trim();
+        const existing = await db.getBrokerProfile(id);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Broker profile not found.' });
+          return;
+        }
+        const confirmClaimedDelete = req.query.confirmClaimedDelete === '1';
+        if ((existing.claimedByAccountId || existing.verificationStatus === 'Verified') && !confirmClaimedDelete) {
+          res.status(409).json({
+            ok: false,
+            code: 'CLAIMED_BROKER_DELETE_BLOCKED',
+            message: 'Claimed or verified broker profiles cannot be deleted without explicit confirmation (confirmClaimedDelete=1).',
+          });
+          return;
+        }
         const deleted = await db.deleteBrokerProfile(id);
         if (!deleted) {
           res.status(404).json({ ok: false, message: 'Broker profile not found.' });
@@ -3740,17 +4098,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         res.status(400).json({ ok: false, message: 'A property or project ID and message are required.' });
         return;
       }
-      const resolvedProperty = body.propertyId?.trim()
+      const deskTarget = body.propertyId?.trim()
+        ? resolveDeskEnquiryTarget(body.propertyId, body.propertyCode, body.location)
+        : null;
+      const resolvedProperty = !deskTarget && body.propertyId?.trim()
         ? await publicDb.getPropertyByIdOrCode(body.propertyId.trim())
         : null;
-      if (body.propertyId?.trim() && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
+      if (body.propertyId?.trim() && !deskTarget && (!resolvedProperty || !isVerifiedPublicAvailable(resolvedProperty))) {
         res.status(404).json({ ok: false, message: 'Property unavailable for enquiries.' });
         return;
       }
-      const resolvedProject = !resolvedProperty && body.projectId?.trim()
+      const resolvedProject = !deskTarget && !resolvedProperty && body.projectId?.trim()
         ? await currentEnquiryProject(body.projectId.trim())
         : null;
-      if (!resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
+      if (!deskTarget && !resolvedProperty && (!resolvedProject || resolvedProject.division !== 'Commercial')) {
         res.status(404).json({ ok: false, message: 'Project unavailable for enquiries.' });
         return;
       }
@@ -3776,11 +4137,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         contactConsentVersion: TLC_ENQUIRY_CONTACT_CONSENT_VERSION,
         id: `ENQ-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         kind: body.kind || 'Property Enquiry',
-        propertyId: resolvedProperty?.id,
-        propertyCode: resolvedProperty?.propertyCode,
+        propertyId: deskTarget?.propertyId ?? resolvedProperty?.id,
+        propertyCode: deskTarget?.propertyCode ?? resolvedProperty?.propertyCode,
         projectId: resolvedProperty?.projectId || resolvedProject?.id,
-        projectName: resolvedProperty?.projectName || resolvedProject?.officialName || '',
-        location: resolvedProperty?.location || resolvedProject?.locality || '',
+        projectName: deskTarget?.projectName ?? (resolvedProperty?.projectName || resolvedProject?.officialName || ''),
+        location: deskTarget?.location ?? (resolvedProperty?.location || resolvedProject?.locality || ''),
         requesterId: principal.id,
         requesterName: principal.name,
         requesterRole: principal.role,
@@ -4767,8 +5128,26 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
               ? (await masterSheet.fetchActiveProjects(false)).projects
               : [];
-          const all = [...sheetProjects, ...stored];
-          const found = all.find((p) => p.id === projectId);
+          const dbMatch = stored.find((p) => p.id === projectId) as
+            | (typeof stored[number] & { submittedById?: string; authorizedAccountIds?: string[] })
+            | undefined;
+          const sheetMatch = sheetProjects.find((p) => p.id === projectId);
+          const found = sheetMatch
+            ? dbMatch
+              ? {
+                  ...sheetMatch,
+                  ...(dbMatch.publicationState !== undefined ? { publicationState: dbMatch.publicationState } : {}),
+                  ...(dbMatch.developerStockStatus !== undefined
+                    ? { developerStockStatus: dbMatch.developerStockStatus }
+                    : {}),
+                  ...(dbMatch.developerId !== undefined ? { developerId: dbMatch.developerId } : {}),
+                  ...(dbMatch.submittedById !== undefined ? { submittedById: dbMatch.submittedById } : {}),
+                  ...(dbMatch.authorizedAccountIds !== undefined
+                    ? { authorizedAccountIds: dbMatch.authorizedAccountIds }
+                    : {}),
+                }
+              : sheetMatch
+            : (dbMatch ?? null);
           if (!found) return null;
           const [effective] = await db.applyProjectEdits([found]);
           const target = (effective || found) as typeof found & {
@@ -4780,6 +5159,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             officialName: target.officialName,
             division: target.division,
             developerStockStatus: target.developerStockStatus,
+            developerId: target.developerId,
+            publicationState: target.publicationState,
             submittedById: target.submittedById,
             authorizedAccountIds: target.authorizedAccountIds,
           };
@@ -4824,6 +5205,40 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: false,
         code: 'WHATSAPP_COMM_DB_REQUIRED',
         message: 'Persistent PostgreSQL CRM communication store is required in production.',
+      });
+    });
+  }
+
+  const brokerCollabStore = crmPgPool
+    ? createPostgresBrokerCollaborationStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryBrokerCollaborationStore();
+
+  if (brokerCollabStore) {
+    app.use(
+      '/api/broker-network',
+      createBrokerCollaborationRouter({
+        store: brokerCollabStore,
+        getPrincipal: (req) =>
+          req.principal
+            ? {
+                userId: req.principal.id,
+                name: req.principal.name,
+                company: req.principal.company,
+                role: req.principal.role,
+                status: req.principal.status,
+                tokenVerified: req.principal.tokenVerified,
+              }
+            : null,
+      }),
+    );
+  } else {
+    app.use('/api/broker-network', (_req, res) => {
+      res.status(503).json({
+        ok: false,
+        code: 'BROKER_COLLAB_DB_REQUIRED',
+        message: 'Persistent PostgreSQL broker collaboration store is required in production.',
       });
     });
   }

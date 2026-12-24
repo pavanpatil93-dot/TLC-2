@@ -23,6 +23,8 @@ import {
   UserRole,
 } from '../types/tlc';
 import {
+  calculateGrossYield,
+  calculateRateForBasis,
   formatIndianCurrency,
   formatNumber,
   formatRateForBasis,
@@ -30,6 +32,7 @@ import {
   isRentalTab,
   primaryAmountForProperty,
 } from '../utils/calculations';
+import { isPricePrivate } from '../utils/publicPrice';
 import { canAccessReverificationInventory } from '../utils/permissions';
 import {
   AREA_PRESETS,
@@ -50,6 +53,7 @@ import { PUBLIC_PAGE_SIZE, searchPageScope, sortPublicResults } from '../utils/p
 import { useBoundedPage } from '../utils/useBoundedPage';
 import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import { useTlcStore } from '../store/useTlcStore';
+import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import { PropertyCard } from '../components/PropertyCard';
 import { AdminCard } from '../components/AdminCard';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -57,6 +61,39 @@ import { WhatsAppIcon } from '../components/WhatsAppIcon';
 interface ExploreScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
   onShareProperties: (list: PropertyItem[]) => void;
+}
+
+const RECENT_SEARCH_KEY = 'tlc.explore.recentQueries';
+const MAX_RECENT_QUERIES = 5;
+
+function isSafeRecentQuery(raw: string): boolean {
+  const q = raw.trim();
+  if (q.length < 2 || q.length > 80) return false;
+  if (/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(q)) return false;
+  if (/(?:\+?91[\s-]*)?[6-9](?:[\s-]*\d){9}(?!\d)/.test(q)) return false;
+  return true;
+}
+
+function loadRecentQueries(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCH_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && isSafeRecentQuery(item))
+      .slice(0, MAX_RECENT_QUERIES);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentQueries(list: string[]) {
+  try {
+    window.localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(list.slice(0, MAX_RECENT_QUERIES)));
+  } catch {
+    /* Storage unavailable */
+  }
 }
 
 export const ExploreScreen: React.FC<ExploreScreenProps> = ({
@@ -91,6 +128,19 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const [publicType, setPublicType] = useState('All');
   const [staffType, setStaffType] = useState('All');
   const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
+  const [selectedProject, setSelectedProject] = useState('All');
+  const [maxBuiltUpPsf, setMaxBuiltUpPsf] = useState<number | null>(null);
+  const [buildingGradeFilter, setBuildingGradeFilter] = useState('All');
+  const [minWorkstations, setMinWorkstations] = useState<number | null>(null);
+  const [minYieldPercent, setMinYieldPercent] = useState<number | null>(null);
+  const [availabilityMode, setAvailabilityMode] = useState<'All' | 'AvailableOnly' | 'NegotiationOrHold'>('All');
+  const [minFrontageFt, setMinFrontageFt] = useState<number | null>(null);
+  const [minCeilingHeightFt, setMinCeilingHeightFt] = useState<number | null>(null);
+  const [minPowerLoadKw, setMinPowerLoadKw] = useState<number | null>(null);
+  const [parkingOnly, setParkingOnly] = useState(false);
+  const [recentQueries, setRecentQueries] = useState<string[]>(() =>
+    typeof window !== 'undefined' ? loadRecentQueries() : []
+  );
 
   const isStaff = isStaffSession && portalView === 'admin';
   const selectedType = isStaff ? staffType : publicType;
@@ -103,6 +153,35 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     catch{setSearchLinkStatus('Select and copy the filter link below.');}
   };
   const scopedProperties = useMemo(() => {const rows=discoveryRows(properties, isStaff);if(isStaff)return rows;const publicRows=new Set(rows);return uniqueShortlistInventory(properties).filter(p=>publicRows.has(p));}, [properties, isStaff]);
+  const projectFilterOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of scopedProperties) {
+      const name = p.projectName?.trim();
+      if (name) set.add(name);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [scopedProperties]);
+  const gradeFilterOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of scopedProperties) {
+      const grade = p.buildingGrade?.trim();
+      if (grade) set.add(grade);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [scopedProperties]);
+  useEffect(() => {
+    if (isStaff) return;
+    const trimmed = filter.query.trim();
+    if (!isSafeRecentQuery(trimmed)) return;
+    const timer = window.setTimeout(() => {
+      setRecentQueries((prev) => {
+        const next = [trimmed, ...prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase())].slice(0, MAX_RECENT_QUERIES);
+        saveRecentQueries(next);
+        return next;
+      });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [filter.query, isStaff]);
   const publicSearchIndex = useMemo(() => isStaff ? [] : buildPublicSearchIndex(scopedProperties, canonicalizeLocation, normalizeProjectKey), [scopedProperties, isStaff]);
   const publicScores = useMemo(() => scorePublicSearchIndex(filter.query, publicSearchIndex), [publicSearchIndex, filter.query]);
   const [dismissedSuggestionQuery, setDismissedSuggestionQuery] = useState<string | null>(null);
@@ -183,13 +262,19 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
       if (isStaff && filter.portfolio !== 'All' && p.portfolio !== filter.portfolio) return false;
       if (selectedType !== 'All') {
-        const pt = (p.propertyType || p.tab).toLowerCase();
+        const pt = `${p.propertyType || p.tab} ${p.subType || ''}`.toLowerCase();
         if (selectedType === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
+        if (selectedType === 'Coworking / Flex' && !/cowork|co.?work|managed\s*(?:office|workspace)|flex/.test(pt)) return false;
         if (selectedType === 'Shop' && (!/shop|retail/.test(pt) || /showroom/.test(pt))) return false;
         if (selectedType === 'Showroom' && !/showroom/.test(pt)) return false;
         if (selectedType === 'Commercial Building' && !/building|\bbts\b/.test(pt)) return false;
         if (selectedType === 'Land / Plot' && !/land|plot/.test(pt)) return false;
-        if (selectedType === 'Warehouse' && !/warehouse|industrial|godown/.test(pt)) return false;
+        if (selectedType === 'Warehouse' && !/warehouse|industrial|godown|logistics/.test(pt)) return false;
+        if (selectedType === 'Industrial' && !/industrial|factory|manufacturing|gala|shed/.test(pt)) return false;
+        if (selectedType === 'Hospitality' && !/hospitality|hotel|resort/.test(pt)) return false;
+        if (selectedType === 'Food & Beverage' && !/food|beverage|f&b|restaurant|cafe/.test(pt)) return false;
+        if (selectedType === 'Healthcare' && !/healthcare|wellness|clinic|hospital/.test(pt)) return false;
+        if (selectedType === 'Education' && !/education|institutional|school|college/.test(pt)) return false;
       }
       if (filter.tab !== 'All' && p.tab !== filter.tab) return false;
 
@@ -201,6 +286,49 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
       if (filter.furnishing !== 'All' && (filter.furnishing === FurnishingType.FURNISHED ? !['furnished','fully furnished','plug & play','plug and play'].includes((p.furnishing || '').toLowerCase()) : p.furnishing !== filter.furnishing)) return false;
       if (filter.availability !== 'All' && p.availabilityStatus !== filter.availability) return false;
+      if (!isStaff) {
+        if (availabilityMode === 'AvailableOnly' && p.availabilityStatus !== AvailabilityStatus.AVAILABLE) return false;
+        if (
+          availabilityMode === 'NegotiationOrHold' &&
+          p.availabilityStatus !== AvailabilityStatus.ON_HOLD &&
+          p.availabilityStatus !== AvailabilityStatus.UNDER_NEGOTIATION
+        ) {
+          return false;
+        }
+        if (selectedProject !== 'All' && p.projectName.trim() !== selectedProject) return false;
+        if (buildingGradeFilter !== 'All' && (p.buildingGrade || '').trim() !== buildingGradeFilter) return false;
+        if (minWorkstations != null && (!Number.isFinite(p.workstations) || (p.workstations ?? 0) < minWorkstations)) {
+          return false;
+        }
+        if (maxBuiltUpPsf != null) {
+          if (isPricePrivate(p)) return false;
+          const psf = calculateRateForBasis(p, AreaRateBasis.BUILT_UP);
+          if (psf == null || !Number.isFinite(psf) || psf <= 0 || psf > maxBuiltUpPsf) return false;
+        }
+        if (minYieldPercent != null) {
+          if (isPricePrivate(p) || p.tab !== InventoryTab.PRE_LEASED) return false;
+          const yieldVal =
+            p.rent && p.priceSale
+              ? calculateGrossYield(p.rent, p.priceSale)
+              : p.roiPercent;
+          if (yieldVal == null || !Number.isFinite(yieldVal) || yieldVal < minYieldPercent) {
+            return false;
+          }
+        }
+        if (minFrontageFt != null && (!Number.isFinite(p.frontageFt) || (p.frontageFt ?? 0) < minFrontageFt)) {
+          return false;
+        }
+        if (minCeilingHeightFt != null && (!Number.isFinite(p.ceilingHeightFt) || (p.ceilingHeightFt ?? 0) < minCeilingHeightFt)) {
+          return false;
+        }
+        if (minPowerLoadKw != null && (!Number.isFinite(p.powerLoadKw) || (p.powerLoadKw ?? 0) < minPowerLoadKw)) {
+          return false;
+        }
+        if (parkingOnly) {
+          const park = (p.parking || '').trim().toLowerCase();
+          if (!park || /^(?:-|no|none|nil|n\/?a)$/i.test(park)) return false;
+        }
+      }
 
       if (filter.locations.length > 0) {
         const locType = classifyLocationMatch(
@@ -270,9 +398,28 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     });
 
     return sorted;
-  }, [scopedProperties, filter, txMode, isStaff, canSeeReverification, privateResult, selectedType, publicScores]);
+  }, [
+    scopedProperties,
+    filter,
+    txMode,
+    isStaff,
+    canSeeReverification,
+    privateResult,
+    selectedType,
+    publicScores,
+    selectedProject,
+    maxBuiltUpPsf,
+    buildingGradeFilter,
+    minWorkstations,
+    minYieldPercent,
+    availabilityMode,
+    minFrontageFt,
+    minCeilingHeightFt,
+    minPowerLoadKw,
+    parkingOnly,
+  ]);
 
-  const pageScope=searchPageScope(filter,selectedType,txMode,viewMode,activeAccount.id+':'+(isStaff?'staff':'public'));
+  const pageScope=searchPageScope(filter,selectedType,txMode,viewMode,activeAccount.id+':'+(isStaff?'staff':'public'))+JSON.stringify([selectedProject,maxBuiltUpPsf,buildingGradeFilter,minWorkstations,minYieldPercent,availabilityMode,minFrontageFt,minCeilingHeightFt,minPowerLoadKw,parkingOnly]);
   const publicPage=useBoundedPage(isStaff?[]:filteredProperties,pageScope,PUBLIC_PAGE_SIZE);
   const displayedProperties=isStaff?filteredProperties:publicPage.items;
 
@@ -301,9 +448,77 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       ? SALE_BUDGET_PRESETS
       : LEASE_BUDGET_PRESETS;
 
+  const psfPresets =
+    txMode === 'Sale' ||
+    txMode === 'Pre-Leased' ||
+    filter.tab === InventoryTab.OFFICE_OUTRIGHT ||
+    filter.tab === InventoryTab.SHOP_OUTRIGHT ||
+    filter.tab === InventoryTab.PRE_LEASED
+      ? [
+          { label: 'Up to ₹12,000/sq.ft', value: 12000 },
+          { label: 'Up to ₹18,000/sq.ft', value: 18000 },
+          { label: 'Up to ₹25,000/sq.ft', value: 25000 },
+          { label: 'Up to ₹35,000/sq.ft', value: 35000 },
+        ]
+      : [
+          { label: 'Up to ₹75/sq.ft', value: 75 },
+          { label: 'Up to ₹100/sq.ft', value: 100 },
+          { label: 'Up to ₹150/sq.ft', value: 150 },
+          { label: 'Up to ₹250/sq.ft', value: 250 },
+        ];
+
+  const resetAllPublicFilters = () => {
+    setPublicType('All');
+    setTxMode('All');
+    setSelectedProject('All');
+    setMaxBuiltUpPsf(null);
+    setBuildingGradeFilter('All');
+    setMinWorkstations(null);
+    setMinYieldPercent(null);
+    setAvailabilityMode('All');
+    setMinFrontageFt(null);
+    setMinCeilingHeightFt(null);
+    setMinPowerLoadKw(null);
+    setParkingOnly(false);
+    resetFilter();
+    setFiltersExpanded(false);
+  };
+
   const primaryLocationValue = filter.locations.length === 1 ? filter.locations[0] : '';
+  const advancedPublicFiltersCount =
+    (filter.maxBudget !== null ? 1 : 0) +
+    (filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null ? 1 : 0) +
+    (selectedProject !== 'All' ? 1 : 0) +
+    (maxBuiltUpPsf !== null ? 1 : 0) +
+    (buildingGradeFilter !== 'All' ? 1 : 0) +
+    (minWorkstations !== null ? 1 : 0) +
+    (minYieldPercent !== null ? 1 : 0) +
+    (availabilityMode !== 'All' ? 1 : 0) +
+    (minFrontageFt !== null ? 1 : 0) +
+    (minCeilingHeightFt !== null ? 1 : 0) +
+    (minPowerLoadKw !== null ? 1 : 0) +
+    (parkingOnly ? 1 : 0);
 
   const chip = (selected:boolean) => `min-h-11 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${selected?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
+  const renderPropertyCards = (gridClassName: string) => (
+    <div className={gridClassName}>
+      {displayedProperties.map((p) => (
+        <PropertyCard
+          key={p.id}
+          property={p}
+          areaBasis={AreaRateBasis.BUILT_UP}
+          isCompared={compareIds.includes(p.id)}
+          isShortlisted={shortlistIds.includes(p.id)}
+          revealPhones={canRevealPhones}
+          onOpenDetail={() => onOpenProperty(p)}
+          onToggleCompare={() => toggleCompare(p.id)}
+          onToggleShortlist={() => toggleShortlist(p.id)}
+          onToggleFavorite={() => toggleFavorite(p.id)}
+          onShareWhatsApp={() => onShareProperties([p])}
+        />
+      ))}
+    </div>
+  );
   const advancedStaffFiltersActive = filter.verificationFilter !== 'All Active' || filter.tab !== 'All';
   return (
     <div className="space-y-3.5">
@@ -315,6 +530,34 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <Search className="w-5 h-5 ml-1 text-[#E96932] shrink-0"/>
             <input type="search" maxLength={160} value={filter.query} onChange={e=>{setDismissedSuggestionQuery(null);setFilter(f=>({...f,query:e.target.value}));}} onKeyDown={e=>{if(e.key==='Escape')setDismissedSuggestionQuery(filter.query);}} aria-label="Search commercial properties" placeholder="Search project or location" className="flex-1 min-w-0 bg-transparent p-2 text-base focus:outline-2 focus:outline-[#E96932] rounded-md"/>
           </div>
+          {!filter.query.trim() && recentQueries.length > 0 && (
+            <div role="group" aria-label="Recent searches" className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-[#646D72] dark:text-[#9AA3A8] font-medium">Recent:</span>
+              {recentQueries.map((rq) => (
+                <button
+                  key={rq}
+                  type="button"
+                  onClick={() => {
+                    setDismissedSuggestionQuery(null);
+                    setFilter((f) => ({ ...f, query: rq }));
+                  }}
+                  className="min-h-11 rounded-full border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1 text-xs font-medium text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                >
+                  {rq}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setRecentQueries([]);
+                  saveRecentQueries([]);
+                }}
+                className="min-h-11 px-2 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
+              >
+                Clear recent
+              </button>
+            </div>
+          )}
           {suggestions.length > 0 && <div role="group" aria-label="Project and location suggestions" className="space-y-1">
             <p className="text-xs font-semibold text-[#525A5F] dark:text-[#A5AEB4]">Search suggestions</p>
             <div className="flex flex-wrap gap-1.5">{suggestions.map(suggestion => <button key={suggestion.kind+':'+suggestion.label} type="button" className={chip(false)+' text-left'} onClick={()=>{setFilter(f=>({...f,query:suggestion.label}));setDismissedSuggestionQuery(suggestion.label);}}>
@@ -322,16 +565,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             </button>)}</div>
           </div>}
           <div className="grid gap-2 sm:gap-3 xl:grid-cols-[1.45fr_1fr_1.4fr]">
-            <div><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Property type</h2><div className="grid grid-cols-4 gap-1 sm:gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-0.5 items-center justify-center min-h-11 sm:min-h-14 !px-1 !py-1 !text-[11px] sm:!text-sm'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:'All'}));}}><Icon aria-hidden="true" className="w-4 h-4 sm:w-5 sm:h-5"/>{label}</button>)}</div><div className={`${filtersExpanded ? "flex" : "hidden sm:flex"} flex-wrap gap-1.5 mt-2`}>{['Commercial Building','Land / Plot','Warehouse'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:'All'}));}}>{label}</button>)}</div></div>
-            <div><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Transaction</h2><div className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:gap-1.5">{(['All','Lease','Sale','Pre-Leased'] as const).map(tx=><button key={tx} type="button" aria-pressed={(filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx} className={chip((filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx)+' !px-1 !text-[11px] sm:!px-3 sm:!text-sm'} onClick={()=>{setTxMode(tx);setFilter(f=>({...f,tab:'All',minBudget:null,maxBudget:null}));}}>{tx}</button>)}</div></div>
+            <div><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Property type</h2><div className="grid grid-cols-4 gap-1 sm:gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-0.5 items-center justify-center min-h-11 sm:min-h-14 !px-1 !py-1 !text-[11px] sm:!text-sm'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:'All'}));}}><Icon aria-hidden="true" className="w-4 h-4 sm:w-5 sm:h-5"/>{label}</button>)}</div><div className={`${filtersExpanded ? "flex" : "hidden sm:flex"} flex-wrap gap-1.5 mt-2`}>{['Coworking / Flex','Commercial Building','Land / Plot','Warehouse','Industrial','Hospitality','Food & Beverage','Healthcare','Education'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:'All'}));}}>{label}</button>)}</div></div>
+            <div><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Transaction</h2><div className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:gap-1.5">{(['All','Lease','Sale','Pre-Leased'] as const).map(tx=><button key={tx} type="button" aria-pressed={(filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx} className={chip((filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx)+' !px-1 !text-[11px] sm:!px-3 sm:!text-sm'} onClick={()=>{setTxMode(tx);setMaxBuiltUpPsf(null);if(tx!=='Pre-Leased')setMinYieldPercent(null);setFilter(f=>({...f,tab:'All',minBudget:null,maxBudget:null}));}}>{tx}</button>)}</div></div>
             <div className="min-w-0"><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Furnishing</h2><div role="group" aria-label="Furnishing" className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap">{(['All',...Object.values(FurnishingType)] as const).map(ft=><button key={ft} type="button" aria-pressed={filter.furnishing===ft} className={chip(filter.furnishing===ft)+' shrink-0 whitespace-nowrap'} onClick={()=>setFilter(f=>({...f,furnishing:ft}))}>{ft}</button>)}</div></div>
           </div>
           <div className="min-w-0 space-y-2 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2 sm:pt-3">
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <span id="explore-top-locations" className="text-xs font-semibold shrink-0">Top locations</span>
               <div className="flex flex-wrap items-center justify-end gap-1.5">
-                <button type="button" aria-expanded={filtersExpanded} aria-controls="explore-advanced-filters" className={chip(filtersExpanded)+' inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap'} onClick={()=>setFiltersExpanded(v=>!v)}><Filter className="w-4 h-4 shrink-0"/>More filters</button>
-                <button type="button" className="min-h-11 px-2 text-xs sm:text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]" onClick={()=>{setPublicType('All');setTxMode('All');resetFilter();setFiltersExpanded(false);}}>Clear all</button>
+                <button type="button" aria-expanded={filtersExpanded} aria-controls="explore-advanced-filters" className={chip(filtersExpanded || advancedPublicFiltersCount > 0)+' inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap'} onClick={()=>setFiltersExpanded(v=>!v)}><Filter className="w-4 h-4 shrink-0"/>More filters{advancedPublicFiltersCount > 0 ? ` (${advancedPublicFiltersCount})` : ''}</button>
+                <button type="button" className="min-h-11 px-2 text-xs sm:text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]" onClick={resetAllPublicFilters}>Clear all</button>
               </div>
             </div>
             <div role="group" aria-labelledby="explore-top-locations" className="flex w-full min-w-0 max-w-full gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -339,40 +582,219 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               {CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0 whitespace-nowrap'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}
             </div>
           </div>
-          {(txMode !== 'All' || publicType !== 'All' || filter.locations.length > 0 || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
+          {(filter.query.trim() !== '' || txMode !== 'All' || publicType !== 'All' || filter.furnishing !== 'All' || filter.locations.length > 0 || (filter.locations.length > 0 && filter.includeNearby) || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || selectedProject !== 'All' || maxBuiltUpPsf !== null || buildingGradeFilter !== 'All' || minWorkstations !== null || minYieldPercent !== null || availabilityMode !== 'All' || minFrontageFt !== null || minCeilingHeightFt !== null || minPowerLoadKw !== null || parkingOnly) && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2" aria-label="Active filters">
               <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Active:</span>
+              {filter.query.trim() !== '' && (
+                <button type="button" aria-label="Clear search text" onClick={() => { setDismissedSuggestionQuery(null); setFilter(f => ({ ...f, query: '' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  &ldquo;{filter.query.trim()}&rdquo; <span aria-hidden="true">×</span>
+                </button>
+              )}
               {txMode !== 'All' && (
-                <button type="button" aria-label={`Remove ${txMode} filter`} onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label={`Remove ${txMode} filter`} onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {txMode} <span aria-hidden="true">×</span>
                 </button>
               )}
               {publicType !== 'All' && (
-                <button type="button" aria-label={`Remove ${publicType} filter`} onClick={() => { setPublicType('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label={`Remove ${publicType} filter`} onClick={() => { setPublicType('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {publicType} <span aria-hidden="true">×</span>
                 </button>
               )}
+              {filter.furnishing !== 'All' && (
+                <button type="button" aria-label={`Remove ${filter.furnishing} furnishing filter`} onClick={() => setFilter(f => ({ ...f, furnishing: 'All' }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {filter.furnishing} <span aria-hidden="true">×</span>
+                </button>
+              )}
               {filter.locations.map((loc) => (
-                <button key={loc} type="button" aria-label={`Remove ${loc} location filter`} onClick={() => toggleLocation(loc)} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button key={loc} type="button" aria-label={`Remove ${loc} location filter`} onClick={() => toggleLocation(loc)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   {loc} <span aria-hidden="true">×</span>
                 </button>
               ))}
+              {filter.locations.length > 0 && filter.includeNearby && (
+                <button type="button" aria-label="Disable nearby location belts" onClick={() => setFilter(f => ({ ...f, includeNearby: false }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  Nearby belts <span aria-hidden="true">×</span>
+                </button>
+              )}
               {filter.maxBudget !== null && (
-                <button type="button" aria-label="Remove budget cap filter" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label="Remove budget cap filter" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   Budget cap <span aria-hidden="true">×</span>
                 </button>
               )}
               {(filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
-                <button type="button" aria-label="Remove area filter" onClick={() => setFilter(f => ({ ...f, minAreaSqFt: null, maxAreaSqFt: null }))} className="inline-flex items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                <button type="button" aria-label="Remove area filter" onClick={() => setFilter(f => ({ ...f, minAreaSqFt: null, maxAreaSqFt: null }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
                   Area filter <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {selectedProject !== 'All' && (
+                <button type="button" aria-label={`Remove ${selectedProject} project filter`} onClick={() => setSelectedProject('All')} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {selectedProject} <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {maxBuiltUpPsf !== null && (
+                <button type="button" aria-label="Remove built-up rate filter" onClick={() => setMaxBuiltUpPsf(null)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  ≤ ₹{formatNumber(maxBuiltUpPsf)}/sq.ft <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {buildingGradeFilter !== 'All' && (
+                <button type="button" aria-label={`Remove ${buildingGradeFilter} grade filter`} onClick={() => setBuildingGradeFilter('All')} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {buildingGradeFilter} <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {minWorkstations !== null && (
+                <button type="button" aria-label="Remove minimum workstations filter" onClick={() => setMinWorkstations(null)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {minWorkstations}+ seats <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {minYieldPercent !== null && (
+                <button type="button" aria-label="Remove minimum yield filter" onClick={() => setMinYieldPercent(null)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {minYieldPercent}%+ yield <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {availabilityMode !== 'All' && (
+                <button type="button" aria-label="Remove availability filter" onClick={() => setAvailabilityMode('All')} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {availabilityMode === 'AvailableOnly' ? 'Available only' : 'On Hold / Negotiation'} <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {minFrontageFt !== null && (
+                <button type="button" aria-label="Remove minimum frontage filter" onClick={() => setMinFrontageFt(null)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {minFrontageFt}+ ft frontage <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {minCeilingHeightFt !== null && (
+                <button type="button" aria-label="Remove minimum ceiling height filter" onClick={() => setMinCeilingHeightFt(null)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {minCeilingHeightFt}+ ft ceiling <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {minPowerLoadKw !== null && (
+                <button type="button" aria-label="Remove minimum power load filter" onClick={() => setMinPowerLoadKw(null)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {minPowerLoadKw}+ kW power <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {parkingOnly && (
+                <button type="button" aria-label="Remove parking available filter" onClick={() => setParkingOnly(false)} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  Parking recorded <span aria-hidden="true">×</span>
                 </button>
               )}
             </div>
           )}
           {filtersExpanded && <div id="explore-advanced-filters" className="space-y-3 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-3">
-            <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div></div>
+            <div><h3 className="text-sm font-semibold mb-2">All locations</h3><div className="flex flex-wrap gap-1.5">{CANONICAL_PUNE_LOCATIONS.map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))} onClick={()=>toggleLocation(loc)}>{loc}</button>)}</div>
+            <label className="mt-2 inline-flex min-h-11 items-center gap-2 text-xs font-medium text-[#525A5F] dark:text-[#A5AEB4] cursor-pointer"><input type="checkbox" checked={filter.includeNearby} onChange={e=>setFilter(f=>({...f,includeNearby:e.target.checked}))} className="accent-[#E96932]"/><span>Include nearby location belts</span></label></div>
             <div><h3 className="text-sm font-semibold mb-2">Maximum budget</h3>{txMode==='All'&&filter.tab==='All'?<p className="text-xs">Choose Lease, Sale or Pre-Leased first.</p>:<div className="flex flex-wrap gap-1.5">{budgetPresets.map(bp=><button key={bp.label} type="button" aria-pressed={filter.maxBudget===bp.value} className={chip(filter.maxBudget===bp.value)} onClick={()=>setFilter(f=>({...f,minBudget:null,maxBudget:bp.value}))}>{bp.label}</button>)}</div>}</div>
             <div><h3 className="text-sm font-semibold mb-2">Built-up area</h3><div className="flex flex-wrap gap-1.5">{AREA_PRESETS.map(ap=><button key={ap.label} type="button" aria-pressed={filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max} className={chip(filter.minAreaSqFt===ap.min&&filter.maxAreaSqFt===ap.max)} onClick={()=>setFilter(f=>({...f,minAreaSqFt:ap.min,maxAreaSqFt:ap.max}))}>{ap.label}</button>)}</div></div>
+            <div>
+              <h3 className="text-sm font-semibold mb-2">Built-up rate (₹/sq.ft.)</h3>
+              {txMode === 'All' && filter.tab === 'All' ? (
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Choose Lease, Sale or Pre-Leased first to filter by built-up rate.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" aria-pressed={maxBuiltUpPsf === null} className={chip(maxBuiltUpPsf === null)} onClick={() => setMaxBuiltUpPsf(null)}>Any rate</button>
+                  {psfPresets.map((rp) => (
+                    <button key={rp.value} type="button" aria-pressed={maxBuiltUpPsf === rp.value} className={chip(maxBuiltUpPsf === rp.value)} onClick={() => setMaxBuiltUpPsf(maxBuiltUpPsf === rp.value ? null : rp.value)}>
+                      {rp.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {projectFilterOptions.length > 0 && (
+                <div>
+                  <label htmlFor="explore-project-filter" className="block text-xs font-semibold mb-1.5">Commercial project</label>
+                  <select id="explore-project-filter" value={selectedProject} onChange={(e) => setSelectedProject(e.target.value)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs font-medium">
+                    <option value="All">All commercial projects</option>
+                    {projectFilterOptions.map((projName) => (
+                      <option key={projName} value={projName}>{projName}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {gradeFilterOptions.length > 0 && (
+                <div>
+                  <label htmlFor="explore-grade-filter" className="block text-xs font-semibold mb-1.5">Building grade</label>
+                  <select id="explore-grade-filter" value={buildingGradeFilter} onChange={(e) => setBuildingGradeFilter(e.target.value)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs font-medium">
+                    <option value="All">All building grades</option>
+                    {gradeFilterOptions.map((grade) => (
+                      <option key={grade} value={grade}>{grade}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label htmlFor="explore-availability-filter" className="block text-xs font-semibold mb-1.5">Availability status</label>
+                <select id="explore-availability-filter" value={availabilityMode} onChange={(e) => setAvailabilityMode(e.target.value as typeof availabilityMode)} className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs font-medium">
+                  <option value="All">All active statuses</option>
+                  <option value="AvailableOnly">Available immediately</option>
+                  <option value="NegotiationOrHold">On Hold / Under Negotiation</option>
+                </select>
+              </div>
+            </div>
+            {(publicType === 'All' || publicType === 'Office' || publicType === 'Coworking / Flex') && (
+              <div>
+                <h3 className="text-sm font-semibold mb-2">Minimum workstations</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {[null, 10, 25, 50, 100].map((seats) => (
+                    <button key={String(seats)} type="button" aria-pressed={minWorkstations === seats} className={chip(minWorkstations === seats)} onClick={() => setMinWorkstations(minWorkstations === seats ? null : seats)}>
+                      {seats == null ? 'Any capacity' : `${seats}+ seats`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(txMode === 'Pre-Leased' || filter.tab === InventoryTab.PRE_LEASED) && (
+              <div>
+                <h3 className="text-sm font-semibold mb-2">Minimum gross yield</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {[null, 6, 7, 8].map((yld) => (
+                    <button key={String(yld)} type="button" aria-pressed={minYieldPercent === yld} className={chip(minYieldPercent === yld)} onClick={() => setMinYieldPercent(minYieldPercent === yld ? null : yld)}>
+                      {yld == null ? 'Any yield' : `${yld}%+ p.a.`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(publicType === 'All' || publicType === 'Shop' || publicType === 'Showroom' || publicType === 'Food & Beverage') && (
+              <div>
+                <h3 className="text-sm font-semibold mb-2">Retail frontage</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {[null, 15, 25, 40].map((ft) => (
+                    <button key={String(ft)} type="button" aria-pressed={minFrontageFt === ft} className={chip(minFrontageFt === ft)} onClick={() => setMinFrontageFt(minFrontageFt === ft ? null : ft)}>
+                      {ft == null ? 'Any frontage' : `${ft}+ ft`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(publicType === 'All' || publicType === 'Warehouse' || publicType === 'Industrial' || publicType === 'Showroom') && (
+              <div>
+                <h3 className="text-sm font-semibold mb-2">Minimum ceiling height</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {[null, 12, 18, 24].map((ht) => (
+                    <button key={String(ht)} type="button" aria-pressed={minCeilingHeightFt === ht} className={chip(minCeilingHeightFt === ht)} onClick={() => setMinCeilingHeightFt(minCeilingHeightFt === ht ? null : ht)}>
+                      {ht == null ? 'Any height' : `${ht}+ ft`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <h3 className="text-sm font-semibold mb-2">Minimum power load</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {[null, 25, 50, 100].map((kw) => (
+                    <button key={String(kw)} type="button" aria-pressed={minPowerLoadKw === kw} className={chip(minPowerLoadKw === kw)} onClick={() => setMinPowerLoadKw(minPowerLoadKw === kw ? null : kw)}>
+                      {kw == null ? 'Any load' : `${kw}+ kW`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="inline-flex min-h-11 items-center gap-2 text-xs font-medium text-[#202629] dark:text-[#F5F5F2] cursor-pointer">
+                  <input type="checkbox" checked={parkingOnly} onChange={(e) => setParkingOnly(e.target.checked)} className="h-4 w-4 accent-[#E96932]" />
+                  <span>Only listings with recorded parking</span>
+                </label>
+              </div>
+            </div>
           </div>}
           <div className={`${filtersExpanded ? "flex" : "hidden sm:flex"} flex-wrap items-center gap-2`}>
             <button type="button" className={chip(false)} onClick={()=>void copySearchLink()}>Copy filter link</button>
@@ -474,7 +896,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 type="button"
                 onClick={() => setViewMode('grid')}
                 aria-label="Grid view"
-                className={`p-1.5 ${
+                className={`min-h-11 min-w-11 inline-flex items-center justify-center ${
                   viewMode === 'grid'
                     ? 'bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]'
                     : 'text-[#646D72]'
@@ -486,7 +908,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 type="button"
                 onClick={() => setViewMode('table')}
                 aria-label="Table view"
-                className={`p-1.5 ${
+                className={`min-h-11 min-w-11 inline-flex items-center justify-center ${
                   viewMode === 'table'
                     ? 'bg-[#F4F2EE] dark:bg-[#20272C] text-[#202629] dark:text-[#F5F5F2]'
                     : 'text-[#646D72]'
@@ -502,7 +924,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           <fieldset className="min-w-0">
             <legend className="mb-1.5 text-xs font-semibold">Property type</legend>
             <div className="flex flex-wrap gap-1.5">
-              {(['All', 'Office', 'Shop', 'Showroom', 'Commercial Building', 'Land / Plot', 'Warehouse'] as const).map(type => (
+              {(['All', 'Office', 'Coworking / Flex', 'Shop', 'Showroom', 'Commercial Building', 'Land / Plot', 'Warehouse'] as const).map(type => (
                 <button key={type} type="button" aria-pressed={staffType === type} className={chip(staffType === type)} onClick={() => { setStaffType(type); setFilter(f => ({ ...f, tab: 'All' })); }}>{type}</button>
               ))}
             </div>
@@ -750,7 +1172,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 onClick={() => setRoute('compare')}
                 className="font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
               >
-                Compare ({compareIds.length}/4)
+                Compare ({compareIds.length}/{COMPARISON_LIMIT})
               </button>
             </>
           )}
@@ -764,7 +1186,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <button
               type="button"
               onClick={() => setRoute('saved')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white font-semibold"
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-md bg-[#25D366] hover:bg-[#1EBE5B] text-white font-semibold"
             >
               <WhatsAppIcon className="w-3.5 h-3.5" />
               <span>Review shortlist ({shortlistedItems.length})</span>
@@ -772,7 +1194,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <button
               type="button"
               onClick={clearShortlist}
-              className="px-2 py-1 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72]"
+              className="min-h-11 px-3 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[#646D72]"
             >
               Clear
             </button>
@@ -788,7 +1210,31 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       )}
       {!isStaff && (viewMode==='grid'||viewMode==='table') && publicPage.total>0 && <PublicPagination label="Property search results" {...publicPage} onPage={publicPage.setPage}/>}
       {/* Empty State / High-Density 4-Column Grid / Table View */}
-      {!isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? <GeographicDiscovery scope={pageScope} filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/> : filteredProperties.length === 0 ? (
+      {!isStaff && viewMode === 'requirements' ? <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/> : !isStaff && viewMode === 'geography' ? (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+          <div className="min-w-0 xl:col-span-6 order-2 xl:order-1 space-y-3">
+            {filteredProperties.length === 0 ? (
+              <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-8 text-center space-y-2.5">
+                <div className="text-sm font-semibold">No matching inventory found</div>
+                <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
+                  Try clearing active filters or enabling nearby location belts to view properties alongside the map.
+                </p>
+                <button type="button" onClick={resetAllPublicFilters} className="min-h-11 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold">
+                  Reset All Filters
+                </button>
+              </div>
+            ) : (
+              <>
+                <PublicPagination label="Map split search results" {...publicPage} onPage={publicPage.setPage} />
+                {renderPropertyCards('grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-3')}
+              </>
+            )}
+          </div>
+          <div className="min-w-0 xl:col-span-6 order-1 xl:order-2 xl:sticky xl:top-20">
+            <GeographicDiscovery scope={pageScope} filtered={filteredProperties} inventory={properties} projects={projects} inventoryLoadError={inventoryLoadError} onOpenProperty={openPropertyPage}/>
+          </div>
+        </div>
+      ) : filteredProperties.length === 0 ? (
         inventoryLoadError && scopedProperties.length === 0 ? (
           <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-8 text-center space-y-2.5">
             <div className="text-sm font-semibold text-[#92400E] dark:text-[#FCD34D]">
@@ -815,10 +1261,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setTxMode('All');
-                  setPublicType('All');
                   setStaffType('All');
-                  resetFilter();
+                  resetAllPublicFilters();
                 }}
                 className="min-h-11 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
               >
@@ -838,23 +1282,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           </div>
         )
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-5">
-          {displayedProperties.map((p) => (
-            <PropertyCard
-              key={p.id}
-              property={p}
-              areaBasis={AreaRateBasis.BUILT_UP}
-              isCompared={compareIds.includes(p.id)}
-              isShortlisted={shortlistIds.includes(p.id)}
-              revealPhones={canRevealPhones}
-              onOpenDetail={() => onOpenProperty(p)}
-              onToggleCompare={() => toggleCompare(p.id)}
-              onToggleShortlist={() => toggleShortlist(p.id)}
-              onToggleFavorite={() => toggleFavorite(p.id)}
-              onShareWhatsApp={() => onShareProperties([p])}
-            />
-          ))}
-        </div>
+        renderPropertyCards('grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-5')
       ) : canSearchPrivate ? (
         <ul aria-label="Super Admin inventory" className="divide-y divide-[#E6E3DD] rounded-xl border border-[#E6E3DD] bg-white dark:divide-[#343D44] dark:border-[#343D44] dark:bg-[#171C20]">
           {filteredProperties.map(p => {

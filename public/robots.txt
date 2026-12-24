@@ -12,5 +12,9 @@ Disallow: /settings
 Disallow: /daily-ops
 Disallow: /calls
 Disallow: /tenants
+Disallow: /role-dashboard
+Disallow: /enquiries
+Disallow: /reverification
+Disallow: /tlc-connect
 
 Sitemap: https://www.theleasingcompany.in/sitemap.xml

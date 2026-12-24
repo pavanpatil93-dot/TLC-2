@@ -1,5 +1,6 @@
 import { CrmLead, InventoryTab, PropertyItem, StandardTransactionType } from '../types/tlc';
 import { isClosedOrArchived, parseCurrencyInput, primaryAmountForProperty, resolveStandardTransactionType } from './calculations';
+import { type CommercialAssetCategory, resolveCommercialAssetCategory } from './commercialCategories';
 import { isPricePrivate } from './publicPrice';
 
 export type LocationMatchType = 'EXACT' | 'NEARBY' | 'OTHER' | 'MISSING';
@@ -109,6 +110,7 @@ export function canonicalizeLocation(raw: string): string {
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
   if (LOCATION_ALIASES[lower]) return LOCATION_ALIASES[lower];
+  const locationsSet = new Set<string>();
   for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
     if (lower.includes(alias)) return canonical;
   }
@@ -154,10 +156,51 @@ export interface ParsedRequirement {
   rawText: string;
   transaction: 'Lease' | 'Sale' | 'Pre-Leased' | 'Any';
   portfolio: 'Commercial' | 'Residential' | 'Any';
+  assetClass: CommercialAssetCategory | null;
   locations: string[];
   targetAreaSqFt: number | null;
   targetBudget: number | null;
   furnishingHint: string | null;
+}
+
+function detectCommercialRequirementCategory(lower: string): CommercialAssetCategory | null {
+  if (/\b(?:warehouse|godown|logistics(?:\s*park)?|cold\s*storage)\b|गोदाम|वेअरहाऊस/.test(lower)) {
+    return 'Warehouse / Logistics';
+  }
+  if (/\b(?:industrial|gala|factory|shed|manufacturing|midc)\b|कारखाना|औद्योगिक/.test(lower)) {
+    return 'Industrial';
+  }
+  if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel|plot|land|fsi)\b|प्लॉट|जमीन|भूखंड/.test(lower)) {
+    return 'Commercial Land';
+  }
+  if (/\b(?:hospitality|hotel|resort|guest\s*house|banquet)\b|होटल|हॉस्पिटॅलिटी/.test(lower)) {
+    return 'Hospitality';
+  }
+  if (/\b(?:coworking|co-working|managed\s*office|flexible\s*workspace|flex\s*space|hot\s*desk)\b|को-?वर्किंग/.test(lower)) {
+    return 'Coworking / Flexible Workspace';
+  }
+  if (/\b(?:food\s*(?:&|and)?\s*beverage|f\s*&\s*b|restaurant|cafe|cloud\s*kitchen|qsr|bakery)\b|रेस्टॉरंट|कॅफे/.test(lower)) {
+    return 'Food & Beverage';
+  }
+  if (/\b(?:healthcare|wellness|clinic|hospital|diagnostic|dental|pharma)\b|क्लिनिक|हॉस्पिटल|दवाखाना/.test(lower)) {
+    return 'Healthcare / Wellness';
+  }
+  if (/\b(?:education|institutional|school|college|coaching|training\s*cent(?:re|er)|academy)\b|शाळा|महाविद्यालय/.test(lower)) {
+    return 'Education / Institutional';
+  }
+  if (/\b(?:specialized\s*commercial|data\s*cent(?:re|er)|r\s*&\s*d\s*lab|studio)\b/.test(lower)) {
+    return 'Specialized Commercial';
+  }
+  if (/\b(?:commercial\s*building|commercial\s*development|entire\s*building|standalone\s*building|commercial\s*tower)\b/.test(lower)) {
+    return 'Commercial Building / Development';
+  }
+  if (/\b(?:showroom|shop|retail|store|outlet|boutique)\b|दुकान|शोरूम/.test(lower)) {
+    return 'Retail';
+  }
+  if (/\b(?:office|workstation|floorplate|it\s*park|corporate\s*office)\b|ऑफिस|कार्यालय/.test(lower)) {
+    return 'Office';
+  }
+  return null;
 }
 
 const DEVANAGARI_LOCATION_PATTERNS: Array<[RegExp, string]> = [
@@ -194,12 +237,19 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
   }
 
   let portfolio: 'Commercial' | 'Residential' | 'Any' = 'Any';
-  if (/\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park|coworking|co-working|warehouse|industrial|clinic|restaurant|cafe)\b|ऑफिस|कार्यालय|दुकान|गोदाम/.test(lower)) {
+  if (
+    transaction === 'Pre-Leased' ||
+    /\b(office|shop|showroom|commercial|retail|workstation|floorplate|it park|coworking|co-working|warehouse|godown|logistics|industrial|gala|factory|shed|midc|land|plot|hospitality|hotel|resort|clinic|hospital|wellness|education|school|college|coaching|institute|restaurant|cafe|data center|studio|lab)\b|ऑफिस|कार्यालय|दुकान|गोदाम/.test(lower)
+  ) {
     portfolio = 'Commercial';
   } else if (/\b(bhk|flat|apartment|villa|bungalow|residential|penthouse)\b/.test(lower)) {
     portfolio = 'Residential';
   }
 
+  const assetClass = portfolio === 'Residential' ? null : detectCommercialRequirementCategory(lower);
+  if (assetClass && portfolio === 'Any') {
+    portfolio = 'Commercial';
+  }
   const locationsSet = new Set<string>();
   for (const [alias, canonical] of Object.entries(LOCATION_ALIASES)) {
     if (lower.includes(alias)) {
@@ -224,7 +274,7 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
     }
   }
 
-  // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000, लाख, करोड़, कोटी)
+  // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000, ₹75,000, लाख, करोड़, कोटी)
   let targetBudget: number | null = null;
   const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)\b/);
   if (budgetMatch) {
@@ -233,21 +283,28 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
       .replace(/करोड़|कोटी/, 'cr');
     targetBudget = parseCurrencyInput(`${budgetMatch[1]} ${unit}`);
   } else {
-    const rawNumMatch = lower.match(/(?:budget|under|upto|up to|max)\s*(?:rs\.?|inr|₹)?\s*(\d{5,9})/);
+    const rawNumMatch = lower.match(/(?:budget|under|upto|up to|max)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]{3,11})\b/);
     if (rawNumMatch) {
-      targetBudget = Number(rawNumMatch[1]);
+      const parsedRaw = Number(rawNumMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(parsedRaw) && parsedRaw >= 5000) {
+        targetBudget = parsedRaw;
+      }
     }
   }
 
   let furnishingHint: string | null = null;
-  if (lower.includes('furnished') && !lower.includes('unfurnished')) furnishingHint = 'Furnished';
-  else if (lower.includes('bare shell')) furnishingHint = 'Bare Shell';
-  else if (lower.includes('warm shell')) furnishingHint = 'Warm Shell';
+  if (/\bplug\s*(?:&|and)\s*play\b/.test(lower)) furnishingHint = 'Plug & Play';
+  else if (/\bsemi[\s-]*furnished\b/.test(lower)) furnishingHint = 'Semi-Furnished';
+  else if (/\bunfurnished\b/.test(lower)) furnishingHint = 'Unfurnished';
+  else if (/\bbare\s*shell\b/.test(lower)) furnishingHint = 'Bare Shell';
+  else if (/\bwarm\s*shell\b/.test(lower)) furnishingHint = 'Warm Shell';
+  else if (/\bfurnished\b/.test(lower)) furnishingHint = 'Furnished';
 
   return {
     rawText: text,
     transaction,
     portfolio,
+    assetClass,
     locations: Array.from(locationsSet),
     targetAreaSqFt,
     targetBudget,
@@ -365,6 +422,21 @@ export function matchPropertiesForRequirement(
       }
     } else {
       score += 8;
+    }
+
+    // 6. Commercial Asset Category fit (Q021 12-category alignment)
+    if (req.assetClass) {
+      const propCategory =
+        resolveCommercialAssetCategory(prop.propertyType || '') ??
+        resolveCommercialAssetCategory(prop.subType || '') ??
+        (prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT ? 'Retail' : null);
+      if (propCategory === req.assetClass) {
+        score += 5;
+        reasons.push(`Matches ${req.assetClass}`);
+      } else if (propCategory !== null) {
+        score = Math.max(0, score - 15);
+        mismatchNotes.push(`Category is ${propCategory} vs requested ${req.assetClass}`);
+      }
     }
 
     results.push({

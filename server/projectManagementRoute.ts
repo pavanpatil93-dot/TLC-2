@@ -18,13 +18,13 @@ import {
   type ProjectPublicationAction,
   type ProjectPublicationState,
 } from './projectPublication.js';
-import { directoryProjects } from './publicDirectory.js';
+import { directoryProjects, overlayStoredProjectGovernance } from './publicDirectory.js';
 import {
   classifyDirectoryProjects,
   PROJECT_CLASSIFICATION_LABELS,
   type ProjectClassificationLabel,
 } from '../src/utils/projectDirectoryClassifier.js';
-import { projectPublicProperty } from './projections.js';
+import { isVerifiedPublicAvailable, projectPublicProperty } from './projections.js';
 import {
   buildCanonicalProjectSlug,
   compareProjectDuplicates,
@@ -152,19 +152,9 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
       try {
         const live = await deps.masterSheet.fetchActiveProjects(false);
         const dbById = new Map(dbStored.map((p) => [p.id, p]));
-        const mergedLive = live.projects.map((lp) => {
-          const stored = dbById.get(lp.id);
-          if (!stored) return lp;
-          return {
-            ...lp,
-            ...(stored.publicationState !== undefined ? { publicationState: stored.publicationState } : {}),
-            ...(stored.archiveReason !== undefined ? { archiveReason: stored.archiveReason } : {}),
-            ...(stored.returnReason !== undefined ? { returnReason: stored.returnReason } : {}),
-            ...(stored.provenance !== undefined ? { provenance: stored.provenance } : {}),
-            ...(stored.canonicalSlug !== undefined ? { canonicalSlug: stored.canonicalSlug } : {}),
-            ...(stored.identityLocked !== undefined ? { identityLocked: stored.identityLocked } : {}),
-          } as DirectoryProject;
-        });
+        const mergedLive = live.projects.map((lp) =>
+          overlayStoredProjectGovernance(lp, dbById.get(lp.id))
+        );
         combined = [...mergedLive, ...dbStored.filter((p) => !p.id.startsWith('prj-'))];
       } catch {
         // Fall back to stored projects on transient Master Sheet failure
@@ -395,6 +385,9 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
             : undefined;
 
       const { projects, properties, centralMedia } = await loadInventoryContext();
+      const visibleProperties = staffViewer
+        ? properties
+        : properties.filter((prop) => isVerifiedPublicAvailable(prop));
       const result = filterAndSearchProjects(
         projects,
         {
@@ -413,7 +406,7 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
           limit,
           staffViewer,
         },
-        { properties, centralMedia }
+        { properties: visibleProperties, centralMedia }
       );
 
       const safeItems = result.items.map((item) => {
@@ -515,17 +508,20 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
     }
     try {
       const { projects, properties, centralMedia } = await loadInventoryContext();
+      const principalId = principal.id?.trim();
       const visible = deps.isStaffRole(principal.role)
         ? projects
-        : projects.filter((p) => {
-            const state = resolveProjectPublicationState(p);
-            if (state === 'Archived') return false;
-            return (
-              p.submittedById === principal.id ||
-              (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principal.id)) ||
-              (Boolean(p.developerId) && p.developerId === principal.id)
-            );
-          });
+        : !principalId
+          ? []
+          : projects.filter((p) => {
+              const state = resolveProjectPublicationState(p);
+              if (state === 'Archived') return false;
+              return (
+                p.submittedById === principalId ||
+                (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principalId)) ||
+                (Boolean(p.developerId) && p.developerId === principalId)
+              );
+            });
       const enriched = visible.map((proj) => {
         const linked = countLinkedPropertiesForProject(proj, properties, projects);
         const media = getProjectMediaBreakdown(proj, centralMedia);
@@ -990,12 +986,18 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
         res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Commercial project not found.' });
         return;
       }
+      const principalId = principal.id?.trim();
       const isAssigned =
-        project.submittedById === principal.id ||
-        (Array.isArray(project.authorizedAccountIds) && project.authorizedAccountIds.includes(principal.id)) ||
-        (Boolean(project.developerId) && project.developerId === principal.id);
+        Boolean(principalId) &&
+        (project.submittedById === principalId ||
+          (Array.isArray(project.authorizedAccountIds) && project.authorizedAccountIds.includes(principalId)) ||
+          (Boolean(project.developerId) && project.developerId === principalId));
       if (!isAssigned) {
         res.status(403).json({ ok: false, code: 'PROJECT_NOT_ASSIGNED', message: 'You can only propose edits for assigned projects.' });
+        return;
+      }
+      if (resolveProjectPublicationState(project) === 'Archived') {
+        res.status(403).json({ ok: false, code: 'PROJECT_ARCHIVED', message: 'Archived projects cannot receive developer proposals.' });
         return;
       }
 
@@ -1108,15 +1110,8 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
   // =========================================================================
   adminRouter.post('/:id/media/:mediaId/approval', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const principal = req.principal;
-    if (!principal) {
-      res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
-      return;
-    }
-    if (principal.status !== 'Active' || !deps.isApprovalRole(principal.role)) {
-      res.status(403).json({ ok: false, code: 'FORBIDDEN', message: 'Approval role required to moderate project media.' });
-      return;
-    }
+    const principal = requireApprovalStaff(req, res, deps.isApprovalRole);
+    if (!principal) return;
 
     const projectId = String(req.params.id || '').trim();
     const mediaId = String(req.params.mediaId || '').trim();

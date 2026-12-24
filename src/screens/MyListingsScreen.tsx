@@ -74,6 +74,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
   const {
     activeAccount,
     ownListingSummaries = [],
+    ownListingQuota = null,
     ownListingSummaryStatus = 'loading',
     refreshOwnListingSummaries,
     submitOwnListingEdit,
@@ -176,7 +177,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
 
       {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory refresh failed. Displayed listings may be out of date.</span><button type="button" onClick={() => void refreshLiveWorkspace()} className="min-h-11 rounded-lg border border-current px-3 font-semibold">Retry refresh</button></div>}
       {roleCategory === 'broker' && (() => {
-        const activeSlots = accountListings.filter(
+        const localActiveSlots = accountListings.filter(
           (p) =>
             p.portfolio === 'Commercial' &&
             p.archiveStatus !== ArchiveStatus.ARCHIVED &&
@@ -188,8 +189,9 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
               AvailabilityStatus.WITHDRAWN,
             ].includes(p.availabilityStatus),
         ).length;
-        const limit = 10;
-        const remaining = Math.max(0, limit - activeSlots);
+        const activeSlots = ownListingQuota ? ownListingQuota.activeCount : localActiveSlots;
+        const limit = ownListingQuota ? ownListingQuota.freeLimit : 50;
+        const remaining = ownListingQuota ? ownListingQuota.remaining : Math.max(0, limit - activeSlots);
         return (
           <div role="status" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
             <span>

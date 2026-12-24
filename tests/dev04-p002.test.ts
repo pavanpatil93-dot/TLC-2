@@ -2,10 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  extractCommercialPropertyFromText,
-  matchCommercialInventory,
-} from '../server/ai/index.js';
+import { extractCommercialPropertyFromText } from '../server/ai/propertyExtractor.js';
+import { matchCommercialInventory } from '../server/ai/leadAndMatcher.js';
 import {
   matchPropertiesForRequirement,
   parseClientRequirementText,
@@ -155,8 +153,8 @@ test('DEV04 P003: deterministic lease-term extraction, 12-category matcher synon
   assert.match(appTsx, /canUseBrokerOrStaffMatcher/);
 
   const appShell = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AppShell.tsx'), 'utf8');
-  assert.match(appShell, /id:\s*'matcher',\s*label:\s*'Client Matcher'/);
-  assert.match(appShell, /id:\s*'pune-intel',\s*label:\s*'Market Intelligence'/);
+  assert.match(appShell, /id:\s*'matcher',\s*label:\s*'(?:Client|Requirement) Matcher'/);
+  assert.match(appShell, /id:\s*'pune-intel',\s*label:\s*'Market Intelligence(?: & Copy)?'/);
   assert.match(appShell, /id:\s*'brokerage-calc',\s*label:\s*'Commercial Calculators'/);
 
   const intelScreen = fs.readFileSync(path.resolve(process.cwd(), 'src/screens/PuneIntelligenceScreen.tsx'), 'utf8');

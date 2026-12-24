@@ -637,7 +637,17 @@ export const tlcApi = {
   },
 
   async getMyPropertySummaries() {
-    return apiRequest<{ ok: boolean; items: Array<PropertyItem & { isLive: boolean | null }> }>('/api/properties/mine');
+    return apiRequest<{
+      ok: boolean;
+      items: Array<PropertyItem & { isLive: boolean | null }>;
+      quota?: {
+        activeCount: number;
+        freeLimit: number;
+        remaining: number;
+        allowed: boolean;
+        paidSlotsEnabled: boolean;
+      };
+    }>('/api/properties/mine');
   },
 
   async getReverificationProperties() {
@@ -674,12 +684,17 @@ export const tlcApi = {
   async createProperty(
     payload: Partial<PropertyItem>,
     publish = false,
-    options?: { confirmDistinctUnit?: boolean; enforceDuplicateCheck?: boolean }
+    options?: {
+      confirmDistinctUnit?: boolean;
+      enforceDuplicateCheck?: boolean;
+      enforceCompleteness?: boolean;
+    }
   ) {
     const headers: Record<string, string> = {};
     if (publish) headers['X-TLC-Publish'] = '1';
     if (options?.enforceDuplicateCheck !== false) headers['X-TLC-Enforce-Duplicate-Check'] = '1';
     if (options?.confirmDistinctUnit) headers['X-TLC-Confirm-Distinct-Unit'] = '1';
+    if (options?.enforceCompleteness) headers['X-TLC-Enforce-Completeness'] = '1';
     return apiRequest<{ ok: boolean; item: PropertyItem; companion?:PropertyItem }>('/api/properties', {
       headers,
       method: 'POST',
@@ -687,11 +702,25 @@ export const tlcApi = {
     });
   },
 
-  async updateProperty(id: string, patch: Partial<PropertyItem>, publish = false) {
+  async updateProperty(
+    id: string,
+    patch: Partial<PropertyItem>,
+    publish = false,
+    options?: {
+      confirmDistinctUnit?: boolean;
+      enforceDuplicateCheck?: boolean;
+      enforceCompleteness?: boolean;
+    }
+  ) {
+    const headers: Record<string, string> = {};
+    if (publish) headers['X-TLC-Publish'] = '1';
+    if (options?.enforceDuplicateCheck) headers['X-TLC-Enforce-Duplicate-Check'] = '1';
+    if (options?.confirmDistinctUnit) headers['X-TLC-Confirm-Distinct-Unit'] = '1';
+    if (options?.enforceCompleteness) headers['X-TLC-Enforce-Completeness'] = '1';
     return apiRequest<{ ok: boolean; item: PropertyItem }>(
       `/api/properties/${encodeURIComponent(id)}`,
       {
-        headers: publish ? {'X-TLC-Publish':'1'} : {},
+        headers,
         method: 'PATCH',
         body: JSON.stringify(patch),
       }
@@ -779,6 +808,22 @@ export const tlcApi = {
 
   async createBroker(payload: Partial<BrokerProfile>) {
     return apiRequest<{ ok: boolean; profile: BrokerProfile }>('/api/brokers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async claimSelfBroker(payload: {
+    company?: string;
+    reraNumber?: string;
+    email?: string;
+    contactSharingEnabled?: boolean;
+    note?: string;
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      profile: { id: string; claimStatus: string; verificationStatus: string };
+    }>('/api/brokers/claim-self', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -1203,6 +1248,16 @@ export const tlcApi = {
       method: 'POST',
       body: JSON.stringify(receipt),
     });
+  },
+
+  async updateCrmDealConnectorCollection(
+    dealId: string,
+    payload: { listingBrokerCollected?: boolean; cooperatingBrokerCollected?: boolean },
+  ) {
+    return apiRequest<{ deal: import('../types/tlc').CrmDealItem }>(
+      `/api/crm/deals/${encodeURIComponent(dealId)}/connector-collection`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    );
   },
 
   async reconcileCrmDeal(dealId: string, note?: string) {
@@ -1822,4 +1877,115 @@ export const tlcApi = {
       body: JSON.stringify({ primaryId, candidateId }),
     });
   },
+
+  async listBrokerCollaborations() {
+    return apiRequest<{
+      ok: boolean;
+      count: number;
+      items: Array<{
+        id: string;
+        requesterId: string;
+        requesterName: string;
+        requesterCompany?: string;
+        targetBrokerId: string;
+        targetBrokerName: string;
+        kind: 'Property Sourcing' | 'Client Requirement' | 'Co-Brokerage';
+        referenceCode?: string;
+        title: string;
+        notes: string;
+        proposedSplit?: string;
+        status: 'Pending' | 'Accepted' | 'Declined' | 'Withdrawn' | 'Reported' | 'Blocked';
+        contactShared: boolean;
+        reportReason?: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+    }>('/api/broker-network/collaborations');
+  },
+
+  async createBrokerCollaboration(payload: {
+    targetBrokerId: string;
+    targetBrokerName: string;
+    kind: 'Property Sourcing' | 'Client Requirement' | 'Co-Brokerage';
+    referenceCode?: string;
+    title: string;
+    notes?: string;
+    proposedSplit?: string;
+  }) {
+    return apiRequest<{ ok: boolean; collaboration: Record<string, unknown> }>(
+      '/api/broker-network/collaborations',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async updateBrokerCollaboration(
+    id: string,
+    action: 'Accept' | 'Decline' | 'Withdraw' | 'Report' | 'Block',
+    reportReason?: string,
+  ) {
+    return apiRequest<{ ok: boolean; collaboration: Record<string, unknown> }>(
+      `/api/broker-network/collaborations/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action, reportReason }),
+      },
+    );
+  },
+
+  async listReferralDisputes() {
+    return apiRequest<{
+      ok: boolean;
+      count: number;
+      items: Array<{
+        id: string;
+        claimantId: string;
+        claimantName: string;
+        respondentId?: string;
+        leadOrPropertyRef: string;
+        referralToken?: string;
+        reason: string;
+        evidenceNotes: string;
+        status: 'Open' | 'Under Review' | 'Resolved - Claimant' | 'Resolved - Respondent' | 'Dismissed';
+        resolutionNotes?: string;
+        resolvedBy?: string;
+        resolvedAt?: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+    }>('/api/broker-network/disputes');
+  },
+
+  async createReferralDispute(payload: {
+    respondentId?: string;
+    leadOrPropertyRef: string;
+    referralToken?: string;
+    reason: string;
+    evidenceNotes?: string;
+  }) {
+    return apiRequest<{ ok: boolean; dispute: Record<string, unknown> }>(
+      '/api/broker-network/disputes',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async reviewReferralDispute(
+    id: string,
+    status: 'Under Review' | 'Resolved - Claimant' | 'Resolved - Respondent' | 'Dismissed',
+    resolutionNotes?: string,
+  ) {
+    return apiRequest<{ ok: boolean; dispute: Record<string, unknown> }>(
+      `/api/broker-network/disputes/${encodeURIComponent(id)}/review`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, resolutionNotes }),
+      },
+    );
+  },
 };
+

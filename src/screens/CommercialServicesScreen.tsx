@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
@@ -13,100 +13,18 @@ import { TLC_ENQUIRY_CONTACT_CONSENT_TEXT } from '../types/tlc';
 import { canStartEnquiry, createEnquiryAttempt } from '../utils/enquiryAttempt';
 import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import {
+  SERVICE_CATEGORIES,
+  SERVICE_TRACKS,
+  type ServiceCategory,
+  type ServiceTrack,
+} from '../utils/deskEnquiryTargets';
+import {
   buildServiceEnquiryPayload,
   buildServiceWhatsAppUrl,
   normalizeIndianMobileDigits,
 } from '../utils/flexServiceEnquiry';
+import { accessibleField } from '../utils/formAccessibility';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
-
-type ServiceCategory =
-  | 'Fit-Out & Interiors'
-  | 'Legal & Due Diligence'
-  | 'Facility Management'
-  | 'IT & Networking'
-  | 'MEP & HVAC'
-  | 'Relocation & Movers'
-  | 'Furniture & Office Equipment'
-  | 'Commercial Property Maintenance';
-
-interface ServiceTrack {
-  id: string;
-  category: ServiceCategory;
-  title: string;
-  description: string;
-  deliverables: string[];
-}
-
-const SERVICE_TRACKS: ServiceTrack[] = [
-  {
-    id: 'track-fitout',
-    category: 'Fit-Out & Interiors',
-    title: 'Turnkey Commercial Fit-Out & Interiors',
-    description: 'Warm-shell to plug-and-play office interiors, acoustic cabins, and ergonomic workstations.',
-    deliverables: ['3D Space Planning', 'Modular Workstations', 'Acoustic Pods', 'Fire & Safety NOC'],
-  },
-  {
-    id: 'track-legal',
-    category: 'Legal & Due Diligence',
-    title: 'Commercial Lease Legal & Due Diligence',
-    description: 'Leave & License drafting, title due diligence, RERA checks, and stamp duty registration.',
-    deliverables: ['Title Search Report', 'Lease Redlining', 'Stamp Duty & Registration', 'Lock-in Audit'],
-  },
-  {
-    id: 'track-fm',
-    category: 'Facility Management',
-    title: 'Integrated Facility Management',
-    description: 'Daily housekeeping, security staffing, pantry management, and preventive building maintenance.',
-    deliverables: ['Trained Housekeeping', '24/7 Security', 'Pantry & Consumables', 'Vendor AMC Tracking'],
-  },
-  {
-    id: 'track-it',
-    category: 'IT & Networking',
-    title: 'Enterprise IT, Fiber & Access Control',
-    description: 'Structured Cat6A cabling, dual-ISP failover, enterprise Wi-Fi, biometric access, and CCTV.',
-    deliverables: ['Server Rack Setup', 'Dual-ISP Failover', 'Biometric Access', 'CCTV & NVR'],
-  },
-  {
-    id: 'track-mep',
-    category: 'MEP & HVAC',
-    title: 'MEP, HVAC & Electrical Load Enhancement',
-    description: 'VRV/VRF air conditioning, electrical paneling, DG backup integration, and energy audits.',
-    deliverables: ['VRV/VRF Installation', 'Electrical Paneling', 'UPS & DG Sync', 'IAQ Filtration'],
-  },
-  {
-    id: 'track-move',
-    category: 'Relocation & Movers',
-    title: 'Zero-Downtime Corporate Relocation',
-    description: 'Weekend office shifting with IT asset crating, insured transit, and desk re-assembly.',
-    deliverables: ['IT Asset Crating', 'Transit Insurance', 'Weekend Execution', 'Furniture Re-assembly'],
-  },
-  {
-    id: 'track-furniture',
-    category: 'Furniture & Office Equipment',
-    title: 'Commercial Furniture & Office Equipment',
-    description: 'Request proposals for office furniture, storage, and workplace equipment.',
-    deliverables: ['Workstation Requirements', 'Seating Options', 'Storage Planning', 'Equipment Quotation'],
-  },
-  {
-    id: 'track-maintenance',
-    category: 'Commercial Property Maintenance',
-    title: 'Commercial Property Maintenance',
-    description: 'Request scoped proposals for preventive and corrective maintenance of commercial premises.',
-    deliverables: ['Site Assessment', 'Preventive Maintenance', 'Repair Scope', 'AMC Quotation'],
-  },
-];
-
-const CATEGORIES: Array<'All' | ServiceCategory> = [
-  'All',
-  'Fit-Out & Interiors',
-  'Legal & Due Diligence',
-  'Facility Management',
-  'IT & Networking',
-  'MEP & HVAC',
-  'Relocation & Movers',
-  'Furniture & Office Equipment',
-  'Commercial Property Maintenance',
-];
 
 const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]';
@@ -147,6 +65,11 @@ export const CommercialServicesScreen: React.FC = () => {
   const [associatedPropertyId, setAssociatedPropertyId] = useState('');
   const [contactConsent, setContactConsent] = useState(false);
   const attempt = useRef(createEnquiryAttempt());
+  const modalScope = useId();
+  const companyField = accessibleField(modalScope, 'service-company', { required: true });
+  const phoneField = accessibleField(modalScope, 'service-phone', { required: true });
+  const areaField = accessibleField(modalScope, 'service-area');
+  const propertyField = accessibleField(modalScope, 'service-property');
 
   const mayEnquire = canStartEnquiry(isAuthenticated, activeAccount.status, activeAccount.role);
 
@@ -186,6 +109,17 @@ export const CommercialServicesScreen: React.FC = () => {
     setModalError(null);
     setContactConsent(false);
   };
+
+  useEffect(() => {
+    if (!selectedTrack) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeQuoteModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedTrack]);
 
   const serviceWhatsAppUrl = selectedTrack
     ? buildServiceWhatsAppUrl({
@@ -242,9 +176,7 @@ export const CommercialServicesScreen: React.FC = () => {
         closeQuoteModal();
       } else {
         setModalError(
-          associatedProperty
-            ? 'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
-            : 'Select a commercial property above to log directly in CRM, or send your requirement via TLC WhatsApp Desk.'
+          'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
         );
       }
     } finally {
@@ -271,7 +203,7 @@ export const CommercialServicesScreen: React.FC = () => {
           </div>
           <div className="inline-flex items-center gap-2 text-xs font-medium text-[#525A5F] dark:text-[#A5AEB4] bg-[#F8F7F4] dark:bg-[#121619] px-4 py-2.5 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] self-start lg:self-auto">
             <ShieldCheck className="w-4 h-4 text-[#E96932] shrink-0" />
-            <span>TLC Vetted Partner Desk</span>
+            <span>TLC Vetted Partner Desk · Zero online fees in beta</span>
           </div>
         </div>
 
@@ -324,7 +256,7 @@ export const CommercialServicesScreen: React.FC = () => {
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {CATEGORIES.map((cat) => (
+          {SERVICE_CATEGORIES.map((cat) => (
             <button
               key={cat}
               type="button"
@@ -342,52 +274,75 @@ export const CommercialServicesScreen: React.FC = () => {
         </div>
       </section>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
-        {tracks.map((track) => (
-          <article
-            key={track.id}
-            className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 flex flex-col justify-between gap-4 hover:shadow-md transition-shadow min-w-0"
+      {tracks.length === 0 ? (
+        <div className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 sm:p-10 text-center space-y-3">
+          <Wrench className="w-8 h-8 text-[#E96932] mx-auto" />
+          <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">
+            No commercial service tracks match this filter
+          </h2>
+          <p className="text-xs text-[#525A5F] dark:text-[#A5AEB4] max-w-md mx-auto">
+            Clear your search or category filter to view all 15 vetted partner service tracks, or reach out directly on TLC WhatsApp Desk.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setCategory('All');
+              setCity('All');
+              setQuery('');
+            }}
+            className={`min-h-11 px-4 py-2 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold ${FOCUS_RING}`}
           >
-            <div className="space-y-3 min-w-0">
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]">
-                {track.category}
-              </span>
-              <div>
-                <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2] break-words">
-                  {track.title}
-                </h2>
-                <p className="mt-1 text-xs text-[#525A5F] dark:text-[#A5AEB4] leading-relaxed">
-                  {track.description}
-                </p>
+            Clear Search &amp; Filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+          {tracks.map((track) => (
+            <article
+              key={track.id}
+              className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 flex flex-col justify-between gap-4 hover:shadow-md transition-shadow min-w-0"
+            >
+              <div className="space-y-3 min-w-0">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1EB] dark:bg-[#2B201B] px-2.5 py-1 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D]">
+                  {track.category}
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2] break-words">
+                    {track.title}
+                  </h2>
+                  <p className="mt-1 text-xs text-[#525A5F] dark:text-[#A5AEB4] leading-relaxed">
+                    {track.description}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {track.deliverables.map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 text-[11px] font-medium text-[#202629] dark:text-[#F5F5F2]"
+                    >
+                      <CheckCircle2 className="w-3 h-3 text-[#E96932] shrink-0" />
+                      <span>{d}</span>
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {track.deliverables.map((d) => (
-                  <span
-                    key={d}
-                    className="inline-flex items-center gap-1 rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 text-[11px] font-medium text-[#202629] dark:text-[#F5F5F2]"
-                  >
-                    <CheckCircle2 className="w-3 h-3 text-[#E96932] shrink-0" />
-                    <span>{d}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
 
-            <div className="pt-3 border-t border-[#E6E3DD] dark:border-[#272E34] flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">
-                Custom SLA Quote
-              </span>
-              <button
-                type="button"
-                onClick={() => openQuoteModal(track)}
-                className={`min-h-11 px-4 py-2 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold transition-colors whitespace-nowrap ${FOCUS_RING}`}
-              >
-                Request Quote
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
+              <div className="pt-3 border-t border-[#E6E3DD] dark:border-[#272E34] flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-[#646D72] dark:text-[#9AA3A8]">
+                  Custom SLA Quote
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openQuoteModal(track)}
+                  className={`min-h-11 px-4 py-2 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold transition-colors whitespace-nowrap ${FOCUS_RING}`}
+                >
+                  Request Quote
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
 
       {serviceRequests.length > 0 && (
         <section className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 sm:p-5 space-y-3">
@@ -482,10 +437,11 @@ export const CommercialServicesScreen: React.FC = () => {
 
             <form onSubmit={handleQuoteSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...companyField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Company Name
                 </label>
                 <input
+                  {...companyField.controlProps}
                   type="text"
                   required
                   value={companyName}
@@ -495,10 +451,11 @@ export const CommercialServicesScreen: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...phoneField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Phone / WhatsApp
                 </label>
                 <input
+                  {...phoneField.controlProps}
                   type="tel"
                   required
                   value={contactPhone}
@@ -508,10 +465,11 @@ export const CommercialServicesScreen: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...areaField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Office Area (sq.ft.)
                 </label>
                 <input
+                  {...areaField.controlProps}
                   type="number"
                   min={200}
                   value={areaSqft}
@@ -521,10 +479,11 @@ export const CommercialServicesScreen: React.FC = () => {
               </div>
               {linkableProperties.length > 0 && (
                 <div>
-                  <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                  <label {...propertyField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                     Linked Commercial Property (optional)
                   </label>
                   <select
+                    {...propertyField.controlProps}
                     value={associatedPropertyId}
                     onChange={(e) => setAssociatedPropertyId(e.target.value)}
                     className={`w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] ${FOCUS_RING}`}

@@ -37,6 +37,7 @@ import {
   VerificationStatus,
 } from '../types/tlc';
 import { buildSeedInventory } from '../data/seedInventory';
+import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import {
   buildInitialCentralMediaLibrary,
   matchProjectForProperty,
@@ -60,7 +61,7 @@ import {
   SEED_TENANT_ISSUES,
   SEED_USER_ACCOUNTS,
 } from '../data/seedWorkspace';
-import { minimumRequiredMissingFields } from '../utils/calculations';
+import { isClosedOrArchived, minimumRequiredMissingFields } from '../utils/calculations';
 import {
   deduplicateIncomingProperties,
 } from '../utils/masterSheetSync';
@@ -160,13 +161,25 @@ function parseBrowserLocationState(): {
   const route =
     page === '/properties'
       ? 'explore'
-      : page === '/projects'
+      : page === '/projects' || page === '/developers'
         ? 'projects'
         : page === '/project-admin'
           ? 'project-admin'
           : page === '/shorts'
             ? 'shorts'
-            : 'dashboard';
+            : page === '/flex'
+              ? 'flex'
+              : page === '/services'
+                ? 'services'
+                : page === '/compare'
+                  ? 'compare'
+                  : page === '/saved'
+                    ? 'saved'
+                    : page === '/calculators'
+                      ? 'brokerage-calc'
+                      : page === '/intelligence'
+                        ? 'pune-intel'
+                        : 'dashboard';
   return { route, propertySlug: null, projectSlug: null, urlRef };
 }
 
@@ -319,6 +332,13 @@ interface TlcContextValue {
   resetFilter: () => void;
   properties: PropertyItem[];
   ownListingSummaries?: Array<PropertyItem & {isLive:boolean|null}>;
+  ownListingQuota?: {
+    activeCount: number;
+    freeLimit: number;
+    remaining: number;
+    allowed: boolean;
+    paidSlotsEnabled: boolean;
+  } | null;
   ownListingSummaryStatus?: 'loading'|'ready'|'error';
   refreshOwnListingSummaries?: () => Promise<void>;
   submitOwnListingEdit?: (id:string, patch:Partial<Pick<PropertyItem,'priceOrRent'|'carpetAreaSqFt'|'builtUpAreaSqFt'|'furnishing'|'bathrooms'|'ceilingHeightFt'|'powerLoadKw'>>) => Promise<boolean>;
@@ -619,7 +639,18 @@ const TlcContext = createContext<TlcContextValue | null>(null);
 export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialLocation = useMemo(() => parseBrowserLocationState(), []);
   const [state, setState] = useState<PersistedWorkspace>(() => loadState());
-  const [ownListingData,setOwnListingData] = useState<{accountId:string;items:Array<PropertyItem & {isLive:boolean|null}>;status:'loading'|'ready'|'error'}|null>(null);
+  const [ownListingData,setOwnListingData] = useState<{
+    accountId:string;
+    items:Array<PropertyItem & {isLive:boolean|null}>;
+    quota?: {
+      activeCount: number;
+      freeLimit: number;
+      remaining: number;
+      allowed: boolean;
+      paidSlotsEnabled: boolean;
+    } | null;
+    status:'loading'|'ready'|'error';
+  }|null>(null);
   const ownListingRequest = useRef(0);
   const [route, setRouteRaw] = useState<AppRoute>(initialLocation.route);
   const [selectedPropertySlug, setSelectedPropertySlug] = useState<string | null>(
@@ -784,7 +815,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects|shorts)(?:\/|$)/i.test(window.location.pathname)) {
+    if (/^\/(properties|projects|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname)) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -867,16 +898,34 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         nextRoute === 'explore' ||
         nextRoute === 'projects' ||
         nextRoute === 'project-admin' ||
-        nextRoute === 'shorts'
+        nextRoute === 'shorts' ||
+        nextRoute === 'flex' ||
+        nextRoute === 'services' ||
+        nextRoute === 'compare' ||
+        nextRoute === 'saved' ||
+        nextRoute === 'brokerage-calc' ||
+        nextRoute === 'pune-intel'
       ) {
         const path =
           nextRoute === 'explore'
             ? '/properties'
             : nextRoute === 'shorts'
               ? '/shorts'
-              : nextRoute === 'project-admin'
-                ? '/project-admin'
-                : '/projects';
+              : nextRoute === 'flex'
+                ? '/flex'
+                : nextRoute === 'services'
+                  ? '/services'
+                  : nextRoute === 'compare'
+                    ? '/compare'
+                    : nextRoute === 'saved'
+                      ? '/saved'
+                      : nextRoute === 'brokerage-calc'
+                        ? '/calculators'
+                        : nextRoute === 'pune-intel'
+                          ? '/intelligence'
+                          : nextRoute === 'project-admin'
+                            ? '/project-admin'
+                            : '/projects';
         const ref = activeReferral?.refToken;
         if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
@@ -1125,8 +1174,13 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const result = await tlcApi.getMyPropertySummaries().catch(()=>null);
     if (request !== ownListingRequest.current || generation !== getSessionGeneration()) return;
     if (result?.ok && Array.isArray(result.data?.items)) {
-      setOwnListingData({accountId,status:'ready',items:result.data.items.filter(p=>p.submittedById===accountId && p.portfolio==='Commercial')});
-    } else setOwnListingData({accountId,items:[],status:'error'});
+      setOwnListingData({
+        accountId,
+        status:'ready',
+        items:result.data.items.filter(p=>p.submittedById===accountId && p.portfolio==='Commercial'),
+        quota: result.data.quota ?? null,
+      });
+    } else setOwnListingData({accountId,items:[],quota:null,status:'error'});
   };
   const refreshOwnListingSummaries = async () => {
     if (!enquiryCurrent()) return;
@@ -1768,8 +1822,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (s.compareIds.includes(id)) {
         return { ...s, compareIds: s.compareIds.filter((x) => x !== id) };
       }
-      if (s.compareIds.length >= 4) {
-        notify('Comparison supports up to 4 properties at once.', 'warning');
+      if (s.compareIds.length >= COMPARISON_LIMIT) {
+        notify(`Comparison supports up to ${COMPARISON_LIMIT} properties at once.`, 'warning');
         return s;
       }
       return { ...s, compareIds: [...s.compareIds, id] };
@@ -1818,11 +1872,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const publish = item.approvalStatus === 'Approved' && item.verificationStatus === VerificationStatus.VERIFIED;
+    const enforceNonDraftGates = item.approvalStatus !== 'Draft' && !isClosedOrArchived(item);
     const res = exists
-      ? await tlcApi.updateProperty(item.id, item, publish)
+      ? await tlcApi.updateProperty(item.id, item, publish, {
+          confirmDistinctUnit: adminConfirmedDistinct,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
+        })
       : await tlcApi.createProperty(item, publish, {
           confirmDistinctUnit: adminConfirmedDistinct,
-          enforceDuplicateCheck: true,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
         });
     if (!listingSessionCurrent()) return null;
     const persisted = res.data?.item;
@@ -3197,6 +3257,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetFilter,
         properties: commercialProperties,
         ownListingSummaries: ownListingData?.accountId===activeAccount.id && isAuthenticated ? ownListingData.items : [],
+        ownListingQuota: ownListingData?.accountId===activeAccount.id && isAuthenticated ? (ownListingData.quota ?? null) : null,
         ownListingSummaryStatus: ownListingData?.accountId===activeAccount.id ? ownListingData.status : 'loading',
         refreshOwnListingSummaries,
         submitOwnListingEdit,

@@ -37,11 +37,15 @@ import {
   VerificationStatus,
 } from '../types/tlc';
 import {
+  MAX_PROPERTY_PHOTOS,
+  MIN_SUBMISSION_COMPLETENESS_PERCENT,
   TAB_METADATA,
   calculateGrossYield,
   calculateLoadingPercentage,
   computeDetailedCompleteness,
+  evaluateSubmissionCompleteness,
   formatIndianCurrency,
+  hasValidPhoneDigits,
   isRentalTab,
   minimumRequiredMissingFields,
 } from '../utils/calculations';
@@ -67,6 +71,19 @@ import {
 } from '../utils/projectMedia';
 import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminPanel';
 import { useTlcStore } from '../store/useTlcStore';
+import {
+  COMMERCIAL_ASSET_CATEGORIES,
+  type CommercialAssetCategory,
+  resolveCommercialAssetCategory,
+  validateCommercialSubtypeSelection,
+} from '../utils/commercialCategories';
+
+export {
+  COMMERCIAL_ASSET_CATEGORIES,
+  type CommercialAssetCategory,
+  resolveCommercialAssetCategory,
+  validateCommercialSubtypeSelection,
+};
 
 function Choices({label,options,value,choose}:{label:string;options:readonly string[];value:string;choose:(choice:string)=>void}){
   return <div role="group" aria-label={label} className="flex flex-wrap gap-2">{options.map(o=>
@@ -76,107 +93,6 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
 }
 // Launch safety: re-enable only after multilingual intake acceptance.
 const ENABLE_WHATSAPP_INTAKE = false;
-
-export const COMMERCIAL_ASSET_CATEGORIES = [
-  'Office',
-  'Retail',
-  'Coworking / Flexible Workspace',
-  'Industrial',
-  'Warehouse / Logistics',
-  'Commercial Land',
-  'Hospitality',
-  'Food & Beverage',
-  'Healthcare / Wellness',
-  'Education / Institutional',
-  'Specialized Commercial',
-  'Commercial Building / Development',
-] as const;
-
-export type CommercialAssetCategory = (typeof COMMERCIAL_ASSET_CATEGORIES)[number];
-
-const COMMERCIAL_CATEGORY_ALIASES: Record<string, CommercialAssetCategory> = {
-  'office': 'Office',
-  'office space': 'Office',
-  'pre-leased office': 'Office',
-  'it park office': 'Office',
-  'corporate office': 'Office',
-  'retail': 'Retail',
-  'shop': 'Retail',
-  'showroom': 'Retail',
-  'showroom / retail shop': 'Retail',
-  'retail shop': 'Retail',
-  'coworking': 'Coworking / Flexible Workspace',
-  'co-working': 'Coworking / Flexible Workspace',
-  'flexible workspace': 'Coworking / Flexible Workspace',
-  'coworking / flexible workspace': 'Coworking / Flexible Workspace',
-  'industrial': 'Industrial',
-  'factory': 'Industrial',
-  'manufacturing': 'Industrial',
-  'warehouse': 'Warehouse / Logistics',
-  'logistics': 'Warehouse / Logistics',
-  'godown': 'Warehouse / Logistics',
-  'warehouse / logistics': 'Warehouse / Logistics',
-  'commercial land': 'Commercial Land',
-  'commercial plot': 'Commercial Land',
-  'land': 'Commercial Land',
-  'plot': 'Commercial Land',
-  'hospitality': 'Hospitality',
-  'hotel': 'Hospitality',
-  'resort': 'Hospitality',
-  'food & beverage': 'Food & Beverage',
-  'f&b': 'Food & Beverage',
-  'restaurant': 'Food & Beverage',
-  'cafe': 'Food & Beverage',
-  'healthcare': 'Healthcare / Wellness',
-  'healthcare / wellness': 'Healthcare / Wellness',
-  'clinic': 'Healthcare / Wellness',
-  'hospital': 'Healthcare / Wellness',
-  'education': 'Education / Institutional',
-  'education / institutional': 'Education / Institutional',
-  'institutional': 'Education / Institutional',
-  'school': 'Education / Institutional',
-  'college': 'Education / Institutional',
-  'specialized commercial': 'Specialized Commercial',
-  'commercial building / development': 'Commercial Building / Development',
-  'commercial building': 'Commercial Building / Development',
-  'development': 'Commercial Building / Development',
-};
-
-export function resolveCommercialAssetCategory(raw: string): CommercialAssetCategory | null {
-  const clean = raw.trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!clean) return null;
-  const exact = COMMERCIAL_ASSET_CATEGORIES.find((c) => c.toLowerCase() === clean);
-  if (exact) return exact;
-  return COMMERCIAL_CATEGORY_ALIASES[clean] ?? null;
-}
-
-export function validateCommercialSubtypeSelection(input: {
-  portfolio: 'Commercial' | 'Residential';
-  propertyType: string;
-  tab: InventoryTab;
-}): { valid: boolean; normalizedCategory?: CommercialAssetCategory; error?: string } {
-  if (input.portfolio !== 'Commercial') {
-    return { valid: false, error: 'Only Commercial properties are supported in this upload studio.' };
-  }
-  const commercialTabs = new Set<InventoryTab>([
-    InventoryTab.OFFICE_LEASE,
-    InventoryTab.OFFICE_OUTRIGHT,
-    InventoryTab.SHOP_LEASE,
-    InventoryTab.SHOP_OUTRIGHT,
-    InventoryTab.PRE_LEASED,
-  ]);
-  if (!commercialTabs.has(input.tab)) {
-    return { valid: false, error: 'Select a Commercial transaction category (Lease, Sale, or Pre-Leased).' };
-  }
-  const normalized = resolveCommercialAssetCategory(input.propertyType);
-  if (!normalized) {
-    return {
-      valid: false,
-      error: 'Select one of the 12 approved commercial asset categories before saving.',
-    };
-  }
-  return { valid: true, normalizedCategory: normalized };
-}
 
 type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
 
@@ -856,9 +772,20 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   
   const missingForLive = basicPropertyVerificationMissing(draftCandidate);
   const transaction=tab===InventoryTab.PRE_LEASED?'Pre-Leased':isRental?'Lease':'Sale';
-  const progress=!picked?0:Math.round([picked,kindPicked,!!location.trim(),!!projectName.trim(),carpetNum>0,
-    amountNum>0,!!ownerName.trim(),/^\d{10}$/.test(ownerPhone.trim()),mediaItems.length>0,
-    !!floor.trim()].filter(Boolean).length*10);
+  const completeness = useMemo(
+    () =>
+      picked
+        ? evaluateSubmissionCompleteness(draftCandidate)
+        : {
+            percent: 0,
+            minPercent: MIN_SUBMISSION_COMPLETENESS_PERCENT,
+            ok: false,
+            completedFields: [] as string[],
+            missingFields: [] as string[],
+          },
+    [picked, draftCandidate]
+  );
+  const progress = completeness.percent;
   const selectKind=(tx:string,kind:string)=>{
     if(tx!==transaction){clearOffer();setAmountStr('');setPossession('');setDepositText('');setSavedDeposit(null);
       setSavedDepositText('');setLeaseTenureMonths('');setLockInMonths('');setRentFreeDays('');
@@ -1004,8 +931,17 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   },[batchContext]);
 
   const handleProcessPhotoFiles = async (files: FileList | File[]) => {
-    const arr = Array.from(files);
-    if (arr.length === 0 || mediaUploading || photoBatchLock.current) return;
+    const rawFiles = Array.from(files);
+    if (rawFiles.length === 0 || mediaUploading || photoBatchLock.current) return;
+    const remainingSlots = MAX_PROPERTY_PHOTOS - mediaItems.length;
+    if (remainingSlots <= 0) {
+      notify(`Maximum ${MAX_PROPERTY_PHOTOS} photos allowed per listing. Remove an existing photo before adding more.`, 'warning');
+      return;
+    }
+    const arr = rawFiles.length > remainingSlots ? rawFiles.slice(0, remainingSlots) : rawFiles;
+    if (rawFiles.length > remainingSlots) {
+      notify(`Only ${remainingSlots} more photo(s) can be added (maximum ${MAX_PROPERTY_PHOTOS} per listing).`, 'warning');
+    }
     if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
     const version=batchVersion.current;
     const sessionAtStart=getSessionGeneration();
@@ -1103,6 +1039,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const handleAddPhotoUrl = () => {
     const clean = photoUrlInput.trim();
     if (!clean || mediaUploading || photoBatchLock.current) return;
+    if (mediaItems.length >= MAX_PROPERTY_PHOTOS) {
+      notify(`Maximum ${MAX_PROPERTY_PHOTOS} photos allowed per listing. Remove an existing photo before adding more.`, 'warning');
+      return;
+    }
     if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
     try { const parsed = new URL(clean); if (!['https:', 'http:'].includes(parsed.protocol)) throw new Error(); } catch { notify('Enter a valid HTTP or HTTPS image URL.', 'warning'); return; }
     if (
@@ -1195,6 +1135,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       } else if (missingForLive.length > 0) {
         notify(
           `Cannot publish live yet — missing: ${missingForLive.slice(0, 3).join(', ')}`,
+          'warning'
+        );
+        return;
+      }
+    }
+    if (intent !== 'draft') {
+      if (!carpetNum || carpetNum <= 0 || amountNum <= 0 || !ownerName.trim() || !hasValidPhoneDigits(ownerPhone)) {
+        notify('Enter Carpet Area, Asking Price/Rent, Owner/Source Name, and a valid 10-digit phone before submitting.', 'warning');
+        return;
+      }
+      if (!completeness.ok) {
+        notify(
+          `Complete at least ${MIN_SUBMISSION_COMPLETENESS_PERCENT}% of applicable listing details (currently ${completeness.percent}%) before submitting, or Save as Draft. Missing: ${completeness.missingFields.slice(0, 3).join(', ')}`,
           'warning'
         );
         return;
@@ -1437,7 +1390,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           <div className="sticky top-14 z-20 rounded-xl border bg-white dark:bg-[#171C20] p-2.5 sm:p-3 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <strong>Listing completeness</strong>
-              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{progress}% details completed</span>
+              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">
+                {progress}% details completed{picked && !completeness.ok ? ` (${MIN_SUBMISSION_COMPLETENESS_PERCENT}% required to submit)` : ''}
+              </span>
             </div>
             <progress aria-label="Listing completeness" className="w-full h-2 accent-orange-600" max="100" value={progress}/><nav aria-label="Listing form sections" className="mt-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{[["Property","identity"],["Price & specs","pricing"],["Photos","media"],["Contacts","source"],["Review","review"]].map(([label,id])=><a key={id} href={"#tlc-upload-"+id} className="inline-flex min-h-11 shrink-0 items-center rounded-lg border px-2.5 text-xs font-semibold">{label}</a>)}</nav></div>
 
@@ -2344,7 +2299,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <div className="space-y-2" aria-label="Staged property photos" role="group">
                   <h4 className="text-sm font-bold">{mediaItems.length} photos · Choose your cover</h4>
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                    Reorder photos or choose the intended cover. Cover selection does not approve a photo for public display.
+                    Up to {MAX_PROPERTY_PHOTOS} photos ({mediaItems.length}/{MAX_PROPERTY_PHOTOS} staged). Reorder photos or choose the intended cover. Cover selection does not approve a photo for public display.
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {mediaItems.map((m, idx) => (

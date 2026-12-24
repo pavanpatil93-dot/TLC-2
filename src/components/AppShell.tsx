@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { openModal } from '../utils/modalLifecycle';
 import {
+  BarChart3,
   Bookmark,
   Building2,
   Briefcase,
@@ -8,8 +9,10 @@ import {
   Calendar,
   Compass,
   Eye,
+  GitCompare,
   LayoutDashboard,
   Home,
+  LineChart,
   UserRound,
   Handshake,
   ListChecks,
@@ -25,7 +28,6 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
-  TrendingUp,
   Video,
   Upload,
   UserCheck,
@@ -218,6 +220,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               },
             ],
           },
+          {
+            label: 'Tools & Insights',
+            items: [
+              { id: 'compare', label: 'Compare Properties', icon: GitCompare },
+              { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
+              { id: 'pune-intel', label: 'Market Intelligence', icon: LineChart },
+            ],
+          },
         ];
 
       case 'broker':
@@ -241,15 +251,26 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 badge: myListings.length || undefined,
               },
               { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
-              { id: 'matcher', label: 'Client Matcher', icon: Sparkles },
-              { id: 'pune-intel', label: 'Market Intelligence', icon: TrendingUp },
-              { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
               {
                 id: 'enquiries',
                 label: 'Enquiries',
                 icon: MessageSquare,
                 badge: roleEnquiryCount || undefined,
               },
+            ],
+          },
+          {
+            label: 'Discovery & Tools',
+            items: [
+              { id: 'projects', label: 'Projects', icon: Building2 },
+              { id: 'flex', label: 'Flex Coworking', icon: Building2 },
+              { id: 'shorts', label: 'TLC Reels', icon: Compass },
+              { id: 'services', label: 'Commercial Services', icon: Briefcase },
+              { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
+              { id: 'compare', label: 'Compare Properties', icon: GitCompare },
+              { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
+              { id: 'pune-intel', label: 'Market Intelligence & Copy', icon: BarChart3 },
+              { id: 'matcher', label: 'Requirement Matcher', icon: Sparkles },
             ],
           },
         ];
@@ -312,6 +333,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             label: 'Admin Console',
             items: adminItems.filter((item) => canAccessRoute(activeAccount.role, item.id)),
           },
+          {
+            label: 'Intelligence & AI Tools',
+            items: [
+              { id: 'matcher' as AppRoute, label: 'Client Matcher', icon: Sparkles },
+              { id: 'pune-intel' as AppRoute, label: 'Pune Intelligence', icon: BarChart3 },
+              { id: 'brokerage-calc' as AppRoute, label: 'Commercial Calculators', icon: Calculator },
+            ].filter((item) => canAccessRoute(activeAccount.role, item.id)),
+          },
         ];
       }
 
@@ -328,6 +357,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'shorts', label: 'TLC Reels', icon: Compass },
               { id: 'services', label: 'Commercial Services', icon: Briefcase },
               { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
+            ],
+          },
+          {
+            label: 'Tools & Insights',
+            items: [
+              { id: 'compare', label: 'Compare Properties', icon: GitCompare },
+              { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
+              { id: 'pune-intel', label: 'Market Intelligence', icon: LineChart },
             ],
           },
         ];

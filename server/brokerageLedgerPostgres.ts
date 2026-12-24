@@ -1,5 +1,11 @@
 import type { Pool, PoolClient } from 'pg';
-import type { CrmBrokeragePayment, CrmDealStage } from '../src/types/tlc.js';
+import type {
+  BrokerageCommissionModel,
+  ConnectorCommissionSummary,
+  ConnectorCommissionTerms,
+  CrmBrokeragePayment,
+  CrmDealStage,
+} from '../src/types/tlc.js';
 import type { BrokerageAuditEntry, BrokerageLedgerStore, PersistentDealRecord } from './brokerageLedgerRoute.js';
 
 export class BrokerageReceiptConflictError extends Error {
@@ -9,7 +15,95 @@ export class BrokerageReceiptConflictError extends Error {
   }
 }
 
-export const BROKER_FREE_ACTIVE_LISTING_LIMIT = 10;
+export const BROKER_FREE_ACTIVE_LISTING_LIMIT = 50;
+
+export const TLC_CONNECTOR_MIN_PERCENT = 10;
+export const TLC_CONNECTOR_MAX_PERCENT = 25;
+
+export type BrokerageCollectionMode = 'INDIVIDUAL_BROKER' | 'TLC_CENTRALIZED';
+
+export interface ConnectorCommissionInput {
+  listingBrokerBrokerageInr: number;
+  cooperatingBrokerBrokerageInr: number;
+  agreedTlcPercent: number;
+  collectionMode: BrokerageCollectionMode;
+  isClosedWon?: boolean;
+  listingBrokerCollected?: boolean;
+  cooperatingBrokerCollected?: boolean;
+}
+
+export interface ConnectorCommissionResult {
+  agreedTlcPercent: number;
+  collectionMode: BrokerageCollectionMode;
+  listingBrokerReceivableInr: number;
+  cooperatingBrokerReceivableInr: number;
+  totalTlcReceivableInr: number;
+  settlementWindowWorkingDays: number;
+  listingBrokerDue: boolean;
+  cooperatingBrokerDue: boolean;
+}
+
+/**
+ * TLC-CONNECT-MASTER-V1.1 Rules 03, 04, 15, 16:
+ * - Flexible TLC Connector commission between 10% and 25%, explicitly agreed per transaction.
+ * - Both participating brokers contribute the agreed TLC % from their respective brokerage earnings
+ *   as separate receivables.
+ * - Supports INDIVIDUAL_BROKER and TLC_CENTRALIZED collection modes.
+ * - Payable within 7 working days after the respective broker receives brokerage; zero penalties.
+ * - Preserves existing calculateJointDealSplit() for previously agreed 50:50 joint-deal transactions.
+ */
+export function calculateConnectorCommission(input: ConnectorCommissionInput): ConnectorCommissionResult {
+  const {
+    listingBrokerBrokerageInr,
+    cooperatingBrokerBrokerageInr,
+    agreedTlcPercent,
+    collectionMode,
+    isClosedWon = true,
+    listingBrokerCollected = false,
+    cooperatingBrokerCollected = false,
+  } = input;
+
+  if (!Number.isFinite(agreedTlcPercent) || agreedTlcPercent < TLC_CONNECTOR_MIN_PERCENT || agreedTlcPercent > TLC_CONNECTOR_MAX_PERCENT) {
+    throw new Error(`agreedTlcPercent must be explicitly agreed between ${TLC_CONNECTOR_MIN_PERCENT}% and ${TLC_CONNECTOR_MAX_PERCENT}%.`);
+  }
+  if (!Number.isFinite(listingBrokerBrokerageInr) || listingBrokerBrokerageInr < 0) {
+    throw new Error('listingBrokerBrokerageInr must be a finite non-negative amount.');
+  }
+  if (!Number.isFinite(cooperatingBrokerBrokerageInr) || cooperatingBrokerBrokerageInr < 0) {
+    throw new Error('cooperatingBrokerBrokerageInr must be a finite non-negative amount.');
+  }
+  if (collectionMode !== 'INDIVIDUAL_BROKER' && collectionMode !== 'TLC_CENTRALIZED') {
+    throw new Error('collectionMode must be INDIVIDUAL_BROKER or TLC_CENTRALIZED.');
+  }
+
+  if (!isClosedWon) {
+    return {
+      agreedTlcPercent,
+      collectionMode,
+      listingBrokerReceivableInr: 0,
+      cooperatingBrokerReceivableInr: 0,
+      totalTlcReceivableInr: 0,
+      settlementWindowWorkingDays: 7,
+      listingBrokerDue: false,
+      cooperatingBrokerDue: false,
+    };
+  }
+
+  const rate = agreedTlcPercent / 100;
+  const listingReceivablePaise = Math.round(toPaise(listingBrokerBrokerageInr) * rate);
+  const cooperatingReceivablePaise = Math.round(toPaise(cooperatingBrokerBrokerageInr) * rate);
+
+  return {
+    agreedTlcPercent,
+    collectionMode,
+    listingBrokerReceivableInr: toRupees(listingReceivablePaise),
+    cooperatingBrokerReceivableInr: toRupees(cooperatingReceivablePaise),
+    totalTlcReceivableInr: toRupees(listingReceivablePaise + cooperatingReceivablePaise),
+    settlementWindowWorkingDays: 7,
+    listingBrokerDue: listingBrokerCollected && listingReceivablePaise > 0,
+    cooperatingBrokerDue: cooperatingBrokerCollected && cooperatingReceivablePaise > 0,
+  };
+}
 
 export interface BrokerFreeListingQuotaResult {
   limit: number;
@@ -128,6 +222,28 @@ export function calculateJointDealSplit(input: JointDealSplitInput): JointDealSp
     totalPayableInr: toRupees(totalPayablePaise),
     settlementWindowWorkingDays: 7,
     eligibleForSettlement: Boolean(isClosedWon && isFullyCollected),
+  };
+}
+
+export function computeConnectorSplitSummary(deal: {
+  commissionModel?: BrokerageCommissionModel;
+  connectorTerms?: ConnectorCommissionTerms;
+  stage?: string;
+}): ConnectorCommissionSummary | undefined {
+  if (deal.commissionModel !== 'CONNECTOR_FLEX' || !deal.connectorTerms) {
+    return undefined;
+  }
+  return {
+    ...deal.connectorTerms,
+    ...calculateConnectorCommission({
+      listingBrokerBrokerageInr: deal.connectorTerms.listingBrokerBrokerageInr,
+      cooperatingBrokerBrokerageInr: deal.connectorTerms.cooperatingBrokerBrokerageInr,
+      agreedTlcPercent: deal.connectorTerms.agreedTlcPercent,
+      collectionMode: deal.connectorTerms.collectionMode,
+      isClosedWon: String(deal.stage ?? '') !== 'Closed Lost',
+      listingBrokerCollected: Boolean(deal.connectorTerms.listingBrokerCollected),
+      cooperatingBrokerCollected: Boolean(deal.connectorTerms.cooperatingBrokerCollected),
+    }),
   };
 }
 
@@ -298,6 +414,53 @@ function mapDealRow(
     typeof row.has_external_referral === 'boolean'
       ? row.has_external_referral
       : Boolean(createdDetails.hasExternalReferral);
+  const rawCommissionModel =
+    typeof createdDetails.commissionModel === 'string'
+      ? createdDetails.commissionModel
+      : isJointDeal
+        ? 'JOINT_50_50'
+        : 'STANDARD';
+  const commissionModel: BrokerageCommissionModel =
+    rawCommissionModel === 'CONNECTOR_FLEX'
+      ? 'CONNECTOR_FLEX'
+      : rawCommissionModel === 'JOINT_50_50'
+        ? 'JOINT_50_50'
+        : 'STANDARD';
+
+  let connectorTerms: ConnectorCommissionTerms | undefined;
+  if (
+    commissionModel === 'CONNECTOR_FLEX' &&
+    createdDetails.connectorTerms &&
+    typeof createdDetails.connectorTerms === 'object'
+  ) {
+    const baseTerms = createdDetails.connectorTerms as Partial<ConnectorCommissionTerms>;
+    const latestCollection = [...auditHistory]
+      .reverse()
+      .find((a) => a.action === 'deal.connector_collection_updated')?.details as
+      | { listingBrokerCollected?: boolean; cooperatingBrokerCollected?: boolean }
+      | undefined;
+    if (
+      typeof baseTerms.agreedTlcPercent === 'number' &&
+      (baseTerms.collectionMode === 'INDIVIDUAL_BROKER' || baseTerms.collectionMode === 'TLC_CENTRALIZED') &&
+      typeof baseTerms.listingBrokerBrokerageInr === 'number' &&
+      typeof baseTerms.cooperatingBrokerBrokerageInr === 'number'
+    ) {
+      connectorTerms = {
+        agreedTlcPercent: baseTerms.agreedTlcPercent,
+        collectionMode: baseTerms.collectionMode,
+        listingBrokerBrokerageInr: baseTerms.listingBrokerBrokerageInr,
+        cooperatingBrokerBrokerageInr: baseTerms.cooperatingBrokerBrokerageInr,
+        listingBrokerCollected:
+          typeof latestCollection?.listingBrokerCollected === 'boolean'
+            ? latestCollection.listingBrokerCollected
+            : Boolean(baseTerms.listingBrokerCollected),
+        cooperatingBrokerCollected:
+          typeof latestCollection?.cooperatingBrokerCollected === 'boolean'
+            ? latestCollection.cooperatingBrokerCollected
+            : Boolean(baseTerms.cooperatingBrokerCollected),
+      };
+    }
+  }
 
   const mapped: PersistentDealRecord = {
     id: String(row.id),
@@ -315,6 +478,8 @@ function mapDealRow(
     gstIncluded: Boolean(row.gst_included),
     brokerageSide,
     isJointDeal,
+    commissionModel,
+    ...(connectorTerms ? { connectorTerms } : {}),
     coBrokerId,
     coBrokerName,
     approvedExpenses,
@@ -329,6 +494,7 @@ function mapDealRow(
     auditHistory,
   };
   mapped.commissionSplit = computeDealCommissionSplit(mapped);
+  mapped.connectorSplit = computeConnectorSplitSummary(mapped);
   return mapped;
 }
 

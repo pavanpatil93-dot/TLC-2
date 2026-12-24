@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Calendar,
@@ -14,11 +14,13 @@ import {
 import { useTlcStore } from '../store/useTlcStore';
 import { TLC_ENQUIRY_CONTACT_CONSENT_TEXT, type PropertyItem } from '../types/tlc';
 import { canStartEnquiry, createEnquiryAttempt } from '../utils/enquiryAttempt';
+import { isPublicDiscoveryRow } from '../utils/publicPropertySearch';
 import {
   buildFlexEnquiryPayload,
   buildFlexWhatsAppUrl,
   normalizeIndianMobileDigits,
 } from '../utils/flexServiceEnquiry';
+import { accessibleField } from '../utils/formAccessibility';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
 
 const WORKSPACE_TYPES = [
@@ -36,13 +38,25 @@ const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]';
 
 export const FlexCoworkingScreen: React.FC = () => {
-  const { properties, enquiries, addEnquiry, activeAccount, isAuthenticated, openAuthModal, setRoute } =
-    useTlcStore();
+  const {
+    properties,
+    enquiries,
+    addEnquiry,
+    activeAccount,
+    isAuthenticated,
+    isStaffSession,
+    portalView,
+    openAuthModal,
+    openPropertyPage,
+    setRoute,
+  } = useTlcStore();
+  const isStaff = isStaffSession && portalView === 'admin';
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [typeFilter, setTypeFilter] = useState<FlexWorkspaceType>('All');
+  const [locationFilter, setLocationFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [seatsNeeded, setSeatsNeeded] = useState<number>(1);
   const [bookingSpace, setBookingSpace] = useState<PropertyItem | null>(null);
@@ -54,6 +68,11 @@ export const FlexCoworkingScreen: React.FC = () => {
   const [contactConsent, setContactConsent] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const attempt = useRef(createEnquiryAttempt());
+  const modalScope = useId();
+  const nameField = accessibleField(modalScope, 'flex-name', { required: true });
+  const phoneField = accessibleField(modalScope, 'flex-phone', { required: true });
+  const seatsField = accessibleField(modalScope, 'flex-seats');
+  const dateField = accessibleField(modalScope, 'flex-date');
 
   const mayEnquire = canStartEnquiry(isAuthenticated, activeAccount.status, activeAccount.role);
 
@@ -83,27 +102,66 @@ export const FlexCoworkingScreen: React.FC = () => {
   };
 
   // Derive flex/coworking spaces strictly from verified live inventory (no fictional seed data)
-  const liveFlexSpaces = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const allLiveFlexSpaces = useMemo(() => {
     return properties.filter((p: PropertyItem) => {
+      if (!isStaff && !isPublicDiscoveryRow(p)) return false;
       if (p.verificationStatus !== 'Verified' || p.availabilityStatus === 'Leased' || p.availabilityStatus === 'Sold') {
         return false;
       }
-      const haystack = `${p.propertyType} ${p.subType || ''} ${p.projectName || ''} ${p.location || ''}`.toLowerCase();
-      const isFlex =
+      const haystack = `${p.propertyType} ${p.subType || ''} ${p.furnishing || ''} ${p.projectName || ''} ${p.location || ''}`.toLowerCase();
+      return (
         haystack.includes('cowork') ||
         haystack.includes('co-work') ||
         haystack.includes('managed') ||
-        haystack.includes('flex');
-      if (!isFlex) return false;
-      if (typeFilter !== 'All' && !haystack.includes(typeFilter.toLowerCase())) return false;
+        haystack.includes('flex')
+      );
+    });
+  }, [properties, isStaff]);
+
+  const flexLocationOptions = useMemo(() => {
+    const locs = new Set<string>();
+    for (const space of allLiveFlexSpaces) {
+      const loc = space.location?.trim();
+      if (loc) locs.add(loc);
+    }
+    return Array.from(locs).sort((a, b) => a.localeCompare(b));
+  }, [allLiveFlexSpaces]);
+
+  const liveFlexSpaces = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allLiveFlexSpaces.filter((p: PropertyItem) => {
+      const haystack = `${p.propertyType} ${p.subType || ''} ${p.furnishing || ''} ${p.projectName || ''} ${p.location || ''}`.toLowerCase();
+      if (locationFilter !== 'All' && (p.location || '').trim() !== locationFilter) {
+        return false;
+      }
+      if (typeFilter !== 'All') {
+        const matchesCabin = typeFilter === 'Private Cabin' && p.cabins != null && p.cabins > 0;
+        const matchesDesk = typeFilter === 'Dedicated Desk' && p.workstations != null && p.workstations > 0;
+        const matchesMeetingRoom = typeFilter === 'Meeting Room' && p.conferenceRooms != null && p.conferenceRooms > 0;
+        const matchesManagedOffice =
+          typeFilter === 'Managed Office' &&
+          (/managed\s*(?:office|workspace)|plug\s*(?:&|and)\s*play|fully\s*furnished/.test(haystack) ||
+            (p.furnishing || '').toLowerCase() === 'furnished');
+        if (
+          !haystack.includes(typeFilter.toLowerCase()) &&
+          !matchesCabin &&
+          !matchesDesk &&
+          !matchesMeetingRoom &&
+          !matchesManagedOffice
+        ) {
+          return false;
+        }
+      }
+      if (seatsNeeded > 1 && p.workstations != null && p.workstations > 0 && p.workstations < seatsNeeded) {
+        return false;
+      }
       if (!q) return true;
       return (
         haystack.includes(q) ||
         (p.location || '').toLowerCase().includes(q)
       );
     });
-  }, [properties, typeFilter, searchQuery]);
+  }, [allLiveFlexSpaces, typeFilter, locationFilter, searchQuery, seatsNeeded]);
 
   const openBookingModal = (space: PropertyItem | null) => {
     setModalError(null);
@@ -124,6 +182,17 @@ export const FlexCoworkingScreen: React.FC = () => {
     setModalError(null);
     setContactConsent(false);
   };
+
+  useEffect(() => {
+    if (!bookingSpace && !customRequestOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bookingSpace, customRequestOpen]);
 
   const flexWhatsAppUrl = buildFlexWhatsAppUrl({
     space: bookingSpace,
@@ -174,9 +243,7 @@ export const FlexCoworkingScreen: React.FC = () => {
         closeModal();
       } else {
         setModalError(
-          bookingSpace
-            ? 'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
-            : 'Custom shortlist requests without a selected building can be sent directly to TLC Flex Desk on WhatsApp.'
+          'Could not confirm this request in CRM right now. Retry or share directly on TLC WhatsApp Desk.'
         );
       }
     } finally {
@@ -237,7 +304,7 @@ export const FlexCoworkingScreen: React.FC = () => {
         )}
 
         <div className="mt-5 grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-8 relative">
+          <div className="md:col-span-5 relative">
             <Search className="w-4 h-4 text-[#646D72] dark:text-[#9AA3A8] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -247,6 +314,21 @@ export const FlexCoworkingScreen: React.FC = () => {
               aria-label="Search flex coworking spaces"
               className={`w-full min-h-11 pl-10 pr-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] placeholder:text-[#646D72] dark:placeholder:text-[#9AA3A8] ${FOCUS_RING}`}
             />
+          </div>
+          <div className="md:col-span-3">
+            <select
+              aria-label="Filter coworking by micro-market"
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value)}
+              className={`w-full min-h-11 px-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] ${FOCUS_RING}`}
+            >
+              <option value="All">All Pune Micro-Markets</option>
+              {flexLocationOptions.map((loc) => (
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="md:col-span-4 flex items-center gap-3 px-3.5 py-2 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]">
             <Users className="w-4 h-4 text-[#E96932] shrink-0" />
@@ -299,6 +381,20 @@ export const FlexCoworkingScreen: React.FC = () => {
             requirement to receive a curated, verified shortlist directly from TLC&apos;s Flex Desk.
           </p>
           <div className="flex flex-wrap justify-center gap-2">
+            {(typeFilter !== 'All' || locationFilter !== 'All' || searchQuery.trim() !== '' || seatsNeeded > 1) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTypeFilter('All');
+                  setLocationFilter('All');
+                  setSearchQuery('');
+                  setSeatsNeeded(1);
+                }}
+                className={`min-h-11 px-4 py-2.5 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] ${FOCUS_RING}`}
+              >
+                Reset Filters
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openBookingModal(null)}
@@ -331,7 +427,8 @@ export const FlexCoworkingScreen: React.FC = () => {
               <div className="space-y-2 min-w-0">
                 <div className="flex items-center justify-between gap-2 text-xs text-[#646D72] dark:text-[#9AA3A8]">
                   <span className="font-semibold text-[#B84514] dark:text-[#F48A5D] truncate">
-                    {space.location}
+                    {space.propertyType || 'Flex Workspace'}
+                    {space.furnishing ? ` · ${space.furnishing}` : ''}
                   </span>
                   <span className="inline-flex items-center gap-1 font-semibold text-[#202629] dark:text-[#F5F5F2] shrink-0">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#E96932]" />
@@ -342,9 +439,31 @@ export const FlexCoworkingScreen: React.FC = () => {
                   {space.projectName || space.propertyCode}
                 </h2>
                 <p className="flex items-center gap-1 text-xs text-[#525A5F] dark:text-[#A5AEB4]">
-                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[#646D72] dark:text-[#9AA3A8]" />
+                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[#E96932]" />
                   <span className="truncate">{space.location}</span>
                 </p>
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">
+                  {space.workstations != null && space.workstations > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.workstations} seats
+                    </span>
+                  )}
+                  {space.cabins != null && space.cabins > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.cabins} {space.cabins === 1 ? 'cabin' : 'cabins'}
+                    </span>
+                  )}
+                  {space.conferenceRooms != null && space.conferenceRooms > 0 && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {space.conferenceRooms} meeting {space.conferenceRooms === 1 ? 'room' : 'rooms'}
+                    </span>
+                  )}
+                  {(space.builtUpAreaSqFt || space.carpetAreaSqFt > 0) && (
+                    <span className="rounded-md bg-[#F8F7F4] dark:bg-[#121619] border border-[#E6E3DD] dark:border-[#272E34] px-2 py-0.5 font-medium">
+                      {(space.builtUpAreaSqFt || space.carpetAreaSqFt).toLocaleString('en-IN')} sq.ft.
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="pt-3 border-t border-[#E6E3DD] dark:border-[#272E34] flex flex-wrap items-center justify-between gap-2.5">
                 <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
@@ -352,7 +471,14 @@ export const FlexCoworkingScreen: React.FC = () => {
                     ? `₹${space.priceOrRent.toLocaleString('en-IN')}/mo`
                     : 'Quote on request'}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openPropertyPage(space)}
+                    className={`min-h-11 px-3 py-2 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932] ${FOCUS_RING}`}
+                  >
+                    View Details
+                  </button>
                   <button
                     type="button"
                     aria-pressed={compareIds.includes(space.id)}
@@ -439,6 +565,23 @@ export const FlexCoworkingScreen: React.FC = () => {
                         {s.priceOrRent && s.priceMode !== 'on-request'
                           ? `₹${s.priceOrRent.toLocaleString('en-IN')}/mo`
                           : 'Quote on request'}
+                      </td>
+                    ))}
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 font-semibold text-[#525A5F] dark:text-[#A5AEB4]">Seating &amp; Rooms</td>
+                  {compareIds
+                    .map((id) => liveFlexSpaces.find((s: PropertyItem) => s.id === id))
+                    .filter((s): s is PropertyItem => Boolean(s))
+                    .map((s) => (
+                      <td key={s.id} className="py-2.5 px-3 text-[#202629] dark:text-[#F5F5F2]">
+                        {[
+                          s.workstations ? `${s.workstations} seats` : null,
+                          s.cabins ? `${s.cabins} cabins` : null,
+                          s.conferenceRooms ? `${s.conferenceRooms} meeting` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Flexible'}
                       </td>
                     ))}
                 </tr>
@@ -580,10 +723,11 @@ export const FlexCoworkingScreen: React.FC = () => {
 
             <form onSubmit={handleBookSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...nameField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Full Name
                 </label>
                 <input
+                  {...nameField.controlProps}
                   type="text"
                   required
                   value={bookingName}
@@ -593,10 +737,11 @@ export const FlexCoworkingScreen: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                <label {...phoneField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                   Phone / WhatsApp
                 </label>
                 <input
+                  {...phoneField.controlProps}
                   type="tel"
                   required
                   value={bookingPhone}
@@ -607,10 +752,11 @@ export const FlexCoworkingScreen: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                  <label {...seatsField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                     Seats Needed
                   </label>
                   <input
+                    {...seatsField.controlProps}
                     type="number"
                     min={1}
                     value={bookingSeats}
@@ -619,10 +765,11 @@ export const FlexCoworkingScreen: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
+                  <label {...dateField.labelProps} className="block text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] mb-1">
                     Preferred Date
                   </label>
                   <input
+                    {...dateField.controlProps}
                     type="date"
                     value={bookingDate}
                     onChange={(e) => setBookingDate(e.target.value)}

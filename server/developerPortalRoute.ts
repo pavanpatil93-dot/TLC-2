@@ -37,6 +37,7 @@ export interface DeveloperProjectClaim {
 
 export interface DeveloperPortalPrincipal {
   userId: string;
+  developerId?: string;
   role: UserRole;
   status: string;
   tokenVerified: boolean;
@@ -47,6 +48,8 @@ export interface DeveloperProjectSummary {
   officialName: string;
   division?: string;
   developerStockStatus?: string;
+  developerId?: string;
+  publicationState?: string;
   submittedById?: string;
   authorizedAccountIds?: string[];
 }
@@ -74,8 +77,13 @@ export function isDeveloperAssociatedWithProject(
   principal: DeveloperPortalPrincipal,
 ): boolean {
   if (principal.role === UserRole.SUPER_ADMIN) return true;
-  if (project.submittedById && project.submittedById === principal.userId) return true;
-  if (Array.isArray(project.authorizedAccountIds) && project.authorizedAccountIds.includes(principal.userId)) {
+  const userId = principal.userId?.trim();
+  if (!userId) return false;
+  if (project.submittedById && project.submittedById === userId) return true;
+  if (project.developerId && project.developerId === userId) return true;
+  const orgId = principal.developerId?.trim();
+  if (orgId && project.developerId && project.developerId === orgId) return true;
+  if (Array.isArray(project.authorizedAccountIds) && project.authorizedAccountIds.includes(userId)) {
     return true;
   }
   return false;
@@ -187,6 +195,10 @@ export function createDeveloperPortalRouter(deps: {
         res.status(403).json({ ok: false, message: 'You are not authorized to access contacts for this project.' });
         return;
       }
+      if (project.publicationState === 'Archived' && auth.role !== UserRole.SUPER_ADMIN) {
+        res.status(403).json({ ok: false, message: 'Archived projects cannot be accessed via the developer portal.' });
+        return;
+      }
       const soldOutTlcRouting = project.developerStockStatus === 'Sold Out';
       const record = await deps.store.getProjectContacts(projectId, soldOutTlcRouting);
       res.json({ ok: true, data: record });
@@ -211,6 +223,10 @@ export function createDeveloperPortalRouter(deps: {
       }
       if (!isDeveloperAssociatedWithProject(project, auth)) {
         res.status(403).json({ ok: false, message: 'Cross-developer project modification is forbidden.' });
+        return;
+      }
+      if (project.publicationState === 'Archived' && auth.role !== UserRole.SUPER_ADMIN) {
+        res.status(403).json({ ok: false, message: 'Archived projects cannot be modified via the developer portal.' });
         return;
       }
 
@@ -305,6 +321,17 @@ export function createDeveloperPortalRouter(deps: {
       const project = await deps.getProjectById(projectId);
       if (!project || (project.division && project.division !== 'Commercial')) {
         res.status(404).json({ ok: false, message: 'Commercial project not found.' });
+        return;
+      }
+      if (project.publicationState === 'Archived' && auth.role !== UserRole.SUPER_ADMIN) {
+        res.status(403).json({ ok: false, message: 'Archived projects cannot accept developer requests.' });
+        return;
+      }
+      if (type === 'Correction' && !isDeveloperAssociatedWithProject(project, auth)) {
+        res.status(403).json({
+          ok: false,
+          message: 'You can only request data corrections for projects linked to your developer account. Submit a Claim first.',
+        });
         return;
       }
       const now = new Date().toISOString();

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { Request } from 'express';
 import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc.js';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../src/utils/calculations.js';
+import { isPricePrivate } from '../src/utils/publicPrice.js';
+import { sanitizePublicDeveloperName } from '../src/utils/projectDirectoryClassifier.js';
 import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/projectMedia.js';
 import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
@@ -151,6 +153,14 @@ export function findProjectBySlugOrId(
         slugifyText(p.officialName) === strippedPrj
     ) ?? null
   );
+}
+
+function scrubPublicSeoText(value: string): string {
+  return String(value || '')
+    .replace(/(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}/g, '')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 export function escapeHtmlAttr(str: string): string {
@@ -344,12 +354,13 @@ export async function buildOgMetadataForRoutePath(
         ? await db.getPropertyByIdOrCode(codeOrId).catch(() => null)
         : null;
       if (prop && isVerifiedPublicAvailable(prop)) {
+        const pricePrivate = isPricePrivate(prop);
         const isRental = isRentalTab(prop.tab);
         const amount = primaryAmountForProperty(projectPublicProperty(prop));
-        const priceLabel = amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
+        const priceLabel = !pricePrivate && amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
         const areaText = prop.carpetAreaSqFt > 0 ? `${formatNumber(prop.carpetAreaSqFt)} sq.ft Carpet` : '';
-        const title = `${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`;
-        const desc = [
+        const title = scrubPublicSeoText(`${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`);
+        const desc = scrubPublicSeoText([
           `${prop.location}, Pune`,
           prop.transactionType,
           areaText,
@@ -358,7 +369,7 @@ export async function buildOgMetadataForRoutePath(
           prop.verificationStatus === 'Verified' ? 'TLC Verified Listing' : 'Availability subject to confirmation',
         ]
           .filter(Boolean)
-          .join(' · ');
+          .join(' · '));
         const publicCode = encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase());
         const canonicalPropUrl = `${origin}/properties/${publicCode}`;
         const propImageUrl = `${origin}/api/og/image/property/${publicCode}`;
@@ -377,11 +388,11 @@ export async function buildOgMetadataForRoutePath(
             image: propImageUrl,
             address: {
               '@type': 'PostalAddress',
-              addressLocality: prop.location,
+              addressLocality: scrubPublicSeoText(prop.location),
               addressRegion: 'Maharashtra',
               addressCountry: 'IN',
             },
-            ...(amount > 0 && prop.priceMode !== 'on-request'
+            ...(amount > 0 && !pricePrivate
               ? {
                   offers: {
                     '@type': 'Offer',
@@ -424,9 +435,11 @@ export async function buildOgMetadataForRoutePath(
       if (prj) {
         const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
         const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
-        const projDesc = [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · ');
+        const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
+        const projTitle = scrubPublicSeoText(`${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`);
+        const projDesc = scrubPublicSeoText([prj.officialName, publicDeveloper, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '));
         return {
-          title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
+          title: projTitle,
           description: projDesc,
           imageUrl: projImageUrl,
           canonicalUrl: canonicalProjUrl,
@@ -434,13 +447,13 @@ export async function buildOgMetadataForRoutePath(
           structuredData: {
             '@context': 'https://schema.org',
             '@type': 'Place',
-            name: prj.officialName,
+            name: scrubPublicSeoText(prj.officialName),
             description: projDesc,
             url: canonicalProjUrl,
             image: projImageUrl,
             address: {
               '@type': 'PostalAddress',
-              addressLocality: prj.locality,
+              addressLocality: scrubPublicSeoText(prj.locality),
               addressRegion: 'Maharashtra',
               addressCountry: 'IN',
             },
@@ -465,6 +478,40 @@ export async function buildOgMetadataForRoutePath(
   const isIndexablePublicShell = /^\/(?:properties|projects|shorts)?\/?$/i.test(normalizedPath);
   if (isIndexablePublicShell) {
     return null;
+  }
+
+  const publicLandingMeta: Record<string, { title: string; description: string; canonicalPath: string }> = {
+    '/flex': {
+      title: 'Flex & Coworking Workspaces in Pune | The Leasing Company (TLC)',
+      description: 'Compare verified coworking centres, managed offices, and flexible workspaces across Pune and PCMC.',
+      canonicalPath: '/flex',
+    },
+    '/services': {
+      title: 'Commercial Real Estate Services in Pune | The Leasing Company (TLC)',
+      description: 'Interiors, architecture, legal, facility management, HVAC, IT, and commercial fit-out services in Pune.',
+      canonicalPath: '/services',
+    },
+    '/calculators': {
+      title: 'Commercial Real Estate Calculators (Yield, IRR, GST & Lease vs Buy) | The Leasing Company (TLC)',
+      description: 'Free commercial real estate calculators for rental yield, ROI, IRR, built-up PSF, escalation, GST, and lease vs buy in Pune.',
+      canonicalPath: '/calculators',
+    },
+    '/intelligence': {
+      title: 'Pune Commercial Real Estate Market Intelligence | The Leasing Company (TLC)',
+      description: 'Verified commercial asking-price benchmarks, building and micro-market supply insights across Pune and PCMC.',
+      canonicalPath: '/intelligence',
+    },
+  };
+  const cleanRouteKey = normalizedPath.toLowerCase().replace(/\/+$/, '') || '/';
+  const landing = publicLandingMeta[cleanRouteKey];
+  if (landing) {
+    return {
+      title: landing.title,
+      description: landing.description,
+      imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
+      canonicalUrl: `${origin}${landing.canonicalPath}`,
+      type: 'website',
+    };
   }
 
   return {

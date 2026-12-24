@@ -14,6 +14,7 @@ import {
   investmentPaybackPeriod,
   leaseEscalationSchedule,
   leaseVsPurchaseComparison,
+  loanInterestOverHorizon,
   occupancyCost,
   preLeasedInvestmentAnalysis,
   propertyAcquisitionCost,
@@ -271,11 +272,25 @@ export const CommercialCalculatorsPanel: React.FC = () => {
           : { ok: false, error: res.reason };
       }
       case 'acquisition': {
-        const brok = (num(acquisitionCost) * num(brokeragePct)) / 100;
-        const res = propertyAcquisitionCost(num(acquisitionCost), num(stampDutyPct), num(registrationFee), num(legalFee), Number.isFinite(brok) ? brok : 0);
-        return res.valid
-          ? { ok: true, primary: formatIndianCurrencyFull(Math.round(res.value)), detail: `Includes stamp duty of ${formatIndianCurrencyFull(Math.round(res.stampDutyInr ?? 0))}.` }
-          : { ok: false, error: res.reason };
+        const agreementVal = num(acquisitionCost);
+        const brokPctVal = num(brokeragePct);
+        const regVal = num(registrationFee);
+        const legalVal = num(legalFee);
+        const brok = (agreementVal * brokPctVal) / 100;
+        const res = propertyAcquisitionCost(agreementVal, num(stampDutyPct), regVal, legalVal, Number.isFinite(brok) ? brok : 0);
+        if (!res.valid) return { ok: false, error: res.reason };
+        return {
+          ok: true,
+          primary: formatIndianCurrencyFull(Math.round(res.value)),
+          detail: `Includes stamp duty of ${formatIndianCurrencyFull(Math.round(res.stampDutyInr ?? 0))}.`,
+          breakdown: [
+            { label: 'Agreement Value', value: formatIndianCurrencyFull(Math.round(agreementVal)) },
+            { label: `Stamp Duty (${stampDutyPct}%)`, value: formatIndianCurrencyFull(Math.round(res.stampDutyInr ?? 0)) },
+            { label: 'Registration + Legal Fees', value: formatIndianCurrencyFull(Math.round(regVal + legalVal)) },
+            { label: `Brokerage (${brokeragePct}%)`, value: formatIndianCurrencyFull(Math.round(brok)) },
+            { label: 'All-In Acquisition Cost', value: formatIndianCurrencyFull(Math.round(res.value)), tone: 'accent' },
+          ],
+        };
       }
       case 'payback': {
         const annualNet = (num(monthlyRent) - num(monthlyMaint)) * 12 - num(annualOtherExp);
@@ -285,10 +300,30 @@ export const CommercialCalculatorsPanel: React.FC = () => {
           : { ok: false, error: res.reason };
       }
       case 'emi': {
-        const res = emiAndFinancingScenario(num(acquisitionCost), num(interestRate), num(tenureMonths));
-        return res.valid
-          ? { ok: true, primary: `${formatIndianCurrencyFull(Math.round(res.monthlyEmiInr))} / mo`, detail: `Total Interest: ${formatIndianCurrencyFull(Math.round(res.totalInterestInr))}` }
-          : { ok: false, error: res.reason };
+        const principalVal = num(acquisitionCost);
+        const rateVal = num(interestRate);
+        const tenureVal = num(tenureMonths);
+        const res = emiAndFinancingScenario(principalVal, rateVal, tenureVal);
+        if (!res.valid) return { ok: false, error: res.reason };
+        const horizonYearsVal = num(holdingYears);
+        const horizonMonths = Number.isFinite(horizonYearsVal) && horizonYearsVal >= 0 ? Math.min(600, Math.round(horizonYearsVal * 12)) : null;
+        const horizon = horizonMonths !== null ? loanInterestOverHorizon(principalVal, rateVal, tenureVal, horizonMonths) : null;
+        return {
+          ok: true,
+          primary: `${formatIndianCurrencyFull(Math.round(res.monthlyEmiInr))} / mo`,
+          detail: `Total Interest: ${formatIndianCurrencyFull(Math.round(res.totalInterestInr))}`,
+          breakdown: [
+            { label: 'Loan Principal', value: formatIndianCurrencyFull(Math.round(principalVal)) },
+            { label: 'Total Interest (Full Tenure)', value: formatIndianCurrencyFull(Math.round(res.totalInterestInr)) },
+            { label: 'Total Payable (Principal + Interest)', value: formatIndianCurrencyFull(Math.round(res.totalPayableInr)), tone: 'accent' },
+            ...(horizon && horizon.valid
+              ? [
+                  { label: `Interest Paid (${holdingYears}y Horizon)`, value: formatIndianCurrencyFull(Math.round(horizon.interestPaidInr)) },
+                  { label: `Remaining Principal (After ${holdingYears}y)`, value: formatIndianCurrencyFull(Math.round(horizon.remainingPrincipalInr)), tone: 'positive' as const },
+                ]
+              : []),
+          ],
+        };
       }
       case 'lease-vs-buy': {
         const rentVal = num(monthlyRent);
@@ -536,7 +571,12 @@ export const CommercialCalculatorsPanel: React.FC = () => {
       case 'payback':
         return field('Annual Other Expenses (INR)', annualOtherExp, setAnnualOtherExp);
       case 'emi':
-        return field('Loan Tenure (Months)', tenureMonths, setTenureMonths);
+        return (
+          <>
+            {field('Loan Tenure (Months)', tenureMonths, setTenureMonths)}
+            {field('Holding Horizon (Years)', holdingYears, setHoldingYears)}
+          </>
+        );
       case 'lease-vs-buy':
         return (
           <>
