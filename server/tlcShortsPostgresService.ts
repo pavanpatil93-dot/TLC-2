@@ -6,6 +6,7 @@ import type { MasterSheetService } from './masterSheet.js';
 import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { isVerifiedPublicAvailable } from './projections.js';
 import { isApprovalRole, isStaffRole, resolveAuthoritativeRole, type AuthenticatedPrincipal } from './roles.js';
+import { databasePublicationEnabled } from './databasePublication.js';
 import { parseShortUrl } from './tlcShortsIdentity.mjs';
 import { createPolicyBackedShortsCommitter } from './tlcShortsModerationPolicy.mjs';
 import { createPostgresShortsAdapter } from './tlcShortsPostgresAdapter.mjs';
@@ -204,7 +205,7 @@ export function createPostgresShortsService(deps: ShortsPostgresServiceDeps) {
         );
       }
       let sheetConfirmed = true;
-      if (deps.masterSheet?.confirmedInventoryCodes) {
+      if (!databasePublicationEnabled() && deps.masterSheet?.confirmedInventoryCodes) {
         try {
           const codes = await deps.masterSheet.confirmedInventoryCodes();
           sheetConfirmed = codes.has(prop.propertyCode.trim().toUpperCase()) || codes.has(prop.propertyCode.trim().toLowerCase()) || Array.from(codes).some((c) => c.trim().toLowerCase() === prop.propertyCode.trim().toLowerCase());

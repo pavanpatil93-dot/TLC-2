@@ -6,6 +6,63 @@
 
 ---
 
+## Run `TLC-DEV05-INT-20261224T0730Z` — 2026-12-24 13:05 IST
+
+- **Run ID:** `TLC-DEV05-INT-20261224T0730Z`
+- **Active Execution Check:** Verified all remote `refs/tlc-locks/*` on `origin` in `released` state, zero in-progress GitHub Actions workflows, and zero conflicting local agent/build processes. Preserved primary workspace (`C:\Users\Prime\OneDrive\Desktop\TLC\TLC-2`) untouched and executed integration in isolated worktree `C:\Users\Prime\.gemini\antigravity\brain\403b0a2f-981d-4af9-b63c-1d54a2f5b754\scratch\tlc-int`.
+- **Observed `origin/main` Advancement:**
+  - Prior Integration Baseline: `7dfed58` (`PR #231`) -> Live Render Production `85ac8f9` (`PR #301` `release/tlc-live-release-p002`, consolidating `#274`, `#275`, `#277`, `#278`, `#279`, `#283`, `#284`, `#287`, `#290`, `#292`, `#293`, `#296`, `#298`, `#299`, `#300`, `#301`).
+  - Current `origin/main` Head: `f0ba71c` (ahead of live `85ac8f9` by `PR #304` `d578221` + `37a0d99` `feat/tlc-developer-ui-p001` + `f0ba71c`; `TLC V2 Production Build & TypeCheck` & `CRM Android Build Check` green on `f0ba71c`).
+- **Consolidated Integration Branch:** `dev5/master-integration-20261224-r1` (branched cleanly from `origin/main` @ `f0ba71c`, integrating `PR #303`, `PR #307`, `PR #305`, and `PR #306`).
+- **Live Production Baseline (Read-Only Verified on `https://www.theleasingcompany.in` @ `85ac8f9`):**
+  - `GET /api/health` -> `200 OK` (`databaseConnected: true`, `databaseSelect1Ok: true`, `databaseLatencyMs: 64`, `supabaseProjectRef: cphnghmxnylcmpusmnvl`, `masterSheetAuthorized: true`, `masterApprovalWritesEnabled: false`, `releaseCommit: 85ac8f9f98ad609c4f2f8de920d920daf8040a87`)
+  - `GET /api/properties/public` -> `200 OK` (`133` public commercial properties)
+  - `GET /api/projects` -> `200 OK` (`453` commercial projects)
+  - `GET /api/public/properties/cli-0068` (anonymous) -> `401` (fail-closed privacy verified)
+  - `GET /sitemap.xml` -> `200 OK` (`60,522` B) & `GET /robots.txt` -> `200 OK` (`400` B)
+  - `GET /api/public/shorts/status`, `/api/flex/operators`, `/api/services/vendors`, `/flex`, `/services`, `/shorts`, `/calculators`, `/intelligence`, `/commercial/office-for-lease-in-kharadi-pune` -> all `200 OK`
+- **Rollback Readiness:** Current `origin/main` rollback baseline is `f0ba71c` (prior live production SHA `85ac8f9`). Zero force pushes, zero direct pushes to `main`, and zero destructive DDL executed.
+
+### 1. Inspected DEV1–4 Pull Requests & Disposition (Against `main` @ `f0ba71c`)
+
+| Stream | PR / Branch | Head SHA | CI Status | Disposition | Security, DB & Blueprint Review |
+|---|---|---|---|---|---|
+| **DEV1** | `PR #303` (`release/tlc-live-release-p003`, reconciles `#302`) | `4a78d47` | **11/11 PASS**, `MERGEABLE` | **Integrated into `dev5/master-integration-20261224-r1`; merge-ready** | Enforces duplicate check on companion paired listings, subtype gate on draft promotion (`400 INVALID_COMMERCIAL_SUBTYPE`), `tokenVerified === true` on `/api/projects` staffViewer & error path, syncs `TLC_DATABASE_AUTHORITY_MATRIX.md` to 16 additive migrations, and gates `masterSheet.confirmedInventoryCodes` in `server/tlcShortsPostgresService.ts` with `!databasePublicationEnabled()`. Zero new migrations. |
+| **DEV1 (Superseded)** | `PR #302` (`dev01-p011`) & `PR #282` (`dev01-p007`) | `a4d9341` / `519a249` | `CONFLICTING` / stale | **Superseded — close** | `#302` is fully included in `#303`; `#282` is superseded by merged `#287`, `#290`, and `#303`. |
+| **DEV2** | `PR #305` (`dev02/tlc-dev02-p012-20261224`) | `ec1105d` | `12/13 PASS`, **1 FAIL** (`DEV1 Segment05 Detail Acceptance`), `MERGEABLE` | **Integrated with `ExploreScreen.tsx` fix** | Adds `/commercial/*` SEO filter hydration (`parseCommercialSeoPath`), opt-in `Land / Plot` discovery (`isPublicDiscoveryRowForView` still enforces all verification/approval/redaction rules), Flex shortlist count & reset, Shorts player `min-h-11` a11y + future IST visit date validation, and Services `Ai Match` shortcut. Fixed `ExploreScreen.tsx` to retain `discoveryRows(properties, isStaff)` alongside `isPublicDiscoveryRowForView(p, { includeLandOrPlot })`. Zero new migrations. |
+| **DEV3** | `PR #306` (`dev03/tlc-dev03-p009-20261224`) | `55498fe` | `11/11 PASS` on `85ac8f9`, `DRAFT`, `CONFLICTING` with `main` | **Integrated with conflict resolution** | Enforces tier-based broker active listing limit (`resolveBrokerAccountListingLimit` requiring `Verified` & `Active`), adds own-only `/api/properties/mine/export` CSV with formula-injection sanitization (`sanitizeCsvCell`, `tokenVerified`, `private, no-store`, `noindex`), adds beta-gated `DeveloperBrokerExport` request workflow persisted in `public.tlc_audit_logs` (`paidExportEnabled: false`, `/download` `403 PAID_EXPORT_DISABLED`), and adds private Residential Exchange requirement matching & status updates behind `createResidentialExchangeMiddleware`. Zero new migrations. |
+| **DEV4** | `PR #307` (`dev04/tlc-dev04-p011-20261224`) | `29eec20` | **9/9 PASS**, `MERGEABLE` | **Integrated into `dev5/master-integration-20261224-r1`; merge-ready** | Infers `transactionType`/`tab` from explicit Rent/Asking Price, guards bare-locality project and phrase-based tenant false positives, ignores `10k sq ft` area suffixes as budgets, prioritizes `Office` over `Commercial Building` when office-in-building, adds area-range midpoint matching & `includeLandOrPlot` option on `/match-requirements` (default `false`), and adds Sale/Lease Built-Up PSF & `inputMode="decimal"` on calculators/intelligence. Zero new migrations. |
+| **Control / Legacy** | `PR #232` (`dev06/control-ledger`), `#221`, `#223`, `#214`, `#216`, `#217`, `#219`, `#5–#136` | — | — | **Held / Superseded** | `#232` is `DO NOT MERGE` control ledger; `#221` frozen pending founder decision; `#214`, `#216`, `#217`, `#223` superseded on `main`. |
+
+### 2. Conflict Resolutions & Integration Fixes (`dev5/master-integration-20261224-r1`)
+
+1. **`package.json`:** Merged `test:projects` (`tests/dev01-p011.test.ts`), `test:ai` (`tests/dev04-p011.test.ts`), and `test:dev-handoff` (`tests/dev02-p012.test.ts` + `tests/dev03-p009-quota-export-residential.test.ts`) so all DEV1–4 test suites execute cleanly on `npm run build`.
+2. **`src/screens/ExploreScreen.tsx`:** Restored `discoveryRows(properties, isStaff)` as the default path while honoring `isPublicDiscoveryRowForView(p, { includeLandOrPlot })` when `Land / Plot` is selected, satisfying both `scripts/test-public-discovery-privacy.mts:57` (`DEV1 Segment05 Detail Acceptance`) and `tests/dev02-p012.test.ts`.
+3. **`src/components/DeveloperPartnerPortalPanel.tsx`:** Reconciled PR #306's `Broker Database Export (Beta Gated)` state, effect fetch (guarded by `mode !== 'reconfirmation'`), `handleRequestBrokerExport` handler, and card UI into `main`'s (`37a0d99`) tabbed `TLC Connect` (`renderCpNetworkTab()`) layout.
+
+### 3. Verification Results (Local on `dev5/master-integration-20261224-r1`)
+
+- `npm.cmd run build`: **PASS (exit 0)** — `test:auth` **34/34**, `test:projects` **92/92**, `test:ai` **67/67**, `test:dev-handoff` **82/82** (**275/275 PASS**), `tsc --noEmit` **PASS**, `vite build` **PASS** (`18.60s`).
+- `npx.cmd --no-install tsx scripts/test-public-discovery-privacy.mts`: **67/67 assertions PASS** (fixes PR #305 CI failure).
+- Extended P0, GIA, Inventory Publication, Project Cleanup, RBAC, PWA, Accessibility, Shorts & DEV3/4/6 suite (`19` files): **296/296 PASS (0 failed, 0 skipped)**.
+- **Total locally verified on consolidated branch:** **571/571 tests + 67/67 discovery privacy assertions PASS**, `tsc --noEmit` + `vite build` PASS.
+- **Not runnable locally:** PostgreSQL-backed parity CI suites (`TEST_DATABASE_URL` unset locally) and Playwright Python suites (Windows sandbox lacks Playwright binary) — require GitHub Actions CI run on the pushed consolidated branch.
+
+### 4. Segment-Wise Status (`7dfed58` -> `main` @ `f0ba71c` / live @ `85ac8f9`, Blueprint §10 Scale)
+
+- **Overall `main` + Live Progress (22-Segment Tier Average):** **69.3% -> 86.4% (+17.0 pp)**:
+  - `100%` (10 segments): `01` (+25), `02` (+25), `03` (+25), `04` (+25), `08` (+25), `10` (+25), `11` (+25), `13` (+50), `19` (+50), `20` (+50) — verified live on `https://www.theleasingcompany.in` (`85ac8f9`).
+  - `75%` (12 segments): `05`, `06`, `07`, `09`, `12`, `14`, `15`, `16`, `17`, `18` (+25), `21`, `22` — integrated on `main` (`f0ba71c`), pending live authenticated/browser verification & Render deploy of `f0ba71c`+.
+
+### 5. Exact Blockers & Next Action
+
+1. **GitHub Actions CI & Merge Gate:** Push `dev5/master-integration-20261224-r1` (or merge `#303`, `#307`, fixed `#305`, and reconciled `#306`) after full GitHub Actions CI (including `DEV1 Segment05 Detail Acceptance`, `Public lookup PostgreSQL parity`, and Playwright mobile acceptance) passes on the consolidated head.
+2. **Render Deploy Lag (`85ac8f9` vs `f0ba71c`):** Promote `main` on Render once consolidated PR merges, then verify `/api/health` `releaseCommit` and authenticated smoke checks.
+3. **Superseded PRs:** Close `#302`, `#282`, `#214`, `#216`, `#217`, `#223`. Keep `#232` (`dev06/control-ledger`) unmerged.
+4. **Live Supabase Migration Confirmation (`cphnghmxnylcmpusmnvl`):** Confirm all 16 additive migrations on live Supabase under authorized operator supervision (`GET /api/admin/schema-status`).
+
+---
+
 ## Run `TLC-DEV05-P005-20261224T0409Z` (`MASTER CYCLE: TLC-PARALLEL-BETA-P005`) — 2026-12-24 10:15 IST
 
 - **Prompt ID:** `TLC-DEV05-P005` (`TLC-PARALLEL-BETA-P005`)

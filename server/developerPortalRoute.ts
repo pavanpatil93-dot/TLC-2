@@ -2,12 +2,15 @@ import { Router, type Request } from 'express';
 import { UserRole } from '../src/types/tlc.js';
 import { isStaffRole } from './roles.js';
 import {
+  DEVELOPER_BROKER_EXPORT_PACKAGES,
   computeNextReconfirmationDueAt,
   evaluateDeveloperReadiness,
   projectSourcingManagerDiscovery,
   validateClientRegistrationTermsInput,
   validateCpBrokerageOfferInput,
+  validateDeveloperBrokerExportInput,
   type CpEmpanelmentStatus,
+  type DeveloperBrokerExportRequest,
   type DeveloperClientRegistrationTerms,
   type DeveloperCpBrokerageOffer,
   type DeveloperCpEmpanelment,
@@ -137,6 +140,8 @@ export interface DeveloperPortalStore {
   getRegistrationTerms?: (projectId: string) => Promise<DeveloperClientRegistrationTerms | null>;
   listRegistrationTerms?: () => Promise<DeveloperClientRegistrationTerms[]>;
   saveRegistrationTerms?: (terms: DeveloperClientRegistrationTerms) => Promise<DeveloperClientRegistrationTerms>;
+  listBrokerExportRequests?: () => Promise<DeveloperBrokerExportRequest[]>;
+  saveBrokerExportRequest?: (request: DeveloperBrokerExportRequest) => Promise<DeveloperBrokerExportRequest>;
 }
 
 const VALID_POC_ROLES: DeveloperPocRole[] = ['Sourcing manager', 'Sales', 'Director'];
@@ -171,6 +176,7 @@ export function createInMemoryDeveloperPortalStore(): DeveloperPortalStore {
   const cpOffersMap = new Map<string, DeveloperCpBrokerageOffer>();
   const empanelmentsMap = new Map<string, DeveloperCpEmpanelment>();
   const registrationTermsMap = new Map<string, DeveloperClientRegistrationTerms>();
+  const brokerExportRequestsMap = new Map<string, DeveloperBrokerExportRequest>();
 
   return {
     async getProjectContacts(projectId: string, soldOutTlcRouting: boolean): Promise<DeveloperProjectContactsRecord> {
@@ -297,6 +303,18 @@ export function createInMemoryDeveloperPortalStore(): DeveloperPortalStore {
     async saveRegistrationTerms(terms: DeveloperClientRegistrationTerms): Promise<DeveloperClientRegistrationTerms> {
       const copy = structuredClone(terms);
       registrationTermsMap.set(copy.projectId, copy);
+      return structuredClone(copy);
+    },
+
+    async listBrokerExportRequests(): Promise<DeveloperBrokerExportRequest[]> {
+      return structuredClone(
+        Array.from(brokerExportRequestsMap.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      );
+    },
+
+    async saveBrokerExportRequest(request: DeveloperBrokerExportRequest): Promise<DeveloperBrokerExportRequest> {
+      const copy = structuredClone(request);
+      brokerExportRequestsMap.set(copy.id, copy);
       return structuredClone(copy);
     },
   };
@@ -1535,6 +1553,196 @@ export function createDeveloperPortalRouter(deps: {
       res.json({ ok: true, data: { projects: items } });
     } catch {
       res.status(503).json({ ok: false, message: 'Sourcing manager directory unavailable.' });
+    }
+  });
+
+  // P1-05 (Rule 28): Paid Authorized Developer Broker-Database Export Infrastructure
+  // Pricing and direct export downloads remain strictly disabled during beta until Super Admin/Finance approval.
+  async function computeDeveloperEligibilitySnapshot(auth: DeveloperPortalPrincipal) {
+    const allProjects = deps.listProjects ? await deps.listProjects() : [];
+    const associated = allProjects.filter(
+      (proj) =>
+        (!proj.division || proj.division === 'Commercial') &&
+        proj.publicationState !== 'Archived' &&
+        isDeveloperAssociatedWithProject(proj, auth),
+    );
+    const reconfirmList = deps.store.listReconfirmations ? await deps.store.listReconfirmations() : [];
+    const reconfirmById = Object.fromEntries(reconfirmList.map((r) => [r.projectId, r]));
+    const pocCountByProjectId: Record<string, number> = {};
+    await Promise.all(
+      associated.map(async (proj) => {
+        const rec = await deps.store.getProjectContacts(proj.id, proj.developerStockStatus === 'Sold Out');
+        pocCountByProjectId[proj.id] = rec.contacts.length;
+      }),
+    );
+    const snapshot = deps.getDeveloperProfileSnapshot
+      ? await deps.getDeveloperProfileSnapshot(auth.userId)
+      : null;
+    return evaluateDeveloperReadiness({
+      profile: {
+        name: snapshot?.name ?? auth.name,
+        company: snapshot?.company ?? auth.company,
+        phone: snapshot?.phone ?? auth.phone,
+        email: snapshot?.email ?? auth.email,
+        reraNumber: snapshot?.reraNumber ?? auth.reraNumber,
+      },
+      projects: associated,
+      pocCountByProjectId,
+      reconfirmationsByProjectId: reconfirmById,
+    });
+  }
+
+  router.get('/broker-export/status', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireDeveloper(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const [readiness, allRequests] = await Promise.all([
+        computeDeveloperEligibilitySnapshot(auth),
+        deps.store.listBrokerExportRequests ? deps.store.listBrokerExportRequests() : Promise.resolve([]),
+      ]);
+      const scopedRequests =
+        auth.role === UserRole.SUPER_ADMIN
+          ? allRequests
+          : allRequests.filter((r) => r.developerUserId === auth.userId);
+      res.json({
+        ok: true,
+        data: {
+          paidServicesEnabled: false,
+          paidExportEnabled: false,
+          requiresSuperAdminApproval: true,
+          eligibility: {
+            eligible: readiness.unlimitedEligibleDiscovery,
+            overallCompletenessPct: readiness.overallCompletenessPct,
+            thresholdPct: readiness.thresholdPct,
+            contactAccessTier: readiness.contactAccessTier,
+          },
+          packages: DEVELOPER_BROKER_EXPORT_PACKAGES,
+          requests: scopedRequests,
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Broker-database export status unavailable.' });
+    }
+  });
+
+  router.post('/broker-export/requests', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireDeveloper(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const readiness = await computeDeveloperEligibilitySnapshot(auth);
+      if (auth.role !== UserRole.SUPER_ADMIN && !readiness.unlimitedEligibleDiscovery) {
+        res.status(403).json({
+          ok: false,
+          code: 'COMPLETENESS_BELOW_THRESHOLD',
+          message: `Complete >${readiness.thresholdPct}% developer profile & active commercial project readiness before requesting authorized broker-database export (${readiness.overallCompletenessPct}% recorded).`,
+        });
+        return;
+      }
+      const parsed = validateDeveloperBrokerExportInput((req.body ?? {}) as Record<string, unknown>);
+      if (!parsed.ok) {
+        res.status(400).json({ ok: false, message: parsed.message });
+        return;
+      }
+      const now = new Date().toISOString();
+      const record: DeveloperBrokerExportRequest = {
+        id: `dev_exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        developerUserId: auth.userId,
+        developerName: auth.name || 'Developer Account',
+        developerCompany: auth.company || '',
+        packageCode: parsed.value.packageCode,
+        targetLocalities: parsed.value.targetLocalities,
+        segments: parsed.value.segments,
+        businessPurpose: parsed.value.businessPurpose,
+        readinessPctAtRequest: readiness.overallCompletenessPct,
+        status: 'Pending Super Admin Approval',
+        paidExportEnabled: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const saved = deps.store.saveBrokerExportRequest
+        ? await deps.store.saveBrokerExportRequest(record)
+        : record;
+      res.status(201).json({
+        ok: true,
+        data: {
+          request: saved,
+          paidExportEnabled: false,
+          message: 'Export authorization request recorded. Paid broker-database export remains disabled until Super Admin and Finance activation.',
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Could not submit broker-database export request.' });
+    }
+  });
+
+  router.post('/broker-export/download', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireDeveloper(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    res.status(403).json({
+      ok: false,
+      code: 'PAID_EXPORT_DISABLED',
+      paidExportEnabled: false,
+      message: 'Paid authorized developer broker-database downloads are disabled during beta pending Finance & Super Admin pricing activation.',
+    });
+  });
+
+  router.patch('/broker-export/requests/:id', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const p = deps.getPrincipal(req);
+    if (!p || !p.tokenVerified) {
+      res.status(401).json({ ok: false, message: 'Authentication required.' });
+      return;
+    }
+    if (p.status !== 'Active' || (p.role !== UserRole.SUPER_ADMIN && p.role !== UserRole.ADMIN)) {
+      res.status(403).json({ ok: false, message: 'Only active Super Admin or Admin can review developer broker-database export requests.' });
+      return;
+    }
+    try {
+      const requestId = String(req.params.id || '').trim();
+      const all = deps.store.listBrokerExportRequests ? await deps.store.listBrokerExportRequests() : [];
+      const existing = all.find((r) => r.id === requestId);
+      if (!existing) {
+        res.status(404).json({ ok: false, message: 'Broker-database export request not found.' });
+        return;
+      }
+      const body = (req.body ?? {}) as { decision?: unknown; reason?: unknown };
+      const decision =
+        body.decision === 'Approved'
+          ? 'Approved (Awaiting Paid Activation)'
+          : body.decision === 'Rejected'
+            ? 'Rejected'
+            : null;
+      const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
+      if (!decision || !reason) {
+        res.status(400).json({ ok: false, message: 'Provide decision (Approved or Rejected) and an audit reason.' });
+        return;
+      }
+      const updated: DeveloperBrokerExportRequest = {
+        ...existing,
+        status: decision,
+        decisionReason: reason,
+        decidedBy: p.userId,
+        paidExportEnabled: false,
+        updatedAt: new Date().toISOString(),
+      };
+      const saved = deps.store.saveBrokerExportRequest
+        ? await deps.store.saveBrokerExportRequest(updated)
+        : updated;
+      res.json({ ok: true, data: { request: saved } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Could not review broker-database export request.' });
     }
   });
 

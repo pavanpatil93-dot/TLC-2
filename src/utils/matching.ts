@@ -319,15 +319,24 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
     }
   }
 
-  // Extract area (e.g., 1500 sq ft, 2500 sqft, 40 workstations -> ~40*55=2200 sq ft)
+  // Extract area (e.g., 1500-2500 sq ft midpoint, 1500 sq ft, 2500 sqft, 40 workstations -> ~40*55=2200 sq ft)
   let targetAreaSqFt: number | null = null;
-  const areaMatch = lower.match(/(\d[\d,]*)\s*(?:sq\.?\s*ft|sqft|sft|चौरस\s*फूट|वर्ग\s*फुट)/);
-  if (areaMatch) {
-    targetAreaSqFt = Number(areaMatch[1].replace(/,/g, ''));
+  const areaRangeMatch = lower.match(/(\d[\d,]*)\s*(?:to|-|–)\s*(\d[\d,]*)\s*(?:sq\.?\s*ft|sqft|sft|चौरस\s*फूट|वर्ग\s*फुट)/);
+  if (areaRangeMatch) {
+    const minArea = Number(areaRangeMatch[1].replace(/,/g, ''));
+    const maxArea = Number(areaRangeMatch[2].replace(/,/g, ''));
+    if (Number.isFinite(minArea) && Number.isFinite(maxArea) && minArea > 0 && maxArea >= minArea) {
+      targetAreaSqFt = Math.round((minArea + maxArea) / 2);
+    }
   } else {
-    const seatMatch = lower.match(/(\d+)\s*(?:seating|seats|workstations|pax|वर्कस्टेशन)/);
-    if (seatMatch) {
-      targetAreaSqFt = Number(seatMatch[1]) * 55;
+    const areaMatch = lower.match(/(\d[\d,]*)\s*(?:sq\.?\s*ft|sqft|sft|चौरस\s*फूट|वर्ग\s*फुट)/);
+    if (areaMatch) {
+      targetAreaSqFt = Number(areaMatch[1].replace(/,/g, ''));
+    } else {
+      const seatMatch = lower.match(/(\d+)\s*(?:seating|seats|workstations|pax|वर्कस्टेशन)/);
+      if (seatMatch) {
+        targetAreaSqFt = Number(seatMatch[1]) * 55;
+      }
     }
   }
 

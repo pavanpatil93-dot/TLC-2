@@ -21,7 +21,12 @@ import {
   createPostgresResidentialExchangeStore,
   createResidentialExchangeRouter,
 } from './residentialExchangeRoute.js';
-import { evaluateBrokerListingQuota, isCountableActiveBrokerListing } from './brokerQuota.js';
+import {
+  evaluateBrokerListingQuota,
+  isCountableActiveBrokerListing,
+  resolveBrokerAccountListingLimit,
+} from './brokerQuota.js';
+import { buildOwnPropertiesCsv, selectOwnExportableProperties } from './propertyExport.js';
 import {
   applyBrokerMembershipDecision,
   canApproveBrokerMembership,
@@ -1337,8 +1342,55 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
       const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
         isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
-      const quota = principal.role === UserRole.BROKER ? evaluateBrokerListingQuota(allRows, principal.id, 0) : undefined;
+      const brokerProfiles =
+        principal.role === UserRole.BROKER && typeof db.listBrokerProfiles === 'function'
+          ? await db.listBrokerProfiles().catch(() => [])
+          : [];
+      const brokerLimit =
+        principal.role === UserRole.BROKER
+          ? resolveBrokerAccountListingLimit(brokerProfiles, principal.id)
+          : undefined;
+      const quota =
+        principal.role === UserRole.BROKER
+          ? evaluateBrokerListingQuota(allRows, principal.id, 0, brokerLimit)
+          : undefined;
       res.json({ok:true,items,...(quota ? {quota} : {})});
+    } catch (err) { handleRouteError(res, err); }
+  });
+
+  // P1-05 (Rule 40): Broker / contributor own-only property CSV export (never returns other users' data).
+  app.get('/api/properties/mine/export', requirePermission(
+    p => p.tokenVerified === true && p.status === 'Active' &&
+      [UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER].includes(p.role),
+    'Only active registered Brokers, Owners, or Developers may export their own properties.'
+  ), async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    try {
+      const principal = req.principal!;
+      const allRows = await db.listProperties();
+      const ownRows = selectOwnExportableProperties(allRows, principal.id);
+      const csv = buildOwnPropertiesCsv(ownRows);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const filename = `tlc-my-properties-${dateStr}.csv`;
+      if (typeof db.recordAuditLog === 'function') {
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'ACCOUNT_OWN_PROPERTIES_EXPORTED',
+          resourceType: 'property_export',
+          resourceId: principal.id,
+          metadata: { count: ownRows.length, format: req.query.format === 'json' ? 'json' : 'csv' },
+        });
+      }
+      if (req.query.format === 'json') {
+        res.json({ ok: true, filename, count: ownRows.length, csv });
+        return;
+      }
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(csv);
     } catch (err) { handleRouteError(res, err); }
   });
 
@@ -1634,12 +1686,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         if (principal.role === UserRole.BROKER && sanitizedItem.approvalStatus !== 'Draft') {
           const requestedSlots = companion ? 2 : 1;
-          const quota = evaluateBrokerListingQuota(await db.listProperties(), principal.id, requestedSlots);
+          const [allProps, brokerProfiles] = await Promise.all([
+            db.listProperties(),
+            typeof db.listBrokerProfiles === 'function'
+              ? db.listBrokerProfiles().catch(() => [])
+              : Promise.resolve([]),
+          ]);
+          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
+          const quota = evaluateBrokerListingQuota(allProps, principal.id, requestedSlots, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
               code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
-              message: `Free beta brokers are limited to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing, or save as Draft.`,
+              message: `Your broker plan allows up to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing, or save as Draft.`,
               quota,
             });
             return;
@@ -1648,29 +1707,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (
           (databaseAuthority || req.get('X-TLC-Enforce-Duplicate-Check') === '1') &&
           sanitizedItem.approvalStatus !== 'Draft' &&
+          !isClosedOrArchived(sanitizedItem) &&
           typeof db.listProperties === 'function'
         ) {
-          const duplicateMatches = detectDuplicatePropertyListing(sanitizedItem, await db.listProperties());
-          const codeDup = duplicateMatches.find((m) => m.reason === 'Exact Property Code');
-          if (codeDup) {
-            res.status(409).json({
-              ok: false,
-              code: 'DUPLICATE_PROPERTY_CODE',
-              message: 'A listing with this property code already exists.',
-              matches: [codeDup],
-            });
-            return;
-          }
-          const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
-          const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
-          if (unitDup && !adminConfirmedDistinct) {
-            res.status(409).json({
-              ok: false,
-              code: 'DUPLICATE_UNIT_LISTING',
-              message: 'An active commercial listing already exists for this project, unit, and transaction type.',
-              matches: duplicateMatches.filter((m) => m.severity === 'blocking'),
-            });
-            return;
+          const existingProperties = await db.listProperties();
+          const candidates = companion ? [sanitizedItem, companion] : [sanitizedItem];
+          for (const candidate of candidates) {
+            const duplicateMatches = detectDuplicatePropertyListing(candidate, existingProperties);
+            const codeDup = duplicateMatches.find((m) => m.reason === 'Exact Property Code');
+            if (codeDup) {
+              res.status(409).json({
+                ok: false,
+                code: 'DUPLICATE_PROPERTY_CODE',
+                message: 'A listing with this property code already exists.',
+                matches: [codeDup],
+              });
+              return;
+            }
+            const unitDup = duplicateMatches.find((m) => m.reason === 'Same Project, Unit & Category');
+            const adminConfirmedDistinct = isAdmin && req.get('X-TLC-Confirm-Distinct-Unit') === '1';
+            if (unitDup && !adminConfirmedDistinct) {
+              res.status(409).json({
+                ok: false,
+                code: 'DUPLICATE_UNIT_LISTING',
+                message: 'An active commercial listing already exists for this project, unit, and transaction type.',
+                matches: duplicateMatches.filter((m) => m.severity === 'blocking'),
+              });
+              return;
+            }
           }
         }
         if (databaseAuthority && isVerifiedPublicAvailable(sanitizedItem)) {
@@ -1935,6 +1999,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           !closingOrArchiving &&
           !isAvailabilityOnlyPatch
         ) {
+          const normalizedCategory = resolveCommercialAssetCategory(updated.propertyType);
+          if (!normalizedCategory) {
+            res.status(400).json({
+              ok: false,
+              code: 'INVALID_COMMERCIAL_SUBTYPE',
+              field: 'propertyType',
+              message: 'Select one of the 12 approved commercial asset categories.',
+            });
+            return;
+          }
+          updated.propertyType = normalizedCategory;
           const completeness = evaluateSubmissionCompleteness(updated);
           if (!completeness.ok) {
             res.status(422).json({
@@ -2006,12 +2081,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           !isCountableActiveBrokerListing(existing) &&
           isCountableActiveBrokerListing(updated)
         ) {
-          const quota = evaluateBrokerListingQuota(await db.listProperties(), principal.id, 1);
+          const [allProps, brokerProfiles] = await Promise.all([
+            db.listProperties(),
+            typeof db.listBrokerProfiles === 'function'
+              ? db.listBrokerProfiles().catch(() => [])
+              : Promise.resolve([]),
+          ]);
+          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
+          const quota = evaluateBrokerListingQuota(allProps, principal.id, 1, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
               code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
-              message: `Free beta brokers are limited to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing before activating another.`,
+              message: `Your broker plan allows up to ${quota.freeLimit} active listings (${quota.activeCount}/${quota.freeLimit} used). Archive or close an existing listing before activating another.`,
               quota,
             });
             return;
@@ -2636,7 +2718,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.get('/api/projects', async (req, res) => {
     try {
-      const staffViewer = Boolean(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role));
+      const staffViewer = Boolean(
+        req.principal &&
+        req.principal.tokenVerified === true &&
+        req.principal.status === 'Active' &&
+        isStaffRole(req.principal.role)
+      );
       res.setHeader('Cache-Control', 'private, no-store');
       const forceRefresh = staffViewer && req.query.refresh === 'true';
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
@@ -2787,7 +2874,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       });
     } catch (err) {
       // Keep operator-only configuration details out of anonymous responses.
-      if (!(req.principal && req.principal.status === 'Active' && isStaffRole(req.principal.role))) {
+      if (!(req.principal && req.principal.tokenVerified === true && req.principal.status === 'Active' && isStaffRole(req.principal.role))) {
         const message = err instanceof Error ? err.message : '';
         if (err instanceof DatabaseUnavailableError || /Google OAuth token exchange failed/i.test(message)) {
           res.status(503).json({ ok: false, code: 'PROJECT_DIRECTORY_UNAVAILABLE', message: 'The project directory is temporarily unavailable. Please retry shortly.' });

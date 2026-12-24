@@ -159,8 +159,83 @@ test('Private Residential Exchange enforces RBAC, X-Robots-Tag noindex, historic
       headers: { 'x-test-principal': JSON.stringify(verifiedBroker) },
     });
     assert.equal(listReq.status, 200);
-    const reqData = (await listReq.json()) as { count: number };
+    const reqData = (await listReq.json()) as {
+      count: number;
+      items: Array<{ id: string; status: string }>;
+    };
     assert.equal(reqData.count, 1);
+
+    // 5. R-05: Verified Broker posts matching Lease requirement & triggers automatic aggregate + peer matching
+    const leaseReqRes = await fetch(`${baseUrl}/api/residential-exchange/requirements`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-test-principal': JSON.stringify(verifiedBroker),
+      },
+      body: JSON.stringify({
+        title: '3 BHK Lease for IT Executive in Kharadi',
+        transactionType: 'Lease',
+        location: 'Kharadi',
+        configuration: '3 BHK',
+        budgetMax: 70000,
+      }),
+    });
+    assert.equal(leaseReqRes.status, 201);
+    const leaseCreated = (await leaseReqRes.json()) as {
+      requirement: { id: string };
+      matchPreview: {
+        totalMatches: number;
+        aggregateMatches: Array<{
+          matchScore: number;
+          aggregate: { projectName: string; isHistoricalObservation: boolean; confirmedAvailable: boolean };
+        }>;
+      };
+    };
+    assert.equal(leaseCreated.matchPreview.aggregateMatches.length, 1);
+    assert.equal(leaseCreated.matchPreview.aggregateMatches[0].aggregate.isHistoricalObservation, true);
+    assert.equal(leaseCreated.matchPreview.aggregateMatches[0].aggregate.confirmedAvailable, false);
+    assert.ok(leaseCreated.matchPreview.aggregateMatches[0].matchScore >= 85);
+
+    const matchEndpointRes = await fetch(
+      `${baseUrl}/api/residential-exchange/requirements/${leaseCreated.requirement.id}/matches`,
+      { headers: { 'x-test-principal': JSON.stringify(verifiedBroker) } },
+    );
+    assert.equal(matchEndpointRes.status, 200);
+    assert.match(matchEndpointRes.headers.get('x-robots-tag') || '', /noindex/i);
+    const matchBody = (await matchEndpointRes.json()) as {
+      noindex: boolean;
+      aggregateMatches: Array<{ matchReasons: string[] }>;
+    };
+    assert.equal(matchBody.noindex, true);
+    assert.equal(matchBody.aggregateMatches.length, 1);
+
+    // 6. Cross-account status update blocked (403); creator can close own requirement
+    const crossPatch = await fetch(
+      `${baseUrl}/api/residential-exchange/requirements/${leaseCreated.requirement.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'content-type': 'application/json',
+          'x-test-principal': JSON.stringify(verifiedDev),
+        },
+        body: JSON.stringify({ status: 'Closed' }),
+      },
+    );
+    assert.equal(crossPatch.status, 403);
+
+    const ownPatch = await fetch(
+      `${baseUrl}/api/residential-exchange/requirements/${leaseCreated.requirement.id}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'content-type': 'application/json',
+          'x-test-principal': JSON.stringify(verifiedBroker),
+        },
+        body: JSON.stringify({ status: 'Closed' }),
+      },
+    );
+    assert.equal(ownPatch.status, 200);
+    assert.equal(((await ownPatch.json()) as { requirement: { status: string } }).requirement.status, 'Closed');
   });
 });
 

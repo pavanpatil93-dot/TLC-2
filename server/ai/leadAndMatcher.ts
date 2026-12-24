@@ -180,7 +180,7 @@ function deterministicExtractLead(rawWorkingText: string): {
   } else if (/\b(?:data\s*cent(?:re|er)|studio|r\s*&\s*d\s*lab|specialized\s*commercial)\b/i.test(normalized)) {
     assetClass = 'Specialized Commercial';
     propertyType = 'Specialized Commercial';
-  } else if (/\b(?:entire\s*building|standalone\s*building|commercial\s*building|commercial\s*tower)\b/i.test(normalized)) {
+  } else if (/\b(?:entire\s*building|standalone\s*building|full\s*building)\b/i.test(normalized)) {
     assetClass = 'Commercial Building';
     propertyType = 'Commercial Building';
   } else if (/\bshowroom\b|शोरूम/i.test(normalized)) {
@@ -192,6 +192,9 @@ function deterministicExtractLead(rawWorkingText: string): {
   } else if (/\b(?:office|workstation|it\s*space)\b|ऑफिस|कार्यालय/i.test(normalized)) {
     assetClass = 'Office';
     propertyType = 'Office';
+  } else if (/\b(?:commercial\s*building|commercial\s*tower)\b/i.test(normalized)) {
+    assetClass = 'Commercial Building';
+    propertyType = 'Commercial Building';
   } else if (transaction === 'Pre-Leased') {
     assetClass = 'Pre-Leased';
     propertyType = 'Pre-Leased Commercial';
@@ -253,9 +256,9 @@ function deterministicExtractLead(rawWorkingText: string): {
     targetAreaSqFt = workstationsNeeded * 55;
   }
 
-  // Budget extraction across EN/HI/MR
+  // Budget extraction across EN/HI/MR (reject area-unit expressions like "10k sq ft" or "₹1.5k/sq.ft")
   const budgetMatches = Array.from(
-    normalized.matchAll(/(?:rs\.?|inr|₹|budget|बजट|किंमत|रेंज)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)(?=$|[^a-zA-Z0-9\u0900-\u097F])/gi)
+    normalized.matchAll(/(?:rs\.?|inr|₹|budget|बजट|किंमत|रेंज)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)(?=$|[^a-zA-Z0-9\u0900-\u097F])(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)))/gi)
   );
   const parsedBudgets = budgetMatches
     .map((m) => {

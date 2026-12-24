@@ -85,3 +85,47 @@ export function isPublicSearchPath(path: string): boolean {return /^\/properties
 export function mayUpdatePublicSearchHash(path: string,hash: string): boolean {
   return isPublicSearchPath(path) && (!hash || readPublicSearch(hash)!==null);
 }
+
+const COMMERCIAL_SEO_ASSETS: Readonly<Record<string, { propertyType: PublicType; transactionOverride?: PublicSearchTransaction }>> = {
+  office: { propertyType: 'Office' },
+  'retail-shop': { propertyType: 'Shop' },
+  showroom: { propertyType: 'Showroom' },
+  'pre-leased-office': { propertyType: 'Office', transactionOverride: 'Pre-Leased' },
+};
+
+const COMMERCIAL_SEO_LOCALITIES: Readonly<Record<string, string>> = {
+  kharadi: 'Kharadi',
+  'viman-nagar': 'Viman Nagar',
+  baner: 'Baner',
+  hinjawadi: 'Hinjewadi',
+  magarpatta: 'Magarpatta',
+  'kalyani-nagar': 'Kalyani Nagar',
+  'koregaon-park': 'Koregaon Park',
+  wakad: 'Wakad',
+  balewadi: 'Balewadi',
+  mundhwa: 'Mundhwa',
+};
+
+export interface CommercialSeoFilterPreset {
+  propertyType: PublicType;
+  transaction: PublicSearchTransaction;
+  location: string;
+}
+
+/** Parse `/commercial/{asset}-for-{lease|sale}-in-{locality}-pune` into Explore filters. */
+export function parseCommercialSeoPath(pathname: string): CommercialSeoFilterPreset | null {
+  const clean = String(pathname || '').split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
+  const match = clean.match(/^\/commercial\/([a-z-]+)-for-(lease|sale)-in-([a-z-]+)-pune$/);
+  if (!match) return null;
+  const [, rawAsset, rawTx, rawLocality] = match;
+  const asset = COMMERCIAL_SEO_ASSETS[rawAsset];
+  const location = COMMERCIAL_SEO_LOCALITIES[rawLocality];
+  if (!asset || !location) return null;
+  if (rawAsset === 'pre-leased-office' && rawTx !== 'sale') return null;
+  const transaction: PublicSearchTransaction = asset.transactionOverride ?? (rawTx === 'lease' ? 'Lease' : 'Sale');
+  return {
+    propertyType: asset.propertyType,
+    transaction,
+    location,
+  };
+}
