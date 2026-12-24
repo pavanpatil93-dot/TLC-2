@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArrowUpDown,
@@ -6,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  ExternalLink,
   Flag,
   GitCompare,
   History,
@@ -29,6 +31,7 @@ import { useTlcStore } from '../store/useTlcStore';
 import { tlcApi, getSessionGeneration, type DeveloperProjectClaimRecord } from '../lib/apiClient';
 import { ResponsiveDataList } from './ResponsiveDataList';
 import { ProjectFiveStepEditor } from './ProjectFiveStepEditor';
+import { DeveloperInviteModal, type DeveloperInviteProjectRef } from './DeveloperInviteModal';
 import { AdminDeveloperDirectoryPanel } from './AdminDeveloperDirectoryPanel';
 import { AdminProjectClaimRequestsPanel } from './AdminProjectClaimRequestsPanel';
 import { DeveloperPartnerPortalPanel } from './DeveloperPartnerPortalPanel';
@@ -354,6 +357,8 @@ export const AdminProjectManagementWorkspace: React.FC<
   const [deleteTarget, setDeleteTarget] = useState<DirectoryProject | null>(null);
   const [auditTarget, setAuditTarget] = useState<DirectoryProject | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [menuAnchorRect, setMenuAnchorRect] = useState<DOMRect | null>(null);
+  const [inviteProject, setInviteProject] = useState<DeveloperInviteProjectRef | null>(null);
 
   // Governance prompt modal (Unpublish / Archive / Restore / Withdraw without window.prompt)
   const [governancePrompt, setGovernancePrompt] = useState<{
@@ -647,24 +652,61 @@ export const AdminProjectManagementWorkspace: React.FC<
           type="button"
           aria-expanded={isMenuOpen}
           aria-label={`More actions for ${prj.officialName}`}
-          onClick={() => setOpenMenuId((cur) => (cur === prj.id ? null : prj.id))}
+          onClick={(e) => {
+            if (isMenuOpen) {
+              setOpenMenuId(null);
+              setMenuAnchorRect(null);
+            } else {
+              setMenuAnchorRect(e.currentTarget.getBoundingClientRect());
+              setOpenMenuId(prj.id);
+            }
+          }}
           className="min-h-9 min-w-9 px-2 inline-flex items-center justify-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
         >
           <MoreHorizontal className="w-4 h-4" />
         </button>
 
-        {isMenuOpen && (
+        {isMenuOpen && typeof document !== 'undefined' && createPortal(
           <>
             <div
-              className="fixed inset-0 z-20"
+              className="fixed inset-0 z-[55]"
               aria-hidden="true"
-              onClick={() => setOpenMenuId(null)}
+              onClick={() => {
+                setOpenMenuId(null);
+                setMenuAnchorRect(null);
+              }}
             />
             <div
               role="menu"
               aria-label={`Row actions for ${prj.officialName}`}
-              className="absolute right-0 top-11 z-30 w-56 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] shadow-xl p-1.5 space-y-0.5 text-xs"
+              style={{
+                position: 'fixed',
+                top: menuAnchorRect
+                  ? Math.min(menuAnchorRect.bottom + 6, window.innerHeight - 360)
+                  : 80,
+                right: menuAnchorRect
+                  ? Math.max(8, window.innerWidth - menuAnchorRect.right)
+                  : 16,
+              }}
+              className="z-[60] w-56 max-h-[75vh] overflow-y-auto rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] shadow-2xl p-1.5 space-y-0.5 text-xs"
             >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuId(null);
+                setMenuAnchorRect(null);
+                setInviteProject({
+                  id: prj.id,
+                  officialName: prj.officialName,
+                  locality: prj.locality,
+                  developerName: prj.developerName,
+                });
+              }}
+              className="w-full min-h-9 px-2.5 rounded-lg text-left flex items-center gap-2 text-[#157A3D] dark:text-[#4ADE80] font-semibold hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            >
+              <ExternalLink className="w-3.5 h-3.5" /> Invite Developer
+            </button>
             {capabilities.canEditProject && (
               <button
                 type="button"
@@ -880,7 +922,8 @@ export const AdminProjectManagementWorkspace: React.FC<
               </button>
             )}
             </div>
-          </>
+          </>,
+          document.body
         )}
       </div>
     );
@@ -2016,6 +2059,7 @@ export const AdminProjectManagementWorkspace: React.FC<
       )}
 
       {/* Data Quality Review Side Panel */}
+      <DeveloperInviteModal project={inviteProject} onClose={() => setInviteProject(null)} />
       {reviewRow && (
         <ProjectDataQualitySidePanel
           row={reviewRow}

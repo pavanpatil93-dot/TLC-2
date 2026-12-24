@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DeveloperInviteModal, type DeveloperInviteProjectRef } from './DeveloperInviteModal';
 import {
   AlertTriangle,
   Check,
@@ -207,6 +208,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
   const [contacts, setContacts] = useState<Array<{ name: string; phone: string; role: string }>>([]);
   const [contactsRevision, setContactsRevision] = useState<number | null>(null);
   const [contactsBusy, setContactsBusy] = useState(false);
+  const [inviteProject, setInviteProject] = useState<DeveloperInviteProjectRef | null>(null);
   const [contactsMsg, setContactsMsg] = useState('');
 
   // Media upload state (Step 3)
@@ -1820,9 +1822,26 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
           {/* STEP 4: CONTACTS & PERMISSIONS */}
           {!quickEditMode && step === 4 && (
             <section className="space-y-4" aria-label="Step 4 Contacts and Permissions">
-              <div className="border-b border-[#ECE9E3] dark:border-[#252C32] pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E3] dark:border-[#252C32] pb-2">
                 <h3 className="text-sm font-bold">4. Contacts, Permissions &amp; Verification Source</h3>
+                {project && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInviteProject({
+                        id: project.id,
+                        officialName: project.officialName,
+                        locality: project.locality,
+                        developerName: project.developerName,
+                      })
+                    }
+                    className="min-h-9 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    Invite Developer
+                  </button>
+                )}
               </div>
+              <DeveloperInviteModal project={inviteProject} onClose={() => setInviteProject(null)} />
 
               {/* Super Admin Builder/Private Contacts */}
               <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2">

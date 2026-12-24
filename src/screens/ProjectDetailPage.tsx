@@ -36,7 +36,9 @@ import {
 import { getCanonicalProjectUrl } from '../utils/whatsapp';
 import { buildProjectSeoPath, buildSingleProjectSeoSlug, slugifySeoToken } from '../utils/seoUrls';
 import { useTlcStore } from '../store/useTlcStore';
+import { UserRole } from '../types/tlc';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
+import { DeveloperInviteModal, type DeveloperInviteProjectRef } from '../components/DeveloperInviteModal';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
 import {
   ProjectTransactionTab,
@@ -63,6 +65,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   onShareProject,
 }) => {
   const {
+    activeAccount,
     selectedProjectSlug,
     projects,
     developers,
@@ -83,6 +86,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [inviteProject, setInviteProject] = useState<DeveloperInviteProjectRef | null>(null);
   const [activeTxTab, setActiveTxTab] = useState<ProjectTransactionTab | undefined>(undefined);
 
   useEffect(() => {
@@ -444,9 +448,28 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             <WhatsAppIcon className="w-3.5 h-3.5" />
             <span>Share on WhatsApp</span>
           </button>
+          {activeAccount &&
+            [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMMERCIAL_MANAGER].includes(activeAccount.role) && (
+              <button
+                type="button"
+                onClick={() =>
+                  setInviteProject({
+                    id: project.id,
+                    officialName: project.officialName,
+                    locality: project.locality,
+                    developerName: project.developerName,
+                  })
+                }
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#157A3D]/50 text-[#157A3D] dark:text-[#4ADE80] hover:bg-[#157A3D]/10 text-xs font-semibold whitespace-nowrap"
+              >
+                <WhatsAppIcon className="w-3.5 h-3.5" />
+                <span>Invite Developer</span>
+              </button>
+            )}
         </div>
       </div>
 
+      <DeveloperInviteModal project={inviteProject} onClose={() => setInviteProject(null)} />
       {/* Verified Partner Attribution Banner */}
       {activeReferral && (
         <div className="rounded-xl border border-[#E96932]/50 bg-[#FFF8F5] dark:bg-[#1E1917] px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-xs">
