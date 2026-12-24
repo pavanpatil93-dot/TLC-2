@@ -95,7 +95,7 @@ import { validateCommercialAskingPrice, type CommercialPriceKind } from './inven
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
 import { bindPropertyMedia } from './propertyMediaBinding.js';
 import { sanitizeNonAdminPropertyPayload, validatePhotoCountLimit } from './superAdminSubmissionPolicy.js';
-import { MAX_PROPERTY_PHOTOS, evaluateSubmissionCompleteness } from '../src/utils/calculations.js';
+import { MAX_PROPERTY_PHOTOS, evaluateSubmissionCompleteness, isClosedOrArchived } from '../src/utils/calculations.js';
 import { validateCommercialTerms } from './propertyTermsPolicy.js';
 import { detectDuplicatePropertyListing } from './propertyDuplicatePolicy.js';
 import { applyServerProjectInheritance } from '../src/utils/projectInheritance.js';
@@ -264,6 +264,35 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       return await db.applyProjectEdits(commercial).catch(() => commercial);
     }
     return commercial;
+  }
+  async function checkProjectMediaApprovalLock(
+    projectId: string | undefined
+  ): Promise<{ code: string; message: string } | null> {
+    if (!projectId) return null;
+    const projects = await listEffectiveCommercialProjects().catch(() => []);
+    const targetProject = projects.find((p) => p.id === projectId);
+    if (projectId.startsWith('TLC-PRJ-DRAFT-')) {
+      if (!targetProject || resolveProjectPublicationState(targetProject) !== 'Published') {
+        return {
+          code: 'DRAFT_PROJECT_MEDIA_LOCKED',
+          message:
+            'Media cannot be approved for public display while linked to an unpublished private project draft.',
+        };
+      }
+      return null;
+    }
+    if (
+      targetProject &&
+      (resolveProjectPublicationState(targetProject) === 'Archived' ||
+        (typeof targetProject.mergedIntoProjectId === 'string' &&
+          targetProject.mergedIntoProjectId.trim().length > 0))
+    ) {
+      return {
+        code: 'PROJECT_MEDIA_LOCKED',
+        message: 'Media cannot be approved for public display for an archived or merged project.',
+      };
+    }
+    return null;
   }
   const publicDb: TlcDataRepository = {
     ...db,
@@ -551,8 +580,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/users',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'User account management is restricted to authorized TLC Admins and Managers.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'User account management is restricted to active authorized TLC Admins and Managers.'
     ),
     async (_req, res) => {
       try {
@@ -1440,7 +1469,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           });
           return;
         }
-        if (payload.propertyType !== undefined) {
+        if (payload.propertyType !== undefined || (req.get('X-TLC-Enforce-Completeness') === '1' && payload.approvalStatus !== 'Draft')) {
           if (typeof payload.propertyType !== 'string') {
             res.status(400).json({ ok: false, code: 'INVALID_COMMERCIAL_SUBTYPE', field: 'propertyType', message: 'Select one of the 12 approved commercial asset categories.' });
             return;
@@ -1775,6 +1804,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const pricing=commercialFormPrice(patch,existing);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         patch={...patch,...pricing};
+        const isAvailabilityOnlyPatch =
+          patch.availabilityStatus !== undefined &&
+          Object.keys(patch).every((k) => k === 'availabilityStatus');
         let updated: PropertyItem;
         if (isAdmin) {
           const nextVerification = patch.verificationStatus ?? existing.verificationStatus;
@@ -1863,7 +1895,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           if (!mapped) {res.status(422).json({ok:false,code:'MEDIA_IDENTITY_REVIEW_REQUIRED',message:'Review photo ownership, scope and sharing approval.'});return;}
           updated.mediaItems = mapped;
         }
-        if (req.get('X-TLC-Enforce-Completeness') === '1' && updated.approvalStatus !== 'Draft') {
+        const closingOrArchiving = isClosedOrArchived(updated);
+        if (
+          req.get('X-TLC-Enforce-Completeness') === '1' &&
+          updated.approvalStatus !== 'Draft' &&
+          !closingOrArchiving &&
+          !isAvailabilityOnlyPatch
+        ) {
           const completeness = evaluateSubmissionCompleteness(updated);
           if (!completeness.ok) {
             res.status(422).json({
@@ -1913,6 +1951,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (
           (databaseAuthority || req.get('X-TLC-Enforce-Duplicate-Check') === '1') &&
           updated.approvalStatus !== 'Draft' &&
+          !closingOrArchiving &&
           (existing.approvalStatus === 'Draft' || identityEdited) &&
           typeof db.listProperties === 'function'
         ) {
@@ -2262,7 +2301,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }catch{res.status(503).json({ok:false,message:'Could not confirm manager access. Reload before retrying.'});}
   });
 
-  app.post('/api/admin/projects', requirePermission(p => p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY), async (req,res) => {
+  app.post('/api/admin/projects', requirePermission(p => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY), async (req,res) => {
     res.set('Cache-Control','private, no-store');
     try {
       const parsedDraft=parseProjectDraft(req.body);
@@ -2305,7 +2344,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }catch(err){handleRouteError(res,err);}
   });
   app.post('/api/admin/projects/:id/publication', requirePermission(
-    p => p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY
+    p => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY
   ), async (req,res) => {
     res.set('Cache-Control','private, no-store');
     try {
@@ -2383,7 +2422,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch(err){handleRouteError(res,err);}
   });
   app.patch('/api/admin/projects/:id', requirePermission(
-    p => p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY
+    p => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role) && p.role !== UserRole.READ_ONLY
   ), async (req, res) => {
     try {
       const stringFields = [
@@ -2732,8 +2771,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/central-media',
     requirePermission(
-      (p) => isStaffRole(p.role),
-      'Centralized Media Library governance is restricted to authorized TLC staff.'
+      (p) => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role),
+      'Centralized Media Library governance is restricted to active authorized TLC staff.'
     ),
     async (_req, res) => {
       try {
@@ -2792,28 +2831,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
         const cleanProjectId = body.projectId?.trim() || undefined;
         const requestedApproval = Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
-        let projectLockedReason: { code: string; message: string } | null = null;
-        if (cleanProjectId) {
-          const projects = await listEffectiveCommercialProjects().catch(() => []);
-          const targetProject = projects.find((p) => p.id === cleanProjectId);
-          if (cleanProjectId.startsWith('TLC-PRJ-DRAFT-')) {
-            if (!targetProject || resolveProjectPublicationState(targetProject) !== 'Published') {
-              projectLockedReason = {
-                code: 'DRAFT_PROJECT_MEDIA_LOCKED',
-                message: 'Media cannot be approved for public display while linked to an unpublished private project draft.',
-              };
-            }
-          } else if (
-            targetProject &&
-            (resolveProjectPublicationState(targetProject) === 'Archived' ||
-              (typeof targetProject.mergedIntoProjectId === 'string' && targetProject.mergedIntoProjectId.trim().length > 0))
-          ) {
-            projectLockedReason = {
-              code: 'PROJECT_MEDIA_LOCKED',
-              message: 'Media cannot be approved for public display for an archived or merged project.',
-            };
-          }
-        }
+        const projectLockedReason = await checkProjectMediaApprovalLock(cleanProjectId);
         if (isApprover && requestedApproval && projectLockedReason) {
           res.status(409).json({
             ok: false,
@@ -2884,8 +2902,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/central-media/:id',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can moderate or update Centralized Project Media.'
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Only active authorized TLC Admins and Managers can moderate or update Centralized Project Media.'
     ),
     async (req, res) => {
       try {
@@ -2899,6 +2917,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
 
         const patch = (req.body ?? {}) as Partial<PropertyMediaItem>;
+        if (
+          patch.approvalStatus !== undefined &&
+          !['Approved', 'Rejected', 'Pending Review'].includes(patch.approvalStatus)
+        ) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_APPROVAL_STATUS',
+            message: 'approvalStatus must be Approved, Rejected, or Pending Review.',
+          });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
         const nextCategory = (patch.category ?? existing.category) as MediaCategory;
         const nextScope = (patch.scope ?? existing.scope ?? suggestScopeForCategory(nextCategory)) as MediaScope;
@@ -2907,19 +2936,36 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           patch.approvedForPublic !== undefined
             ? Boolean(patch.approvedForPublic) && nextApproval === 'Approved'
             : nextApproval === 'Approved';
+        const nextProjectId =
+          patch.projectId !== undefined ? patch.projectId.trim() || undefined : existing.projectId;
+        if (nextApprovedForPublic) {
+          const projectLockedReason = await checkProjectMediaApprovalLock(nextProjectId);
+          if (projectLockedReason) {
+            res.status(409).json({
+              ok: false,
+              code: projectLockedReason.code,
+              message: projectLockedReason.message,
+            });
+            return;
+          }
+        }
+        const nextIsProjectCover = nextApprovedForPublic
+          ? patch.isProjectCover !== undefined
+            ? Boolean(patch.isProjectCover)
+            : existing.isProjectCover
+          : false;
 
         const updated: PropertyMediaItem = {
           ...existing,
           category: nextCategory,
           scope: nextScope,
           caption: patch.caption !== undefined ? patch.caption.trim() || undefined : existing.caption,
-          projectId: patch.projectId !== undefined ? patch.projectId.trim() || undefined : existing.projectId,
+          projectId: nextProjectId,
           projectName: patch.projectName !== undefined ? patch.projectName.trim() || undefined : existing.projectName,
           towerName: patch.towerName !== undefined ? patch.towerName.trim() || undefined : existing.towerName,
           usageRights: patch.usageRights ?? existing.usageRights,
           displayOrder: typeof patch.displayOrder === 'number' ? patch.displayOrder : existing.displayOrder,
-          isProjectCover:
-            patch.isProjectCover !== undefined ? Boolean(patch.isProjectCover) : existing.isProjectCover,
+          isProjectCover: nextIsProjectCover,
           approvalStatus: nextApproval,
           approvedForPublic: nextApprovedForPublic,
           approvedAt: nextApprovedForPublic ? existing.approvedAt || today : existing.approvedAt,
@@ -2927,7 +2973,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         };
 
         const saved = await db.upsertCentralMedia(updated);
-        if (patch.isProjectCover === true) {
+        if (saved.isProjectCover && saved.approvedForPublic && patch.isProjectCover === true) {
           await db.setProjectCoverMedia(saved.id, saved.projectId || '', saved.projectName || '');
         }
         await db.recordAuditLog({
@@ -2955,8 +3001,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/central-media/reorder',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can reorder Centralized Project Media.'
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Only active authorized TLC Admins and Managers can reorder Centralized Project Media.'
     ),
     async (req, res) => {
       try {
@@ -2988,8 +3034,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.delete(
     '/api/admin/central-media/:id',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only authorized TLC Admins and Managers can delete Centralized Project Media.'
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Only active authorized TLC Admins and Managers can delete Centralized Project Media.'
     ),
     async (req, res) => {
       try {
@@ -3097,14 +3143,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           ])
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
-      const matchingProject = projects.find(item => item.id === project.id) ?? project;
-      const commercialProjects = projects.filter(row => row.division === 'Commercial');
+      const commercialProjects = edited.filter(
+        (row) => row.division === 'Commercial' && !isPrivateProjectDraft(row) && isProjectPubliclyVisible(row as any)
+      );
       const publicUnits = allProps.filter(p => {
         if (!isVerifiedPublicAvailable(p)) return false;
         if (p.projectId) {
-          return doesPropertyLinkToProject(p, matchingProject, commercialProjects);
+          return doesPropertyLinkToProject(p, project, commercialProjects);
         }
-        return matchProjectForProperty(p, commercialProjects)?.id === matchingProject.id;
+        return matchProjectForProperty(p, commercialProjects)?.id === project.id;
       }).map(projectPublicProperty);
 
       const approvedCentral = mediaAll.filter((m) => {
@@ -3650,8 +3697,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/claim',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can approve or reject broker profile claims.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can approve or reject broker profile claims.'
     ),
     async (req, res) => {
       try {
@@ -3702,7 +3749,6 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                 verificationStatus: existing.claimedByAccountId ? existing.verificationStatus : 'Unclaimed',
                 claimStatus: 'Rejected',
                 claimRequest: undefined,
-                bio: reason?.trim() ? existing.bio : existing.bio,
                 updatedAt: today,
               };
 
@@ -3714,7 +3760,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           action: decision === 'Approved' ? 'ADMIN_APPROVE_BROKER_CLAIM' : 'ADMIN_REJECT_BROKER_CLAIM',
           resourceType: 'broker_profile',
           resourceId: saved.id,
-          metadata: { decision, name: saved.name },
+          metadata: {
+            decision,
+            name: saved.name,
+            ...(decision === 'Rejected' && typeof reason === 'string' && reason.trim()
+              ? { reason: reason.trim().slice(0, 300) }
+              : {}),
+          },
         });
         res.json({ ok: true, profile: projectBrokerProfile(saved, principal) });
       } catch (err) {
@@ -3726,8 +3778,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/governance',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can update broker verification and governance controls.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can update broker verification and governance controls.'
     ),
     async (req, res) => {
       try {
@@ -3743,6 +3795,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           accessStatus?: BrokerProfile['accessStatus'];
           contactSharingEnabled?: boolean;
         };
+        const allowedVerification = new Set(['Verified', 'Pending Verification', 'Unclaimed', 'Suspended']);
+        const allowedAccess = new Set(['Active', 'Restricted', 'Suspended']);
+        if (patch.verificationStatus !== undefined && !allowedVerification.has(patch.verificationStatus)) {
+          res.status(400).json({ ok: false, code: 'INVALID_VERIFICATION_STATUS', message: 'Invalid broker verificationStatus.' });
+          return;
+        }
+        if (patch.accessStatus !== undefined && !allowedAccess.has(patch.accessStatus)) {
+          res.status(400).json({ ok: false, code: 'INVALID_ACCESS_STATUS', message: 'Invalid broker accessStatus.' });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
         const nextVerification = patch.verificationStatus ?? existing.verificationStatus;
         const updated: BrokerProfile = {
@@ -3753,8 +3815,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             patch.contactSharingEnabled !== undefined
               ? Boolean(patch.contactSharingEnabled)
               : existing.contactSharingEnabled,
-          verifiedAt: nextVerification === 'Verified' ? existing.verifiedAt || today : existing.verifiedAt,
-          verifiedBy: nextVerification === 'Verified' ? existing.verifiedBy || principal.name : existing.verifiedBy,
+          verifiedAt: nextVerification === 'Verified' ? existing.verifiedAt || today : undefined,
+          verifiedBy: nextVerification === 'Verified' ? existing.verifiedBy || principal.name : undefined,
           updatedAt: today,
         };
         const saved = await db.upsertBrokerProfile(updated);
@@ -3781,8 +3843,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/brokers/merge',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can merge duplicate broker profiles.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can merge duplicate broker profiles.'
     ),
     async (req, res) => {
       try {
@@ -3803,7 +3865,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Broker profile not found for merge.' });
           return;
         }
+        if (
+          primary.claimedByAccountId &&
+          dup.claimedByAccountId &&
+          primary.claimedByAccountId !== dup.claimedByAccountId
+        ) {
+          res.status(409).json({
+            ok: false,
+            code: 'CLAIM_CONFLICT',
+            message: 'Cannot merge two broker profiles claimed by different user accounts.',
+          });
+          return;
+        }
         const today = new Date().toISOString().slice(0, 10);
+        const adoptDupClaim = !primary.claimedByAccountId && Boolean(dup.claimedByAccountId);
         const merged: BrokerProfile = {
           ...primary,
           company: primary.company || dup.company,
@@ -3812,6 +3887,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           email: primary.email || dup.email,
           reraNumber: primary.reraNumber || dup.reraNumber,
           bio: primary.bio || dup.bio,
+          claimedByAccountId: primary.claimedByAccountId || dup.claimedByAccountId,
+          claimStatus: adoptDupClaim ? dup.claimStatus : primary.claimStatus,
+          verificationStatus:
+            primary.verificationStatus === 'Verified' || dup.verificationStatus === 'Verified'
+              ? 'Verified'
+              : adoptDupClaim
+                ? dup.verificationStatus
+                : primary.verificationStatus,
+          verifiedAt: primary.verifiedAt || dup.verifiedAt,
+          verifiedBy: primary.verifiedBy || dup.verifiedBy,
           segments: Array.from(new Set([...primary.segments, ...dup.segments])),
           workingLocations: Array.from(new Set([...primary.workingLocations, ...dup.workingLocations])),
           specializations: Array.from(new Set([...primary.specializations, ...dup.specializations])),
@@ -3839,13 +3924,27 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.delete(
     '/api/admin/brokers/:id',
     requirePermission(
-      (p) => isApprovalRole(p.role),
-      'Only TLC Admins and Managers can remove broker records.'
+      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC Admins and Managers can remove broker records.'
     ),
     async (req, res) => {
       try {
         const principal = req.principal!;
         const id = String(req.params.id || '').trim();
+        const existing = await db.getBrokerProfile(id);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'Broker profile not found.' });
+          return;
+        }
+        const confirmClaimedDelete = req.query.confirmClaimedDelete === '1';
+        if ((existing.claimedByAccountId || existing.verificationStatus === 'Verified') && !confirmClaimedDelete) {
+          res.status(409).json({
+            ok: false,
+            code: 'CLAIMED_BROKER_DELETE_BLOCKED',
+            message: 'Claimed or verified broker profiles cannot be deleted without explicit confirmation (confirmClaimedDelete=1).',
+          });
+          return;
+        }
         const deleted = await db.deleteBrokerProfile(id);
         if (!deleted) {
           res.status(404).json({ ok: false, message: 'Broker profile not found.' });

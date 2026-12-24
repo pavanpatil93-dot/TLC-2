@@ -37,6 +37,7 @@ import {
   VerificationStatus,
 } from '../types/tlc';
 import { buildSeedInventory } from '../data/seedInventory';
+import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import {
   buildInitialCentralMediaLibrary,
   matchProjectForProperty,
@@ -60,7 +61,7 @@ import {
   SEED_TENANT_ISSUES,
   SEED_USER_ACCOUNTS,
 } from '../data/seedWorkspace';
-import { minimumRequiredMissingFields } from '../utils/calculations';
+import { isClosedOrArchived, minimumRequiredMissingFields } from '../utils/calculations';
 import {
   deduplicateIncomingProperties,
 } from '../utils/masterSheetSync';
@@ -160,7 +161,7 @@ function parseBrowserLocationState(): {
   const route =
     page === '/properties'
       ? 'explore'
-      : page === '/projects'
+      : page === '/projects' || page === '/developers'
         ? 'projects'
         : page === '/project-admin'
           ? 'project-admin'
@@ -1821,8 +1822,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (s.compareIds.includes(id)) {
         return { ...s, compareIds: s.compareIds.filter((x) => x !== id) };
       }
-      if (s.compareIds.length >= 4) {
-        notify('Comparison supports up to 4 properties at once.', 'warning');
+      if (s.compareIds.length >= COMPARISON_LIMIT) {
+        notify(`Comparison supports up to ${COMPARISON_LIMIT} properties at once.`, 'warning');
         return s;
       }
       return { ...s, compareIds: [...s.compareIds, id] };
@@ -1871,11 +1872,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const publish = item.approvalStatus === 'Approved' && item.verificationStatus === VerificationStatus.VERIFIED;
+    const enforceNonDraftGates = item.approvalStatus !== 'Draft' && !isClosedOrArchived(item);
     const res = exists
-      ? await tlcApi.updateProperty(item.id, item, publish)
+      ? await tlcApi.updateProperty(item.id, item, publish, {
+          confirmDistinctUnit: adminConfirmedDistinct,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
+        })
       : await tlcApi.createProperty(item, publish, {
           confirmDistinctUnit: adminConfirmedDistinct,
-          enforceDuplicateCheck: true,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
         });
     if (!listingSessionCurrent()) return null;
     const persisted = res.data?.item;
