@@ -143,3 +143,111 @@ Commit the verified working tree in `C:\Users\Prime\.gemini\antigravity\scratch\
 
 ### Next Action
 Monitor GitHub Actions CI on the `dev01/tlc-dev01-p003-20261223` PR, coordinate DEV5/founder merge to `main` (unblocking `T-001` across all PRs), confirm live Render endpoints (`/api/health`, `/api/properties/public`, `/api/projects`, `/api/admin/schema-status`), and then rebase `T-005` (`PR #223` Intake V2) onto updated `main`.
+
+---
+
+## Run `TLC-DEV01-P006-20261223` (Merged via `PR #275` / `PR #276`) — 2026-12-23 IST
+
+- **Run ID:** `TLC-DEV01-P006-20261223` (Detailed record: `docs/development/TLC_DEV01_P006_EXECUTION_RECORD.md`)
+- **Disposition:** `PR #273` (`dev01/tlc-dev01-p003-20261223` @ `fb72524`) merged to `main` as `16f2f8e`; `PR #276` (`dev01/tlc-dev01-p006-p0-intake-gates-20261223` @ `6226930`) integrated in `PR #275` and merged to `main` as `f59b578`.
+
+---
+
+## Run `TLC-DEV01-P007-20261224` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV01-P007-20261224`
+- **Base `main` SHA:** `f59b578` (`Merge pull request #275 from pavanpatil93-dot/dev5/master-integration-20261224`)
+- **Branch:** `dev01/tlc-dev01-p007-20261224`
+- **Worktree:** `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev01-p007`
+
+### Completed Work
+1. **Read-Only Additive Migration & RLS Audit in Schema Diagnostics (`server/db.ts`, `docs/development/TLC_DATABASE_AUTHORITY_MATRIX.md`):**
+   - Added `ADDITIVE_MIGRATION_MANIFEST` and `evaluateAdditiveMigrationAudit()` covering all 15 additive migrations in `supabase/migrations/` (`20261218060000` through `20261223201000`), checking `public.*` and `tlc_metrics.*` tables, additive `tlc_projects` columns (`publication_state`, `canonical_slug`, `data_quality_flagged`, `maharera_applicable`, etc.), and `pg_class.relrowsecurity` RLS status.
+   - Extended `inspectSchemaReadOnly()` (used by `GET /api/admin/schema-status`) to return `migrationAudit` cleanly without altering existing `missingRequiredTables` or `missingByFeature` contracts.
+   - Updated `docs/development/TLC_DATABASE_AUTHORITY_MATRIX.md` to document migrations `#14` (`20261223150000_broker_collaboration_and_disputes.sql`) and `#15` (`20261223201000_residential_exchange_aggregates.sql`).
+2. **Property Posting Frontend-to-Backend P0 Gate Parity (`src/lib/apiClient.ts`, `src/store/useTlcStore.ts`, `server/app.ts`):**
+   - Extended `tlcApi.createProperty` and `tlcApi.updateProperty` to support `enforceCompleteness` (`X-TLC-Enforce-Completeness: 1`), `enforceDuplicateCheck` (`X-TLC-Enforce-Duplicate-Check: 1`), and `confirmDistinctUnit` (`X-TLC-Confirm-Distinct-Unit: 1`) across both `POST` and `PATCH /api/properties`.
+   - Wired `useTlcStore.ts` `upsertProperty` to forward `confirmDistinctUnit` on edits/creates and enforce completeness + duplicate checks for non-draft submissions while keeping Drafts unblocked.
+   - Enforced commercial `propertyType` validation in `POST /api/properties` when `X-TLC-Enforce-Completeness: 1` is active for non-draft submissions (`400 INVALID_COMMERCIAL_SUBTYPE`), keeping Drafts and legacy minimal test fixtures compatible.
+3. **Super Admin User & Broker Verification/Governance Hardening (`server/app.ts`):**
+   - Required `p.status === 'Active'` alongside `isApprovalRole(p.role)` on `GET /api/admin/users`, `PATCH /api/admin/brokers/:id/claim`, `PATCH /api/admin/brokers/:id/governance`, `POST /api/admin/brokers/merge`, and `DELETE /api/admin/brokers/:id`.
+   - Recorded rejection `reason` in `ADMIN_REJECT_BROKER_CLAIM` audit metadata (replacing a dead ternary in `claim`).
+   - Added strict enum validation (`INVALID_VERIFICATION_STATUS`, `INVALID_ACCESS_STATUS`) and cleared stale `verifiedAt`/`verifiedBy` when downgrading away from `'Verified'` in `PATCH /api/admin/brokers/:id/governance`.
+   - Prevented merging two broker profiles claimed by different user accounts (`409 CLAIM_CONFLICT`) and preserved claimed/verified ownership when adopting a claimed duplicate into an unclaimed primary.
+   - Protected claimed or verified broker profiles from accidental deletion in `DELETE /api/admin/brokers/:id` (`409 CLAIMED_BROKER_DELETE_BLOCKED` unless `?confirmClaimedDelete=1` is explicitly supplied).
+4. **Regression Coverage (`tests/dev01-p007.test.ts`, `package.json`):**
+   - Added 4 regression tests verifying 1:1 migration manifest parity & RLS audit detection, `POST /api/properties` commercial `propertyType` enforcement under `X-TLC-Enforce-Completeness=1`, Super Admin Active-status / enum / audit / claim-safe merge & delete guards, and `tlcApi` header forwarding; wired into `npm run test:projects`.
+
+### Segment-Wise Status (`TLC-DEV01-P007-20261224`)
+*Note: Blueprint §10 scale (`0%` not implemented · `25%` partial · `50%` implemented & locally tested · `75%` integrated onto `main` · `100%` live acceptance verified).*
+
+| Segment | Baseline (`main` `f59b578`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 03 Property Intake & Inventory | 75% | 75% | +0% tier (P0 frontend-to-backend gate parity on PR branch) | `X-TLC-Enforce-Completeness`, `PATCH` duplicate check & Admin distinct-unit override wired end-to-end; `T-005` (`PR #223`) optional UI compact selectors still conflicting/queued |
+| 04 Commercial Projects | 75% | 75% | +0% tier | Public privacy, Master Sheet overlay, search parity, and project governance active on `main`; awaiting Render deploy & live acceptance |
+| 06 Super Admin / Operations | 75% | 75% | +0% tier (RBAC, broker verification & schema diagnostics hardened on PR branch) | Active-status RBAC, enum/claim-safe broker governance, and 15-migration schema/RLS audit wired; awaiting PR merge, Render deploy & live verification |
+| 22 Data Quality & Reliability | 75% | 75% | +0% tier (`ADDITIVE_MIGRATION_MANIFEST` & matrix updated) | All 15 additive migrations audited read-only in `server/db.ts` & `TLC_DATABASE_AUTHORITY_MATRIX.md`; live Supabase DDL `#3`–`#15` blocked on founder/operator approval |
+
+### Verification Evidence (Local on `dev01/tlc-dev01-p007-20261224`)
+- `npm.cmd run build`: **PASS (exit 0)**
+  - `test:auth`: **34/34 PASS**
+  - `test:projects` (incl. `tests/dev01-p007.test.ts`): **78/78 PASS**
+  - `test:ai`: **38/38 PASS**
+  - `test:dev-handoff`: **32/32 PASS**
+  - `tsc --noEmit`: **PASS**
+  - `vite build`: **PASS**
+- Extended 22-file P0 & DEV01 regression suite (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`, `tests/auth-session.test.ts`, `tests/project-directory.test.ts`, `tests/project-draft.test.ts`, `tests/project-contact-directory.test.ts`, `tests/dev3-server-brokerage-ledger.test.ts`, `tests/dev3-sprint14-auth-portals.test.ts`, `tests/dev3-sprint21-full-closure.test.ts`, `tests/dev3-cycle04-integration.test.ts`, `tests/intake-v2-gst-maintenance-parking-inheritance.test.ts`, `tests/super-admin-submission.test.ts`, `tests/super-admin-transactional-publication.test.ts`, `tests/phase10-reconciliation-followup.test.ts`, `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`): **248/248 PASS (0 failed, 0 skipped)**
+- PostgreSQL fixture suites & Playwright mobile browser tests require CI services (`TEST_DATABASE_URL` / Playwright) and run via GitHub Actions on PR.
+
+### Pending Work & Exact Blockers
+1. **PR Review, CI & Merge (`75% -> 100%`):** Superseded by `TLC-DEV01-P008-20261224` below after `origin/main` advanced to `3eba86e`.
+
+---
+
+## Run `TLC-DEV01-P008-20261224` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV01-P008-20261224`
+- **Base `main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224`)
+- **Branch:** `dev01/tlc-dev01-p008-20261224`
+- **Worktree:** `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev01-p008`
+
+### Completed Work
+1. **Reconciled `TLC-DEV01-P007` (`PR #282`) onto Latest `main` (`3eba86e`):**
+   - Cherry-picked and reconciled all `TLC-DEV01-P007-20261224` changes (`ADDITIVE_MIGRATION_MANIFEST` 15-migration schema/RLS audit in `server/db.ts`, `TLC_DATABASE_AUTHORITY_MATRIX.md`, `tlcApi` completeness/duplicate header forwarding, `POST /api/properties` commercial `propertyType` gate, Super Admin `Active`-status/enum/claim-safe broker governance, and `tests/dev01-p007.test.ts`) onto `origin/main` (`3eba86e`), resolving `package.json` conflicts while preserving all merged DEV2/DEV3/DEV4/DEV6 tests.
+2. **P0 Property Closing, Archiving & Availability-Update Gate Fix (`server/app.ts`, `src/store/useTlcStore.ts`):**
+   - Fixed `PATCH /api/properties/:id` so closing (`Sold`, `Leased`, `Withdrawn`, `Not Available`), archiving (`ArchiveStatus.ARCHIVED`), and non-admin availability-only status updates are not blocked by `X-TLC-Enforce-Completeness=1` (`422`) or `PATCH` duplicate unit checks when updating legacy/incomplete listings (e.g. brokers freeing active free listing slots). Active non-draft edits/promotions below 80% completeness remain strictly blocked.
+   - Updated `useTlcStore.ts` `upsertProperty` so `enforceNonDraftGates` skips closed/archived transitions (`!isClosedOrArchived(item)`).
+3. **Centralized Media Library RBAC & Draft-Project Lock Hardening (`server/app.ts`):**
+   - Required `p.status === 'Active'` across `GET /api/admin/central-media`, `PATCH /api/admin/central-media/:id`, `POST /api/admin/central-media/reorder`, and `DELETE /api/admin/central-media/:id`.
+   - Added explicit `approvalStatus` validation (`400 INVALID_APPROVAL_STATUS`) and enforced `409 DRAFT_PROJECT_MEDIA_LOCKED` in `PATCH /api/admin/central-media/:id` when attempting to approve public display for media attached to an unpublished `TLC-PRJ-DRAFT-*` project.
+4. **Regression Coverage (`tests/dev01-p008.test.ts`, `package.json`):**
+   - Added `tests/dev01-p008.test.ts` verifying closing/archiving/availability-only `PATCH` bypass alongside active `<80%` completeness enforcement, and central media `Active`-status / `INVALID_APPROVAL_STATUS` / `DRAFT_PROJECT_MEDIA_LOCKED` enforcement; wired into `npm run test:projects`.
+
+### Segment-Wise Status (`TLC-DEV01-P008-20261224`)
+*Note: Blueprint §10 scale (`0%` not implemented · `25%` partial · `50%` implemented & locally tested · `75%` integrated onto `main` · `100%` live acceptance verified).*
+
+| Segment | Baseline (`main` `3eba86e`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 03 Property Intake & Inventory | 75% | 75% | +0% tier (P07 rebased + closing/archiving bypass fixed) | `X-TLC-Enforce-Completeness`, `PATCH` duplicate check, Admin override, and closing/archiving bypass verified locally; awaiting PR merge & Render deploy |
+| 04 Commercial Projects | 75% | 75% | +0% tier (draft-project central media lock hardened) | Public privacy, Master Sheet overlay, search parity, `423 === 423` DB/public parity, and central media draft lock verified; awaiting Render deploy & live acceptance |
+| 06 Super Admin / Operations | 75% | 75% | +0% tier (P07 RBAC + central-media Active-status guard) | Active-status RBAC, enum/claim-safe broker governance, central media RBAC, and 15-migration schema/RLS audit wired; awaiting PR merge & Render deploy |
+| 22 Data Quality & Reliability | 75% | 75% | +0% tier (15-migration audit rebased onto `3eba86e`) | All 15 additive migrations audited read-only in `server/db.ts` & `TLC_DATABASE_AUTHORITY_MATRIX.md` (with `DEV06` confirming `#3`–`#15` present in live DB); awaiting PR merge & live `/api/admin/schema-status` confirmation |
+
+### Verification Evidence (Local on `dev01/tlc-dev01-p008-20261224`)
+- `npm.cmd run build`: **PASS (exit 0)**
+  - `test:auth`: **34/34 PASS** (0 failed, 0 skipped)
+  - `test:projects` (incl. `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`, `tests/dev01-p008.test.ts`): **80/80 PASS** (0 failed, 0 skipped)
+  - `test:ai`: **41/41 PASS** (0 failed, 0 skipped)
+  - `test:dev-handoff`: **42/42 PASS** (0 failed, 0 skipped)
+  - `tsc --noEmit`: **PASS**
+  - `vite build`: **PASS** (`7.76s`)
+- Extended 23-file P0 & DEV01 regression suite (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`, `tests/auth-session.test.ts`, `tests/project-directory.test.ts`, `tests/project-draft.test.ts`, `tests/project-contact-directory.test.ts`, `tests/dev3-server-brokerage-ledger.test.ts`, `tests/dev3-sprint14-auth-portals.test.ts`, `tests/dev3-sprint21-full-closure.test.ts`, `tests/dev3-cycle04-integration.test.ts`, `tests/intake-v2-gst-maintenance-parking-inheritance.test.ts`, `tests/super-admin-submission.test.ts`, `tests/super-admin-transactional-publication.test.ts`, `tests/phase10-reconciliation-followup.test.ts`, `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`, `tests/dev01-p008.test.ts`): **250/250 PASS (0 failed, 0 skipped)**.
+- PostgreSQL-backed CI suites & Playwright mobile browser suites require CI services (`TEST_DATABASE_URL` / Playwright) and run via GitHub Actions on PR.
+
+### Pending Work & Exact Blockers
+1. **PR Review, CI & Merge (`75% -> 100%`):** Open PR from `dev01/tlc-dev01-p008-20261224` awaits GitHub Actions CI, DEV5/DEV6/founder review, and merge (supersedes conflicting `PR #282`; never merged or deployed independently).
+2. **Render Production Deployment Lag:** Live `https://www.theleasingcompany.in` still serves `5d3f7d2` pending 1-click Render Manual Deploy of `3eba86e` (and subsequently this PR after merge).
+3. **Founder Commercial Policy & Verification Queue:** `171` active verification-queue properties (`23` restricted + `148` incomplete/pending) remain held from public display pending field verification; `PR #223` (`tlc/intake-v2-compact-ui`) remains `CONFLICTING` pending founder priority decision.
+
+### Next Action
+Verify GitHub Actions CI passes on the `TLC-DEV01-P008-20261224` PR, close superseded `PR #282` (`dev01/tlc-dev01-p007-20261224`), merge via DEV5/DEV6/founder, trigger Render Manual Deploy on `tlc-pune`, and confirm live `/api/health` (`releaseCommit`) + authenticated Super Admin `/api/admin/schema-status` (`migrationAudit`) on `https://www.theleasingcompany.in`.

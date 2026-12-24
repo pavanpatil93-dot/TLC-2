@@ -1,6 +1,6 @@
 # TLC Database Authority & Migration Matrix (DEV01 Audit)
 
-**Run ID:** `TLC-DEV01-P003-20261223`  
+**Run ID:** `TLC-DEV01-P007-20261224` (Updated from `TLC-DEV01-P003-20261223`)  
 **Audit Mode:** Read-only code & schema inspection (zero live DDL or production mutations executed).  
 **Authoritative Store Architecture:** Single PostgreSQL database configured via `TLC_DATABASE_URL` / `TLC_DATABASE_POOLER_URL` (Supabase PostgreSQL project `cphnghmxnylcmpusmnvl`, session-pooler port `5432`, accessed directly via `pg` Pool in `server/db.ts` and `server/*Postgres*.ts` — never via PostgREST `anon`/`authenticated` roles).  
 **Authoritative Commercial Sheet (Read-Only Reconciliation):** Master Sheet `1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0` (`HE5-0`).
@@ -13,7 +13,7 @@ Duplicate migration reconciliation performed in `TLC-DEV01-P003-20261223`:
 - **Removed:** `supabase/migrations/20261219100000_crm_brokerage_ledger.sql` (collided on timestamp prefix `20261219100000` with `20261219100000_tlc_shorts_persistence.sql` and duplicated `20261219093000_crm_brokerage_ledger.sql`).
 - **Retained:** `supabase/migrations/20261219093000_crm_brokerage_ledger.sql` (superset DDL including `idx_tlc_crm_deal_audit_deal` and rollback notes).
 
-All 13 additive migrations now have unique timestamp prefixes:
+All 15 additive migrations now have unique timestamp prefixes and are audited read-only by `evaluateAdditiveMigrationAudit` in `GET /api/admin/schema-status`:
 
 | Order | Migration File | Target Objects | RLS & Privileges | Notes |
 |---|---|---|---|---|
@@ -31,6 +31,8 @@ All 13 additive migrations now have unique timestamp prefixes:
 | 11 | `20261221094500_project_directory_v1_foundation.sql` | `public.tlc_projects` (V1 cols), `public.project_field_audit`, `public.project_merge_preparations` | RLS enabled on new tables; widens `project_governance_audit` constraint | Project Directory V1 foundation |
 | 12 | `20261221113000_project_directory_v2_management.sql` | `public.tlc_projects` (V2 cols), updates `project_field_audit` check constraint | Inherits V1 RLS | Data quality flags & developer proposals |
 | 13 | `20261221140000_project_directory_v3_developers_and_recovery.sql` | `public.tlc_developers`, `public.tlc_projects` (V3 structured specs/compliance cols) | RLS enabled on `tlc_developers`; `PUBLIC, anon, authenticated` revoked | Developer registry & V3 specs |
+| 14 | `20261223150000_broker_collaboration_and_disputes.sql` | `public.broker_collaborations`, `public.referral_disputes` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Broker Connect collaboration & referral disputes (PR #231) |
+| 15 | `20261223201000_residential_exchange_aggregates.sql` | `public.tlc_residential_exchange_aggregates` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Residential Rental/Resale aggregate exchange (PR #278; unapplied) |
 
 ---
 
@@ -55,6 +57,6 @@ All 13 additive migrations now have unique timestamp prefixes:
 
 ## 3. Operator Pre-Migration Checklist (Live Supabase `cphnghmxnylcmpusmnvl`)
 1. Confirm `GET /api/admin/schema-status` with active Super Admin session to inspect `existingPublicTables` and `missingRequiredTables` on live `cphnghmxnylcmpusmnvl`.
-2. Back up database snapshot before executing any additive migration (`#3`–`#13`).
-3. Execute unapplied additive migrations in exact timestamp order (`20261218220500` -> `20261221140000`) under authorized operator supervision — zero `DELETE`/`TRUNCATE`/destructive DDL.
+2. Back up database snapshot before executing any additive migration (`#3`–`#15`).
+3. Execute unapplied additive migrations in exact timestamp order (`20261218220500` -> `20261223201000`) under authorized operator supervision — zero `DELETE`/`TRUNCATE`/destructive DDL.
 4. Keep Master Sheet `HE5-0` strictly read-only for confirmation and reconciliation (`POST /api/admin/sync/master-sheet` remains fail-closed `503` until full-population transactional reconciliation is approved).

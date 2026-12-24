@@ -684,12 +684,17 @@ export const tlcApi = {
   async createProperty(
     payload: Partial<PropertyItem>,
     publish = false,
-    options?: { confirmDistinctUnit?: boolean; enforceDuplicateCheck?: boolean }
+    options?: {
+      confirmDistinctUnit?: boolean;
+      enforceDuplicateCheck?: boolean;
+      enforceCompleteness?: boolean;
+    }
   ) {
     const headers: Record<string, string> = {};
     if (publish) headers['X-TLC-Publish'] = '1';
     if (options?.enforceDuplicateCheck !== false) headers['X-TLC-Enforce-Duplicate-Check'] = '1';
     if (options?.confirmDistinctUnit) headers['X-TLC-Confirm-Distinct-Unit'] = '1';
+    if (options?.enforceCompleteness) headers['X-TLC-Enforce-Completeness'] = '1';
     return apiRequest<{ ok: boolean; item: PropertyItem; companion?:PropertyItem }>('/api/properties', {
       headers,
       method: 'POST',
@@ -697,11 +702,25 @@ export const tlcApi = {
     });
   },
 
-  async updateProperty(id: string, patch: Partial<PropertyItem>, publish = false) {
+  async updateProperty(
+    id: string,
+    patch: Partial<PropertyItem>,
+    publish = false,
+    options?: {
+      confirmDistinctUnit?: boolean;
+      enforceDuplicateCheck?: boolean;
+      enforceCompleteness?: boolean;
+    }
+  ) {
+    const headers: Record<string, string> = {};
+    if (publish) headers['X-TLC-Publish'] = '1';
+    if (options?.enforceDuplicateCheck) headers['X-TLC-Enforce-Duplicate-Check'] = '1';
+    if (options?.confirmDistinctUnit) headers['X-TLC-Confirm-Distinct-Unit'] = '1';
+    if (options?.enforceCompleteness) headers['X-TLC-Enforce-Completeness'] = '1';
     return apiRequest<{ ok: boolean; item: PropertyItem }>(
       `/api/properties/${encodeURIComponent(id)}`,
       {
-        headers: publish ? {'X-TLC-Publish':'1'} : {},
+        headers,
         method: 'PATCH',
         body: JSON.stringify(patch),
       }
