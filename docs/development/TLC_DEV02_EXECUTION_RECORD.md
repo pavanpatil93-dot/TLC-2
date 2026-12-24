@@ -401,3 +401,28 @@
 2. **Render Production Deploy & Live Smoke (`www.theleasingcompany.in`):** Live site is still serving `5d3f7d2` (`B-03`); once operator promotes `main` + PR `#284` on Render, verify live homepage, `/projects`, `/developers`, `/properties`, `/flex`, `/services`, `/compare`, `/saved`, and PWA installability (`75% -> 100%`).
 3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits rights-cleared commercial video seed (`Q033`).
 4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+
+---
+
+## Run `DEV02-20261224T0341Z` — Issue `#267` Mobile Acceptance Baseline (`main@7620873`)
+
+- **Run ID:** `DEV02-20261224T0341Z`
+- **Issue:** `#267` (`[DEV02] Mobile acceptance baseline (client/broker/owner dashboards) on main`, `SEG-21` / `#255`, depends on `#256` closed `status:done`)
+- **Base `main` SHA:** `7620873` (`fix(dev01): reconcile P007 onto main, allow close/archive PATCH bypass & harden central media RBAC (TLC-DEV01-P008) (#287)`, includes merged `PR #284` `e28afcc`)
+- **Branch:** `dev02/mobile-dashboard-baseline-20261224`
+
+### Mobile Acceptance Baseline Results on `main@7620873`
+Executed all three Playwright mobile dashboard acceptance suites locally against `vite preview --host 127.0.0.1 --port 4173` on both **Pixel 7 (Chromium)** and **iPhone 13 (WebKit)**:
+1. **`tests/mobile-client-dashboard-browser.test.py`** — **PASS** (`Pixel 7` & `iPhone 13`): `client navigation, requested vs scheduled visits and account isolation passed`; `0` horizontal overflow (`412/412`), `0` uncaught `pageerror`s.
+2. **`tests/mobile-broker-dashboard-browser.test.py`** — **PASS** (`Pixel 7` & `iPhone 13`): `broker workspace and server-authorized lead visibility passed` (`Live public inventory count: 133`); `0` horizontal overflow (`412/412`), `0` uncaught `pageerror`s.
+3. **`tests/mobile-owner-dashboard-browser.test.py`** — **PASS** (`Pixel 7` & `iPhone 13`): `owner summary, publication status and simulated availability update passed`; `0` horizontal overflow (`412/412`), `0` uncaught `pageerror`s.
+4. **`tests/pwa-foundation.test.mjs`** — **PASS** (`55/55` assertions).
+5. **`npm run build`** (`test:auth`, `test:projects`, `test:ai`, `test:dev-handoff`, `tsc --noEmit`, `vite build` `1746` modules) — **PASS** (`0` failures).
+6. **Production Read-Only GET Check (`https://www.theleasingcompany.in/api/health`)** — HTTP `200`, `releaseCommit: 3eba86e1ab19e9b55e5102578e071bfaa170d231`, `databaseConnected: true`, `databaseSelect1Ok: true` (Render sits behind `7620873` awaiting next deploy).
+
+### Failure Attribution (Dec 23 Failures That Triggered `#267`)
+None of the 3 mobile dashboard failures are present on `main@7620873`. All 3 occurred on pre-reconciliation / active PR branches on 23 Dec 2026 and were resolved prior to `7620873`:
+1. **Client Dashboard (`51250880072` on `recovery/tlc-ultra-cycle-001` @ `830ff190`, `51253118761` on `dev03/tlc-dev03-p003-20261223` @ `b53e1189`):** Branch drift before merging PR `#234` (`5d3f7d2`) & `3c04dcc` — test waited for legacy `"Sign In to The Leasing Company"` dialog title instead of `"Welcome to TLC"` / `"Enter your password"`, and `/api/developers` was unmocked (`401`). Subsequent CI runs on `main`-synced PRs (`51497777077`, `51479923852`, `51479325551`) are green.
+2. **Owner Dashboard (`51250880204` on `recovery/tlc-ultra-cycle-001` @ `830ff190`, `51250962014` on `dev02/tlc-dev02-p002-20261223` @ `a1e92277`, `51253118762` on `dev03/tlc-dev03-p003-20261223` @ `b53e1189`):** Unmocked `GET /api/developers` returned `401`, blocking dashboard hydration (`My Posted Listings 1` / `Verified & Live 0`). Fixed in `3c04dcc` and merged via PR `#231` (`7dfed58`); subsequent CI runs (`51502278551`, `51494775588`, `51484661643`) are green.
+3. **Broker Dashboard (`51256209640` on `dev03/tlc-dev03-p003-20261223` @ `2d637ec6`, `51459724261` on `dev03/tlc-dev03-p007-20261224` @ `e40c2a11`):** Caused by (a) unmocked `/api/intake/` & `/api/beta/feedback` paths (`401` leaving dialog/session prompt open, fixed in `4489fa0`) and (b) PR branch UI regressions in `src/screens/RoleDashboardScreen.tsx` (duplicate `"Post Property"` button, `"My Listings (n)"` label change, removed `"Lead management"` button), which were fixed on the UI side in `3e32a17`, `d2608b3`, and `7596049` (merged via PR `#231` `7dfed58`). Subsequent CI runs (`51494775569`, `51479325541`, `51477784763`) are green.
+
