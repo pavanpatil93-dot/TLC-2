@@ -1,5 +1,7 @@
 name: TLC mobile project directory acceptance
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'src/screens/ProjectDirectoryScreen.tsx'
