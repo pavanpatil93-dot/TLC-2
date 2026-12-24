@@ -3365,7 +3365,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   ) => {
     const { properties, projects } = await getBoundedPublicSeoData(
       () => publicDb.listProperties(),
-      () => publicDb.listProjects(),
+      async () => {
+        const rawProjects = await publicDb.listProjects();
+        return typeof (db as Partial<TlcDataRepository>).applyProjectEdits === 'function'
+          ? db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+          : rawProjects;
+      },
     );
     const data = buildLocalSeoPageData(parsed, properties, projects);
     const candidateHtmlPaths = [
