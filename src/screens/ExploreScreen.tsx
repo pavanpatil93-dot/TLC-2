@@ -144,6 +144,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   );
 
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [publicationFilter, setPublicationFilter] = useState<'All' | 'Published' | 'Draft'>('All');
   const [publicType, setPublicType] = useState<string>(
     () => initialDirectory?.propertyTypeFilter ?? seoPreset?.propertyType ?? 'All'
   );
@@ -364,6 +365,18 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       }
 
       if (isStaff && filter.portfolio !== 'All' && p.portfolio !== filter.portfolio) return false;
+      if (isStaff && publicationFilter === 'Published') {
+        const isLivePublic =
+          p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+          !isClosedOrArchived(p) &&
+          p.verificationStatus === VerificationStatus.VERIFIED &&
+          p.approvalStatus !== 'Draft' &&
+          p.approvalStatus !== 'Rejected' &&
+          p.availabilityStatus === AvailabilityStatus.AVAILABLE &&
+          !p.sourceMissingFromMasterSheet;
+        if (!isLivePublic) return false;
+      }
+      if (isStaff && publicationFilter === 'Draft' && p.approvalStatus !== 'Draft') return false;
       if (selectedType !== 'All') {
         const pt = `${p.propertyType || p.tab} ${p.subType || ''}`.toLowerCase();
         if (selectedType === 'Office' && !/office|co.?work|managed workspace/.test(pt)) return false;
@@ -712,6 +725,34 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               Action Required Queue
             </button>
           </div>
+
+          <SegmentedButtons<'All' | 'Published' | 'Draft'>
+            label="Publication Status"
+            value={publicationFilter}
+            onChange={(status) => setPublicationFilter(status)}
+            options={[
+              { value: 'All', label: 'All Publication', count: properties.length },
+              {
+                value: 'Published',
+                label: 'Published',
+                count: properties.filter(
+                  (p) =>
+                    p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+                    !isClosedOrArchived(p) &&
+                    p.verificationStatus === VerificationStatus.VERIFIED &&
+                    p.approvalStatus !== 'Draft' &&
+                    p.approvalStatus !== 'Rejected' &&
+                    p.availabilityStatus === AvailabilityStatus.AVAILABLE &&
+                    !p.sourceMissingFromMasterSheet
+                ).length,
+              },
+              {
+                value: 'Draft',
+                label: 'Draft',
+                count: properties.filter((p) => p.approvalStatus === 'Draft').length,
+              },
+            ]}
+          />
         </section>
       )}
       {!isStaff ? (
