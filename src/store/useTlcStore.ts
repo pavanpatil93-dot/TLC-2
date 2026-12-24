@@ -987,9 +987,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuthModalTab(
         nextRoute === 'upload' || nextRoute === 'my-listings'
           ? 'register'
-          : nextRoute === 'settings'
-            ? 'team'
-            : 'signin'
+          : 'signin'
       );
       setAuthModalOpen(true);
       return;

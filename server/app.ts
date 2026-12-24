@@ -1623,7 +1623,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.patch(
     '/api/auth/profile',
-    requirePermission((p) => p.tokenVerified === true, 'Authentication required.'),
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status !== 'Suspended',
+      'Active authenticated account required.',
+    ),
     async (req, res) => {
       res.set('Cache-Control', 'private, no-store');
       try {
@@ -1635,18 +1638,45 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           reraNumber?: unknown;
         };
         const existing = await db.getUserProfileById(principal.id);
-        const cleanName = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : (existing?.name ?? principal.name);
-        const cleanPhone =
-          typeof body.phone === 'string'
-            ? body.phone.replace(/\D/g, '').slice(-10) || undefined
-            : existing?.phone ?? principal.phone;
+        let cleanName = existing?.name ?? principal.name;
+        if (body.name !== undefined) {
+          if (typeof body.name !== 'string' || body.name.trim().length < 2) {
+            res.status(400).json({ ok: false, code: 'INVALID_NAME', message: 'Enter your full name (at least 2 characters).' });
+            return;
+          }
+          cleanName = body.name.trim().slice(0, 120);
+        }
+
+        let cleanPhone = existing?.phone ?? principal.phone;
+        if (body.phone !== undefined) {
+          if (typeof body.phone !== 'string') {
+            res.status(400).json({ ok: false, code: 'INVALID_PHONE', message: 'Enter a valid 10-digit Indian mobile number.' });
+            return;
+          }
+          const digits = body.phone.replace(/\D/g, '');
+          const normalized =
+            digits.length === 12 && digits.startsWith('91')
+              ? digits.slice(2)
+              : digits.length === 11 && digits.startsWith('0')
+                ? digits.slice(1)
+                : digits;
+          if (!normalized) {
+            cleanPhone = '';
+          } else if (!/^[6-9]\d{9}$/.test(normalized)) {
+            res.status(400).json({ ok: false, code: 'INVALID_PHONE', message: 'Enter a valid 10-digit Indian mobile number.' });
+            return;
+          } else {
+            cleanPhone = normalized;
+          }
+        }
+
         const cleanCompany =
           typeof body.company === 'string'
-            ? body.company.trim() || undefined
+            ? body.company.trim().slice(0, 140) || undefined
             : existing?.company ?? principal.company;
         const cleanRera =
           typeof body.reraNumber === 'string'
-            ? body.reraNumber.trim() || undefined
+            ? body.reraNumber.trim().slice(0, 60) || undefined
             : existing?.reraNumber ?? principal.reraNumber;
 
         const saved = await db.upsertUserProfile({
@@ -1663,8 +1693,75 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(503).json({ ok: false, message: 'Could not save profile updates.' });
           return;
         }
+        await db
+          .recordAuditLog({
+            actorId: principal.id,
+            actorEmail: principal.email,
+            actorRole: principal.role,
+            action: 'ACCOUNT_PROFILE_UPDATED',
+            resourceType: 'user_profile',
+            resourceId: principal.id,
+            metadata: {
+              updatedFields: Object.keys(body).filter((k) =>
+                ['name', 'phone', 'company', 'reraNumber'].includes(k),
+              ),
+            },
+          })
+          .catch(() => undefined);
         const updated = await db.getUserProfileById(principal.id);
         res.json({ ok: true, profile: updated });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    },
+  );
+
+  app.post(
+    '/api/auth/deletion-request',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status !== 'Suspended',
+      'Active authenticated account required.',
+    ),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        if (principal.role === UserRole.SUPER_ADMIN) {
+          res.status(400).json({
+            ok: false,
+            code: 'SUPER_ADMIN_SELF_DELETE_BLOCKED',
+            message: 'Super Admin accounts cannot submit self-deletion requests.',
+          });
+          return;
+        }
+        const body = (req.body ?? {}) as { reason?: unknown };
+        const reason =
+          typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+        const requestId = `delreq_${crypto.randomUUID()}`;
+        const requestedAt = new Date().toISOString();
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'ACCOUNT_DELETION_REQUESTED',
+          resourceType: 'user_profile',
+          resourceId: principal.id,
+          metadata: {
+            requestId,
+            requestedAt,
+            reason: reason || 'User requested account deletion review',
+            status: 'Pending Admin Review',
+          },
+        });
+        res.status(201).json({
+          ok: true,
+          data: {
+            requestId,
+            status: 'Pending Admin Review' as const,
+            requestedAt,
+            message: 'Your account deletion request has been logged for TLC Admin review.',
+          },
+        });
       } catch (err) {
         handleRouteError(res, err);
       }

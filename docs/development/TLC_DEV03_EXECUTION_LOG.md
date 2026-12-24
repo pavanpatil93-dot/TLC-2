@@ -1,5 +1,44 @@
 # TLC DEV03 Execution Log
 
+## Run: `DEV03-20261224T0935Z` (`TLC-DEV03-P010`) — 2026-12-24 15:05–15:30 IST
+
+- **Baseline `origin/main` SHA:** `3e16a2e` (`Merge pull request #310 from pavanpatil93-dot/fix/tlc-developer-critical-fix-p001`)
+- **Dedicated DEV03 Branch & Worktree:** `dev03/tlc-dev03-p010-20261224` at `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p010`
+- **Active Execution Check:** Confirmed `refs/tlc-locks/agent-dev03` in `released` state (`2026-12-24T07:53:08Z`), zero active DEV03 processes, and prior `PR #306` (`DEV03-P009`) already merged into `main` via `PR #308` (`402f529`).
+
+### Completed Work (Implemented on Branch)
+1. **Self-Service Profile Settings, Input Validation & Account Deletion Request (`SEG-01`, `SEG-06`, Blueprint §2) (`src/utils/permissions.ts`, `src/components/AppShell.tsx`, `src/store/useTlcStore.ts`, `src/screens/SettingsScreen.tsx`, `src/lib/apiClient.ts`, `server/app.ts`):**
+   - Fixed broken Broker Dashboard `"Complete Broker Profile"` / onboarding checklist routing (`RoleDashboardScreen.tsx` -> `'settings'`) by allowing all authenticated non-guest roles to open `'settings'` (`Profile & Settings` in `AppShell.tsx` for Client/Owner/Broker, `Settings` for Developer, `Users & Access` for Staff) while keeping Guest blocked (`false`).
+   - Added a self-service `"My Profile & Account"` editor (`name`, `phone`, `company`, `reraNumber` via `updateOwnProfile`) and audited `"Account Deletion Request"` (`POST /api/auth/deletion-request` -> `ACCOUNT_DELETION_REQUESTED` in `tlc_audit_logs`, non-destructive, Super Admin self-delete blocked `400`) in `SettingsScreen.tsx`, hiding staff-only admin workspace panels from external roles.
+   - Hardened `PATCH /api/auth/profile` to reject suspended accounts (`403`), validate full name (`>= 2` chars) and 10-digit Indian mobile numbers (`400`), preserve authoritative `role`/`status`, and record `ACCOUNT_PROFILE_UPDATED` audit events.
+2. **Broker Read-Only `"My Deals & Brokerage"` Portal Access (`SEG-06`, `SEG-16`) (`server/brokerageLedgerRoute.ts`, `src/utils/permissions.ts`, `src/lib/apiClient.ts`, `src/screens/DealPipelineScreen.tsx`, `src/components/AppShell.tsx`):**
+   - Fixed broken Broker Dashboard `"My Deals & Brokerage"` CTA (`RoleDashboardScreen.tsx:909` -> `'pipeline'`) by permitting `UserRole.BROKER` on `'pipeline'` while keeping `Guest`/`Client`/`Owner`/`Developer` blocked.
+   - Added `GET /api/crm/deals/mine` (`Cache-Control: private, no-store`) scoped strictly to `deal.brokerId === userId || deal.coBrokerId === userId`, stripping `auditHistory`, `externalReferralInr`, and `tlcNetAfterReferralInr` for non-staff Brokers while keeping `/api/crm/deals` and all write endpoints strictly staff-only (`403` for Brokers).
+   - Wired `tlcApi.listMyBrokerDeals()` in `DealPipelineScreen.tsx` in read-only mode (`canManageDeals = Boolean(isStaffSession)`), avoiding synthetic `SEED_DEALS` leakage and gating `New Deal`, `Record brokerage receipt`, and stage mutations to active staff.
+3. **Regression Tests (`tests/dev03-p010-profile-broker-ledger.test.ts`, `package.json`):**
+   - Added unit, HTTP RBAC/validation/isolation, and UI wiring contract coverage and wired it into `npm run test:dev-handoff`.
+
+### Verification Results (Post-Final Edit)
+- `npm.cmd run build` (post-final-edit in `tlc-dev03-p010`): **PASS (exit 0)** — `test:auth` **39/39**, `test:projects` **92/92**, `test:ai` **70/70**, `test:dev-handoff` **86/86** (**287/287 PASS**), `tsc --noEmit` **PASS**, `vite build` **PASS** (`1757` modules, `27.77s`).
+- Extended DEV03 & P0 suites (`tests/dev3-*.test.ts`, `tests/dev03-*.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`): **191 passed, 0 failed, 1 skipped** (`tests/dev3-neon-real-pg.test.ts` skipped locally because `TEST_DATABASE_URL` is unset).
+
+### Segment-Wise Status (Blueprint §10 Scale: `0/25/50/75/90/100`)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (`+0 pp` on `main`; `'settings'`/`'pipeline'` RBAC, `/api/auth/profile` validation & `/api/auth/deletion-request` verified at `50%` on `dev03/tlc-dev03-p010-20261224`)
+- `SEG-06` Broker & Owner Portals (+ Developer): `75%` -> `75%` (`+0 pp` on `main`; Broker profile completion + `"My Deals & Brokerage"` flow fixed and verified on branch)
+- `SEG-08` Mandatory Login & Privacy Projection: `100%` -> `100%` (`+0 pp`; verified live + `tlcNetAfterReferralInr` redaction on `/api/crm/deals/mine`)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `75%` -> `75%` (`+0 pp`; `WhatsAppShareModal` redaction + comm-log merged on `main`)
+- `SEG-14` CRM Enquiries & Follow-ups: `75%` -> `75%` (`+0 pp`; merged on `main`)
+- `SEG-15` CRM Site Visits: `75%` -> `75%` (`+0 pp`; merged on `main`, pending live Supabase migration `#4` execution)
+- `SEG-16` CRM Brokerage Ledger & Deals: `75%` -> `75%` (`+0 pp` on `main`; Broker-scoped `/api/crm/deals/mine` read-only ledger verified at `50%` on branch)
+
+### Exact Blockers & Next Action
+- **Blocker 1 (Merge Authority):** DEV03 never merges or deploys independently; PR requires GitHub Actions CI green + authorized operator/DEV06 merge.
+- **Blocker 2 (Live PG Harness & Migrations):** `TEST_DATABASE_URL` is unset locally (`dev3-neon-real-pg.test.ts` skipped); live Supabase migrations (`#3`–`#17`) await authorized operator execution.
+- **Blocker 3 (Open Conflicting Integration PRs `#311`, `#314`):** `PR #311` (`TLC-DEV03-PORTAL-CRITICAL-P001`) and `PR #314` are `CONFLICTING` after `PR #310` (`3e16a2e`) landed the Developer/Super Admin Approvals fix on `main`; DEV05/DEV06 should reconcile or close superseded overlapping files.
+- **Next Action:** Review and merge this `dev03/tlc-dev03-p010-20261224` PR once CI passes, then confirm live Render deployment of `main` (`3e16a2e`+).
+
+---
+
 ## Run: `DEV03-20261224T0650Z` (`TLC-DEV03-P009`) — 2026-12-24 12:20–12:35 IST
 
 - **Baseline `origin/main` SHA:** `85ac8f9` (`Merge pull request #301 from pavanpatil93-dot/release/tlc-live-release-p002`)
