@@ -141,7 +141,9 @@ import {
 } from './roles.js';
 import {
   filterEnquiriesForPrincipal,
+  isClosedProperty,
   isReverificationCandidate,
+  isTestOrDummyListing,
   isApprovedPropertyMedia,
   isVerifiedPublicAvailable,
   isVerifiedPublicAvailableForView,
@@ -542,7 +544,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/dashboard-summary',
     requirePermission(
-      (p) => p.status === 'Active' && isStaffRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role),
       'Admin operations dashboard summary is restricted to authorized active TLC staff.'
     ),
     async (_req, res) => {
@@ -597,7 +599,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/users',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'User account management is restricted to active authorized TLC Admins and Managers.'
     ),
     async (_req, res) => {
@@ -630,7 +632,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/users/:userId',
     requirePermission(
-      (p) => p.role === UserRole.SUPER_ADMIN && p.status === 'Active',
+      (p) => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active',
       'Updating user access is restricted to active Super Admins.'
     ),
     async (req, res) => {
@@ -1269,7 +1271,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.get('/api/admin/listing-editor/:id', requirePermission(
-    p => p.status === 'Active' && isApprovalRole(p.role) && canViewConfidentialVault(p.role, p.status)
+    p => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role) && canViewConfidentialVault(p.role, p.status)
   ), async (req, res) => {
     try {
       const item = await db.getPropertyByIdOrCode(String(req.params.id));
@@ -1370,7 +1372,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   // Keep the card shortcuts separate from the existing staff workflows.
   app.post('/api/admin/property-search', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ), async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
@@ -1387,7 +1389,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.use('/api/admin/cards', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ));
 
   // Tier 3: Confidential Owner / Unit / Source Vault (Active TLC Staff/Admins Only, Audit Logged)
@@ -2090,6 +2092,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Property not found.' });
           return;
         }
+        if (
+          property.portfolio !== 'Commercial' ||
+          isClosedProperty(property) ||
+          isTestOrDummyListing(property) ||
+          Boolean(property.sourceMissingFromMasterSheet)
+        ) {
+          res.status(409).json({
+            ok: false,
+            code: 'INVALID_REVERIFICATION_CANDIDATE',
+            message: 'Archived, closed, residential, test, or source-missing listings cannot enter the reverification queue.',
+          });
+          return;
+        }
+        if (typeof db.listReverificationRequests === 'function') {
+          const existingRequests = await db.listReverificationRequests();
+          const activeDuplicate = existingRequests.find(
+            (r) => r.propertyId === property.id && r.status === 'Requested'
+          );
+          if (activeDuplicate) {
+            res.status(409).json({
+              ok: false,
+              code: 'REVERIFICATION_ALREADY_REQUESTED',
+              message: 'A reverification request is already open for this property.',
+              existingRequest: activeDuplicate,
+            });
+            return;
+          }
+        }
 
         const requestRecord: ReverificationRequest = {
           id: `REV-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
@@ -2132,7 +2162,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/reverification/:propertyId/approve',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && isApprovalRole(p.role),
       'Only TLC Admins and Approval Managers can verify and publish properties.'
     ),
     async (req, res) => {
@@ -2397,8 +2427,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if ((!id.startsWith('TLC-PRJ-DRAFT-') && !canTransitionAny) || (!db.transitionProjectDraft && !canTransitionAny)) {
         res.status(404).json({ok:false,message:'Draft workflow unavailable.'}); return;
       }
-      const project=(await db.listProjects()).find(p=>p.id===id && p.division==='Commercial');
+      const rawProjects = await db.listProjects();
+      const effectiveProjects = typeof db.applyProjectEdits === 'function'
+        ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+        : rawProjects;
+      const project = effectiveProjects.find(p => p.id === id && p.division === 'Commercial');
       if (!project) {res.status(404).json({ok:false,message:'Draft not found.'});return;}
+      if (project.mergedIntoProjectId?.trim()) {
+        res.status(409).json({ok:false,code:'PROJECT_MERGED_LOCKED',message:'Merged duplicate projects cannot be published or submitted.'});return;
+      }
       const state=resolveProjectPublicationState(project) as import('./projectPublication.js').ProjectPublicationState;
       const releasing=body.action==='approve'||body.action==='publish';
       if(releasing){
@@ -2561,9 +2598,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if(sheet&&(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
         res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot edit a sheet project.'});return;
       }
-      const projects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
+      const rawProjects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
+      const projects = typeof db.applyProjectEdits === 'function'
+        ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+        : rawProjects;
       const project = projects.find(item => item.id === id && item.division === 'Commercial');
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
+      if (project.mergedIntoProjectId?.trim()) {
+        res.status(409).json({ ok: false, code: 'PROJECT_MERGED_LOCKED', message: 'Merged duplicate projects cannot be edited directly.' });
+        return;
+      }
 
       const allProps = typeof db.listProperties === 'function' ? await db.listProperties().catch(() => []) : [];
       const linkedCount = countLinkedPropertiesForProject(project, allProps, projects).length;
@@ -4155,7 +4199,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/claim',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can approve or reject broker profile claims.'
     ),
     async (req, res) => {
@@ -4244,7 +4288,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/governance',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can update broker verification and governance controls.'
     ),
     async (req, res) => {
@@ -4309,7 +4353,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/brokers/merge',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can merge duplicate broker profiles.'
     ),
     async (req, res) => {
@@ -4390,7 +4434,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.delete(
     '/api/admin/brokers/:id',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can remove broker records.'
     ),
     async (req, res) => {
@@ -5348,7 +5392,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/sync/master-sheet/dry-run',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can run Master Sheet import previews.'
     ),
     async (req, res) => {
@@ -5433,7 +5477,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/properties/:id/reconfirm',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'
     ),
     async (req, res) => {
@@ -5526,7 +5570,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/sync/master-sheet',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can synchronize the Master Sheet.'
     ),
     (_req, res) => {
