@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, Edit3, Plus, Search, Share2 } from 'lucide-react';
+import { Building2, Download, Edit3, Plus, Search, Share2 } from 'lucide-react';
+import { tlcApi } from '../lib/apiClient';
 import {
   ArchiveStatus,
   AvailabilityStatus,
@@ -91,7 +92,31 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Verified' | 'Pending' | 'Drafts' | 'Returned'>('All');
   const [projectFilter, setProjectFilter] = useState<string>('All');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const isDeveloper = activeAccount.role === UserRole.DEVELOPER;
+
+  const handleExportOwnListings = async () => {
+    if (exportBusy) return;
+    setExportBusy(true);
+    setExportNotice(null);
+    const res = await tlcApi.exportMyPropertiesCsv();
+    setExportBusy(false);
+    if (!res.ok || !res.data?.csv) {
+      setExportNotice(res.message || 'Unable to export your listings right now.');
+      return;
+    }
+    const blob = new Blob([res.data.csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = res.data.filename || 'tlc-my-properties.csv';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setExportNotice(`Exported ${res.data.count} of your own commercial listing(s) to CSV.`);
+  };
 
   const accountListings = useMemo(() => {
     const active = properties.filter((p) => p.archiveStatus === ArchiveStatus.ACTIVE);
@@ -165,15 +190,34 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => startUploadProperty(null)}
-          className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Post New Property</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {roleCategory !== 'admin' && (
+            <button
+              type="button"
+              disabled={exportBusy || accountListings.length === 0}
+              onClick={() => void handleExportOwnListings()}
+              className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E96932]"
+            >
+              <Download className="w-3.5 h-3.5 text-[#E96932]" />
+              <span>{exportBusy ? 'Exporting…' : 'Export My Listings (CSV)'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => startUploadProperty(null)}
+            className="inline-flex min-h-11 items-center gap-1.5 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Post New Property</span>
+          </button>
+        </div>
       </div>
+
+      {exportNotice && (
+        <div role="status" className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-xs text-[#202629] dark:text-[#F5F5F2]">
+          {exportNotice}
+        </div>
+      )}
 
       {inventoryLoadError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-[#2D2412] px-3 py-2 text-xs text-[#92400E] dark:text-[#FCD34D]"><span>Inventory refresh failed. Displayed listings may be out of date.</span><button type="button" onClick={() => void refreshLiveWorkspace()} className="min-h-11 rounded-lg border border-current px-3 font-semibold">Retry refresh</button></div>}
       {roleCategory === 'broker' && (() => {

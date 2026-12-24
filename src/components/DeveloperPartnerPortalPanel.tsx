@@ -12,6 +12,9 @@ import type {
   ClientRegistrationPhoneMode,
   CpCommissionType,
   CpOfferStatus,
+  DeveloperBrokerExportPackage,
+  DeveloperBrokerExportPackageCode,
+  DeveloperBrokerExportRequest,
   DeveloperClientRegistrationTerms,
   DeveloperCpBrokerageOffer,
   DeveloperCpEmpanelment,
@@ -77,6 +80,14 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
   const [termsBusy, setTermsBusy] = useState(false);
   const [empanelmentBusyId, setEmpanelmentBusyId] = useState<string | null>(null);
 
+  // P1-05 (Rule 28): Authorized Broker-Database Export (Beta Gated)
+  const [exportPackages, setExportPackages] = useState<DeveloperBrokerExportPackage[]>([]);
+  const [exportRequests, setExportRequests] = useState<DeveloperBrokerExportRequest[]>([]);
+  const [exportPackageCode, setExportPackageCode] = useState<DeveloperBrokerExportPackageCode>('VERIFIED_CP_ROSTER_EXPORT');
+  const [exportLocalities, setExportLocalities] = useState('');
+  const [exportPurpose, setExportPurpose] = useState('');
+  const [exportBusy, setExportBusy] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -87,8 +98,9 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
       mode === 'reconfirmation' || !activeProjectId
         ? Promise.resolve({ ok: false as const })
         : tlcApi.getDeveloperRegistrationTerms(activeProjectId),
+      mode === 'reconfirmation' ? Promise.resolve({ ok: false as const }) : tlcApi.getDeveloperBrokerExportStatus(),
     ])
-      .then(([rRes, oRes, eRes, tRes]) => {
+      .then(([rRes, oRes, eRes, tRes, expRes]) => {
         if (cancelled) return;
         if (rRes.ok && rRes.data?.readiness) setReadiness(rRes.data.readiness);
         if (oRes.ok && 'data' in oRes && oRes.data?.offers) setCpOffers(oRes.data.offers);
@@ -103,6 +115,10 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
           setTermsSummary(t.termsSummary);
         } else {
           setRegTerms(null);
+        }
+        if (expRes.ok && 'data' in expRes && expRes.data) {
+          setExportPackages(expRes.data.packages ?? []);
+          setExportRequests(expRes.data.requests ?? []);
         }
       })
       .finally(() => {
@@ -191,6 +207,30 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
       setStatusMessage(`CP empanelment marked ${status}.`);
     } else {
       setStatusMessage(res.message || 'Could not update empanelment.');
+    }
+  };
+
+  const handleRequestBrokerExport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (exportBusy) return;
+    setExportBusy(true);
+    setStatusMessage(null);
+    const res = await tlcApi.requestDeveloperBrokerExport({
+      packageCode: exportPackageCode,
+      targetLocalities: exportLocalities
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean),
+      segments: ['Commercial'],
+      businessPurpose: exportPurpose.trim(),
+    });
+    setExportBusy(false);
+    if (res.ok && res.data?.request) {
+      setExportPurpose('');
+      setExportRequests((prev) => [res.data!.request, ...prev]);
+      setStatusMessage(res.data.message || 'Authorized broker-database export request submitted for Super Admin review.');
+    } else {
+      setStatusMessage(res.message || 'Could not submit broker-database export request.');
     }
   };
 
@@ -403,6 +443,82 @@ export const DeveloperPartnerPortalPanel: React.FC<DeveloperPartnerPortalPanelPr
           Link a commercial project to configure client registration and broker protection terms.
         </p>
       )}
+
+      {/* P1-05 (Rule 28): Authorized Broker-Database Export Infrastructure (Disabled Pricing During Beta) */}
+      <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              Broker Database Export (Beta Gated)
+            </div>
+            <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              Paid broker-database exports are disabled during beta pending Finance &amp; Super Admin activation. Requires &gt;90% developer readiness.
+            </p>
+          </div>
+          <span className="rounded-full bg-[#F4F2EE] dark:bg-[#242B30] px-2.5 py-1 text-[10px] font-semibold text-[#525A5F] dark:text-[#B4BDC2]">
+            Paid Export Disabled
+          </span>
+        </div>
+
+        <form onSubmit={handleRequestBrokerExport} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <select
+            aria-label="Broker export package"
+            value={exportPackageCode}
+            onChange={(e) => setExportPackageCode(e.target.value as DeveloperBrokerExportPackageCode)}
+            className={inputClass}
+          >
+            {(exportPackages.length > 0
+              ? exportPackages
+              : [
+                  { code: 'VERIFIED_CP_ROSTER_EXPORT' as const, label: 'Verified CP Roster' },
+                  { code: 'LOCALITY_CP_SHORTLIST_EXPORT' as const, label: 'Micro-Market CP Shortlist' },
+                ]
+            ).map((pkg) => (
+              <option key={pkg.code} value={pkg.code}>
+                {pkg.label}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            aria-label="Target localities"
+            placeholder="Localities (e.g. Kharadi, Baner)"
+            value={exportLocalities}
+            onChange={(e) => setExportLocalities(e.target.value)}
+            className={inputClass}
+          />
+          <input
+            type="text"
+            aria-label="Business purpose for broker export"
+            placeholder="Outreach purpose (min 10 chars)"
+            value={exportPurpose}
+            onChange={(e) => setExportPurpose(e.target.value)}
+            className={inputClass}
+          />
+          <button
+            type="submit"
+            disabled={exportBusy || !readiness?.unlimitedEligibleDiscovery}
+            className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 text-xs font-semibold text-[#121619] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            {exportBusy ? 'Submitting…' : 'Request Export Review'}
+          </button>
+        </form>
+
+        {exportRequests.length > 0 && (
+          <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] pt-1">
+            {exportRequests.slice(0, 4).map((req) => (
+              <div key={req.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-[#202629] dark:text-[#F5F5F2]">
+                  <strong>{req.packageCode}</strong> · {req.businessPurpose}
+                </span>
+                <span className="rounded-full bg-[#FEF3C7] dark:bg-[#352A17] px-2 py-0.5 font-semibold text-[#92400E] dark:text-[#FCD34D]">
+                  {req.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 
