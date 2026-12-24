@@ -17,6 +17,7 @@ import {
   primaryAmountForProperty,
 } from '../utils/calculations';
 import { getListingsForAccount } from './RoleDashboardScreen';
+import { AvailabilitySelect, ReviewedListingEdit } from '../components/MyListingControls';
 
 interface MyListingsScreenProps {
   onOpenProperty: (property: PropertyItem) => void;
@@ -39,6 +40,7 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
     ownListingQuota = null,
     ownListingSummaryStatus = 'loading',
     refreshOwnListingSummaries,
+    submitOwnListingEdit,
     properties,
     startUploadProperty,
     updatePropertyAvailability,
@@ -491,6 +493,11 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                             Live
                           </span>
                         )}
+                        {!isArchived && roleCategory !== 'admin' && liveEntry?.isLive === false && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F4F2EE] text-[#646D72] dark:bg-[#20272C] dark:text-[#9AA3A8]">
+                            Not live
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">
                         {item.location} ·{' '}
@@ -565,34 +572,17 @@ export const MyListingsScreen: React.FC<MyListingsScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* Tap-to-select Availability Chips (Zero dropdowns) */}
                   {!isArchived && (
-                    <div
-                      role="group"
-                      aria-label={`Availability for ${item.propertyCode}`}
-                      className="flex flex-wrap items-center gap-1.5 pt-1"
-                    >
-                      <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">
-                        Availability:
-                      </span>
-                      {availabilityOptions.map((st) => {
-                        const selected = item.availabilityStatus === st;
-                        return (
-                          <button
-                            key={st}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => updatePropertyAvailability(item.id, st)}
-                            className={`min-h-9 px-2.5 rounded-md border text-[11px] font-semibold transition-colors ${
-                              selected
-                                ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                                : 'border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] text-[#646D72] dark:text-[#9AA3A8] hover:border-[#E96932]/50'
-                            }`}
-                          >
-                            {st}
-                          </button>
-                        );
-                      })}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <AvailabilitySelect
+                        propertyCode={item.propertyCode}
+                        value={item.availabilityStatus}
+                        options={availabilityOptions}
+                        onChange={(next) => updatePropertyAvailability(item.id, next)}
+                      />
+                      {roleCategory !== 'admin' && submitOwnListingEdit && (
+                        <ReviewedListingEdit key={`${activeAccount.id}:${item.id}`} item={item} submit={submitOwnListingEdit} />
+                      )}
                     </div>
                   )}
                 </div>

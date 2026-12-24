@@ -57,6 +57,11 @@ import {
 } from '../utils/calculations';
 import { CANONICAL_PUNE_LOCATIONS } from '../utils/matching';
 import { canApprovePublish } from '../utils/permissions';
+import { SegmentedButtons } from '../components/ui/MobileFormControls';
+import {
+  calculatePsfFromAmount,
+  evaluatePropertyDataQuality,
+} from '../utils/propertyDataQuality';
 import {
   BulkCsvRowPreview,
   SAMPLE_UPLOAD_CSV,
@@ -1564,6 +1569,23 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     });
   },[queueQuery,queueFilter,reviewStatus,submissionQueue,missingPhotosList]);
 
+  const dqCarpet = Number(carpetArea) || 0;
+  const dqBuiltUp = Number(builtUpArea) || 0;
+  const dqAmount = Number(amountStr) || 0;
+  const dqPsf = calculatePsfFromAmount(dqAmount, dqBuiltUp || dqCarpet);
+  const dqReport = evaluatePropertyDataQuality({
+    projectName,
+    location,
+    propertyType,
+    carpetAreaSqFt: dqCarpet || null,
+    builtUpAreaSqFt: dqBuiltUp || null,
+    amountInr: dqAmount || null,
+    psfRate: dqPsf || null,
+    lastUpdatedAt: originalEdit?.lastUpdated ?? null,
+    ownerName,
+    ownerPhone,
+  });
+
   return (
     <div className="space-y-3 sm:space-y-5">
       {/* Studio Mode Bar */}
@@ -1577,32 +1599,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
+        <SegmentedButtons<UploadStudioMode>
+          value={mode}
+          onChange={(next) => setMode(next)}
+          options={(
             [
-              ['single', 'Single Property Form', ImagePlus],
-              ['central-media', 'Centralized Media Library & Recovery', Layers],
-              ['whatsapp', 'WhatsApp / Smart Intake', Sparkles],
-              ['bulk', 'Bulk CSV / Excel', FileSpreadsheet],
-              ['queue', `Review & Photo Audit (${submissionQueue.length})`, ShieldCheck],
-            ] as [UploadStudioMode, string, React.ComponentType<{ className?: string }>][]
-          ).filter(([id]) => ENABLE_WHATSAPP_INTAKE || id !== 'whatsapp').map(([id, label, Icon]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setMode(id)}
-              aria-pressed={mode === id}
-              className={`inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg focus-visible:outline-2 focus-visible:outline-[#E96932] text-xs font-medium border transition-colors ${
-                mode === id
-                  ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                  : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
+              { value: 'single', label: 'Single Property Form' },
+              { value: 'central-media', label: 'Media Library' },
+              { value: 'whatsapp', label: 'WhatsApp / Smart Intake' },
+              { value: 'bulk', label: 'Bulk CSV / Excel' },
+              { value: 'queue', label: 'Review & Audit', count: submissionQueue.length },
+            ] as { value: UploadStudioMode; label: string; count?: number }[]
+          ).filter((opt) => ENABLE_WHATSAPP_INTAKE || opt.value !== 'whatsapp')}
+        />
       </section>
 
       {/* MODE 1: SINGLE PROPERTY FORM + MEDIA STUDIO */}
@@ -1615,6 +1624,38 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
             className="hidden"
             onChange={handleReplacePhotoFile}
           />
+          <section aria-label="Property data quality summary" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  Completion: <span className="font-mono-num">{dqReport.completionPercent}%</span>
+                </span>
+                {dqPsf > 0 && (
+                  <span className="text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
+                    · Built-up PSF: ₹{dqPsf}/sq.ft
+                  </span>
+                )}
+              </div>
+              <span
+                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  dqReport.publicationEligible
+                    ? 'bg-[#DCFCE7] text-[#15803D] dark:bg-[#142D1E] dark:text-[#4ADE80]'
+                    : 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                }`}
+              >
+                {dqReport.publicationEligible ? 'Ready to publish' : 'Not publishable'}
+              </span>
+            </div>
+            {dqReport.warnings.length > 0 && (
+              <div className="space-y-1 border-t border-[#ECE9E3] dark:border-[#252C32] pt-2">
+                {dqReport.warnings.map((w) => (
+                  <p key={w.id} className="text-[11px] text-[#92400E] dark:text-[#FCD34D]">
+                    {w.message}
+                  </p>
+                ))}
+              </div>
+            )}
+          </section>
           <section aria-label="Property posting method" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs">
               <strong className="text-[#202629] dark:text-[#F5F5F2]">

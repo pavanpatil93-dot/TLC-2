@@ -127,21 +127,21 @@ export const Dev05OperationalDeskPanel: React.FC<{
           <button
             type="button"
             onClick={() => setRoute('flex')}
-            className={`min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold ${FOCUS_RING}`}
+            className={`min-h-11 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold ${FOCUS_RING}`}
           >
             Flex Desk
           </button>
           <button
             type="button"
             onClick={() => setRoute('shorts')}
-            className={`min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold ${FOCUS_RING}`}
+            className={`min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold ${FOCUS_RING}`}
           >
             Shorts Desk
           </button>
           <button
             type="button"
             onClick={() => setRoute('services')}
-            className={`min-h-9 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold ${FOCUS_RING}`}
+            className={`min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold ${FOCUS_RING}`}
           >
             Vendors Desk
           </button>
@@ -149,7 +149,7 @@ export const Dev05OperationalDeskPanel: React.FC<{
             type="button"
             disabled={loading}
             onClick={() => void loadOperationalState()}
-            className={`min-h-9 inline-flex items-center gap-1 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold ${FOCUS_RING}`}
+            className={`min-h-11 inline-flex items-center gap-1 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold ${FOCUS_RING}`}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -159,7 +159,7 @@ export const Dev05OperationalDeskPanel: React.FC<{
 
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-1">
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] p-3 space-y-1">
             <div className="flex items-center gap-1.5 text-[#646D72] dark:text-[#9AA3A8] font-medium">
               <Building2 className="w-3.5 h-3.5 text-[#E96932]" />
               <span>Coworking Operators</span>

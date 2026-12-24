@@ -127,6 +127,7 @@ export const FlexCoworkingScreen: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [seatsNeeded, setSeatsNeeded] = useState<number>(1);
   const [maxBudget, setMaxBudget] = useState<number | null>(null);
+  const [pricingCadence, setPricingCadence] = useState<'all' | 'monthly' | 'short_term' | 'quote'>('all');
   const [shortlistedOnly, setShortlistedOnly] = useState(false);
 
   // Dedicated backend workspaces & operators
@@ -310,7 +311,18 @@ export const FlexCoworkingScreen: React.FC = () => {
         map.set(d.id, d);
       }
     }
-    const list = Array.from(map.values());
+    const list = Array.from(map.values()).filter((w) => {
+      if (pricingCadence === 'monthly') {
+        return ['per_seat_month', 'per_cabin_month', 'per_workspace_month'].includes(w.pricingUnit);
+      }
+      if (pricingCadence === 'short_term') {
+        return w.pricingUnit === 'per_day' || w.pricingUnit === 'per_hour';
+      }
+      if (pricingCadence === 'quote') {
+        return w.pricingUnit === 'on_request' || (w.minPrice == null && w.maxPrice == null);
+      }
+      return true;
+    });
     if (!shortlistedOnly) return list;
     return list.filter(
       (w) =>
@@ -326,6 +338,7 @@ export const FlexCoworkingScreen: React.FC = () => {
     searchQuery,
     seatsNeeded,
     maxBudget,
+    pricingCadence,
     shortlistedOnly,
     flexShortlist,
     shortlistIds,
@@ -690,6 +703,7 @@ export const FlexCoworkingScreen: React.FC = () => {
     searchQuery.trim() !== '' ||
     seatsNeeded > 1 ||
     maxBudget !== null ||
+    pricingCadence !== 'all' ||
     shortlistedOnly;
 
   const comparedWorkspaces = useMemo(
@@ -928,30 +942,33 @@ export const FlexCoworkingScreen: React.FC = () => {
                   Private Cabins
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsCabins}
                     onChange={(e) => setWsCabins(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
                   Meeting Rooms
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsMeetingRooms}
                     onChange={(e) => setWsMeetingRooms(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
                   Total Area (sq.ft.)
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsAreaSqFt}
                     onChange={(e) => setWsAreaSqFt(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
               </div>
@@ -961,20 +978,22 @@ export const FlexCoworkingScreen: React.FC = () => {
                   Min Price (₹)
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsMinPrice}
                     onChange={(e) => setWsMinPrice(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
                   Max Price (₹)
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     value={wsMaxPrice}
                     onChange={(e) => setWsMaxPrice(e.target.value)}
-                    className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
+                    className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
                   />
                 </label>
                 <label className="block font-medium">
@@ -1225,7 +1244,7 @@ export const FlexCoworkingScreen: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search micro-market, operator, building, or amenity..."
+              placeholder="Search operator, building, or locality..."
               aria-label="Search flex coworking spaces"
               className={`w-full min-h-11 pl-10 pr-3 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-sm text-[#202629] dark:text-[#F5F5F2] placeholder:text-[#646D72] dark:placeholder:text-[#9AA3A8] ${FOCUS_RING}`}
             />
@@ -1297,6 +1316,31 @@ export const FlexCoworkingScreen: React.FC = () => {
             </button>
           ))}
         </div>
+        <div role="group" aria-label="Filter coworking by pricing cadence" className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Pricing:</span>
+          {(
+            [
+              { id: 'all', label: 'All Pricing' },
+              { id: 'monthly', label: 'Monthly Plans' },
+              { id: 'short_term', label: 'Hourly / Day Pass' },
+              { id: 'quote', label: 'Enterprise Quote' },
+            ] as const
+          ).map((cadence) => (
+            <button
+              key={cadence.id}
+              type="button"
+              aria-pressed={pricingCadence === cadence.id}
+              onClick={() => setPricingCadence(cadence.id)}
+              className={`min-h-11 px-3 py-1 rounded-lg border text-xs font-semibold transition-colors ${FOCUS_RING} ${
+                pricingCadence === cadence.id
+                  ? 'bg-[#202629] dark:bg-[#F5F5F2] border-[#202629] dark:border-[#F5F5F2] text-white dark:text-[#121619]'
+                  : 'bg-[#F8F7F4] dark:bg-[#121619] border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4]'
+              }`}
+            >
+              {cadence.label}
+            </button>
+          ))}
+        </div>
         <div className="mt-3 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] flex flex-wrap items-center justify-between gap-2 text-xs">
           <span role="status" aria-live="polite" className="text-[#525A5F] dark:text-[#A5AEB4]">
             Showing <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{combinedDirectoryWorkspaces.length}</strong> verified flex workspace{combinedDirectoryWorkspaces.length === 1 ? '' : 's'}
@@ -1309,6 +1353,7 @@ export const FlexCoworkingScreen: React.FC = () => {
                 setLocationFilter('All');
                 setSearchQuery('');
                 setSeatsNeeded(1);
+                setPricingCadence('all');
                 setMaxBudget(null);
                 setShortlistedOnly(false);
               }}
@@ -1339,6 +1384,7 @@ export const FlexCoworkingScreen: React.FC = () => {
                   setLocationFilter('All');
                   setSearchQuery('');
                   setSeatsNeeded(1);
+                  setPricingCadence('all');
                   setMaxBudget(null);
                   setShortlistedOnly(false);
                 }}

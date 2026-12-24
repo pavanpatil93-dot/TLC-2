@@ -5,6 +5,8 @@ import {
   AvailabilityStatus,
   FurnishingType,
   InventoryTab,
+  MediaCategory as TlcMediaCategory,
+  MediaScope as TlcMediaScope,
   PropertyItem,
   VerificationStatus,
 } from '../types/tlc';
@@ -15,6 +17,19 @@ import {
 } from '../utils/calculations';
 import { CANONICAL_PUNE_LOCATIONS } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
+import { tlcApi } from '../lib/apiClient';
+import { FullScreenEditorShell } from './ui/FullScreenEditorShell';
+import { SegmentedButtons } from './ui/MobileFormControls';
+import {
+  calculatePsfFromAmount,
+  evaluatePropertyDataQuality,
+} from '../utils/propertyDataQuality';
+import {
+  SharedMediaManager,
+  type ManagedMediaItem,
+  type MediaCategory,
+  type MediaScope,
+} from './ui/SharedMediaManager';
 
 interface AddEditPropertyModalProps {
   open: boolean;
@@ -27,7 +42,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
   editing,
   onClose,
 }) => {
-  const { properties, upsertProperty, currentEmployee } = useTlcStore();
+  const { properties, centralMediaLibrary = [], upsertProperty, currentEmployee } = useTlcStore();
 
   const [tab, setTab] = useState<InventoryTab>(InventoryTab.OFFICE_LEASE);
   const [propertyCode, setPropertyCode] = useState('');
@@ -53,6 +68,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
   const [source, setSource] = useState('Direct Owner');
   const [parking, setParking] = useState('');
   const [remarks, setRemarks] = useState('');
+  const [mediaItems, setMediaItems] = useState<ManagedMediaItem[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -82,6 +98,50 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       setSource(editing.source || 'Direct Owner');
       setParking(editing.parking || '');
       setRemarks(editing.remarks || '');
+      const linkedMedia = centralMediaLibrary
+        .filter(
+          (m) =>
+            (m.propertyId && m.propertyId === editing.id) ||
+            (m.propertyCode &&
+              m.propertyCode.toLowerCase() === editing.propertyCode.toLowerCase())
+        )
+        .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+
+      if (linkedMedia.length > 0) {
+        setMediaItems(
+          linkedMedia.map((m, idx) => ({
+            id: m.id,
+            url: m.url,
+            category: (m.category as MediaCategory) || 'Unit Interior',
+            scope:
+              m.scope === 'PROJECT'
+                ? 'Project'
+                : m.scope === 'TOWER'
+                  ? 'Tower'
+                  : ('Unit' as MediaScope),
+            caption: m.caption || '',
+            isCover: Boolean(m.isCover || m.isProjectCover || idx === 0),
+            verificationStatus:
+              m.approvalStatus === 'Approved'
+                ? 'Verified'
+                : m.approvalStatus === 'Rejected'
+                  ? 'Rejected'
+                  : 'Pending',
+          }))
+        );
+      } else {
+        setMediaItems(
+          (editing.images ?? []).map((url, idx) => ({
+            id: `existing-${idx}`,
+            url,
+            category: 'Unit Interior',
+            scope: 'Unit',
+            isCover: idx === 0,
+            verificationStatus:
+              editing.verificationStatus === VerificationStatus.VERIFIED ? 'Verified' : 'Pending',
+          }))
+        );
+      }
     } else {
       const defaultTab = InventoryTab.OFFICE_LEASE;
       setTab(defaultTab);
@@ -106,6 +166,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       setSource('Direct Owner');
       setParking('');
       setRemarks('');
+      setMediaItems([]);
     }
   }, [open, editing, properties]);
 
@@ -184,55 +245,101 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       source: source.trim(),
       parking: parking.trim() || undefined,
       remarks: remarks.trim(),
-      images: editing?.images ?? [],
+      images: [...mediaItems]
+        .sort((a, b) => (a.isCover ? -1 : b.isCover ? 1 : 0))
+        .map((m) => m.url),
       lastUpdated: today,
       isFavorite: editing?.isFavorite ?? false,
     };
 
-    if (await upsertProperty(nextItem, !!editing)) onClose();
+    const saved = await upsertProperty(nextItem, !!editing);
+    if (saved) {
+      const ordered = [...mediaItems].sort((a, b) =>
+        a.isCover ? -1 : b.isCover ? 1 : 0
+      );
+      const persistedItems = ordered.filter(
+        (m) => !m.id.startsWith('local-') && !m.id.startsWith('existing-')
+      );
+      await Promise.allSettled(
+        persistedItems.map((m, idx) =>
+          tlcApi.patchCentralMedia(m.id, {
+            category: m.category as unknown as TlcMediaCategory,
+            scope: (m.scope ? m.scope.toUpperCase() : 'UNIT') as unknown as TlcMediaScope,
+            caption: m.caption ?? '',
+            isCover: Boolean(m.isCover || idx === 0),
+            displayOrder: idx,
+          })
+        )
+      );
+      if (persistedItems.length > 1) {
+        await tlcApi
+          .reorderCentralMedia(persistedItems.map((m) => m.id))
+          .catch(() => {});
+      }
+      onClose();
+    }
+  };
+
+  const carpetNum = Number(carpetArea) || 0;
+  const builtUpNum = Number(builtUpArea) || 0;
+  const amtNum = Number(amountStr) || 0;
+  const builtUpPsf = calculatePsfFromAmount(amtNum, builtUpNum || carpetNum);
+  const quality = evaluatePropertyDataQuality({
+    projectName,
+    location,
+    propertyType,
+    carpetAreaSqFt: carpetNum || null,
+    builtUpAreaSqFt: builtUpNum || null,
+    amountInr: amtNum || null,
+    psfRate: builtUpPsf || null,
+    lastUpdatedAt: editing?.lastUpdated ?? null,
+    ownerName,
+    ownerPhone,
+  });
+
+  const submitForm = async () => {
+    const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+    await handleSubmit(fakeEvent);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print">
-      <div className="fixed inset-0 bg-black/45" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-[#ECE9E3] dark:border-[#252C32]">
-          <h2 className="text-lg font-bold">
-            {editing ? `Edit ${editing.propertyCode}` : 'Add New Property'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            className="p-1.5 rounded-lg hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <FullScreenEditorShell
+      title={editing ? `Edit ${editing.propertyCode}` : 'Add New Property'}
+      subtitle={`${meta.label}${builtUpPsf > 0 ? ` · ₹${builtUpPsf}/sq.ft` : ''}`}
+      completionPercent={quality.completionPercent}
+      publicationEligible={quality.publicationEligible && !duplicateCode}
+      missingFields={quality.missingFields}
+      onBack={onClose}
+      onSaveChanges={() => { void submitForm(); }}
+      primaryActionLabel={editing ? 'Save Changes' : 'Create Property'}
+    >
+      {quality.warnings.length > 0 && (
+        <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-3 space-y-1">
+          {quality.warnings.map((w) => (
+            <p key={w.id} className="text-[11px] text-[#92400E] dark:text-[#FCD34D]">
+              {w.message}
+            </p>
+          ))}
         </div>
+      )}
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-sm">
-          {/* Category Picker */}
-          <div>
-            <label className="block text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8] mb-1.5">
-              Inventory Category
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {Object.values(InventoryTab).filter(t => ![InventoryTab.RESIDENTIAL_RENT, InventoryTab.RESIDENTIAL_RESALE, InventoryTab.UNDER_CONSTRUCTION].includes(t)).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => handleTabChange(t)}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium border ${
-                    tab === t
-                      ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                      : 'border-[#E2DFD8] dark:border-[#2C343A] text-[#525A5F] dark:text-[#A5AEB4]'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
+      <form onSubmit={handleSubmit} className="space-y-4 text-sm">
+        {/* Category Picker */}
+        <SegmentedButtons
+          label="Inventory Category"
+          value={tab}
+          onChange={(t) => handleTabChange(t)}
+          options={Object.values(InventoryTab)
+            .filter(
+              (t) =>
+                ![
+                  InventoryTab.RESIDENTIAL_RENT,
+                  InventoryTab.RESIDENTIAL_RESALE,
+                  InventoryTab.UNDER_CONSTRUCTION,
+                ].includes(t)
+            )
+            .map((t) => ({ value: t, label: t }))}
+        />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -471,24 +578,15 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={duplicateCode}
-              className="px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-50"
-            >
-              {editing ? 'Save Changes' : 'Create Property'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <SharedMediaManager
+            items={mediaItems}
+            onChange={setMediaItems}
+            allowScope={true}
+            defaultCategory="Unit Interior"
+            defaultScope="Unit"
+          />
+
+      </form>
+    </FullScreenEditorShell>
   );
 };

@@ -115,7 +115,17 @@ import {
   ServerRuntimeConfig,
 } from './config.js';
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
-import { DatabaseUnavailableError, TlcDataRepository, UserProfileRecord } from './db.js';
+import {
+  DatabaseUnavailableError,
+  resolveAccountBrokerProfiles,
+  resolveSubmitterProperties,
+  TlcDataRepository,
+  UserProfileRecord,
+} from './db.js';
+import {
+  createApiResponseSizeMonitor,
+  EgressTelemetryCollector,
+} from './egressCacheAndTelemetry.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
 import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData, getBoundedPublicSeoData, renderLocalSeoHtml } from './seo/localSeoPages.js';
@@ -156,7 +166,9 @@ import {
 } from './roles.js';
 import {
   filterEnquiriesForPrincipal,
+  isClosedProperty,
   isReverificationCandidate,
+  isTestOrDummyListing,
   isApprovedPropertyMedia,
   isVerifiedPublicAvailable,
   isVerifiedPublicAvailableForView,
@@ -358,10 +370,49 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   }
   // The repository returns server-owned receipt evidence in the same row snapshot.
   // In-memory adapters without that operation retain the original strict gate.
+  const telemetryCollector =
+    db.getEgressTelemetryCollector?.() ?? new EgressTelemetryCollector();
+  let publicRowsMemo: { epoch: number; expiresAt: number; rows: PropertyItem[] } | null = null;
+  let publicRowsInflight: Promise<PropertyItem[]> | null = null;
+
   async function readDatabasePublicRows(): Promise<PropertyItem[]> {
-    return db.listDatabasePublicationRows
-      ? databasePublicRowsWithHistoricalRecovery(await db.listDatabasePublicationRows())
-      : databasePublicRows(await db.listProperties());
+    const epoch = db.getEgressCacheEpoch?.('properties');
+    const now = Date.now();
+    if (
+      epoch !== undefined &&
+      publicRowsMemo &&
+      publicRowsMemo.epoch === epoch &&
+      now < publicRowsMemo.expiresAt
+    ) {
+      return structuredClone(publicRowsMemo.rows);
+    }
+    if (publicRowsInflight) {
+      const shared = await publicRowsInflight;
+      return structuredClone(shared);
+    }
+    const loadPromise = (async () => {
+      const computed = db.listDatabasePublicationRows
+        ? databasePublicRowsWithHistoricalRecovery(await db.listDatabasePublicationRows())
+        : databasePublicRows(await db.listProperties());
+      const afterEpoch = db.getEgressCacheEpoch?.('properties');
+      if (epoch !== undefined && afterEpoch === epoch) {
+        publicRowsMemo = {
+          epoch,
+          expiresAt: Date.now() + 30_000,
+          rows: structuredClone(computed),
+        };
+      }
+      return computed;
+    })();
+    publicRowsInflight = loadPromise;
+    try {
+      const result = await loadPromise;
+      return structuredClone(result);
+    } finally {
+      if (publicRowsInflight === loadPromise) {
+        publicRowsInflight = null;
+      }
+    }
   }
   async function listEffectiveCommercialProjects(): Promise<DirectoryProject[]> {
     if (!db.isConfigured() || typeof db.listProjects !== 'function') return [];
@@ -426,6 +477,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(createApiResponseSizeMonitor(telemetryCollector));
 
   // Security headers for API responses (allow public cache on OG image routes)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -629,9 +681,22 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
 
   app.get(
+    '/api/admin/egress-telemetry',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Egress telemetry diagnostics are restricted to authorized active TLC Admins.'
+    ),
+    (_req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      const telemetry = db.getEgressTelemetry?.() ?? telemetryCollector.snapshot();
+      res.json({ ok: true, telemetry });
+    }
+  );
+
+  app.get(
     '/api/admin/dashboard-summary',
     requirePermission(
-      (p) => p.status === 'Active' && isStaffRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role),
       'Admin operations dashboard summary is restricted to authorized active TLC staff.'
     ),
     async (_req, res) => {
@@ -757,7 +822,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/admin/users',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'User account management is restricted to active authorized TLC Admins and Managers.'
     ),
     async (_req, res) => {
@@ -790,7 +855,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/users/:userId',
     requirePermission(
-      (p) => p.role === UserRole.SUPER_ADMIN && p.status === 'Active',
+      (p) => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active',
       'Updating user access is restricted to active Super Admins.'
     ),
     async (req, res) => {
@@ -854,6 +919,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Unable to update user profile.' });
           return;
         }
+        authService.invalidatePrincipalCache?.(targetUserId, updated.email);
 
         const reasonText = typeof body.reason === 'string' ? body.reason.trim().slice(0, 400) : '';
         const reqDocs = Array.isArray(body.requestedDocuments)
@@ -945,64 +1011,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
 
   // Self-profile update for authenticated users (Broker, Developer, Owner, Client, Staff) — never elevates role/status
-  app.patch('/api/auth/profile', requireAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    try {
-      const principal = req.principal!;
-      if (!principal.tokenVerified || principal.status === 'Suspended') {
-        res.status(403).json({ ok: false, message: 'Authenticated active or pending account required.' });
-        return;
-      }
-      const existing = await db.getUserProfileById(principal.id);
-      if (!existing) {
-        res.status(404).json({ ok: false, message: 'Account profile not found.' });
-        return;
-      }
-      const body = (req.body ?? {}) as {
-        name?: unknown;
-        company?: unknown;
-        phone?: unknown;
-        reraNumber?: unknown;
-      };
-      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : existing.name;
-      const company = typeof body.company === 'string' ? body.company.trim().slice(0, 160) : existing.company;
-      const phoneRaw = typeof body.phone === 'string' ? body.phone.trim() : existing.phone;
-      const phoneDigits = phoneRaw.replace(/\D/g, '');
-      const cleanPhone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : existing.phone;
-      const reraNumber = typeof body.reraNumber === 'string' ? body.reraNumber.trim().slice(0, 64) : existing.reraNumber;
-
-      const saved = await db.upsertUserProfile({
-        ...existing,
-        name,
-        company,
-        phone: cleanPhone,
-        reraNumber: reraNumber || undefined,
-      });
-      if (!saved) {
-        res.status(503).json({ ok: false, message: 'Could not persist profile update.' });
-        return;
-      }
-      const normalizedRole = normalizeRole(saved.role);
-      const userOut = {
-        id: saved.userId,
-        name: saved.name,
-        email: saved.email,
-        phone: saved.phone,
-        role: normalizedRole,
-        status: normalizeAccountStatus(saved.status),
-        company: saved.company,
-        reraNumber: saved.reraNumber,
-        division: isStaffRole(normalizedRole) ? 'All Businesses' : 'External Portal',
-      };
-      res.json({
-        ok: true,
-        user: userOut,
-        profile: userOut,
-      });
-    } catch (err) {
-      handleRouteError(res, err);
-    }
-  });
+  // PATCH /api/auth/profile is registered once below (validated + audited, TLC-DEV03-P010).
 
   // Persistent User Notifications (Broker, Developer, Owner, Client, Super Admin)
   app.get('/api/notifications', requireAuth, async (req, res) => {
@@ -1623,7 +1632,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.patch(
     '/api/auth/profile',
-    requirePermission((p) => p.tokenVerified === true, 'Authentication required.'),
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status !== 'Suspended',
+      'Active authenticated account required.',
+    ),
     async (req, res) => {
       res.set('Cache-Control', 'private, no-store');
       try {
@@ -1635,18 +1647,45 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           reraNumber?: unknown;
         };
         const existing = await db.getUserProfileById(principal.id);
-        const cleanName = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : (existing?.name ?? principal.name);
-        const cleanPhone =
-          typeof body.phone === 'string'
-            ? body.phone.replace(/\D/g, '').slice(-10) || undefined
-            : existing?.phone ?? principal.phone;
+        let cleanName = existing?.name ?? principal.name;
+        if (body.name !== undefined) {
+          if (typeof body.name !== 'string' || body.name.trim().length < 2) {
+            res.status(400).json({ ok: false, code: 'INVALID_NAME', message: 'Enter your full name (at least 2 characters).' });
+            return;
+          }
+          cleanName = body.name.trim().slice(0, 120);
+        }
+
+        let cleanPhone = existing?.phone ?? principal.phone;
+        if (body.phone !== undefined) {
+          if (typeof body.phone !== 'string') {
+            res.status(400).json({ ok: false, code: 'INVALID_PHONE', message: 'Enter a valid 10-digit Indian mobile number.' });
+            return;
+          }
+          const digits = body.phone.replace(/\D/g, '');
+          const normalized =
+            digits.length === 12 && digits.startsWith('91')
+              ? digits.slice(2)
+              : digits.length === 11 && digits.startsWith('0')
+                ? digits.slice(1)
+                : digits;
+          if (!normalized) {
+            cleanPhone = '';
+          } else if (!/^[6-9]\d{9}$/.test(normalized)) {
+            res.status(400).json({ ok: false, code: 'INVALID_PHONE', message: 'Enter a valid 10-digit Indian mobile number.' });
+            return;
+          } else {
+            cleanPhone = normalized;
+          }
+        }
+
         const cleanCompany =
           typeof body.company === 'string'
-            ? body.company.trim() || undefined
+            ? body.company.trim().slice(0, 140) || undefined
             : existing?.company ?? principal.company;
         const cleanRera =
           typeof body.reraNumber === 'string'
-            ? body.reraNumber.trim() || undefined
+            ? body.reraNumber.trim().slice(0, 60) || undefined
             : existing?.reraNumber ?? principal.reraNumber;
 
         const saved = await db.upsertUserProfile({
@@ -1663,8 +1702,75 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(503).json({ ok: false, message: 'Could not save profile updates.' });
           return;
         }
+        await db
+          .recordAuditLog({
+            actorId: principal.id,
+            actorEmail: principal.email,
+            actorRole: principal.role,
+            action: 'ACCOUNT_PROFILE_UPDATED',
+            resourceType: 'user_profile',
+            resourceId: principal.id,
+            metadata: {
+              updatedFields: Object.keys(body).filter((k) =>
+                ['name', 'phone', 'company', 'reraNumber'].includes(k),
+              ),
+            },
+          })
+          .catch(() => undefined);
         const updated = await db.getUserProfileById(principal.id);
-        res.json({ ok: true, profile: updated });
+        res.json({ ok: true, user: updated, profile: updated });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    },
+  );
+
+  app.post(
+    '/api/auth/deletion-request',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status !== 'Suspended',
+      'Active authenticated account required.',
+    ),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        if (principal.role === UserRole.SUPER_ADMIN) {
+          res.status(400).json({
+            ok: false,
+            code: 'SUPER_ADMIN_SELF_DELETE_BLOCKED',
+            message: 'Super Admin accounts cannot submit self-deletion requests.',
+          });
+          return;
+        }
+        const body = (req.body ?? {}) as { reason?: unknown };
+        const reason =
+          typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+        const requestId = `delreq_${crypto.randomUUID()}`;
+        const requestedAt = new Date().toISOString();
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: 'ACCOUNT_DELETION_REQUESTED',
+          resourceType: 'user_profile',
+          resourceId: principal.id,
+          metadata: {
+            requestId,
+            requestedAt,
+            reason: reason || 'User requested account deletion review',
+            status: 'Pending Admin Review',
+          },
+        });
+        res.status(201).json({
+          ok: true,
+          data: {
+            requestId,
+            status: 'Pending Admin Review' as const,
+            requestedAt,
+            message: 'Your account deletion request has been logged for TLC Admin review.',
+          },
+        });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -1780,7 +1886,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.get('/api/admin/listing-editor/:id', requirePermission(
-    p => p.status === 'Active' && isApprovalRole(p.role) && canViewConfidentialVault(p.role, p.status)
+    p => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role) && canViewConfidentialVault(p.role, p.status)
   ), async (req, res) => {
     try {
       const item = await db.getPropertyByIdOrCode(String(req.params.id));
@@ -1944,31 +2050,56 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     res.set('Cache-Control', 'private, no-store');
     try {
       const principal = req.principal!;
-      const allRows = await db.listProperties();
+      const scopedRows = databaseAuthority
+        ? await resolveSubmitterProperties(db, principal.id)
+        : await db.listProperties();
       const includeArchived = req.query.includeArchived === 'true' || req.query.includeArchived === '1';
-      const rows = allRows.filter(p => p.portfolio === 'Commercial' &&
-        (includeArchived || p.archiveStatus === ArchiveStatus.ACTIVE) && p.submittedById === principal.id);
+      const rows = scopedRows.filter(
+        (p) =>
+          p.portfolio === 'Commercial' &&
+          (includeArchived || p.archiveStatus === ArchiveStatus.ACTIVE) &&
+          p.submittedById === principal.id
+      );
       // Read-only account summary: retain ownership identifier, not the confidential vault.
       // Public eligibility is independently checked against the authorized Master Sheet.
       const codes = databaseAuthority ? null : await confirmation().catch(() => null);
-      const publicIds = new Set(databaseAuthority ? (await readDatabasePublicRows()).map(p=>p.id) : codes ? uniqueInventoryIdentities(allRows).filter(p =>
-        codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
-      const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
-        approvalStatus: p.approvalStatus, approvalNote: p.approvalNote, archiveStatus: p.archiveStatus,
-        isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
-      const brokerProfiles =
-        principal.role === UserRole.BROKER && typeof db.listBrokerProfiles === 'function'
-          ? await db.listBrokerProfiles().catch(() => [])
-          : [];
+      const publicIds = new Set(
+        databaseAuthority
+          ? (await readDatabasePublicRows()).map((p) => p.id)
+          : codes
+            ? uniqueInventoryIdentities(scopedRows)
+                .filter((p) => codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p))
+                .map((p) => p.id)
+            : []
+      );
+      const items = rows.map((p) => ({
+        ...projectPublicProperty(p),
+        submittedById: principal.id,
+        approvalStatus: p.approvalStatus,
+        approvalNote: p.approvalNote,
+        archiveStatus: p.archiveStatus,
+        isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id),
+      }));
+      const brokerLookup =
+        principal.role === UserRole.BROKER
+          ? await resolveAccountBrokerProfiles(db, principal.id).catch(() => ({
+              claimed: null,
+              pendingClaim: null,
+              phoneMatch: null,
+            }))
+          : null;
+      const scopedBrokers = [brokerLookup?.claimed, brokerLookup?.pendingClaim].filter(
+        (b): b is BrokerProfile => Boolean(b)
+      );
       const brokerLimit =
         principal.role === UserRole.BROKER
-          ? resolveBrokerAccountListingLimit(brokerProfiles, principal.id)
+          ? resolveBrokerAccountListingLimit(scopedBrokers, principal.id)
           : undefined;
       const quota =
         principal.role === UserRole.BROKER
-          ? evaluateBrokerListingQuota(allRows, principal.id, 0, brokerLimit)
+          ? evaluateBrokerListingQuota(scopedRows, principal.id, 0, brokerLimit)
           : undefined;
-      res.json({ok:true,items,...(quota ? {quota} : {})});
+      res.json({ ok: true, items, ...(quota ? { quota } : {}) });
     } catch (err) { handleRouteError(res, err); }
   });
 
@@ -1982,8 +2113,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     res.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
     try {
       const principal = req.principal!;
-      const allRows = await db.listProperties();
-      const ownRows = selectOwnExportableProperties(allRows, principal.id);
+      const ownCandidates = await resolveSubmitterProperties(db, principal.id);
+      const ownRows = selectOwnExportableProperties(ownCandidates, principal.id);
       const csv = buildOwnPropertiesCsv(ownRows);
       const dateStr = new Date().toISOString().slice(0, 10);
       const filename = `tlc-my-properties-${dateStr}.csv`;
@@ -2036,7 +2167,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   // Keep the card shortcuts separate from the existing staff workflows.
   app.post('/api/admin/property-search', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ), async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
@@ -2053,7 +2184,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   });
 
   app.use('/api/admin/cards', requirePermission(
-    p => p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
+    p => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active'
   ));
 
   // Tier 3: Confidential Owner / Unit / Source Vault (Active TLC Staff/Admins Only, Audit Logged)
@@ -2300,14 +2431,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         if (principal.role === UserRole.BROKER && sanitizedItem.approvalStatus !== 'Draft') {
           const requestedSlots = companion ? 2 : 1;
-          const [allProps, brokerProfiles] = await Promise.all([
-            db.listProperties(),
-            typeof db.listBrokerProfiles === 'function'
-              ? db.listBrokerProfiles().catch(() => [])
-              : Promise.resolve([]),
+          const [ownProps, brokerLookup] = await Promise.all([
+            resolveSubmitterProperties(db, principal.id),
+            resolveAccountBrokerProfiles(db, principal.id).catch(() => ({
+              claimed: null,
+              pendingClaim: null,
+              phoneMatch: null,
+            })),
           ]);
-          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
-          const quota = evaluateBrokerListingQuota(allProps, principal.id, requestedSlots, brokerLimit);
+          const scopedBrokers = [brokerLookup.claimed, brokerLookup.pendingClaim].filter(
+            (b): b is BrokerProfile => Boolean(b)
+          );
+          const brokerLimit = resolveBrokerAccountListingLimit(scopedBrokers, principal.id);
+          const quota = evaluateBrokerListingQuota(ownProps, principal.id, requestedSlots, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
@@ -2695,14 +2831,19 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           !isCountableActiveBrokerListing(existing) &&
           isCountableActiveBrokerListing(updated)
         ) {
-          const [allProps, brokerProfiles] = await Promise.all([
-            db.listProperties(),
-            typeof db.listBrokerProfiles === 'function'
-              ? db.listBrokerProfiles().catch(() => [])
-              : Promise.resolve([]),
+          const [ownProps, brokerLookup] = await Promise.all([
+            resolveSubmitterProperties(db, principal.id),
+            resolveAccountBrokerProfiles(db, principal.id).catch(() => ({
+              claimed: null,
+              pendingClaim: null,
+              phoneMatch: null,
+            })),
           ]);
-          const brokerLimit = resolveBrokerAccountListingLimit(brokerProfiles, principal.id);
-          const quota = evaluateBrokerListingQuota(allProps, principal.id, 1, brokerLimit);
+          const scopedBrokers = [brokerLookup.claimed, brokerLookup.pendingClaim].filter(
+            (b): b is BrokerProfile => Boolean(b)
+          );
+          const brokerLimit = resolveBrokerAccountListingLimit(scopedBrokers, principal.id);
+          const quota = evaluateBrokerListingQuota(ownProps, principal.id, 1, brokerLimit);
           if (!quota.allowed) {
             res.status(403).json({
               ok: false,
@@ -2825,6 +2966,34 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(404).json({ ok: false, message: 'Property not found.' });
           return;
         }
+        if (
+          property.portfolio !== 'Commercial' ||
+          isClosedProperty(property) ||
+          isTestOrDummyListing(property) ||
+          Boolean(property.sourceMissingFromMasterSheet)
+        ) {
+          res.status(409).json({
+            ok: false,
+            code: 'INVALID_REVERIFICATION_CANDIDATE',
+            message: 'Archived, closed, residential, test, or source-missing listings cannot enter the reverification queue.',
+          });
+          return;
+        }
+        if (typeof db.listReverificationRequests === 'function') {
+          const existingRequests = await db.listReverificationRequests();
+          const activeDuplicate = existingRequests.find(
+            (r) => r.propertyId === property.id && r.status === 'Requested'
+          );
+          if (activeDuplicate) {
+            res.status(409).json({
+              ok: false,
+              code: 'REVERIFICATION_ALREADY_REQUESTED',
+              message: 'A reverification request is already open for this property.',
+              existingRequest: activeDuplicate,
+            });
+            return;
+          }
+        }
 
         const requestRecord: ReverificationRequest = {
           id: `REV-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
@@ -2867,7 +3036,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/reverification/:propertyId/approve',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && isApprovalRole(p.role),
       'Only TLC Admins and Approval Managers can verify and publish properties.'
     ),
     async (req, res) => {
@@ -3132,8 +3301,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if ((!id.startsWith('TLC-PRJ-DRAFT-') && !canTransitionAny) || (!db.transitionProjectDraft && !canTransitionAny)) {
         res.status(404).json({ok:false,message:'Draft workflow unavailable.'}); return;
       }
-      const project=(await db.listProjects()).find(p=>p.id===id && p.division==='Commercial');
+      const rawProjects = await db.listProjects();
+      const effectiveProjects = typeof db.applyProjectEdits === 'function'
+        ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+        : rawProjects;
+      const project = effectiveProjects.find(p => p.id === id && p.division === 'Commercial');
       if (!project) {res.status(404).json({ok:false,message:'Draft not found.'});return;}
+      if (project.mergedIntoProjectId?.trim()) {
+        res.status(409).json({ok:false,code:'PROJECT_MERGED_LOCKED',message:'Merged duplicate projects cannot be published or submitted.'});return;
+      }
       const state=resolveProjectPublicationState(project) as import('./projectPublication.js').ProjectPublicationState;
       const releasing=body.action==='approve'||body.action==='publish';
       if(releasing){
@@ -3296,9 +3472,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       if(sheet&&(!masterSheet.isConfigured()||!masterSheet.isAuthorizedSheet())){
         res.status(503).json({ok:false,message:'Authorized directory unavailable; cannot edit a sheet project.'});return;
       }
-      const projects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
+      const rawProjects = sheet ? (await masterSheet.fetchActiveProjects(false)).projects : await db.listProjects();
+      const projects = typeof db.applyProjectEdits === 'function'
+        ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+        : rawProjects;
       const project = projects.find(item => item.id === id && item.division === 'Commercial');
       if (!project) { res.status(404).json({ ok: false, message: 'Commercial project not found.' }); return; }
+      if (project.mergedIntoProjectId?.trim()) {
+        res.status(409).json({ ok: false, code: 'PROJECT_MERGED_LOCKED', message: 'Merged duplicate projects cannot be edited directly.' });
+        return;
+      }
 
       const allProps = typeof db.listProperties === 'function' ? await db.listProperties().catch(() => []) : [];
       const linkedCount = countLinkedPropertiesForProject(project, allProps, projects).length;
@@ -3379,6 +3562,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       );
       res.setHeader('Cache-Control', 'private, no-store');
       const forceRefresh = staffViewer && req.query.refresh === 'true';
+      if (forceRefresh) {
+        db.invalidateEgressCache?.('projects');
+        db.invalidateEgressCache?.('central_media');
+      }
       let dbProjects: Awaited<ReturnType<typeof db.listProjects>> = [];
       let approvedMedia: Awaited<ReturnType<typeof db.listCentralMedia>> = [];
       let dbAvailable = false;
@@ -3388,7 +3575,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         // A failed media query must not discard a successful project-directory read.
         const [projectResult, mediaResult] = await Promise.allSettled([
           db.listProjects(),
-          db.listCentralMedia(),
+          typeof db.listApprovedCentralMedia === 'function'
+            ? db.listApprovedCentralMedia()
+            : db.listCentralMedia(),
         ]);
         if (projectResult.status === 'fulfilled') {
           dbProjects = projectResult.value;
@@ -3547,10 +3736,58 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       (p) => p.tokenVerified === true && p.status === 'Active' && isStaffRole(p.role),
       'Centralized Media Library governance is restricted to active authorized TLC staff.'
     ),
-    async (_req, res) => {
+    async (req, res) => {
       try {
-        const items = await db.listCentralMedia();
-        res.json({ ok: true, count: items.length, items });
+        const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+        const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+        const approvalStatus =
+          typeof req.query.approvalStatus === 'string' ? req.query.approvalStatus.trim() : '';
+        const rawLimit = Number(req.query.limit);
+        const rawOffset = Number(req.query.offset);
+        const limit =
+          Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.trunc(rawLimit)) : 200;
+        const offset =
+          Number.isFinite(rawOffset) && rawOffset > 0 ? Math.trunc(rawOffset) : 0;
+
+        if (typeof db.queryCentralMediaPage === 'function') {
+          const page = await db.queryCentralMediaPage({
+            projectId: projectId || undefined,
+            scope: scope || undefined,
+            approvalStatus: approvalStatus || undefined,
+            limit,
+            offset,
+          });
+          res.json({
+            ok: true,
+            count: page.items.length,
+            total: page.total,
+            limit: page.limit,
+            offset: page.offset,
+            hasMore: page.hasMore,
+            items: page.items,
+          });
+          return;
+        }
+
+        const all = await db.listCentralMedia();
+        const filtered = all.filter((m) => {
+          if (projectId && m.projectId !== projectId) return false;
+          if (scope && scope !== 'ALL' && m.scope !== scope) return false;
+          if (approvalStatus && approvalStatus !== 'ALL' && m.approvalStatus !== approvalStatus) {
+            return false;
+          }
+          return true;
+        });
+        const items = filtered.slice(offset, offset + limit);
+        res.json({
+          ok: true,
+          count: items.length,
+          total: filtered.length,
+          limit,
+          offset,
+          hasMore: offset + items.length < filtered.length,
+          items,
+        });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -3682,8 +3919,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const principal = req.principal!;
         const id = String(req.params.id || '').trim();
-        const all = await db.listCentralMedia();
-        const existing = all.find((m) => m.id === id);
+        const existing =
+          typeof db.getCentralMediaById === 'function'
+            ? await db.getCentralMediaById(id)
+            : (await db.listCentralMedia()).find((m) => m.id === id) ?? null;
         if (!existing) {
           res.status(404).json({ ok: false, message: 'Central media item not found.' });
           return;
@@ -3892,7 +4131,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
       const [commercialProjects, mediaAll] = await Promise.all([
         listEffectiveCommercialProjects().catch(() => [] as DirectoryProject[]),
-        db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+        (typeof db.listApprovedCentralMedia === 'function'
+          ? db.listApprovedCentralMedia()
+          : db.listCentralMedia()
+        ).catch(() => [] as PropertyMediaItem[]),
       ]);
       const matchedProject =
         (prop.projectId
@@ -3942,7 +4184,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       const [allProps, mediaAll] = db.isConfigured()
         ? await Promise.all([
             publicDb.listProperties(),
-            db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
+            (typeof db.listApprovedCentralMedia === 'function'
+              ? db.listApprovedCentralMedia()
+              : db.listCentralMedia()
+            ).catch(() => [] as PropertyMediaItem[]),
           ])
         : [[] as PropertyItem[], [] as PropertyMediaItem[]];
 
@@ -4046,7 +4291,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   ) => {
     const { properties, projects } = await getBoundedPublicSeoData(
       () => publicDb.listProperties(),
-      () => publicDb.listProjects(),
+      async () => {
+        const rawProjects = await publicDb.listProjects();
+        return typeof (db as Partial<TlcDataRepository>).applyProjectEdits === 'function'
+          ? db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+          : rawProjects;
+      },
     );
     const data = buildLocalSeoPageData(parsed, properties, projects);
     const candidateHtmlPaths = [
@@ -4353,7 +4603,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     async (req, res) => {
       try {
         const principal = req.principal!;
-        const profiles = await db.listBrokerProfiles();
+        const isStaffDirectory = principal.status === 'Active' && isApprovalRole(principal.role);
+        // Egress P001: non-staff callers may only ever see their own claimed
+        // profile, so avoid scanning the full ~16k broker directory for them.
+        const profiles = isStaffDirectory
+          ? await db.listBrokerProfiles()
+          : await resolveAccountBrokerProfiles(db, principal.id).then((r) => (r.claimed ? [r.claimed] : []));
         let projected = profiles
           .filter((p) => (principal.status === 'Active' && isApprovalRole(principal.role)) || p.claimedByAccountId === principal.id)
           .map((p) => projectBrokerProfile(p, principal));
@@ -4405,15 +4660,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.set('Cache-Control', 'private, no-store');
       try {
         const principal = req.principal!;
-        const [profiles, allProps] = await Promise.all([
-          db.listBrokerProfiles(),
-          db.listProperties().catch(() => [] as PropertyItem[]),
+        const [lookup, allProps] = await Promise.all([
+          resolveAccountBrokerProfiles(db, principal.id),
+          resolveSubmitterProperties(db, principal.id).catch(() => [] as PropertyItem[]),
         ]);
-        const owned = profiles.find((p) => p.claimedByAccountId === principal.id) ?? null;
-        const pending =
-          owned ??
-          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
-          null;
+        const owned = lookup.claimed;
+        const pending = owned ?? lookup.pendingClaim;
         const activeCount = allProps.filter(
           (p) => p.submittedById === principal.id && isCountableActiveBrokerListing(p)
         ).length;
@@ -4920,14 +5172,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       res.set('Cache-Control', 'private, no-store');
       try {
         const principal = req.principal!;
-        const [profiles, allProps] = await Promise.all([
-          db.listBrokerProfiles(),
-          db.listProperties().catch(() => [] as PropertyItem[]),
+        const [lookup, allProps] = await Promise.all([
+          resolveAccountBrokerProfiles(db, principal.id),
+          resolveSubmitterProperties(db, principal.id).catch(() => [] as PropertyItem[]),
         ]);
-        const owned =
-          profiles.find((p) => p.claimedByAccountId === principal.id) ??
-          profiles.find((p) => p.claimRequest?.accountId === principal.id) ??
-          null;
+        const owned = lookup.claimed ?? lookup.pendingClaim ?? null;
         const activeCount = allProps.filter(
           (p) => p.submittedById === principal.id && isCountableActiveBrokerListing(p)
         ).length;
@@ -4953,8 +5202,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     async (req, res) => {
       try {
         const principal = req.principal!;
-        const profiles = await db.listBrokerProfiles();
-        const owned = profiles.find((p) => p.claimedByAccountId === principal.id);
+        const owned = (await resolveAccountBrokerProfiles(db, principal.id)).claimed ?? undefined;
         if (!owned) {
           res.status(400).json({
             ok: false,
@@ -5063,7 +5311,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/claim',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can approve or reject broker profile claims.'
     ),
     async (req, res) => {
@@ -5207,7 +5455,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/admin/brokers/:id/governance',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can update broker verification and governance controls.'
     ),
     async (req, res) => {
@@ -5272,7 +5520,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/brokers/merge',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can merge duplicate broker profiles.'
     ),
     async (req, res) => {
@@ -5353,7 +5601,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.delete(
     '/api/admin/brokers/:id',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only active TLC Admins and Managers can remove broker records.'
     ),
     async (req, res) => {
@@ -6511,7 +6759,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/sync/master-sheet/dry-run',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can run Master Sheet import previews.'
     ),
     async (req, res) => {
@@ -6596,7 +6844,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/properties/:id/reconfirm',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can reconfirm source-missing properties.'
     ),
     async (req, res) => {
@@ -6689,7 +6937,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/admin/sync/master-sheet',
     requirePermission(
-      (p) => p.status === 'Active' && isApprovalRole(p.role),
+      (p) => (p.tokenVerified as unknown) !== false && p.status === 'Active' && isApprovalRole(p.role),
       'Only authorized TLC Admins and Managers can synchronize the Master Sheet.'
     ),
     (_req, res) => {
@@ -6864,6 +7112,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             developerStockStatus: target.developerStockStatus,
             developerId: target.developerId,
             publicationState: target.publicationState,
+            mergedIntoProjectId: (ext as { mergedIntoProjectId?: string }).mergedIntoProjectId,
             submittedById: ext.submittedById,
             authorizedAccountIds: ext.authorizedAccountIds,
             updatedAt: ext.updatedAt,
@@ -6896,6 +7145,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           developerStockStatus: target.developerStockStatus,
           developerId: target.developerId || dbMatch?.developerId,
           publicationState: target.publicationState || dbMatch?.publicationState,
+          mergedIntoProjectId: target.mergedIntoProjectId ?? dbMatch?.mergedIntoProjectId,
           submittedById: target.submittedById || (dbMatch as DirectoryProject & { submittedById?: string } | undefined)?.submittedById,
           authorizedAccountIds: target.authorizedAccountIds?.length
             ? target.authorizedAccountIds
@@ -6921,6 +7171,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return { ok: false, status: 404, message: 'Project not found for association.' };
         }
         const target = found as DirectoryProject & { authorizedAccountIds?: string[] };
+        if (target.mergedIntoProjectId?.trim()) {
+          return {
+            ok: false,
+            status: 409,
+            message: 'Merged duplicate projects cannot be associated with developer accounts. Associate the canonical target project instead.',
+          };
+        }
         const existingIds = Array.isArray(target.authorizedAccountIds)
           ? target.authorizedAccountIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
           : [];
@@ -7489,6 +7746,47 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
+        let associatedProjectId: string | undefined;
+        let projectTargetToAssociate:
+          | { found: DirectoryProject; nextIds: string[]; developerId?: string }
+          | undefined;
+        if (action === 'approve' && projectId) {
+          const stored = await db.listProjects().catch(() => []);
+          const sheetProjects =
+            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+              ? (await masterSheet.fetchActiveProjects(false).catch(() => ({ projects: [] }))).projects
+              : [];
+          const found = [...sheetProjects, ...stored].find((p) => p.id === projectId);
+          if (!found) {
+            res.status(404).json({ ok: false, message: 'Selected commercial project not found for association.' });
+            return;
+          }
+          const [effective] = await db.applyProjectEdits([found]);
+          const target = (effective || found) as DirectoryProject & { authorizedAccountIds?: string[] };
+          if (target.mergedIntoProjectId?.trim()) {
+            res.status(409).json({
+              ok: false,
+              code: 'PROJECT_MERGED_LOCKED',
+              message: 'Merged duplicate projects cannot be associated with developer accounts.',
+            });
+            return;
+          }
+          if (resolveProjectPublicationState(target) === 'Archived') {
+            res.status(409).json({
+              ok: false,
+              code: 'PROJECT_ARCHIVED_LOCKED',
+              message: 'Archived projects cannot be associated with developer accounts.',
+            });
+            return;
+          }
+          const existingIds = Array.isArray(target.authorizedAccountIds) ? target.authorizedAccountIds : [];
+          projectTargetToAssociate = {
+            found,
+            nextIds: Array.from(new Set([...existingIds, targetUserId])),
+            developerId: target.developerId,
+          };
+        }
+
         let updated = existing;
         let auditAction = 'ADMIN_DEVELOPER_DOCUMENTS_REQUESTED';
         if (action === 'approve') {
@@ -7509,30 +7807,17 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           auditAction = 'ADMIN_DEVELOPER_ACCOUNT_REJECTED';
         }
 
-        let associatedProjectId: string | undefined;
-        if (action === 'approve' && projectId) {
-          const stored = await db.listProjects().catch(() => []);
-          const sheetProjects =
-            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
-              ? (await masterSheet.fetchActiveProjects(false).catch(() => ({ projects: [] }))).projects
-              : [];
-          const found = [...sheetProjects, ...stored].find((p) => p.id === projectId);
-          if (found) {
-            const [effective] = await db.applyProjectEdits([found]);
-            const target = (effective || found) as DirectoryProject & { authorizedAccountIds?: string[] };
-            const existingIds = Array.isArray(target.authorizedAccountIds) ? target.authorizedAccountIds : [];
-            const nextIds = Array.from(new Set([...existingIds, targetUserId]));
-            const patch: Partial<DirectoryProject> = {
-              authorizedAccountIds: nextIds,
-              ...(!target.developerId ? { developerId: targetUserId } : {}),
-            };
-            if (typeof db.saveProjectGovernanceFields === 'function') {
-              await db.saveProjectGovernanceFields(found, patch as Record<string, unknown>);
-            } else {
-              await db.saveProjectEdit(found, patch);
-            }
-            associatedProjectId = projectId;
+        if (projectTargetToAssociate) {
+          const patch: Partial<DirectoryProject> = {
+            authorizedAccountIds: projectTargetToAssociate.nextIds,
+            ...(!projectTargetToAssociate.developerId ? { developerId: targetUserId } : {}),
+          };
+          if (typeof db.saveProjectGovernanceFields === 'function') {
+            await db.saveProjectGovernanceFields(projectTargetToAssociate.found, patch as Record<string, unknown>);
+          } else {
+            await db.saveProjectEdit(projectTargetToAssociate.found, patch);
           }
+          associatedProjectId = projectId;
         }
 
         await db.recordAuditLog({
@@ -7618,6 +7903,28 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         if (!project) {
           res.status(404).json({ ok: false, message: 'Commercial project not found.' });
           return;
+        }
+        const [effectiveSourcingProject] = await db.applyProjectEdits([project]);
+        const targetSourcingProject = (effectiveSourcingProject || project) as DirectoryProject & {
+          authorizedAccountIds?: string[];
+        };
+        if (action === 'approve') {
+          if (targetSourcingProject.mergedIntoProjectId?.trim()) {
+            res.status(409).json({
+              ok: false,
+              code: 'PROJECT_MERGED_LOCKED',
+              message: 'Merged duplicate projects cannot approve sourcing manager association.',
+            });
+            return;
+          }
+          if (resolveProjectPublicationState(targetSourcingProject) === 'Archived') {
+            res.status(409).json({
+              ok: false,
+              code: 'PROJECT_ARCHIVED_LOCKED',
+              message: 'Archived projects cannot approve sourcing manager association.',
+            });
+            return;
+          }
         }
 
         let associatedAccountIds: string[] | undefined;

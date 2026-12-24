@@ -143,7 +143,7 @@ with sync_playwright() as p:
         dashboard_nav.get_by_role('button',name='Overview',exact=True).click()
 
         page.get_by_role('button', name='Open menu').click()
-        page.get_by_role('dialog',name='Navigation menu').get_by_role('button', name='Users & Access', exact=True).click()
+        page.get_by_role('dialog',name='Navigation menu').get_by_role('button', name='Administration', exact=True).click()
         expect(page.get_by_role('heading',name='Workspace controls')).to_be_visible(timeout=20000)
         page.get_by_label('Show full contacts where already permitted').check()
         nav.get_by_role('button', name='Inventory', exact=True).click()

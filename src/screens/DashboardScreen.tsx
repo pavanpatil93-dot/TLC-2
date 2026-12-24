@@ -735,17 +735,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       <header className="flex flex-wrap items-center justify-between gap-2 px-1 py-1 sm:py-0">
         <div className="min-w-0">
           <h1 className="text-2xl leading-tight sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Offices, shops, showrooms and pre-leased investments.</p>
+          <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Lease, buy, projects and coworking across Pune.</p>
         </div>
 
       </header>
       <nav aria-label="Quick discovery shortcuts" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {(
           [
-            { label: 'For Lease', hint: 'Offices & retail', onClick: () => openExploreTransactionShortcut('Lease') },
-            { label: 'For Sale', hint: 'Outright commercial', onClick: () => openExploreTransactionShortcut('Sale') },
-            { label: 'Pre-Leased', hint: 'Yield investments', onClick: () => openExploreTransactionShortcut('Pre-Leased') },
-            { label: 'Coworking & Flex', hint: 'Managed seats & cabins', onClick: () => setRoute('flex') },
+            { label: 'Lease', hint: 'Offices & retail', onClick: () => openExploreTransactionShortcut('Lease') },
+            { label: 'Buy', hint: 'Outright & pre-leased', onClick: () => openExploreTransactionShortcut('Sale') },
+            { label: 'Projects', hint: 'Commercial towers', onClick: () => setRoute('projects') },
+            { label: 'Coworking', hint: 'Managed seats & cabins', onClick: () => setRoute('flex') },
           ] as const
         ).map((shortcut) => (
           <button

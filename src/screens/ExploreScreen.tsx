@@ -62,6 +62,7 @@ import { PUBLIC_PAGE_SIZE, searchPageScope, sortPublicResults } from '../utils/p
 import { useBoundedPage } from '../utils/useBoundedPage';
 import { uniqueShortlistInventory } from '../utils/publicShortlist';
 import { useTlcStore } from '../store/useTlcStore';
+import { SegmentedButtons } from '../components/ui/MobileFormControls';
 import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import { PropertyCard } from '../components/PropertyCard';
 import { AdminCard } from '../components/AdminCard';
@@ -183,9 +184,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     if (isStaff || typeof window === 'undefined') return;
     const syncDirectoryFromPath = () => {
       const dir = parseDirectorySeoPath(window.location.pathname);
-      if (!dir) return;
-      setPublicType(dir.propertyTypeFilter);
-      setTxMode(dir.transactionFilter);
+      if (dir) {
+        setPublicType(dir.propertyTypeFilter);
+        setTxMode(dir.transactionFilter);
+        return;
+      }
+      const seo = parseCommercialSeoPath(window.location.pathname);
+      if (seo) {
+        setPublicType(seo.propertyType);
+        setTxMode(seo.transaction);
+      }
     };
     window.addEventListener('popstate', syncDirectoryFromPath);
     return () => window.removeEventListener('popstate', syncDirectoryFromPath);
@@ -200,7 +208,17 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       filter.minBudget !== null ||
       filter.maxBudget !== null ||
       filter.furnishing !== 'All' ||
-      filter.locations.length > 1;
+      filter.locations.length > 1 ||
+      selectedProject !== 'All' ||
+      maxBuiltUpPsf !== null ||
+      buildingGradeFilter !== 'All' ||
+      minWorkstations !== null ||
+      minYieldPercent !== null ||
+      availabilityMode !== 'All' ||
+      minFrontageFt !== null ||
+      minCeilingHeightFt !== null ||
+      minPowerLoadKw !== null ||
+      parkingOnly;
     if (!hasAdvancedBounds) {
       const locSlug = filter.locations.length === 1 ? normalizeLocationSeoSlug(filter.locations[0], 'pune') : 'pune';
       if (DIRECTORY_LOCATION_LABELS[locSlug]) {
@@ -220,7 +238,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       }
     }
     return rawShareSearchUrl;
-  }, [isStaff, filter, publicType, txMode, rawShareSearchUrl]);
+  }, [isStaff, filter, publicType, txMode, rawShareSearchUrl, selectedProject, maxBuiltUpPsf, buildingGradeFilter, minWorkstations, minYieldPercent, availabilityMode, minFrontageFt, minCeilingHeightFt, minPowerLoadKw, parkingOnly]);
   const [showSearchLink,setShowSearchLink]=useState(false);
   const [searchLinkStatus,setSearchLinkStatus]=useState('');
   const copySearchLink=async()=>{
@@ -607,6 +625,95 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const advancedStaffFiltersActive = filter.verificationFilter !== 'All Active' || filter.tab !== 'All';
   return (
     <div className="space-y-3.5">
+      {isStaff && (
+        <section
+          aria-label="Admin inventory quick tabs"
+          className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-base sm:text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
+                Admin Inventory
+              </h1>
+              <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                {properties.length} total records · filter by transaction or status
+              </p>
+            </div>
+          </div>
+
+          <SegmentedButtons<'all' | 'lease' | 'sale' | 'archived'>
+            label="Inventory Tabs"
+            value={
+              filter.verificationFilter === 'Archive'
+                ? 'archived'
+                : filter.tab === InventoryTab.OFFICE_LEASE || filter.tab === InventoryTab.SHOP_LEASE
+                  ? 'lease'
+                  : filter.tab === InventoryTab.OFFICE_OUTRIGHT ||
+                      filter.tab === InventoryTab.SHOP_OUTRIGHT ||
+                      filter.tab === InventoryTab.PRE_LEASED
+                    ? 'sale'
+                    : 'all'
+            }
+            onChange={(next) => {
+              if (next === 'archived') {
+                setFilter((f) => ({ ...f, verificationFilter: 'Archive', tab: 'All' }));
+              } else if (next === 'lease') {
+                setFilter((f) => ({ ...f, verificationFilter: 'All Active', tab: InventoryTab.OFFICE_LEASE }));
+              } else if (next === 'sale') {
+                setFilter((f) => ({ ...f, verificationFilter: 'All Active', tab: InventoryTab.OFFICE_OUTRIGHT }));
+              } else {
+                setFilter((f) => ({ ...f, verificationFilter: 'All Active', tab: 'All' }));
+              }
+            }}
+            options={[
+              { value: 'all', label: 'All', count: properties.length },
+              {
+                value: 'lease',
+                label: 'Lease',
+                count: properties.filter(
+                  (p) => p.tab === InventoryTab.OFFICE_LEASE || p.tab === InventoryTab.SHOP_LEASE
+                ).length,
+              },
+              {
+                value: 'sale',
+                label: 'Sale',
+                count: properties.filter(
+                  (p) =>
+                    p.tab === InventoryTab.OFFICE_OUTRIGHT ||
+                    p.tab === InventoryTab.SHOP_OUTRIGHT ||
+                    p.tab === InventoryTab.PRE_LEASED
+                ).length,
+              },
+              {
+                value: 'archived',
+                label: 'Archived',
+                count: properties.filter((p) => p.archiveStatus === ArchiveStatus.ARCHIVED).length,
+              },
+            ]}
+          />
+
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <SegmentedButtons<'Verified' | 'Pending' | 'All Active' | 'Archive'>
+              label="Verification & Archive Status"
+              value={filter.verificationFilter}
+              onChange={(status) => setFilter((f) => ({ ...f, verificationFilter: status }))}
+              options={[
+                { value: 'All Active', label: 'All Active' },
+                { value: 'Verified', label: 'Verified' },
+                { value: 'Pending', label: 'Pending Review' },
+                { value: 'Archive', label: 'Archived' },
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() => setRoute('reverification')}
+              className="min-h-11 px-3 rounded-lg border border-[#E96932] bg-white dark:bg-[#171C20] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] whitespace-nowrap"
+            >
+              Action Required Queue
+            </button>
+          </div>
+        </section>
+      )}
       {!isStaff ? (
         <section aria-label="Commercial property filters" className="rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-2.5 sm:p-5 space-y-2.5 sm:space-y-4 shadow-sm">
           <div className="px-0.5 sm:hidden"><h1 className="text-xl font-bold tracking-tight">Explore properties</h1><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Find verified commercial spaces in Pune.</p></div>
@@ -650,7 +757,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             </button>)}</div>
           </div>}
           <div className="grid gap-2 sm:gap-3 xl:grid-cols-[1.45fr_1fr_1.4fr]">
-            <div><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Property type</h2><div className="grid grid-cols-4 gap-1 sm:gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-0.5 items-center justify-center min-h-11 sm:min-h-14 !px-1 !py-1 !text-[11px] sm:!text-sm'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:'All'}));}}><Icon aria-hidden="true" className="w-4 h-4 sm:w-5 sm:h-5"/>{label}</button>)}</div><div className={`${filtersExpanded ? "flex" : "hidden sm:flex"} flex-wrap gap-1.5 mt-2`}>{['Coworking / Flex','Commercial Building','Land / Plot','Warehouse','Industrial','Hospitality','Food & Beverage','Healthcare','Education'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:'All'}));}}>{label}</button>)}</div></div>
+            <div><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Property type</h2><div className="grid grid-cols-4 gap-1 sm:gap-1.5">{([{label:'All',icon:Building2},{label:'Office',icon:Building2},{label:'Shop',icon:Store},{label:'Showroom',icon:ShoppingBag}] as const).map(({label,icon:Icon})=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)+' flex flex-col gap-0.5 items-center justify-center min-h-11 sm:min-h-14 !px-1 !py-1 !text-[11px] sm:!text-sm'} onClick={()=>{setPublicType(label);setFilter(f=>({...f,tab:f.tab===InventoryTab.PRE_LEASED?InventoryTab.PRE_LEASED:'All'}));}}><Icon aria-hidden="true" className="w-4 h-4 sm:w-5 sm:h-5"/>{label}</button>)}</div><div className={`${filtersExpanded ? "flex" : "hidden sm:flex"} flex-wrap gap-1.5 mt-2`}>{['Coworking / Flex','Commercial Building','Land / Plot','Warehouse','Industrial','Hospitality','Food & Beverage','Healthcare','Education'].map(label=><button key={label} type="button" aria-pressed={publicType===label} className={chip(publicType===label)} onClick={()=>{setPublicType(publicType===label?'All':label);setFilter(f=>({...f,tab:f.tab===InventoryTab.PRE_LEASED?InventoryTab.PRE_LEASED:'All'}));}}>{label}</button>)}</div></div>
             <div><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Transaction</h2><div className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:gap-1.5">{(['All','Lease','Sale','Pre-Leased'] as const).map(tx=><button key={tx} type="button" aria-pressed={(filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx} className={chip((filter.tab===InventoryTab.PRE_LEASED?'Pre-Leased':txMode)===tx)+' !px-1 !text-[11px] sm:!px-3 sm:!text-sm'} onClick={()=>{setTxMode(tx);setMaxBuiltUpPsf(null);if(tx!=='Pre-Leased')setMinYieldPercent(null);setFilter(f=>({...f,tab:'All',minBudget:null,maxBudget:null}));}}>{tx}</button>)}</div></div>
             <div className="min-w-0"><h2 className="text-xs sm:text-sm font-semibold mb-1 sm:mb-2">Furnishing</h2><div role="group" aria-label="Furnishing" className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap">{(['All',...Object.values(FurnishingType)] as const).map(ft=><button key={ft} type="button" aria-pressed={filter.furnishing===ft} className={chip(filter.furnishing===ft)+' shrink-0 whitespace-nowrap'} onClick={()=>setFilter(f=>({...f,furnishing:ft}))}>{ft}</button>)}</div></div>
           </div>
@@ -667,7 +774,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               {CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0 whitespace-nowrap'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}
             </div>
           </div>
-          {(filter.query.trim() !== '' || txMode !== 'All' || publicType !== 'All' || filter.furnishing !== 'All' || filter.locations.length > 0 || (filter.locations.length > 0 && filter.includeNearby) || filter.minBudget !== null || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || selectedProject !== 'All' || maxBuiltUpPsf !== null || buildingGradeFilter !== 'All' || minWorkstations !== null || minYieldPercent !== null || availabilityMode !== 'All' || minFrontageFt !== null || minCeilingHeightFt !== null || minPowerLoadKw !== null || parkingOnly) && (
+          {(filter.query.trim() !== '' || txMode !== 'All' || filter.tab === InventoryTab.PRE_LEASED || publicType !== 'All' || filter.furnishing !== 'All' || filter.locations.length > 0 || (filter.locations.length > 0 && filter.includeNearby) || filter.minBudget !== null || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || selectedProject !== 'All' || maxBuiltUpPsf !== null || buildingGradeFilter !== 'All' || minWorkstations !== null || minYieldPercent !== null || availabilityMode !== 'All' || minFrontageFt !== null || minCeilingHeightFt !== null || minPowerLoadKw !== null || parkingOnly) && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2" aria-label="Active filters">
               <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Active:</span>
               {filter.query.trim() !== '' && (
@@ -675,9 +782,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                   &ldquo;{filter.query.trim()}&rdquo; <span aria-hidden="true">×</span>
                 </button>
               )}
-              {txMode !== 'All' && (
-                <button type="button" aria-label={`Remove ${txMode} filter`} onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
-                  {txMode} <span aria-hidden="true">×</span>
+              {(txMode !== 'All' || filter.tab === InventoryTab.PRE_LEASED) && (
+                <button type="button" aria-label={`Remove ${filter.tab === InventoryTab.PRE_LEASED ? 'Pre-Leased' : txMode} filter`} onClick={() => { setTxMode('All'); setFilter(f => ({ ...f, tab: 'All' })); }} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
+                  {filter.tab === InventoryTab.PRE_LEASED ? 'Pre-Leased' : txMode} <span aria-hidden="true">×</span>
                 </button>
               )}
               {publicType !== 'All' && (

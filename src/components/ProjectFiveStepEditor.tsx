@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DeveloperInviteModal, type DeveloperInviteProjectRef } from './DeveloperInviteModal';
 import {
   AlertTriangle,
   Check,
@@ -47,6 +48,12 @@ import {
   ProjectWorkspaceCapabilities,
   resolveProjectStateLabel,
 } from '../utils/projectManagementWorkspace';
+import { FullScreenEditorShell } from './ui/FullScreenEditorShell';
+import { SegmentedButtons } from './ui/MobileFormControls';
+import {
+  PROJECT_EDITOR_SECTIONS,
+  evaluateProjectDataQuality,
+} from '../utils/projectDataQuality';
 
 interface ProjectFiveStepEditorProps {
   mode: 'create' | 'edit' | 'quick-edit';
@@ -207,6 +214,7 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
   const [contacts, setContacts] = useState<Array<{ name: string; phone: string; role: string }>>([]);
   const [contactsRevision, setContactsRevision] = useState<number | null>(null);
   const [contactsBusy, setContactsBusy] = useState(false);
+  const [inviteProject, setInviteProject] = useState<DeveloperInviteProjectRef | null>(null);
   const [contactsMsg, setContactsMsg] = useState('');
 
   // Media upload state (Step 3)
@@ -799,61 +807,77 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
     },
   ];
 
+  const qualityReport = evaluateProjectDataQuality({
+    id: project?.id,
+    officialName: form.officialName,
+    locality: form.locality,
+    category: form.category,
+    developerName: form.developerName,
+    reraNumber: form.reraNumber,
+    photoCount: approvedMediaCount,
+    lastUpdatedAt: project?.updatedAt ?? null,
+    existingProjects: allProjects.map((p) => ({
+      id: p.id,
+      officialName: p.officialName,
+      locality: p.locality,
+    })),
+  });
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center sm:p-4 no-print"
-      role="dialog"
-      aria-modal="true"
-      aria-label={editing ? `Edit ${project?.officialName}` : 'Add Commercial Project'}
+    <FullScreenEditorShell
+      title={
+        capabilities.isDeveloperMode
+          ? `Submit Update · ${project?.officialName}`
+          : editing
+            ? `Edit ${project?.officialName}`
+            : 'Add Commercial Project'
+      }
+      subtitle={`${publicationState} · ${liveCompleteness.score}/100 (${liveCompleteness.tier})`}
+      currentStep={quickEditMode ? undefined : step}
+      totalSteps={quickEditMode ? undefined : PROJECT_EDITOR_SECTIONS.length}
+      completionPercent={liveCompleteness.score}
+      publicationEligible={qualityReport.publicationEligible}
+      missingFields={qualityReport.missingFields}
+      onBack={() => { if (!saving) onClose(); }}
+      onSaveDraft={!capabilities.isReadOnly && !editing ? () => void handleSave() : undefined}
+      onSaveChanges={!capabilities.isReadOnly ? () => void handleSave() : undefined}
+      primaryActionLabel={
+        capabilities.isDeveloperMode
+          ? 'Submit Proposal'
+          : editing
+            ? 'Save Changes'
+            : 'Save Draft'
+      }
+      busy={saving}
     >
-      <div className="fixed inset-0 bg-black/50" onClick={() => { if (!saving) onClose(); }} />
-      <div className="relative z-10 flex flex-col w-full h-full sm:h-auto sm:max-h-[92dvh] sm:max-w-4xl sm:rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
-        {/* Header */}
-        <header className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619]">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold tracking-tight truncate">
-                {capabilities.isDeveloperMode
-                  ? `Submit Update · ${project?.officialName}`
-                  : editing
-                    ? `Edit ${project?.officialName}`
-                    : 'Add Commercial Project'}
-              </h2>
-              <span className="text-xs font-mono-num text-[#646D72] dark:text-[#9AA3A8]">
-                {publicationState} · {liveCompleteness.score}/100 ({liveCompleteness.tier})
-              </span>
-            </div>
-            <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
-              {project ? `ID: ${project.id} · ` : ''}Slug: /projects/{slugPreview}
-              {lastAutosavedAt ? ` · Autosaved ${lastAutosavedAt.slice(11, 16)}` : ''}
-            </p>
+      <div className="space-y-3">
+        {editing && (
+          <SegmentedButtons
+            label="Editor Mode"
+            value={quickEditMode ? 'quick' : 'full'}
+            onChange={(m) => setQuickEditMode(m === 'quick')}
+            options={[
+              { value: 'quick', label: 'Quick Edit' },
+              { value: 'full', label: '5-Step Full Edit' },
+            ]}
+          />
+        )}
+
+        {qualityReport.warnings.length > 0 && (
+          <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB] dark:bg-[#2A2112] p-3 space-y-1">
+            {qualityReport.warnings.map((w) => (
+              <p key={w.id} className="text-[11px] text-[#92400E] dark:text-[#FCD34D]">
+                {w.message}
+              </p>
+            ))}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {editing && (
-              <button
-                type="button"
-                onClick={() => setQuickEditMode((v) => !v)}
-                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold whitespace-nowrap"
-              >
-                {quickEditMode ? '5-Step View' : 'Quick Edit'}
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label="Close project editor"
-              onClick={() => { if (!saving) onClose(); }}
-              className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-[#DCD8D0] dark:border-[#2F373D]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </header>
+        )}
 
         {/* Stepper Nav (hidden only when compact Quick Edit single-sheet is active) */}
         {!quickEditMode && (
           <nav
             aria-label="Project editor steps"
-            className="shrink-0 flex overflow-x-auto border-b border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2 sm:px-4 gap-1 [scrollbar-width:none]"
+            className="flex overflow-x-auto border-b border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] gap-1 [scrollbar-width:none]"
           >
             {PROJECT_EDITOR_STEPS.map((s) => {
               const active = step === s.id;
@@ -1762,8 +1786,23 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {projectMedia.map((m) => (
-                      <div key={m.id} className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] overflow-hidden bg-[#F8F7F4] dark:bg-[#121619]">
-                        <img src={m.url} alt={`${project.officialName} ${m.category}`} className="w-full h-36 object-cover" />
+                      <div
+                        key={m.id}
+                        className={`rounded-xl border overflow-hidden bg-white dark:bg-[#171C20] ${
+                          m.isProjectCover
+                            ? 'border-[#E96932]'
+                            : 'border-[#E6E3DD] dark:border-[#272E34]'
+                        }`}
+                      >
+                        <div className="relative aspect-[16/9] bg-[#F4F2EE] dark:bg-[#121619] overflow-hidden">
+                          <img
+                            src={m.url}
+                            alt={`${project.officialName} ${m.category}`}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
                         <div className="p-2.5 space-y-2 text-xs">
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-semibold truncate">{m.category}</span>
@@ -1820,9 +1859,26 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
           {/* STEP 4: CONTACTS & PERMISSIONS */}
           {!quickEditMode && step === 4 && (
             <section className="space-y-4" aria-label="Step 4 Contacts and Permissions">
-              <div className="border-b border-[#ECE9E3] dark:border-[#252C32] pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE9E3] dark:border-[#252C32] pb-2">
                 <h3 className="text-sm font-bold">4. Contacts, Permissions &amp; Verification Source</h3>
+                {project && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInviteProject({
+                        id: project.id,
+                        officialName: project.officialName,
+                        locality: project.locality,
+                        developerName: project.developerName,
+                      })
+                    }
+                    className="min-h-9 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    Invite Developer
+                  </button>
+                )}
               </div>
+              <DeveloperInviteModal project={inviteProject} onClose={() => setInviteProject(null)} />
 
               {/* Super Admin Builder/Private Contacts */}
               <div className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] p-3 space-y-2">
@@ -2370,6 +2426,6 @@ export const ProjectFiveStepEditor: React.FC<ProjectFiveStepEditorProps> = ({
           </div>
         </footer>
       </div>
-    </div>
+    </FullScreenEditorShell>
   );
 };

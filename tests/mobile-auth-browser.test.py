@@ -150,7 +150,7 @@ with sync_playwright() as p:
         expect(modal).not_to_be_visible(timeout=20000)
         before = session['refreshes']
         page.reload(wait_until='domcontentloaded')
-        expect(page.get_by_role('heading',name='Welcome back, Synthetic Client')).to_be_visible(timeout=20000)
+        expect(page.get_by_role('heading',name='Synthetic Client')).to_be_visible(timeout=20000)
         page.get_by_role('button', name='Open menu', exact=True).click()
         drawer = page.get_by_role('dialog', name='Navigation menu')
         expect(drawer.get_by_text('Synthetic Client', exact=True)).to_be_visible(timeout=20000)

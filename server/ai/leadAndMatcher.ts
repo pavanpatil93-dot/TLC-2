@@ -159,7 +159,7 @@ function deterministicExtractLead(rawWorkingText: string): {
   } else if (/\b(?:industrial|gala|factory|shed|midc)\b|कारखाना|औद्योगिक/i.test(normalized)) {
     assetClass = 'Industrial';
     propertyType = 'Industrial Gala / Shed';
-  } else if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel|plot|land|fsi)\b|भूखंड|जमीन/i.test(normalized)) {
+  } else if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel)\b|भूखंड|जमीन/i.test(normalized)) {
     assetClass = 'Commercial Land';
     propertyType = 'Commercial Land / Plot';
   } else if (/\b(?:hotel|hospitality|resort|guest\s*house|banquet)\b|होटल|हॉस्पिटॅलिटी/i.test(normalized)) {
@@ -195,6 +195,9 @@ function deterministicExtractLead(rawWorkingText: string): {
   } else if (/\b(?:commercial\s*building|commercial\s*tower)\b/i.test(normalized)) {
     assetClass = 'Commercial Building';
     propertyType = 'Commercial Building';
+  } else if (/\b(?:plot|land|fsi)\b/i.test(normalized)) {
+    assetClass = 'Commercial Land';
+    propertyType = 'Commercial Land / Plot';
   } else if (transaction === 'Pre-Leased') {
     assetClass = 'Pre-Leased';
     propertyType = 'Pre-Leased Commercial';

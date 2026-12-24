@@ -16,6 +16,19 @@
   h1, h2, h3, h4 {
     font-family: var(--font-display);
   }
+
+  select {
+    line-height: 1.4;
+    vertical-align: middle;
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .tabular-nums {

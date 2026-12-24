@@ -92,13 +92,18 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
     return schemaPromise;
   };
 
+  const COLLAB_COLUMNS =
+    'id, requester_id, requester_name, requester_company, target_broker_id, target_broker_name, kind, reference_code, title, notes, proposed_split, status, contact_shared, report_reason, created_at, updated_at';
+  const DISPUTE_COLUMNS =
+    'id, claimant_id, claimant_name, respondent_id, lead_or_property_ref, referral_token, reason, evidence_notes, status, resolution_notes, resolved_by, resolved_at, created_at, updated_at';
+
   return {
     async listCollaborations(actorId, isStaff) {
       await ensureSchema();
       const result = isStaff
-        ? await pool.query('SELECT * FROM broker_collaborations ORDER BY updated_at DESC')
+        ? await pool.query(`SELECT ${COLLAB_COLUMNS} FROM broker_collaborations ORDER BY updated_at DESC LIMIT 200`)
         : await pool.query(
-            'SELECT * FROM broker_collaborations WHERE requester_id = $1 OR target_broker_id = $1 ORDER BY updated_at DESC',
+            `SELECT ${COLLAB_COLUMNS} FROM broker_collaborations WHERE requester_id = $1 OR target_broker_id = $1 ORDER BY updated_at DESC LIMIT 200`,
             [actorId],
           );
       return result.rows.map(mapCollaborationRow);
@@ -106,7 +111,7 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
 
     async getCollaboration(id) {
       await ensureSchema();
-      const result = await pool.query('SELECT * FROM broker_collaborations WHERE id = $1', [id]);
+      const result = await pool.query(`SELECT ${COLLAB_COLUMNS} FROM broker_collaborations WHERE id = $1`, [id]);
       return result.rows[0] ? mapCollaborationRow(result.rows[0]) : null;
     },
 
@@ -119,7 +124,7 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
           title, notes, proposed_split, status, contact_shared,
           report_reason, created_at, updated_at
         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-        RETURNING *`,
+        RETURNING ${COLLAB_COLUMNS}`,
         [
           record.id,
           record.requesterId,
@@ -151,7 +156,7 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
           report_reason = COALESCE($4, report_reason),
           updated_at = COALESCE($5, NOW())
         WHERE id = $1
-        RETURNING *`,
+        RETURNING ${COLLAB_COLUMNS}`,
         [
           id,
           patch.status ?? null,
@@ -166,9 +171,9 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
     async listDisputes(actorId, isStaff) {
       await ensureSchema();
       const result = isStaff
-        ? await pool.query('SELECT * FROM referral_disputes ORDER BY updated_at DESC')
+        ? await pool.query(`SELECT ${DISPUTE_COLUMNS} FROM referral_disputes ORDER BY updated_at DESC LIMIT 200`)
         : await pool.query(
-            'SELECT * FROM referral_disputes WHERE claimant_id = $1 OR respondent_id = $1 ORDER BY updated_at DESC',
+            `SELECT ${DISPUTE_COLUMNS} FROM referral_disputes WHERE claimant_id = $1 OR respondent_id = $1 ORDER BY updated_at DESC LIMIT 200`,
             [actorId],
           );
       return result.rows.map(mapDisputeRow);
@@ -176,7 +181,7 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
 
     async getDispute(id) {
       await ensureSchema();
-      const result = await pool.query('SELECT * FROM referral_disputes WHERE id = $1', [id]);
+      const result = await pool.query(`SELECT ${DISPUTE_COLUMNS} FROM referral_disputes WHERE id = $1`, [id]);
       return result.rows[0] ? mapDisputeRow(result.rows[0]) : null;
     },
 
@@ -188,7 +193,7 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
           lead_or_property_ref, referral_token, reason, evidence_notes,
           status, created_at, updated_at
         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-        RETURNING *`,
+        RETURNING ${DISPUTE_COLUMNS}`,
         [
           record.id,
           record.claimantId,
@@ -216,7 +221,7 @@ export function createPostgresBrokerCollaborationStore(pool: Pool): BrokerCollab
           resolved_at = COALESCE($5, resolved_at),
           updated_at = COALESCE($6, NOW())
         WHERE id = $1
-        RETURNING *`,
+        RETURNING ${DISPUTE_COLUMNS}`,
         [
           id,
           patch.status ?? null,

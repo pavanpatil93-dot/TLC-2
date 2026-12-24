@@ -217,7 +217,7 @@ function detectCommercialRequirementCategory(lower: string): CommercialAssetCate
   if (/\b(?:industrial|gala|factory|shed|manufacturing|midc)\b|कारखाना|औद्योगिक/.test(lower)) {
     return 'Industrial';
   }
-  if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel|plot|land|fsi)\b|प्लॉट|जमीन|भूखंड/.test(lower)) {
+  if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel)\b|प्लॉट|जमीन|भूखंड/.test(lower)) {
     return 'Commercial Land';
   }
   if (/\b(?:hospitality|hotel|resort|guest\s*house|banquet)\b|होटल|हॉस्पिटॅलिटी/.test(lower)) {
@@ -246,6 +246,9 @@ function detectCommercialRequirementCategory(lower: string): CommercialAssetCate
   }
   if (/\b(?:office|workstation|floorplate|it\s*park|corporate\s*office)\b|ऑफिस|कार्यालय/.test(lower)) {
     return 'Office';
+  }
+  if (/\b(?:plot|land|fsi)\b/.test(lower)) {
+    return 'Commercial Land';
   }
   return null;
 }

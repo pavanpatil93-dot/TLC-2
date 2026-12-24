@@ -230,7 +230,7 @@ function detectAssetClass(text: string): {
   if (/\b(?:industrial|gala|factory|shed|midc\s*(?:unit|gala|shed))\b|कारखाना|औद्योगिक/i.test(text)) {
     return { assetClass: 'Industrial', propertyType: 'Industrial Gala / Shed' };
   }
-  if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel|fsi)\b|प्लॉट|जमीन|भूखंड/i.test(text)) {
+  if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel)\b|प्लॉट|जमीन|भूखंड/i.test(text)) {
     return { assetClass: 'Commercial Land', propertyType: 'Commercial Land / Plot' };
   }
   if (/\b(?:hotel|hospitality|resort|guest\s*house|banquet|service\s*apartment)\b|होटल|हॉस्पिटॅलिटी/i.test(text)) {
@@ -262,6 +262,9 @@ function detectAssetClass(text: string): {
   }
   if (/\b(?:office|workstation|it\s*park|commercial\s*space)\b|ऑफिस|कार्यालय/i.test(text)) {
     return { assetClass: 'Office', propertyType: 'Office' };
+  }
+  if (/\b(?:plot|land|fsi)\b/i.test(text)) {
+    return { assetClass: 'Commercial Land', propertyType: 'Commercial Land / Plot' };
   }
   return { assetClass: null, propertyType: null };
 }
@@ -317,7 +320,8 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const landAreaGuntha = gunthaMatch ? Number(gunthaMatch[1]) : null;
 
   // Price / Rent
-  const priceOnRequest = /(?:price\s*on\s*request|on\s*request|call\s*for\s*price|undisclosed)/i.test(text);
+  const priceOnRequest =
+    /(?:price\s*on\s*request|on\s*request|call\s*for\s*price|undisclosed|\bpor\b|किंमत\s*विनंतीवरून|भाडे\s*विनंतीवरून|मागणीनुसार|अनुरोध\s*पर|गोपनीय)/i.test(text);
   let rent: number | null = null;
   let priceSale: number | null = null;
 
@@ -327,9 +331,13 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     ) ?? text.match(
       /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी|\/?\s*mo(?:nth)?|pm|per\s*month)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i
     );
-    const trailingPerMonthMatch = text.match(
-      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख|करोड़|कोटी)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
-    );
+    const trailingPerMonthMatch =
+      text.match(
+        /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख|करोड़|कोटी)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
+      ) ??
+      text.match(
+        /(?:rs\.?|inr|₹)\s*(\d[\d,]{3,10}(?:\.\d+)?)(?!\d)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)(?!\s*\/?\s*(?:sq\.?\s*ft|sqft|sft|sf\b))/i
+      );
     const saleMatch = text.match(
       /(?:price|asking(?:\s*price)?|sale(?:\s*price)?|outright|budget|मूल्य|किंमत|बिक्री)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|करोड़|कोटी|लाख)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i
     );
@@ -338,8 +346,11 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     if (rentMatch) {
       rent = parseIndianAmountExpression(rentMatch[1], rentMatch[2]);
     } else if (trailingPerMonthMatch) {
-      rent = parseIndianAmountExpression(trailingPerMonthMatch[1], trailingPerMonthMatch[2]);
-      if (!transactionType) transactionType = 'Lease';
+      const candidateRent = parseIndianAmountExpression(trailingPerMonthMatch[1], trailingPerMonthMatch[2]);
+      if (candidateRent !== null && candidateRent >= 1_000) {
+        rent = candidateRent;
+        if (!transactionType) transactionType = 'Lease';
+      }
     }
     if (saleMatch) {
       priceSale = parseIndianAmountExpression(saleMatch[1], saleMatch[2]);
@@ -348,10 +359,17 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     }
   }
 
-  // Fallback currency inference if tx clear
+  // Fallback currency inference if tx clear (never mistake deposit/CAM figures for monthly rent)
   if (transactionType === 'Lease' && rent === null && !priceOnRequest) {
-    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i);
-    if (bareAmount) rent = parseIndianAmountExpression(bareAmount[1], bareAmount[2]);
+    for (const m of text.matchAll(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/gi)) {
+      const prefix = text.slice(Math.max(0, (m.index ?? 0) - 32), m.index ?? 0);
+      if (/(?:deposit|security|maintenance|cam|ठेव|डिपॉजिट)\s*[:=@-]?\s*$/i.test(prefix)) continue;
+      const parsed = parseIndianAmountExpression(m[1], m[2]);
+      if (parsed !== null && parsed >= 1_000) {
+        rent = parsed;
+        break;
+      }
+    }
   }
   if ((transactionType === 'Sale' || transactionType === 'Pre-Leased Sale') && priceSale === null && !priceOnRequest) {
     const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|लाख|करोड़|कोटी)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i);
@@ -427,7 +445,11 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   );
   const floorMatch = text.match(/(\d+(?:st|nd|rd|th)?\s*floor|ground\s*floor|gf\b|mezzanine)/i);
   const projectMatch = text.match(/(?:project|building|park|tower|बिल्डिंग|प्रकल्प)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,45})/i);
-  const rawProjectCandidate = projectMatch?.[1]?.trim() || null;
+  const rawProjectCandidate =
+    projectMatch?.[1]
+      ?.replace(/\s+(?:in|at|near|for\s+(?:rent|lease|sale))\b.*$/i, '')
+      .replace(/\s+-\s+.*$/, '')
+      .trim() || null;
   const candidateLocLower = rawProjectCandidate?.toLowerCase() ?? '';
   const isBareLocality =
     Boolean(candidateLocLower) &&
@@ -444,7 +466,10 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
       ? rawProjectCandidate
       : null;
   const tenantMatch = text.match(/(?:(?:leased\s*to|rented\s*to)[ \t]*[:=-]?|tenant[ \t]*[:=-])[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,40})/i);
-  const rawTenantCandidate = tenantMatch?.[1]?.trim() || null;
+  const rawTenantCandidate =
+    tenantMatch?.[1]
+      ?.replace(/\s+(?:for|at|with|since|on|in|lock|rent|roi)\b.*$/i, '')
+      .trim() || null;
   const extractedTenantName =
     rawTenantCandidate &&
     !/^(?:in\s+|at\s+|on\s+|for\s+|with\s+|from\s+|available\b|since\b|lock\b)/i.test(rawTenantCandidate)

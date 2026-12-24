@@ -76,18 +76,28 @@ export const AdminDeveloperSalesApprovalsPanel: React.FC<AdminDeveloperSalesAppr
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [invitations, setInvitations] = useState<Array<Record<string, unknown>>>([]);
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [lastInviteWhatsAppUrl, setLastInviteWhatsAppUrl] = useState<string | null>(null);
 
   const loadApprovals = useCallback(async () => {
     const gen = getSessionGeneration();
     setLoading(true);
     setError(null);
     try {
-      const res = await tlcApi.getAdminDeveloperSalesApprovals();
+      const [res, invRes] = await Promise.all([
+        tlcApi.getAdminDeveloperSalesApprovals(),
+        tlcApi.listIntakeInvitations().catch(() => ({ ok: false, data: null })),
+      ]);
       if (gen !== getSessionGeneration()) return;
       if (res.ok && res.data) {
         setPayload(res.data);
       } else {
         setError(res.message || 'Could not load Developer & Sales Team approvals.');
+      }
+      if (invRes.ok && invRes.data?.items) {
+        setInvitations(invRes.data.items);
       }
     } catch {
       if (gen === getSessionGeneration()) {
@@ -103,6 +113,47 @@ export const AdminDeveloperSalesApprovalsPanel: React.FC<AdminDeveloperSalesAppr
   useEffect(() => {
     void loadApprovals();
   }, [loadApprovals]);
+
+  const handleCreateSalesInvite = async () => {
+    setInviteBusy(true);
+    setError(null);
+    try {
+      const label = inviteLabel.trim() || 'Developer Salesperson Onboarding';
+      const res = await tlcApi.createIntakeInvitation({
+        intakeScope: 'Commercial Project',
+        label,
+        expiresInHours: 168,
+      });
+      if (res.ok && res.data?.inviteToken) {
+        const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.theleasingcompany.in';
+        const inviteUrl = `${origin}/?intakeToken=${encodeURIComponent(res.data.inviteToken)}`;
+        const waText = `You are invited to join The Leasing Company Developer & Salesperson Portal (${label}). Complete your onboarding & project intake here: ${inviteUrl}`;
+        setLastInviteWhatsAppUrl(`https://wa.me/?text=${encodeURIComponent(waText)}`);
+        setInviteLabel('');
+        setNotice(`WhatsApp salesperson invitation created for "${label}".`);
+        await loadApprovals();
+      } else {
+        setError(res.message || 'Could not create WhatsApp salesperson invitation.');
+      }
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const handleRevokeInvite = async (id: string) => {
+    setInviteBusy(true);
+    try {
+      const res = await tlcApi.revokeIntakeInvitation(id);
+      if (res.ok) {
+        setNotice('Salesperson invitation revoked.');
+        await loadApprovals();
+      } else {
+        setError(res.message || 'Could not revoke invitation.');
+      }
+    } finally {
+      setInviteBusy(false);
+    }
+  };
 
   const counts = payload?.counts ?? {
     pendingDeveloperRegistrations: 0,
@@ -816,6 +867,68 @@ export const AdminDeveloperSalesApprovalsPanel: React.FC<AdminDeveloperSalesAppr
                 ))}
               </div>
             )}
+          <div className="space-y-2 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#FAF9F7] dark:bg-[#121619] p-3.5">
+            <h4 className="text-xs font-bold uppercase tracking-wide text-[#646D72] dark:text-[#9AA3A8]">
+              WhatsApp Salesperson &amp; Sourcing Invitations
+            </h4>
+            <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+              Generate a tracked onboarding invitation link and share it via WhatsApp. Approving the submitted registration activates the salesperson and grants project-specific permissions.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={inviteLabel}
+                onChange={(e) => setInviteLabel(e.target.value)}
+                placeholder="Project / Salesperson label (e.g. Gagan Grant Bay Sales)"
+                className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs"
+              />
+              <button
+                type="button"
+                disabled={inviteBusy}
+                onClick={() => void handleCreateSalesInvite()}
+                className="min-h-10 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3.5 text-xs font-semibold text-[#121619] disabled:opacity-60"
+              >
+                {inviteBusy ? 'Creating...' : 'Create WhatsApp Invite'}
+              </button>
+              {lastInviteWhatsAppUrl && (
+                <a
+                  href={lastInviteWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-10 inline-flex items-center rounded-lg bg-[#16A34A] px-3.5 text-xs font-semibold text-white"
+                >
+                  Open WhatsApp Share
+                </a>
+              )}
+            </div>
+            {invitations.length > 0 && (
+              <div className="divide-y divide-[#E6E3DD] dark:divide-[#272E34] pt-1">
+                {invitations.slice(0, 5).map((inv) => {
+                  const id = String(inv.id || '');
+                  const revoked = Boolean(inv.revokedAt);
+                  return (
+                    <div key={id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div>
+                        <span className="font-semibold">{String(inv.label || 'Salesperson Invite')}</span>
+                        <span className="ml-2 text-[#646D72]">· {String(inv.intakeScope || 'Commercial Project')}</span>
+                        {revoked && <span className="ml-2 text-red-600 font-semibold">· Revoked</span>}
+                      </div>
+                      {!revoked && (
+                        <button
+                          type="button"
+                          disabled={inviteBusy}
+                          onClick={() => void handleRevokeInvite(id)}
+                          className="min-h-8 rounded border border-red-300 px-2.5 text-[11px] font-semibold text-red-700"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           </div>
         </div>
       )}

@@ -105,6 +105,7 @@ const ALL_STAGES: CrmDealStage[] = [...STAGES, 'Closed Won', 'Closed Lost'];
 export const DealPipelineScreen: React.FC = () => {
   const { deals, upsertDeal, currentEmployee, isStaffSession } = useTlcStore();
   const canViewTlcNetRevenue = Boolean(isStaffSession);
+  const canManageDeals = Boolean(isStaffSession);
 
   const [loiDeal, setLoiDeal] = useState<PipelineDeal | null>(null);
   const [receiptDealId, setReceiptDealId] = useState<string | null>(null);
@@ -136,27 +137,46 @@ export const DealPipelineScreen: React.FC = () => {
   const [closeDate, setCloseDate] = useState('');
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState<CrmDealStage | 'All'>('All');
-  const typedDeals = deals as PipelineDeal[];
+  const [brokerDeals, setBrokerDeals] = useState<PipelineDeal[] | null>(null);
+  const typedDeals = canManageDeals ? (deals as PipelineDeal[]) : (brokerDeals ?? []);
   const visibleDeals = typedDeals.filter((d) => (stageFilter === 'All' || d.stage === stageFilter) && `${d.clientName} ${d.projectName} ${d.propertyCode} ${d.assignedTo}`.toLowerCase().includes(search.trim().toLowerCase()));
   const activeDeals = typedDeals.filter((d) => !['Commission Collected', 'Closed Won', 'Closed Lost'].includes(String(d.stage)));
 
   useEffect(() => {
     let active = true;
-    tlcApi.listCrmDeals().then((res) => {
-      if (!active) return;
-      if (res.ok && Array.isArray(res.data?.deals)) {
-        setLedgerError('');
-        for (const d of res.data.deals) upsertDeal(d);
-      } else if (res.status === 503) {
-        setLedgerError(res.message || 'Persistent brokerage ledger database table is pending migration.');
-      }
-    }).catch(() => {
-      // Offline or unauthenticated session; keep local store state
-    });
+    if (canManageDeals) {
+      setBrokerDeals(null);
+      tlcApi.listCrmDeals().then((res) => {
+        if (!active) return;
+        if (res.ok && Array.isArray(res.data?.deals)) {
+          setLedgerError('');
+          for (const d of res.data.deals) upsertDeal(d);
+        } else if (res.status === 503) {
+          setLedgerError(res.message || 'Persistent brokerage ledger database table is pending migration.');
+        }
+      }).catch(() => {
+        // Offline or unauthenticated session; keep local store state
+      });
+    } else {
+      tlcApi.listMyBrokerDeals().then((res) => {
+        if (!active) return;
+        if (res.ok && Array.isArray(res.data?.deals)) {
+          setLedgerError('');
+          setBrokerDeals(res.data.deals as PipelineDeal[]);
+        } else if (res.status === 503) {
+          setBrokerDeals([]);
+          setLedgerError(res.message || 'Persistent brokerage ledger database table is pending migration.');
+        } else {
+          setBrokerDeals([]);
+        }
+      }).catch(() => {
+        if (active) setBrokerDeals([]);
+      });
+    }
     return () => { active = false; };
-  }, [upsertDeal]);
+  }, [upsertDeal, canManageDeals]);
 
-  const ledger = summarizeBrokerageLedger(deals);
+  const ledger = summarizeBrokerageLedger(typedDeals);
   const receiptDeal = typedDeals.find((deal) => deal.id === receiptDealId) ?? null;
   const openReceiptModal = (deal: PipelineDeal) => {
     setReceiptDealId(deal.id);
@@ -316,14 +336,16 @@ export const DealPipelineScreen: React.FC = () => {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932]"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Deal</span>
-        </button>
+        {canManageDeals && (
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#E96932] text-[#121619] text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932]"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Deal</span>
+          </button>
+        )}
       </div>
 
       {ledgerError && (
@@ -332,6 +354,11 @@ export const DealPipelineScreen: React.FC = () => {
         </div>
       )}
       <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] no-print">Receipts are manually entered records, not independently bank-verified. Outstanding: {formatIndianCurrency(ledger.outstanding)}. Unreconciled legacy deals: {ledger.unreconciledDeals}. Stage changes do not record receipts.</p>
+      {!canManageDeals && brokerDeals !== null && typedDeals.length === 0 && !ledgerError && (
+        <div role="status" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-4 py-3 text-xs text-[#646D72] dark:text-[#9AA3A8] no-print">
+          No deals linked to your broker account yet. Completed or active TLC-attributed transactions appear here with your brokerage split summary.
+        </div>
+      )}
       <div className="flex flex-wrap gap-2 no-print"><input aria-label="Search deals" type="search" placeholder="Client, project, property code, assignee" value={search} onChange={(e) => setSearch(e.target.value)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]" /><select aria-label="Filter deal stage" value={stageFilter} onChange={(e) => setStageFilter(e.target.value as typeof stageFilter)} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2 text-xs focus-visible:outline-2 focus-visible:outline-[#E96932]"><option value="All">All stages</option>{ALL_STAGES.map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select><span role="status" className="self-center text-xs">{visibleDeals.length} deals</span></div>
       {/* 5-Stage Pipeline Columns */}
       <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-5 gap-3 no-print">
@@ -442,32 +469,36 @@ export const DealPipelineScreen: React.FC = () => {
                         )}
                       </div>
                     )}
-                    <button type="button" disabled={String(d.stage) === 'Closed Lost'} onClick={() => openReceiptModal(d)} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932] disabled:opacity-50">{String(d.stage) === 'Closed Lost' ? 'Receipts locked (Closed Lost)' : 'Record brokerage receipt'}</button>
-                    <select
-                      value={d.stage}
-                      onChange={async (e) => {
-                        const nextStage = e.target.value as CrmDealStage;
-                        try {
-                          const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
-                          if (res.ok && res.data?.deal) {
-                            setLedgerError('');
-                            upsertDeal(res.data.deal);
-                          } else {
-                            setLedgerError(res.message || 'Stage update was not saved on server.');
-                          }
-                        } catch {
-                          setLedgerError('Network error: stage update was not saved.');
-                        }
-                      }}
-                      aria-label={`Change stage for ${d.clientName}`}
-                      className="w-full min-h-11 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px] focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    >
-                      {ALL_STAGES.map((s) => (
-                        <option key={s} value={s}>
-                          Move to: {s}
-                        </option>
-                      ))}
-                    </select>
+                    {canManageDeals && (
+                      <>
+                        <button type="button" disabled={String(d.stage) === 'Closed Lost'} onClick={() => openReceiptModal(d)} className="min-h-11 w-full rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-[#E96932] disabled:opacity-50">{String(d.stage) === 'Closed Lost' ? 'Receipts locked (Closed Lost)' : 'Record brokerage receipt'}</button>
+                        <select
+                          value={d.stage}
+                          onChange={async (e) => {
+                            const nextStage = e.target.value as CrmDealStage;
+                            try {
+                              const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
+                              if (res.ok && res.data?.deal) {
+                                setLedgerError('');
+                                upsertDeal(res.data.deal);
+                              } else {
+                                setLedgerError(res.message || 'Stage update was not saved on server.');
+                              }
+                            } catch {
+                              setLedgerError('Network error: stage update was not saved.');
+                            }
+                          }}
+                          aria-label={`Change stage for ${d.clientName}`}
+                          className="w-full min-h-11 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                        >
+                          {ALL_STAGES.map((s) => (
+                            <option key={s} value={s}>
+                              Move to: {s}
+                            </option>
+                          ))}
+                        </select>
+                      </>
+                    )}
 
                     <button
                       type="button"
@@ -519,29 +550,31 @@ export const DealPipelineScreen: React.FC = () => {
                         ? 'Unsuccessful closure — zero commission and receipts locked.'
                         : `Net: ${formatIndianCurrency(split.netDistributableInr)} · ${split.eligibleForSettlement ? 'Settlement eligible (7 working days)' : 'Settlement pending full collection'}`}
                     </div>
-                    <select
-                      value={d.stage}
-                      onChange={async (e) => {
-                        const nextStage = e.target.value as CrmDealStage;
-                        try {
-                          const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
-                          if (res.ok && res.data?.deal) {
-                            setLedgerError('');
-                            upsertDeal(res.data.deal);
-                          } else {
-                            setLedgerError(res.message || 'Stage update was not saved on server.');
+                    {canManageDeals && (
+                      <select
+                        value={d.stage}
+                        onChange={async (e) => {
+                          const nextStage = e.target.value as CrmDealStage;
+                          try {
+                            const res = await tlcApi.updateCrmDealStage(d.id, nextStage);
+                            if (res.ok && res.data?.deal) {
+                              setLedgerError('');
+                              upsertDeal(res.data.deal);
+                            } else {
+                              setLedgerError(res.message || 'Stage update was not saved on server.');
+                            }
+                          } catch {
+                            setLedgerError('Network error: stage update was not saved.');
                           }
-                        } catch {
-                          setLedgerError('Network error: stage update was not saved.');
-                        }
-                      }}
-                      aria-label={`Change stage for ${d.clientName}`}
-                      className="w-full min-h-11 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
-                    >
-                      {ALL_STAGES.map((s) => (
-                        <option key={s} value={s}>Move to: {s}</option>
-                      ))}
-                    </select>
+                        }}
+                        aria-label={`Change stage for ${d.clientName}`}
+                        className="w-full min-h-11 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 py-1 text-[11px]"
+                      >
+                        {ALL_STAGES.map((s) => (
+                          <option key={s} value={s}>Move to: {s}</option>
+                        ))}
+                      </select>
+                    )}
                     <button
                       type="button"
                       onClick={() => setLoiDeal(d)}

@@ -419,7 +419,7 @@ export const SuperAdminApprovalsCenter: React.FC = () => {
             className="min-h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+            Refresh queues
           </button>
         </div>
       </div>

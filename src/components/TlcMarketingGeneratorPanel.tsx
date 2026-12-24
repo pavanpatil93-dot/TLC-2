@@ -7,6 +7,31 @@ import { isPricePrivate } from '../utils/publicPrice';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
 import { apiRequest } from '../lib/apiClient';
 
+const OFFICIAL_TLC_WHATSAPP_DIGITS = '919766880099';
+
+function scrubMarketingCopy(raw: string, suppressPrice: boolean): string {
+  let out = String(raw || '')
+    .replace(
+      /(?<![A-Za-z0-9])(?:\+?91[\s.-]?)?(?:\(?0\d{2,4}\)?[\s.-]?)?(?:[6-9]\d{4}[\s.-]?\d{5}|[6-9]\d{2}[\s.-]?\d{3}[\s.-]?\d{4}|0\d{2,3}[\s.-]?\d{6,8})(?![A-Za-z0-9])/g,
+      (match) => {
+        const digits = match.replace(/\D/g, '');
+        if (digits === OFFICIAL_TLC_WHATSAPP_DIGITS || digits === OFFICIAL_TLC_WHATSAPP_DIGITS.slice(-10)) {
+          return match;
+        }
+        return digits.length >= 10 && digits.length <= 13 ? '[CONTACT_TLC]' : match;
+      }
+    )
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[CONTACT_TLC]');
+
+  if (suppressPrice) {
+    out = out.replace(
+      /(?:₹|rs\.?|inr)\s*[\d,.]+\s*(?:cr|crore|crores|lac|lacs|lakh|lakhs|k|लाख|करोड़|कोटी|\/mo|per\s*month|\/sq\.?\s*ft\.?)?/gi,
+      'Price on Request'
+    );
+  }
+  return out;
+}
+
 export const TlcMarketingGeneratorPanel: React.FC = () => {
   const { notify, properties, isStaffSession, portalView } = useTlcStore();
   const [mode, setMode] = useState<'shorts' | 'flex'>('shorts');
@@ -94,26 +119,66 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
     }
   };
 
+  const selectedPropertyPrivate = Boolean(selectedProperty && isPricePrivate(selectedProperty));
+
   const generated = useMemo(() => {
+    const cleanProject = scrubMarketingCopy(projectName.trim(), selectedPropertyPrivate);
+    const cleanLocation = scrubMarketingCopy(location.trim(), selectedPropertyPrivate);
+    const cleanAsset = scrubMarketingCopy(assetType.trim(), selectedPropertyPrivate);
+    const effectivePrice = selectedPropertyPrivate
+      ? 'Price on Request'
+      : scrubMarketingCopy(priceLabel.trim(), false);
     const locationTag =
-      location.split(',')[0].replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '') || 'PuneCommercial';
+      cleanLocation.split(',')[0].replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '') || 'PuneCommercial';
+    const priceSuffix = effectivePrice ? ` (${effectivePrice})` : '';
+
     if (mode === 'shorts') {
-      const title = `${assetType} in ${location} | ${projectName}`;
-      const caption = `${areaSqFt} sq.ft ${assetType.toLowerCase()} at ${projectName}, ${location}${priceLabel.trim() ? ` (${priceLabel.trim()})` : ''}. Contact The Leasing Company for current availability.`;
+      if (targetLanguage === 'hi') {
+        const title = `${cleanLocation}, पुणे में ${cleanAsset} | ${cleanProject}`;
+        const caption = `${cleanLocation}, पुणे स्थित ${cleanProject} में ${areaSqFt} sq.ft ${cleanAsset} उपलब्ध${priceSuffix}। अधिक जानकारी के लिए The Leasing Company से संपर्क करें।`;
+        const hashtags = `#TheLeasingCompany #PuneCommercialRealEstate #${locationTag} #TLCShorts`;
+        const cta = 'सत्यापित साइट विज़िट बुक करने के लिए The Leasing Company को संदेश भेजें।';
+        return { title, caption, hashtags, cta };
+      }
+      if (targetLanguage === 'mr') {
+        const title = `${cleanLocation}, पुणे येथे ${cleanAsset} | ${cleanProject}`;
+        const caption = `${cleanLocation}, पुणे येथील ${cleanProject} मध्ये ${areaSqFt} sq.ft ${cleanAsset} उपलब्ध आहे${priceSuffix}. अधिक माहितीसाठी The Leasing Company शी संपर्क साधा.`;
+        const hashtags = `#TheLeasingCompany #PuneCommercialRealEstate #${locationTag} #TLCShorts`;
+        const cta = 'प्रमाणित साइट व्हिजिटसाठी The Leasing Company ला संपर्क करा.';
+        return { title, caption, hashtags, cta };
+      }
+      const title = `${cleanAsset} in ${cleanLocation} | ${cleanProject}`;
+      const caption = `${areaSqFt} sq.ft ${cleanAsset.toLowerCase()} at ${cleanProject}, ${cleanLocation}${priceSuffix}. Contact The Leasing Company for current availability.`;
       const hashtags = `#TheLeasingCompany #PuneCommercialRealEstate #${locationTag} #OfficeSpace #TLCShorts`;
       const cta = 'DM or book a verified site visit with The Leasing Company.';
       return { title, caption, hashtags, cta };
     }
-    const title = `TLC Flex Managed Workspace | ${seats} Seats in ${location}`;
-    const caption = `${seats}-seat managed office at ${projectName}, ${location}${priceLabel.trim() ? ` (${priceLabel.trim()})` : ''}. Contact The Leasing Company for workspace terms and availability.`;
+
+    if (targetLanguage === 'hi') {
+      const title = `TLC Flex मैनेज्ड वर्कस्पेस | ${cleanLocation} में ${seats} सीटें`;
+      const caption = `${cleanLocation} स्थित ${cleanProject} में ${seats}-सीट मैनेज्ड ऑफिस${priceSuffix}। शर्तों और उपलब्धता के लिए The Leasing Company से संपर्क करें।`;
+      const hashtags = `#TLCFlex #CoworkingPune #ManagedOffice #${locationTag} #TheLeasingCompany`;
+      const cta = 'आज ही TLC Flex टूर शेड्यूल करें।';
+      return { title, caption, hashtags, cta };
+    }
+    if (targetLanguage === 'mr') {
+      const title = `TLC Flex मॅनेज्ड वर्कस्पेस | ${cleanLocation} मध्ये ${seats} सीट्स`;
+      const caption = `${cleanLocation} येथील ${cleanProject} मध्ये ${seats}-सीट मॅनेज्ड ऑफिस${priceSuffix}. अटी व उपलब्धतेसाठी The Leasing Company शी संपर्क साधा.`;
+      const hashtags = `#TLCFlex #CoworkingPune #ManagedOffice #${locationTag} #TheLeasingCompany`;
+      const cta = 'आजच TLC Flex टूर बुक करा.';
+      return { title, caption, hashtags, cta };
+    }
+
+    const title = `TLC Flex Managed Workspace | ${seats} Seats in ${cleanLocation}`;
+    const caption = `${seats}-seat managed office at ${cleanProject}, ${cleanLocation}${priceSuffix}. Contact The Leasing Company for workspace terms and availability.`;
     const hashtags = `#TLCFlex #CoworkingPune #ManagedOffice #${locationTag} #TheLeasingCompany`;
     const cta = 'Schedule a TLC Flex tour today.';
     return { title, caption, hashtags, cta };
-  }, [mode, projectName, location, assetType, areaSqFt, seats, priceLabel]);
+  }, [mode, targetLanguage, projectName, location, assetType, areaSqFt, seats, priceLabel, selectedPropertyPrivate]);
 
   const templateText = `${generated.title}\n\n${generated.caption}\n\n${generated.cta}\n${generated.hashtags}`;
   const generatedText = aiDraftText ?? templateText;
-  const text = editedText ?? generatedText;
+  const text = scrubMarketingCopy(editedText ?? generatedText, selectedPropertyPrivate);
   const ready = Boolean(
     aiDraftText ||
       editedText?.trim() ||
@@ -252,38 +317,40 @@ export const TlcMarketingGeneratorPanel: React.FC = () => {
         )}
       </div>
 
-      {canUseStaffAi && aiConfigured && (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <select
-            aria-label="AI Draft Language"
-            value={targetLanguage}
-            onChange={(e) => setTargetLanguage(e.target.value as 'en' | 'hi' | 'mr')}
-            className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] px-3 text-xs"
-          >
-            <option value="en">English</option>
-            <option value="hi">Hindi (हिन्दी)</option>
-            <option value="mr">Marathi (मराठी)</option>
-          </select>
-          <button
-            type="button"
-            disabled={aiBusy || !location.trim()}
-            onClick={() => void generateWithGemini()}
-            className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{aiBusy ? 'Generating Draft…' : 'Draft with Gemini'}</span>
-          </button>
-          {(aiDraftText || editedText !== null) && (
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <select
+          aria-label="AI Draft Language"
+          value={targetLanguage}
+          onChange={(e) => { setTargetLanguage(e.target.value as 'en' | 'hi' | 'mr'); setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }}
+          className="min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] px-3 text-xs"
+        >
+          <option value="en">English</option>
+          <option value="hi">Hindi (हिन्दी)</option>
+          <option value="mr">Marathi (मराठी)</option>
+        </select>
+        {canUseStaffAi && aiConfigured && (
+          <>
             <button
               type="button"
-              onClick={() => { setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }}
-              className="min-h-11 px-2 text-[#646D72] dark:text-[#9AA3A8] hover:underline"
+              disabled={aiBusy || !location.trim()}
+              onClick={() => void generateWithGemini()}
+              className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] font-medium disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
             >
-              Revert to Template
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{aiBusy ? 'Generating Draft…' : 'Draft with Gemini'}</span>
             </button>
-          )}
-        </div>
-      )}
+            {(aiDraftText || editedText !== null) && (
+              <button
+                type="button"
+                onClick={() => { setAiDraftText(null); setEditedText(null); setApprovedCopy(''); }}
+                className="min-h-11 px-2 text-[#646D72] dark:text-[#9AA3A8] hover:underline"
+              >
+                Revert to Template
+              </button>
+            )}
+          </>
+        )}
+      </div>
       {aiError && <p role="status" className="text-[#B84514] dark:text-[#F48A5D]">{aiError}</p>}
 
       {ready && (

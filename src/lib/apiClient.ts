@@ -1507,6 +1507,13 @@ export const tlcApi = {
     }>('/api/crm/deals');
   },
 
+  async listMyBrokerDeals() {
+    return apiDataRequest<{
+      deals: import('../types/tlc').CrmDealItem[];
+      summary: { totalDue: number; received: number; outstanding: number; unreconciledDeals: number };
+    }>('/api/crm/deals/mine');
+  },
+
   async createCrmDeal(payload: Record<string, unknown>) {
     return apiRequest<{ deal: import('../types/tlc').CrmDealItem }>('/api/crm/deals', {
       method: 'POST',
@@ -1722,13 +1729,13 @@ export const tlcApi = {
         createdAt: string;
       }>;
       unreadCount: number;
-    }>('/api/notifications');
+    }>('/api/notifications', {}, false);
   },
 
   async markNotificationRead(id: string) {
     return apiRequest<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
       method: 'POST',
-    });
+    }, false);
   },
 
   async listNewProjectRequests() {
@@ -2087,6 +2094,18 @@ export const tlcApi = {
     return apiRequest<{ ok: boolean; profile: Record<string, unknown> }>('/api/auth/profile', {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    });
+  },
+
+  async requestAccountDeletion(reason?: string) {
+    return apiDataRequest<{
+      requestId: string;
+      status: 'Pending Admin Review';
+      requestedAt: string;
+      message: string;
+    }>('/api/auth/deletion-request', {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason ?? '' }),
     });
   },
 

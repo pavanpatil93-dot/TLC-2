@@ -18,6 +18,7 @@ import {
   Printer,
   ShieldAlert,
   ShieldCheck,
+  Video,
 } from 'lucide-react';
 import {
   AreaRateBasis,
@@ -59,6 +60,17 @@ import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail
 interface PropertyDetailPageProps {
   onShareWhatsApp: (property: PropertyItem) => void;
   onEditProperty?: (property: PropertyItem) => void;
+}
+
+function safeHttpsVideoUrl(raw?: string | null): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
@@ -351,6 +363,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
+  const videoWalkthroughUrl = safeHttpsVideoUrl(property.videoUrl);
 
   const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);
   const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, I am interested in ${property.propertyCode} - ${property.projectName || property.propertyType}.\n${canonicalUrl}`)}`;
@@ -709,6 +722,36 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             projectBuildingPhotos={resolvedMedia.projectBuildingPhotos}
             aspectClassName="aspect-[4/3] sm:aspect-[16/9]"
           />
+
+          {videoWalkthroughUrl && (
+            <section
+              aria-label="Property video walkthrough"
+              className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 print:hidden"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-lg bg-[#FFF1EB] dark:bg-[#2B201B] text-[#E96932] flex items-center justify-center shrink-0">
+                  <Video className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#202629] dark:text-[#F5F5F2]">
+                    Recorded Property Video Walkthrough
+                  </div>
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                    Opens external video reference in a new tab without auto-loading third-party embeds.
+                  </div>
+                </div>
+              </div>
+              <a
+                href={videoWalkthroughUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
+              >
+                <span>Watch Video</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+            </section>
+          )}
 
           {/* Interactive Pricing, Rate Per Sq.Ft. & Yield Breakdown */}
           <FinancialYieldBreakdown

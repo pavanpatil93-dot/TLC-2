@@ -1,5 +1,7 @@
 name: TLC mobile Explore acceptance
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'src/screens/ExploreScreen.tsx'

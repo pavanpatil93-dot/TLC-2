@@ -7,6 +7,7 @@ import { OperationalDashboard } from '../components/OperationalDashboard';
 import { BetaIntakeAndFeedbackPanel } from '../components/BetaIntakeAndFeedbackPanel';
 import { DeveloperPartnerPortalPanel } from '../components/DeveloperPartnerPortalPanel';
 import { SuperAdminApprovalsCenter } from '../components/SuperAdminApprovalsCenter';
+import { GrowthInvitationsCard } from '../components/GrowthInvitationsCard';
 import { operationalSessionProvider, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -194,22 +195,6 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
       cancelled = true;
     };
   }, [activeAccount?.id, activeAccount?.role]);
-
-  useEffect(() => {
-    if (activeAccount?.role !== UserRole.DEVELOPER) return;
-    let cancelled = false;
-    tlcApi
-      .getAssignedProjects()
-      .then((res) => {
-        if (!cancelled && res.ok && Array.isArray(res.data?.projects)) {
-          setDevAssignedProjects(res.data.projects);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeAccount?.id, activeAccount?.role, devPortalReloadTick]);
 
   const devAssociatedProjects = useMemo(() => {
     if (!activeAccount || activeAccount.role !== UserRole.DEVELOPER) return [];
@@ -543,32 +528,31 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
 
     return (
       <div className="space-y-3 sm:space-y-6">
-        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
-          <div>
-            <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-              Client Workspace · {activeAccount.company || 'theleasingcompany.in'}
+        <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-4 py-3 sm:px-5 sm:py-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-[#646D72] dark:text-[#9AA3A8]">
+              Client / Investor · {activeAccount.company || 'theleasingcompany.in'}
             </div>
-            <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
-              Welcome back, {activeAccount.name}
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] truncate">
+              {activeAccount.name}
             </h2>
-            <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">Find your next commercial space, compare verified options and keep track of your enquiries and visits.</p>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setRoute('enquiries')}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-2 sm:px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap"
             >
               <Calendar className="w-3.5 h-3.5 text-[#E96932]" />
-              <span>Request Site Visit</span>
+              <span>Site Visits</span>
             </button>
             <button
               type="button"
               onClick={() => setRoute('explore')}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 px-2 sm:px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap shrink-0"
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap"
             >
               <Compass className="w-3.5 h-3.5" />
-              <span>Explore Properties</span>
+              <span>Explore</span>
             </button>
           </div>
         </div>
@@ -592,8 +576,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </button>
           </div>
         )}
-
-        <section aria-label="Client quick actions" className="grid grid-cols-2 sm:grid-cols-4 gap-2">{([{label:"My requirements",route:"matcher",Icon:Compass},{label:"Saved properties",route:"saved",Icon:Bookmark},{label:"Compare properties",route:"compare",Icon:Building2},{label:"Enquiries & visits",route:"enquiries",Icon:Calendar}] as const).map(({label,route,Icon})=><button key={route} type="button" onClick={()=>setRoute(route)} className="flex min-h-12 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold"><Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</section>
+        <section aria-label="Client quick actions" className="grid grid-cols-2 sm:grid-cols-4 gap-2">{([{label:"My requirements",route:"matcher",Icon:Compass},{label:"Saved properties",route:"saved",Icon:Bookmark},{label:"Compare properties",route:"compare",Icon:Building2},{label:"Enquiries & visits",route:"enquiries",Icon:Calendar}] as const).map(({label,route,Icon})=><button key={route} type="button" onClick={()=>setRoute(route)} className="flex min-h-11 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]"><Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</section>
         {/* Recorded activity */}
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
           {[
@@ -808,8 +791,8 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 <h2 className="mt-2 text-lg sm:text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">
                   Welcome to TLC Broker Connect
                 </h2>
-                <p className="mt-1 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">
-                  Built for Pune commercial brokers: explore verified inventory, post listings, match client requirements, collaborate with channel partners, generate marketing content, and track brokerage settlements.
+                <p className="mt-1 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                  Complete your profile to unlock inventory, client matching, and brokerage tracking.
                 </p>
               </div>
               <button
@@ -820,24 +803,6 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               >
                 <X className="w-4 h-4" />
               </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs text-[#444D52] dark:text-[#B4BDC2]">
-              {[
-                'Access commercial property inventory',
-                'Post and manage properties',
-                'Discover matching client requirements',
-                'Receive property sourcing assistance',
-                'Collaborate with other brokers',
-                'Generate professional marketing content',
-                'Manage clients and transactions',
-                'Track brokerage earnings',
-              ].map((benefit) => (
-                <div key={benefit} className="flex items-center gap-2 rounded-lg bg-[#FAF9F6] dark:bg-[#121619] px-2.5 py-2 border border-[#ECE9E3] dark:border-[#252C32]">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#E96932] shrink-0" />
-                  <span>{benefit}</span>
-                </div>
-              ))}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1571,23 +1536,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
                 Welcome, {activeAccount.name}
               </h2>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setRoute('tlc-connect')}
-                className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap"
-              >
-                <Users className="w-3.5 h-3.5 text-[#E96932]" />
-                <span>TLC Connect</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoute('project-admin')}
-                className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap"
-              >
-                <Building2 className="w-3.5 h-3.5 text-[#E96932]" />
-                <span>My Projects</span>
-              </button>
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => startUploadProperty(null)}

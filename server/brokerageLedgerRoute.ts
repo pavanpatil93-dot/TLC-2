@@ -225,7 +225,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
   };
 
   router.get('/deals', safe(async (req: Request, res: Response) => {
-    const principal = requireLedgerAccess(req, res, true);
+    const principal = requireLedgerAccess(req, res, false);
     if (!principal) return;
     let deals = (await deps.store!.listDeals()).map(withCommissionSplit);
     if (principal.isBrokerScoped && principal.userId) {
@@ -235,6 +235,59 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
     }
     const summary = summarizeBrokerageLedger(deals);
     res.json({ deals, summary });
+  }));
+
+  router.get('/deals/mine', safe(async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'private, no-store');
+    const principal = deps.getPrincipal(req);
+    if (!principal) {
+      res.status(401).json({ ok: false, message: 'Authentication required.' });
+      return;
+    }
+    if (
+      principal.tokenVerified !== true ||
+      principal.status !== 'Active' ||
+      !principal.userId?.trim() ||
+      (principal.role !== UserRole.BROKER && !canManageBrokerageLedger(principal))
+    ) {
+      res.status(403).json({ ok: false, message: 'Active verified Broker or staff account required.' });
+      return;
+    }
+    if (!deps.store) {
+      res.status(503).json({
+        ok: false,
+        code: 'LEDGER_DB_REQUIRED',
+        message: 'Persistent PostgreSQL brokerage ledger store is unavailable.',
+      });
+      return;
+    }
+    const userId = principal.userId.trim();
+    const isStaff = canManageBrokerageLedger(principal);
+    const allDeals = (await deps.store.listDeals()).map(withCommissionSplit);
+    const scopedDeals = isStaff
+      ? allDeals
+      : allDeals
+          .filter((d) => d.brokerId === userId || d.coBrokerId === userId)
+          .map((d) => {
+            const { auditHistory: _audit, commissionSplit, ...rest } = d;
+            if (!commissionSplit) return { ...rest, auditHistory: [] };
+            const {
+              externalReferralInr: _ext,
+              tlcNetAfterReferralInr: _net,
+              ...safeSplit
+            } = commissionSplit;
+            return {
+              ...rest,
+              auditHistory: [],
+              commissionSplit: {
+                ...safeSplit,
+                externalReferralInr: 0,
+                tlcNetAfterReferralInr: 0,
+              },
+            };
+          });
+    const summary = summarizeBrokerageLedger(scopedDeals);
+    res.json({ ok: true, data: { deals: scopedDeals, summary } });
   }));
 
   router.post('/deals', safe(async (req: Request, res: Response) => {
