@@ -29,6 +29,7 @@ import { tlcApi, getSessionGeneration } from '../lib/apiClient';
 import { ResponsiveDataList } from './ResponsiveDataList';
 import { ProjectFiveStepEditor } from './ProjectFiveStepEditor';
 import { AdminDeveloperDirectoryPanel } from './AdminDeveloperDirectoryPanel';
+import { DeveloperPartnerPortalPanel } from './DeveloperPartnerPortalPanel';
 import {
   ProjectAuditHistoryModal,
   ProjectDataQualitySidePanel,
@@ -167,6 +168,8 @@ export const AdminProjectManagementWorkspace: React.FC<
   }, [enrichedRows]);
 
   const [activeTab, setActiveTab] = useState<'projects' | 'developers'>('projects');
+  const [devViewTab, setDevViewTab] = useState<'tlc-connect' | 'projects' | 'reconfirm'>('tlc-connect');
+  const [devSelectedProjectId, setDevSelectedProjectId] = useState('');
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [filters, setFilters] = useState<AdminProjectFilters>(DEFAULT_FILTERS);
   const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
@@ -873,6 +876,31 @@ export const AdminProjectManagementWorkspace: React.FC<
         </div>
       )}
 
+      {capabilities.isDeveloperMode && (
+        <div role="tablist" aria-label="Developer workspace tabs" className="flex gap-1.5 overflow-x-auto pb-1">
+          {[
+            { id: 'tlc-connect' as const, label: 'TLC Connect' },
+            { id: 'projects' as const, label: `My Projects (${counts.all})` },
+            { id: 'reconfirm' as const, label: 'Reconfirmation' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              role="tab"
+              type="button"
+              aria-selected={devViewTab === tab.id}
+              onClick={() => setDevViewTab(tab.id)}
+              className={`min-h-10 rounded-lg px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                devViewTab === tab.id
+                  ? 'bg-[#E96932] text-[#121619]'
+                  : 'bg-[#F4F2EE] dark:bg-[#20272C] text-[#525A5F] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {activeTab === 'developers' && !capabilities.isDeveloperMode ? (
         <AdminDeveloperDirectoryPanel
           capabilities={capabilities}
@@ -882,6 +910,23 @@ export const AdminProjectManagementWorkspace: React.FC<
             setActiveTab('projects');
           }}
         />
+      ) : capabilities.isDeveloperMode && devViewTab === 'tlc-connect' ? (
+        <DeveloperPartnerPortalPanel
+          mode="tlc-connect"
+          associatedProjects={workspaceProjects}
+          selectedProjectId={devSelectedProjectId || workspaceProjects[0]?.id || ''}
+          onSelectProject={setDevSelectedProjectId}
+          onOpenEnquiries={() => setRoute('enquiries')}
+        />
+      ) : capabilities.isDeveloperMode && devViewTab === 'reconfirm' ? (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4">
+          <DeveloperPartnerPortalPanel
+            mode="reconfirmation"
+            associatedProjects={workspaceProjects}
+            selectedProjectId={devSelectedProjectId || workspaceProjects[0]?.id || ''}
+            onSelectProject={setDevSelectedProjectId}
+          />
+        </section>
       ) : (
         <>
           {/* Primary governance and health counters */}

@@ -149,6 +149,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [devMonetizationLoading, setDevMonetizationLoading] = useState(false);
   const [devMonetizationError, setDevMonetizationError] = useState<string | null>(null);
   const [devPortalReloadTick, setDevPortalReloadTick] = useState(0);
+  const [devOpsTab, setDevOpsTab] = useState<'poc' | 'claim' | 'reconfirm'>('poc');
 
   const sortedClaimProjects = useMemo(() => {
     const q = claimProjectQuery.trim().toLowerCase();
@@ -1439,20 +1440,593 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
     const figuresReady = ownListingSummaryStatus==='ready';
     const liveKnown = figuresReady && ownerListings.every(p=>p.isLive!==null);
 
+    if (activeAccount.role === UserRole.DEVELOPER) {
+      const enquiriesSlotNode =
+        roleEnquiries.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[#DCD8D0] dark:border-[#2F373D] p-5 text-center space-y-2">
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              No recorded project or TLC-routed enquiries yet.
+            </p>
+            <button
+              type="button"
+              onClick={() => setRoute('enquiries')}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs font-semibold hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+            >
+              <span>Open Enquiries</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+              {roleEnquiries.slice(0, 5).map((enq) => (
+                <div key={enq.id} className="px-3.5 py-2.5 space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
+                      {enq.projectName}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D] whitespace-nowrap shrink-0">
+                      {enq.status}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                    {enq.kind} · {enq.requesterRole}
+                    {enq.preferredDate ? ` · ${enq.preferredDate}` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setRoute('enquiries')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
+            >
+              <span>View all {roleEnquiries.length} enquiries</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+
+      return (
+        <div className="space-y-4 sm:space-y-5">
+          {/* Compact Developer Header */}
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium uppercase tracking-wide text-[#646D72] dark:text-[#9AA3A8]">
+                Developer Workspace{activeAccount.company ? ` · ${activeAccount.company}` : ''}
+              </div>
+              <h2 className="mt-0.5 text-xl sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] truncate">
+                Welcome, {activeAccount.name}
+              </h2>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRoute('project-admin')}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] text-xs font-semibold whitespace-nowrap"
+              >
+                <Building2 className="w-3.5 h-3.5 text-[#E96932]" />
+                <span>My Projects</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => startUploadProperty(null)}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 px-3.5 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Post Unit Stock</span>
+              </button>
+            </div>
+          </div>
+
+          {activeAccount.status === 'Pending Approval' && (
+            <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-[#2A2112] dark:text-[#FCD34D]">
+              Your Developer account is pending TLC Admin verification. You can prepare drafts and submit project claims while verification completes.
+            </p>
+          )}
+
+          {!activeAccount.company && (
+            <form
+              className="rounded-xl border border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-[#FAF9F6] dark:bg-[#121619] p-3.5 flex flex-col sm:flex-row sm:items-center gap-2.5 text-xs"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const cleaned = devCompanyInput.trim();
+                if (cleaned.length < 2 || devCompanyBusy) return;
+                setDevCompanyBusy(true);
+                setDevCompanyFeedback(null);
+                const res = await updateOwnProfile({ company: cleaned });
+                setDevCompanyBusy(false);
+                setDevCompanyFeedback({
+                  type: res.ok ? 'ok' : 'err',
+                  text: res.ok ? 'Company name saved.' : res.message,
+                });
+              }}
+            >
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] whitespace-nowrap">
+                Add company name:
+              </span>
+              <input
+                type="text"
+                aria-label="Developer company name"
+                placeholder="Developer / Company name"
+                value={devCompanyInput}
+                onChange={(e) => setDevCompanyInput(e.target.value)}
+                className="min-h-10 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                required
+              />
+              <button
+                type="submit"
+                disabled={devCompanyBusy || devCompanyInput.trim().length < 2}
+                className="min-h-10 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] disabled:opacity-60"
+              >
+                {devCompanyBusy ? 'Saving...' : 'Save Company'}
+              </button>
+              {devCompanyFeedback && (
+                <span
+                  role={devCompanyFeedback.type === 'err' ? 'alert' : 'status'}
+                  className={devCompanyFeedback.type === 'err' ? 'text-[#B91C1C] dark:text-[#FCA5A5]' : 'text-[#166534] dark:text-[#86EFAC]'}
+                >
+                  {devCompanyFeedback.text}
+                </span>
+              )}
+            </form>
+          )}
+
+          {/* 4 Focused KPIs */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            {[
+              { label: 'My Projects', value: devAssociatedProjects.length, sub: 'Associated buildings', action: () => setRoute('project-admin') },
+              { label: 'Unit Stock', value: figuresReady ? ownerListings.length : '—', sub: liveKnown ? `${liveCount} live` : 'Syncing status', action: () => setRoute('my-listings') },
+              { label: 'Enquiries', value: roleEnquiries.length, sub: `${visits} site visit(s)`, action: () => setRoute('enquiries') },
+              { label: 'Free Lead Quota', value: devMonetizationLoading ? '…' : devMonetization ? devMonetization.freeLeadsRemaining.toLocaleString('en-IN') : '—', sub: devMonetization ? `of ${devMonetization.freeLeadThreshold.toLocaleString('en-IN')} free` : 'Up to 10,000 free', action: () => setRoute('enquiries') },
+            ].map((stat) => (
+              <button
+                key={stat.label}
+                type="button"
+                onClick={stat.action}
+                className="text-left rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3.5 hover:border-[#E96932]/60 transition-colors"
+              >
+                <div className="text-[11px] font-medium text-[#646D72] dark:text-[#9AA3A8]">{stat.label}</div>
+                <div className="mt-1 text-2xl font-bold font-mono-num tabular-nums text-[#202629] dark:text-[#F5F5F2]">
+                  {stat.value}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">{stat.sub}</div>
+              </button>
+            ))}
+          </div>
+
+          {(devClaimsError || devMonetizationError) && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-[#2A2112] dark:text-[#FCD34D]">
+              <span>{devClaimsError || devMonetizationError}</span>
+              <button
+                type="button"
+                onClick={() => setDevPortalReloadTick((t) => t + 1)}
+                className="min-h-9 rounded-lg border border-current px-3 font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* Primary Feature: TLC Connect */}
+          <DeveloperPartnerPortalPanel
+            mode="tlc-connect"
+            associatedProjects={devAssociatedProjects}
+            selectedProjectId={selectedDevProjectId}
+            enquiriesCount={roleEnquiries.length}
+            enquiriesSlot={enquiriesSlotNode}
+            onOpenEnquiries={() => setRoute('enquiries')}
+            onSelectProject={setSelectedDevProjectId}
+          />
+
+          {/* Compact Tabbed Project Operations (POC, Claim, Reconfirmation) */}
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[#ECE9E3] dark:border-[#252C32]">
+              <h3 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                Project Operations
+              </h3>
+              <div role="tablist" aria-label="Project operations" className="flex gap-1.5 overflow-x-auto">
+                {[
+                  { id: 'poc' as const, label: 'POC Management' },
+                  { id: 'claim' as const, label: 'Project Claim' },
+                  { id: 'reconfirm' as const, label: 'Reconfirmation' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    type="button"
+                    aria-selected={devOpsTab === tab.id}
+                    onClick={() => setDevOpsTab(tab.id)}
+                    className={`min-h-9 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                      devOpsTab === tab.id
+                        ? 'bg-[#202629] text-white dark:bg-[#F5F5F2] dark:text-[#121619]'
+                        : 'bg-[#F4F2EE] dark:bg-[#20272C] text-[#525A5F] dark:text-[#9AA3A8] hover:text-[#202629] dark:hover:text-[#F5F5F2]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 space-y-3">
+              {devOpsTab === 'poc' && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                      Project POCs &amp; Sourcing Managers
+                    </span>
+                    {devAssociatedProjects.length > 0 && (
+                      <select
+                        aria-label="Select project for POC management"
+                        value={selectedDevProjectId}
+                        onChange={(e) => setSelectedDevProjectId(e.target.value)}
+                        className="min-h-9 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
+                      >
+                        {devAssociatedProjects.map((proj) => (
+                          <option key={proj.id} value={proj.id}>
+                            {proj.officialName} ({proj.locality})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  {devAssociatedProjects.length === 0 && (
+                    <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                      No verified commercial projects are linked yet. Use the <strong>Project Claim</strong> tab to request association.
+                    </p>
+                  )}
+
+                  {devPocSoldOut && (
+                    <div className="rounded-lg border border-[#F5C2AA] bg-[#FFF1EB] px-3 py-2 text-xs text-[#B84514]">
+                      This project is marked <strong>Sold Out</strong>. Leasing and resale enquiries route to TLC; Sourcing manager assignment is disabled.
+                    </div>
+                  )}
+                  {devPocMessage && (
+                    <div role="status" className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]">
+                      {devPocMessage}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!selectedDevProjectId || !pocName.trim() || !pocPhone.trim()) return;
+                      if (devPocSoldOut && pocRole === 'Sourcing manager') {
+                        setDevPocMessage('Sold-out projects route to TLC. Select Sales or Director.');
+                        return;
+                      }
+                      const nextContacts = [
+                        ...devPocs,
+                        { id: `poc_${Date.now()}`, name: pocName.trim(), role: pocRole, phone: pocPhone.trim(), email: pocEmail.trim() || undefined },
+                      ];
+                      setDevPocBusy(true);
+                      setDevPocMessage(null);
+                      const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
+                        expectedRevision: devPocRevision,
+                        contacts: nextContacts,
+                      });
+                      setDevPocBusy(false);
+                      if (res.ok && res.data) {
+                        setDevPocs(res.data.contacts);
+                        setDevPocRevision(res.data.revision);
+                        setPocName('');
+                        setPocPhone('');
+                        setPocEmail('');
+                        setDevPocMessage('Project contacts saved.');
+                      } else {
+                        setDevPocMessage(res.message || 'Could not save project contact.');
+                      }
+                    }}
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2"
+                  >
+                    <input
+                      type="text"
+                      placeholder="Contact Name *"
+                      value={pocName}
+                      onChange={(e) => setPocName(e.target.value)}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                    <select
+                      value={pocRole}
+                      onChange={(e) => setPocRole(e.target.value as 'Sourcing manager' | 'Sales' | 'Director')}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
+                    >
+                      <option value="Sourcing manager" disabled={devPocSoldOut}>Sourcing manager</option>
+                      <option value="Sales">Sales</option>
+                      <option value="Director">Director</option>
+                    </select>
+                    <input
+                      type="tel"
+                      placeholder="10-digit Mobile *"
+                      value={pocPhone}
+                      onChange={(e) => setPocPhone(e.target.value)}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                    <input
+                      type="email"
+                      placeholder="Email (optional)"
+                      value={pocEmail}
+                      onChange={(e) => setPocEmail(e.target.value)}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={devPocBusy || !selectedDevProjectId}
+                      className="min-h-10 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 text-xs font-semibold text-[#121619] disabled:opacity-50"
+                    >
+                      {devPocBusy ? 'Saving...' : 'Add POC'}
+                    </button>
+                  </form>
+
+                  {devPocs.length > 0 && (
+                    <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+                      {devPocs.map((poc) => (
+                        <div key={poc.id} className="px-3 py-2 text-xs space-y-2">
+                          {editingPocId === poc.id ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                              <input
+                                type="text"
+                                value={editPocName}
+                                onChange={(e) => setEditPocName(e.target.value)}
+                                className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
+                              />
+                              <select
+                                value={editPocRole}
+                                onChange={(e) => setEditPocRole(e.target.value as 'Sourcing manager' | 'Sales' | 'Director')}
+                                className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs bg-white dark:bg-[#171C20]"
+                              >
+                                <option value="Sourcing manager" disabled={devPocSoldOut}>Sourcing manager</option>
+                                <option value="Sales">Sales</option>
+                                <option value="Director">Director</option>
+                              </select>
+                              <input
+                                type="tel"
+                                value={editPocPhone}
+                                onChange={(e) => setEditPocPhone(e.target.value)}
+                                className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
+                              />
+                              <input
+                                type="email"
+                                value={editPocEmail}
+                                onChange={(e) => setEditPocEmail(e.target.value)}
+                                className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
+                              />
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  disabled={devPocBusy}
+                                  onClick={async () => {
+                                    if (!selectedDevProjectId || !editPocName.trim() || !editPocPhone.trim()) return;
+                                    const nextContacts = devPocs.map((p) =>
+                                      p.id === poc.id
+                                        ? { ...p, name: editPocName.trim(), role: editPocRole, phone: editPocPhone.trim(), email: editPocEmail.trim() || undefined }
+                                        : p,
+                                    );
+                                    setDevPocBusy(true);
+                                    const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
+                                      expectedRevision: devPocRevision,
+                                      contacts: nextContacts,
+                                    });
+                                    setDevPocBusy(false);
+                                    if (res.ok && res.data) {
+                                      setDevPocs(res.data.contacts);
+                                      setDevPocRevision(res.data.revision);
+                                      setEditingPocId(null);
+                                      setDevPocMessage('Contact updated.');
+                                    } else {
+                                      setDevPocMessage(res.message || 'Could not update contact.');
+                                    }
+                                  }}
+                                  className="rounded bg-[#E96932] px-2.5 py-1 text-[#121619] font-semibold"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPocId(null)}
+                                  className="rounded border border-[#DCD8D0] px-2.5 py-1 text-[#202629] dark:text-[#F5F5F2]"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{poc.name}</span>
+                                <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {poc.role} · {poc.phone}{poc.email ? ` · ${poc.email}` : ''}</span>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingPocId(poc.id);
+                                    setEditPocName(poc.name);
+                                    setEditPocRole(poc.role);
+                                    setEditPocPhone(poc.phone);
+                                    setEditPocEmail(poc.email || '');
+                                  }}
+                                  className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:underline"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={devPocBusy}
+                                  onClick={async () => {
+                                    if (!selectedDevProjectId) return;
+                                    const nextContacts = devPocs.filter((p) => p.id !== poc.id);
+                                    setDevPocBusy(true);
+                                    const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
+                                      expectedRevision: devPocRevision,
+                                      contacts: nextContacts,
+                                    });
+                                    setDevPocBusy(false);
+                                    if (res.ok && res.data) {
+                                      setDevPocs(res.data.contacts);
+                                      setDevPocRevision(res.data.revision);
+                                      setDevPocMessage('Contact removed.');
+                                    } else {
+                                      setDevPocMessage(res.message || 'Could not remove contact.');
+                                    }
+                                  }}
+                                  className="text-xs font-semibold text-[#B84514] hover:underline"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {devOpsTab === 'claim' && (
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                    Project Claim &amp; Correction Requests
+                  </div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const targetProjectId = claimProjectId || sortedClaimProjects[0]?.id;
+                      if (!targetProjectId || !claimNote.trim()) {
+                        setDevClaimMessage('Select a commercial project and enter a verification note.');
+                        return;
+                      }
+                      const proj = projects.find((p) => p.id === targetProjectId);
+                      setClaimBusy(true);
+                      setDevClaimMessage(null);
+                      try {
+                        const res = await tlcApi.createDeveloperClaim({
+                          projectId: targetProjectId,
+                          projectName: proj?.officialName,
+                          type: claimType,
+                          note: claimNote.trim(),
+                        });
+                        if (res.ok && res.data?.claim) {
+                          setDevClaims((prev) => [res.data!.claim, ...prev]);
+                          setClaimNote('');
+                          setDevClaimMessage('Request submitted for TLC Admin verification.');
+                        } else {
+                          setDevClaimMessage(res.message || 'Could not submit project request. Please try again.');
+                        }
+                      } catch {
+                        setDevClaimMessage('Network error while submitting request. Please retry.');
+                      } finally {
+                        setClaimBusy(false);
+                      }
+                    }}
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2"
+                  >
+                    <input
+                      type="search"
+                      aria-label="Filter projects for claim or correction"
+                      placeholder="Filter projects..."
+                      value={claimProjectQuery}
+                      onChange={(e) => setClaimProjectQuery(e.target.value)}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
+                    />
+                    <select
+                      aria-label="Select project for claim or correction"
+                      value={claimProjectId || sortedClaimProjects[0]?.id || ''}
+                      onChange={(e) => setClaimProjectId(e.target.value)}
+                      disabled={projects.length === 0}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] disabled:opacity-60"
+                    >
+                      {projects.length === 0 ? (
+                        <option value="">Projects loading…</option>
+                      ) : sortedClaimProjects.length === 0 ? (
+                        <option value="">No matching commercial projects</option>
+                      ) : (
+                        sortedClaimProjects.map((proj) => (
+                          <option key={proj.id} value={proj.id}>
+                            {proj.officialName} ({proj.locality})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <select
+                      value={claimType}
+                      onChange={(e) => setClaimType(e.target.value as 'Claim' | 'Correction')}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                    >
+                      <option value="Claim">Claim Project Association</option>
+                      <option value="Correction">Request Data Correction</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Verification or correction note *"
+                      value={claimNote}
+                      onChange={(e) => setClaimNote(e.target.value)}
+                      className="min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={claimBusy || projects.length === 0}
+                      className="min-h-10 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-3 text-xs font-semibold text-[#121619] disabled:opacity-50"
+                    >
+                      {claimBusy ? 'Submitting...' : 'Submit Request'}
+                    </button>
+                  </form>
+                  {devClaimMessage && (
+                    <div role="status" className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]">
+                      {devClaimMessage}
+                    </div>
+                  )}
+                  {devClaimsLoading ? (
+                    <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Loading project claims…</p>
+                  ) : devClaims.length > 0 ? (
+                    <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34]">
+                      {devClaims.slice(0, 5).map((claim) => (
+                        <div key={claim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                          <div>
+                            <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{claim.projectName}</span>
+                            <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {claim.type} · {claim.note}</span>
+                          </div>
+                          <span className="rounded-full bg-[#FFF1EB] px-2 py-0.5 text-[11px] font-semibold text-[#B84514]">
+                            {claim.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : !devClaimsError ? (
+                    <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">No claim or correction requests submitted yet.</p>
+                  ) : null}
+                </div>
+              )}
+
+              {devOpsTab === 'reconfirm' && (
+                <DeveloperPartnerPortalPanel
+                  mode="reconfirmation"
+                  associatedProjects={devAssociatedProjects}
+                  selectedProjectId={selectedDevProjectId}
+                  onSelectProject={setSelectedDevProjectId}
+                />
+              )}
+            </div>
+          </section>
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-3 sm:space-y-6">
         <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-5 space-y-3">
           <div>
             <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-              {activeAccount.role === UserRole.DEVELOPER ? 'Developer Workspace' : 'Owner Workspace'} · {activeAccount.company || activeAccount.role}
+              Owner Workspace · {activeAccount.company || activeAccount.role}
             </div>
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">
               Welcome, {activeAccount.name}
             </h2>
             <p className="mt-1 text-sm text-[#646D72] dark:text-[#9AA3A8]">
-              {activeAccount.role === UserRole.DEVELOPER
-                ? 'Manage your commercial projects, project POCs, unit stock and TLC-routed enquiries in one workspace.'
-                : 'Post your commercial properties, update availability and follow the enquiries on your listings. TLC reviews submissions before publication.'}
+              Post your commercial properties, update availability and follow the enquiries on your listings. TLC reviews submissions before publication.
             </p>
             {activeAccount.status === 'Pending Approval' && (
               <p role="status" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-[#2A2112] dark:text-[#FCD34D]">
@@ -1637,507 +2211,6 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             )}
           </section>
         </div>
-      {activeAccount.role === UserRole.DEVELOPER && (
-        <section className="rounded-xl border border-[#E6E3DD] bg-white p-3 sm:p-5 space-y-4 dark:bg-[#171C20] dark:border-[#272E34]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">Developer Portal — My Projects &amp; Enquiries</h2>
-              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
-                Manage verified commercial projects, multiple POCs, sourcing managers, and TLC-routed enquiries. Sold-out project leasing/resale enquiries route to TLC.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setRoute('project-admin')}
-                className="min-h-11 rounded-lg bg-[#E8622A] px-3.5 text-xs font-semibold text-white hover:bg-[#D45520]"
-              >
-                My Projects
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoute('enquiries')}
-                className="min-h-11 rounded-lg border border-[#DCD8D0] px-3.5 text-xs font-semibold text-[#202629] hover:bg-[#F8F7F4] dark:border-[#2F373D] dark:text-[#F5F5F2] dark:hover:bg-[#20272C]"
-              >
-                Project Enquiries ({roleEnquiries.length})
-              </button>
-            </div>
-          </div>
-
-          {(devClaimsError || devMonetizationError) && (
-            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-[#2A2112] dark:text-[#FCD34D]">
-              <span>{devClaimsError || devMonetizationError}</span>
-              <button
-                type="button"
-                onClick={() => setDevPortalReloadTick((t) => t + 1)}
-                className="min-h-10 rounded-lg border border-current px-3 font-semibold"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
-              <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Associated Projects</div>
-              <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">{devAssociatedProjects.length}</div>
-            </div>
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
-              <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Active Enquiries</div>
-              <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">{roleEnquiries.length}</div>
-            </div>
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
-              <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Claim &amp; Correction Requests</div>
-              <div className="text-lg font-bold text-[#202629] dark:text-[#F5F5F2]">
-                {devClaimsLoading ? '…' : devClaimsError ? '—' : devClaims.length}
-              </div>
-            </div>
-            <div className="rounded-lg border border-[#ECE9E3] bg-[#FBF9F5] dark:border-[#272E34] dark:bg-[#242B30] p-3">
-              <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">Free Lead Quota</div>
-              <div className="text-sm font-bold text-[#15803D] dark:text-[#4ADE80]">
-                {devMonetizationLoading
-                  ? 'Loading…'
-                  : devMonetization
-                    ? `${devMonetization.freeLeadsRemaining.toLocaleString('en-IN')} / ${devMonetization.freeLeadThreshold.toLocaleString('en-IN')}`
-                    : 'Unavailable'}
-              </div>
-              <div className="text-[10px] text-[#646D72] dark:text-[#9AA3A8]">Free until 10,000 unique leads</div>
-            </div>
-          </div>
-
-          {devAssociatedProjects.length > 0 ? (
-            <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD] dark:divide-[#252C32] dark:border-[#272E34]">
-              {devAssociatedProjects.slice(0, 6).map((proj) => (
-                <div key={proj.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
-                  <div>
-                    <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{proj.officialName}</span>
-                    <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {proj.locality}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${proj.developerStockStatus === 'Sold Out' ? 'bg-[#FFF1EB] text-[#B84514]' : 'bg-[#F0FDF4] text-[#15803D]'}`}>
-                      {proj.developerStockStatus === 'Sold Out' ? 'Sold Out · TLC Routing' : proj.developerStockStatus || 'Active'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDevProjectId(proj.id)}
-                      className={`font-semibold hover:underline ${selectedDevProjectId === proj.id ? 'text-[#202629] dark:text-[#F5F5F2]' : 'text-[#B84514] dark:text-[#F48A5D]'}`}
-                    >
-                      {selectedDevProjectId === proj.id ? 'Selected' : 'Manage POCs'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRoute('projects')}
-                      className="font-semibold text-[#646D72] dark:text-[#9AA3A8] hover:underline"
-                    >
-                      Directory →
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-[#DCD8D0] bg-[#FAF9F6] p-4 space-y-2 text-xs dark:border-[#2F373D] dark:bg-[#121619]">
-              <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Get started with your Developer Portal</div>
-              <p className="text-[#646D72] dark:text-[#9AA3A8]">
-                No verified commercial projects are linked to this account yet. Complete these steps to activate project management:
-              </p>
-              <ol className="list-decimal list-inside space-y-1 text-[#444D52] dark:text-[#B4BDC2]">
-                {!activeAccount.company && (
-                  <li className="space-y-2">
-                    <span>Add your developer company name so TLC Administration can verify your profile.</span>
-                    <form
-                      className="flex flex-col sm:flex-row gap-2 pt-1"
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const cleaned = devCompanyInput.trim();
-                        if (cleaned.length < 2 || devCompanyBusy) return;
-                        setDevCompanyBusy(true);
-                        setDevCompanyFeedback(null);
-                        const res = await updateOwnProfile({ company: cleaned });
-                        setDevCompanyBusy(false);
-                        setDevCompanyFeedback({
-                          type: res.ok ? 'ok' : 'err',
-                          text: res.ok ? 'Company name saved.' : res.message,
-                        });
-                      }}
-                    >
-                      <input
-                        type="text"
-                        aria-label="Developer company name"
-                        placeholder="Developer / Company name"
-                        value={devCompanyInput}
-                        onChange={(e) => setDevCompanyInput(e.target.value)}
-                        className="min-h-11 flex-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 text-base sm:text-sm text-[#202629] dark:text-[#F5F5F2]"
-                        required
-                      />
-                      <button
-                        type="submit"
-                        disabled={devCompanyBusy || devCompanyInput.trim().length < 2}
-                        className="min-h-11 rounded-lg bg-[#E96932] hover:bg-[#D85A24] px-4 text-xs font-semibold text-[#121619] disabled:opacity-60"
-                      >
-                        {devCompanyBusy ? 'Saving...' : 'Save Company'}
-                      </button>
-                    </form>
-                    {devCompanyFeedback && (
-                      <div
-                        role={devCompanyFeedback.type === 'err' ? 'alert' : 'status'}
-                        className={devCompanyFeedback.type === 'err' ? 'text-[#B91C1C] dark:text-[#FCA5A5]' : 'text-[#166534] dark:text-[#86EFAC]'}
-                      >
-                        {devCompanyFeedback.text}
-                      </div>
-                    )}
-                  </li>
-                )}
-                <li>Submit a <strong>Project Claim</strong> below to link your official commercial projects.</li>
-                <li>Once linked, add Sales, Director, or Sourcing Manager POCs and publish unit stock.</li>
-              </ol>
-            </div>
-          )}
-
-          <div className="border-t border-[#ECE9E3] pt-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-[#202629] dark:text-[#F5F5F2]">Project POCs &amp; Sourcing Managers</h3>
-              {devAssociatedProjects.length > 0 && (
-                <select
-                  aria-label="Select project for POC management"
-                  value={selectedDevProjectId}
-                  onChange={(e) => setSelectedDevProjectId(e.target.value)}
-                  className="min-h-9 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
-                >
-                  {devAssociatedProjects.map((proj) => (
-                    <option key={proj.id} value={proj.id}>
-                      {proj.officialName} ({proj.locality})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {devPocSoldOut && (
-              <div className="rounded-lg border border-[#F5C2AA] bg-[#FFF1EB] px-3 py-2 text-xs text-[#B84514]">
-                This project is marked <strong>Sold Out</strong>. Leasing and resale enquiries route to TLC; Sourcing manager assignment is disabled.
-              </div>
-            )}
-            {devPocMessage && (
-              <div className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629] dark:text-[#F5F5F2]">
-                {devPocMessage}
-              </div>
-            )}
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!selectedDevProjectId || !pocName.trim() || !pocPhone.trim()) return;
-                if (devPocSoldOut && pocRole === 'Sourcing manager') {
-                  setDevPocMessage('Sold-out projects route to TLC. Select Sales or Director.');
-                  return;
-                }
-                const nextContacts = [
-                  ...devPocs,
-                  { id: `poc_${Date.now()}`, name: pocName.trim(), role: pocRole, phone: pocPhone.trim(), email: pocEmail.trim() || undefined },
-                ];
-                setDevPocBusy(true);
-                setDevPocMessage(null);
-                const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
-                  expectedRevision: devPocRevision,
-                  contacts: nextContacts,
-                });
-                setDevPocBusy(false);
-                if (res.ok && res.data) {
-                  setDevPocs(res.data.contacts);
-                  setDevPocRevision(res.data.revision);
-                  setPocName('');
-                  setPocPhone('');
-                  setPocEmail('');
-                  setDevPocMessage('Project contacts saved.');
-                } else {
-                  setDevPocMessage(res.message || 'Could not save project contact.');
-                }
-              }}
-              className="grid grid-cols-1 sm:grid-cols-5 gap-2"
-            >
-              <input
-                type="text"
-                placeholder="Contact Name *"
-                value={pocName}
-                onChange={(e) => setPocName(e.target.value)}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
-              />
-              <select
-                value={pocRole}
-                onChange={(e) => setPocRole(e.target.value as 'Sourcing manager' | 'Sales' | 'Director')}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-2.5 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
-              >
-                <option value="Sourcing manager" disabled={devPocSoldOut}>Sourcing manager</option>
-                <option value="Sales">Sales</option>
-                <option value="Director">Director</option>
-              </select>
-              <input
-                type="tel"
-                placeholder="10-digit Mobile *"
-                value={pocPhone}
-                onChange={(e) => setPocPhone(e.target.value)}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
-              />
-              <input
-                type="email"
-                placeholder="Email (optional)"
-                value={pocEmail}
-                onChange={(e) => setPocEmail(e.target.value)}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629] dark:text-[#F5F5F2]"
-              />
-              <button
-                type="submit"
-                disabled={devPocBusy || !selectedDevProjectId}
-                className="min-h-10 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
-              >
-                {devPocBusy ? 'Saving...' : 'Add & Save POC'}
-              </button>
-            </form>
-
-            {devPocs.length > 0 && (
-              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD]">
-                {devPocs.map((poc) => (
-                  <div key={poc.id} className="px-3 py-2 text-xs space-y-2">
-                    {editingPocId === poc.id ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                        <input
-                          type="text"
-                          value={editPocName}
-                          onChange={(e) => setEditPocName(e.target.value)}
-                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
-                        />
-                        <select
-                          value={editPocRole}
-                          onChange={(e) => setEditPocRole(e.target.value as 'Sourcing manager' | 'Sales' | 'Director')}
-                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs bg-white dark:bg-[#171C20]"
-                        >
-                          <option value="Sourcing manager" disabled={devPocSoldOut}>Sourcing manager</option>
-                          <option value="Sales">Sales</option>
-                          <option value="Director">Director</option>
-                        </select>
-                        <input
-                          type="tel"
-                          value={editPocPhone}
-                          onChange={(e) => setEditPocPhone(e.target.value)}
-                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
-                        />
-                        <input
-                          type="email"
-                          value={editPocEmail}
-                          onChange={(e) => setEditPocEmail(e.target.value)}
-                          className="min-h-9 rounded border border-[#DCD8D0] px-2 text-xs"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            disabled={devPocBusy}
-                            onClick={async () => {
-                              if (!selectedDevProjectId || !editPocName.trim() || !editPocPhone.trim()) return;
-                              const nextContacts = devPocs.map((p) =>
-                                p.id === poc.id
-                                  ? { ...p, name: editPocName.trim(), role: editPocRole, phone: editPocPhone.trim(), email: editPocEmail.trim() || undefined }
-                                  : p,
-                              );
-                              setDevPocBusy(true);
-                              const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
-                                expectedRevision: devPocRevision,
-                                contacts: nextContacts,
-                              });
-                              setDevPocBusy(false);
-                              if (res.ok && res.data) {
-                                setDevPocs(res.data.contacts);
-                                setDevPocRevision(res.data.revision);
-                                setEditingPocId(null);
-                                setDevPocMessage('Contact updated.');
-                              } else {
-                                setDevPocMessage(res.message || 'Could not update contact.');
-                              }
-                            }}
-                            className="rounded bg-[#E8622A] px-2.5 py-1 text-white font-semibold"
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingPocId(null)}
-                            className="rounded border border-[#DCD8D0] px-2.5 py-1 text-[#202629] dark:text-[#F5F5F2]"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{poc.name}</span>
-                          <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {poc.role} · {poc.phone}{poc.email ? ` · ${poc.email}` : ''}</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingPocId(poc.id);
-                              setEditPocName(poc.name);
-                              setEditPocRole(poc.role);
-                              setEditPocPhone(poc.phone);
-                              setEditPocEmail(poc.email || '');
-                            }}
-                            className="text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:underline"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            disabled={devPocBusy}
-                            onClick={async () => {
-                              if (!selectedDevProjectId) return;
-                              const nextContacts = devPocs.filter((p) => p.id !== poc.id);
-                              setDevPocBusy(true);
-                              const res = await tlcApi.saveDeveloperProjectContacts(selectedDevProjectId, {
-                                expectedRevision: devPocRevision,
-                                contacts: nextContacts,
-                              });
-                              setDevPocBusy(false);
-                              if (res.ok && res.data) {
-                                setDevPocs(res.data.contacts);
-                                setDevPocRevision(res.data.revision);
-                                setDevPocMessage('Contact removed.');
-                              } else {
-                                setDevPocMessage(res.message || 'Could not remove contact.');
-                              }
-                            }}
-                            className="text-xs font-semibold text-[#B84514] hover:underline"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-[#ECE9E3] dark:border-[#252C32] pt-4 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-[#202629] dark:text-[#F5F5F2]">Project Claim &amp; Correction Requests</h3>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const targetProjectId = claimProjectId || sortedClaimProjects[0]?.id;
-                if (!targetProjectId || !claimNote.trim()) {
-                  setDevClaimMessage('Select a commercial project and enter a verification note.');
-                  return;
-                }
-                const proj = projects.find((p) => p.id === targetProjectId);
-                setClaimBusy(true);
-                setDevClaimMessage(null);
-                try {
-                  const res = await tlcApi.createDeveloperClaim({
-                    projectId: targetProjectId,
-                    projectName: proj?.officialName,
-                    type: claimType,
-                    note: claimNote.trim(),
-                  });
-                  if (res.ok && res.data?.claim) {
-                    setDevClaims((prev) => [res.data!.claim, ...prev]);
-                    setClaimNote('');
-                    setDevClaimMessage('Request submitted for TLC Admin verification.');
-                  } else {
-                    setDevClaimMessage(res.message || 'Could not submit project request. Please try again.');
-                  }
-                } catch {
-                  setDevClaimMessage('Network error while submitting request. Please retry.');
-                } finally {
-                  setClaimBusy(false);
-                }
-              }}
-              className="grid grid-cols-1 sm:grid-cols-5 gap-2"
-            >
-              <input
-                type="search"
-                aria-label="Filter projects for claim or correction"
-                placeholder="Filter projects..."
-                value={claimProjectQuery}
-                onChange={(e) => setClaimProjectQuery(e.target.value)}
-                className="min-h-10 rounded-lg border border-[#DCD8D0] px-3 text-xs text-[#202629] dark:text-[#F5F5F2] bg-white dark:bg-[#171C20]"
-              />
-              <select
-                aria-label="Select project for claim or correction"
-                value={claimProjectId || sortedClaimProjects[0]?.id || ''}
-                onChange={(e) => setClaimProjectId(e.target.value)}
-                disabled={projects.length === 0}
-                className="min-h-11 rounded-lg border border-[#DCD8D0] bg-white px-2.5 text-xs text-[#202629] disabled:opacity-60 dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]"
-              >
-                {projects.length === 0 ? (
-                  <option value="">Projects loading…</option>
-                ) : sortedClaimProjects.length === 0 ? (
-                  <option value="">No matching commercial projects</option>
-                ) : (
-                  sortedClaimProjects.map((proj) => (
-                    <option key={proj.id} value={proj.id}>
-                      {proj.officialName} ({proj.locality})
-                    </option>
-                  ))
-                )}
-              </select>
-              <select
-                value={claimType}
-                onChange={(e) => setClaimType(e.target.value as 'Claim' | 'Correction')}
-                className="min-h-11 rounded-lg border border-[#DCD8D0] bg-white px-2.5 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]"
-              >
-                <option value="Claim">Claim Project Association</option>
-                <option value="Correction">Request Data Correction</option>
-              </select>
-              <input
-                type="text"
-                placeholder="Verification or correction note *"
-                value={claimNote}
-                onChange={(e) => setClaimNote(e.target.value)}
-                className="min-h-11 rounded-lg border border-[#DCD8D0] bg-white px-3 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]"
-              />
-              <button
-                type="submit"
-                disabled={claimBusy || projects.length === 0}
-                className="min-h-11 rounded-lg bg-[#E8622A] px-3 text-xs font-semibold text-white hover:bg-[#D45520] disabled:opacity-50"
-              >
-                {claimBusy ? 'Submitting...' : 'Submit Request'}
-              </button>
-            </form>
-            {devClaimMessage && (
-              <div role="status" className="rounded-lg border border-[#DCD8D0] bg-[#F8F7F4] px-3 py-2 text-xs text-[#202629] dark:border-[#2F373D] dark:bg-[#121619] dark:text-[#F5F5F2]">
-                {devClaimMessage}
-              </div>
-            )}
-            {devClaimsLoading ? (
-              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Loading project claims…</p>
-            ) : devClaims.length > 0 ? (
-              <div className="divide-y divide-[#ECE9E3] rounded-lg border border-[#E6E3DD] dark:divide-[#252C32] dark:border-[#272E34]">
-                {devClaims.slice(0, 5).map((claim) => (
-                  <div key={claim.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-                    <div>
-                      <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">{claim.projectName}</span>
-                      <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {claim.type} · {claim.note}</span>
-                    </div>
-                    <span className="rounded-full bg-[#FFF1EB] px-2 py-0.5 text-[11px] font-semibold text-[#B84514]">
-                      {claim.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : !devClaimsError ? (
-              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">No claim or correction requests submitted yet.</p>
-            ) : null}
-          </div>
-
-          <DeveloperPartnerPortalPanel
-            associatedProjects={devAssociatedProjects}
-            selectedProjectId={selectedDevProjectId}
-          />
-        </section>
-      )}
-
       </div>
     );
   }
