@@ -1,5 +1,14 @@
 # TLC DEV03 Execution Log
 
+## Run: `TLC-DEV03-P005` (`TLC-PARALLEL-BETA-P005`) — 2026-12-24 IST
+
+- **Baseline `origin/main` SHA:** `7620873` (`PR #287`)
+- **Consolidated Branch:** `dev03/tlc-dev03-p005-consolidated-20261224`
+- **Reconciled PRs:** Reconciled `PR #285` (`9ba8973`: `P0-06` 50 free listings, `P0-07` verification evidence, `P1-01` Basic/Pro memberships & approve-only credits, `R-01` residential RBAC) and `PR #288` (`4d59c78`: `P1-03` >90% developer readiness + 30-day reconfirmation, `P1-04` CP offers, empanelment & client registration terms) cleanly onto `origin/main` (`7620873`), and registered `20261224010000_developer_partner_hub.sql` (`order: 16`) in `ADDITIVE_MIGRATION_MANIFEST` (`server/db.ts`).
+- **Private Residential Exchange Foundation (`server/residentialExchangeRoute.ts`, `server/app.ts`, `tests/dev03-p005-residential-and-auth-e2e.test.ts`):** Mounted `/api/residential-exchange` behind `createResidentialExchangeMiddleware` (`401`/`403` fail-closed, `X-Robots-Tag: noindex, nofollow, noarchive`, `isHistoricalObservation: true` & `confirmedAvailable: false` on aggregates, private residential requirements exchange).
+
+---
+
 ## Run: `DEV03-20261223T2250Z` (`TLC-DEV03-P007`) — 2026-12-24 04:20–04:36 IST
 
 - **Baseline `origin/main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224` — consolidated `DEV03-P006` `B-07`, `P1-02` Connector ledger, `R-01` Residential RBAC, and `/api/health` `releaseCommit`)

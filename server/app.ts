@@ -15,6 +15,11 @@ import { createWhatsAppCommRouter, createInMemoryWhatsAppCommStore } from './wha
 import { createPostgresWhatsAppCommStore } from './whatsappCommPostgres.js';
 import { createBrokerCollaborationRouter, createInMemoryBrokerCollaborationStore } from './brokerCollaborationRoute.js';
 import { createPostgresBrokerCollaborationStore } from './brokerCollaborationPostgres.js';
+import {
+  createInMemoryResidentialExchangeStore,
+  createPostgresResidentialExchangeStore,
+  createResidentialExchangeRouter,
+} from './residentialExchangeRoute.js';
 import { evaluateBrokerListingQuota, isCountableActiveBrokerListing } from './brokerQuota.js';
 import {
   applyBrokerMembershipDecision,
@@ -5711,6 +5716,59 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         ok: false,
         code: 'BROKER_COLLAB_DB_REQUIRED',
         message: 'Persistent PostgreSQL broker collaboration store is required in production.',
+      });
+    });
+  }
+
+  const residentialExchangeStore = crmPgPool
+    ? createPostgresResidentialExchangeStore(crmPgPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemoryResidentialExchangeStore();
+
+  if (residentialExchangeStore) {
+    app.use(
+      '/api/residential-exchange',
+      createResidentialExchangeRouter({
+        store: residentialExchangeStore,
+        resolveProfile: async (principal) => {
+          if (principal.role === UserRole.BROKER) {
+            const brokers = await db.listBrokerProfiles();
+            const match = brokers.find((b) => b.claimedByAccountId === principal.id);
+            if (!match) return null;
+            return {
+              verificationStatus: match.verificationStatus,
+              accessStatus: match.accessStatus === 'Active' ? 'Active' : match.accessStatus,
+            };
+          }
+          if (principal.role === UserRole.DEVELOPER) {
+            const devs = db.listDevelopers ? await db.listDevelopers() : [];
+            const match = devs.find(
+              (d) =>
+                d.archiveStatus !== 'Archived' &&
+                Array.isArray(d.authorizedReps) &&
+                d.authorizedReps.some(
+                  (rep) =>
+                    Boolean(principal.email && rep.email?.toLowerCase() === principal.email.toLowerCase()),
+                ),
+            );
+            if (!match) return null;
+            return {
+              verificationStatus: match.verificationStatus === 'Verified' ? 'Verified' : 'Pending Verification',
+              accessStatus: principal.status === 'Active' ? 'Active' : 'Suspended',
+            };
+          }
+          return null;
+        },
+      }),
+    );
+  } else {
+    app.use('/api/residential-exchange', (_req, res) => {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      res.status(503).json({
+        ok: false,
+        code: 'RESIDENTIAL_EXCHANGE_DB_REQUIRED',
+        message: 'Persistent PostgreSQL residential exchange store is required in production.',
       });
     });
   }
