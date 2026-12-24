@@ -306,3 +306,49 @@
 2. **Render Production Deploy & Live Smoke (`www.theleasingcompany.in`):** Live site is still serving pre-`3eba86e` bundle (`5d3f7d2`); once operator promotes `main` + `P008` on Render, verify live homepage, `/projects` (`Gera Imperium Alpha`), `/developers`, `/properties` (split map + Q025 filters), `/flex`, `/services`, `/compare`, `/saved`, and PWA installability (`75% -> 100%`).
 3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits rights-cleared commercial video seed (`Q033`).
 4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+
+---
+
+## Run `TLC-DEV02-P009` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P009-20261224`
+- **Base `main` SHA:** `3eba86e` (`Merge pull request #283`, including `PR #279` `527f3ed` and `PR #281` `e32c07a`)
+- **Branch:** `dev02/tlc-dev02-p008-20261224` (PR `#284`, continuing from `cfa6130`)
+- **Status:** Fixed PR `#284`'s `DEV1 Segment05 Detail Acceptance` (`scripts/test-public-pagination.mts`) CI failure by deduplicating `ExploreScreen` card rendering into `renderPropertyCards`, surfaced active collapsed Q025 filter count on `More filters (N)`, fixed `FlexCoworkingScreen` Meeting Room/Managed Office matching + added micro-market filter and seating comparison row, and added `Print / Brochure` with `print:hidden` chrome on `PropertyDetailPage`.
+
+### Completed Work
+1. **Fixed PR `#284` CI Failure & Surfaced Collapsed Filter Count (`src/screens/ExploreScreen.tsx`):**
+   - Extracted shared `renderPropertyCards(gridClassName)` for `viewMode === 'geography'` split-list and `viewMode === 'grid'`, removing duplicated `<PropertyCard />` JSX and restoring `(screen.match(/displayedProperties\.map/g) ?? []).length === 2` so `scripts/test-public-pagination.mts` (`DEV1 Segment05 Detail Acceptance`) passes (`63/63`).
+   - Added `advancedPublicFiltersCount` badge on the public `More filters (N)` toggle when any Q025 advanced filter (budget, area, built-up PSF, project, grade, workstations, yield, availability) is active.
+2. **Fixed Flex Coworking Filters & Comparison Capacity (`src/screens/FlexCoworkingScreen.tsx`):**
+   - Added micro-market location `<select>` (`All Pune Micro-Markets` derived from verified `liveFlexSpaces`), wired into `Reset Filters`.
+   - Fixed `Meeting Room` (`p.conferenceRooms > 0`) and `Managed Office` (`managed office/workspace`, `plug & play`, `furnished`) matching so verified listings are not dropped by narrow literal text checks.
+   - Added `Seating & Rooms` row (workstations, cabins, meeting rooms) to the side-by-side workspace comparison table.
+3. **Branded Property Brochure Print Support (`src/screens/PropertyDetailPage.tsx`):**
+   - Added `Print / Brochure` button (`window.print()`) and `print:hidden` classes on the top action bar and sticky mobile contact bar, keeping the staff vault excluded for non-staff viewers (`Q023`).
+4. **Regression Coverage (`tests/dev02-p009.test.ts`, `package.json`):**
+   - Added `tests/dev02-p009.test.ts` and wired it into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Code Edit)
+- `npx.cmd tsx scripts/test-public-pagination.mts`: **63/63 assertions passed** (`0` failures).
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 74/74, `test:ai` 41/41, `test:dev-handoff` 49/49, `tsc --noEmit`, `vite build` 1746 modules in 9.12s): **198/198 passed**, `0` failures.
+- Extended suites (`tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/gia-backend.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`): **155/155 passed**, `0` failures.
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): not runnable locally in Windows sandbox; verified via GitHub Actions on PR `#284`.
+
+### Segment-Wise Status (`TLC-DEV02-P009`)
+| Segment / Area | Baseline (`P008`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (print chrome & filter indicator) | `P007` merged (`527f3ed`/`3eba86e`); `P008`+`P009` awaiting PR `#284` merge & Render live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier (`test-public-pagination` fixed + `More filters (N)`) | Split-map `renderPropertyCards` fixes `detail` CI (`63/63`); awaiting PR `#284` merge & live smoke (`100%`) |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (`Print / Brochure`) | Added Q023 branded print/PDF brochure button with `print:hidden` chrome; awaiting PR `#284` merge & live smoke (`100%`) |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier (PWA 72/72 pass) | All 9 mobile checks passed on `cfa6130`; awaiting final PR `#284` CI + physical-device install check |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on rights-cleared commercial video seed (`Q033`) + Render deploy |
+| 14 Flex Coworking | 75% | 75% | +0% tier (micro-market filter, Meeting/Managed matching, seating comparison) | Fixed matching gaps & added location filter + seating comparison row; awaiting PR `#284` merge & live smoke (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 50% | 50% | +0% tier | Split list/map & ~500m pins ready on PR `#284`; P3 transit/heatmap layers pending; awaiting PR `#284` merge (`75%`) |
+| 20 Services Marketplace | 75% | 75% | +0% tier | `track-managed-offices` (`15` CRM tracks) ready on PR `#284`; awaiting PR `#284` merge & live smoke (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Verify PR `#284` 19/19 Green CI & Merge via DEV5/DEV6:** Confirm `detail` (`DEV1 Segment05 Detail Acceptance`) and all 18 other checks pass on `TLC-DEV02-P009` head, then merge PR `#284` cleanly into `main`. Close superseded open PR `#217` (`dev2/auto-cycle`).
+2. **Render Production Deploy & Live Smoke (`www.theleasingcompany.in`):** After operator promotes `main` + PR `#284` on Render, verify live homepage, `/projects`, `/developers`, `/properties`, `/flex`, `/services`, `/compare`, `/saved`, and PWA installability (`75% -> 100%`).
+3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits rights-cleared commercial video seed (`Q033`).
+4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.

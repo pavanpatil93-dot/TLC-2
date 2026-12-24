@@ -15,6 +15,7 @@ import {
   GitCompare,
   MapPin,
   Phone,
+  Printer,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
@@ -366,7 +367,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   return (
     <div className={`max-w-6xl mx-auto space-y-3 sm:space-y-5${!isStaff ? ' pb-24 lg:pb-0' : ''}`}>
       {/* Top Navigation & Share Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 print:hidden">
         <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 text-xs sm:w-auto sm:gap-2">
           <button
             type="button"
@@ -432,6 +433,14 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
           >
             {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copiedLink ? 'Link Copied' : 'Copy link'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print / Brochure</span>
           </button>
           <button
             type="button"
@@ -754,7 +763,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
       {!isStaff && (
         <div
           aria-label="Sticky mobile property actions"
-          className="fixed inset-x-0 bottom-16 z-30 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur-xs px-2.5 py-2 lg:hidden"
+          className="fixed inset-x-0 bottom-16 z-30 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur-xs px-2.5 py-2 lg:hidden print:hidden"
         >
           <div className="max-w-lg mx-auto grid grid-cols-3 gap-1.5">
             <a

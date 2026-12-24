@@ -454,8 +454,36 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   };
 
   const primaryLocationValue = filter.locations.length === 1 ? filter.locations[0] : '';
+  const advancedPublicFiltersCount =
+    (filter.maxBudget !== null ? 1 : 0) +
+    (filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null ? 1 : 0) +
+    (selectedProject !== 'All' ? 1 : 0) +
+    (maxBuiltUpPsf !== null ? 1 : 0) +
+    (buildingGradeFilter !== 'All' ? 1 : 0) +
+    (minWorkstations !== null ? 1 : 0) +
+    (minYieldPercent !== null ? 1 : 0) +
+    (availabilityMode !== 'All' ? 1 : 0);
 
   const chip = (selected:boolean) => `min-h-11 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932] ${selected?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#E6E3DD] dark:border-[#343D44] hover:border-[#E96932]'}`;
+  const renderPropertyCards = (gridClassName: string) => (
+    <div className={gridClassName}>
+      {displayedProperties.map((p) => (
+        <PropertyCard
+          key={p.id}
+          property={p}
+          areaBasis={AreaRateBasis.BUILT_UP}
+          isCompared={compareIds.includes(p.id)}
+          isShortlisted={shortlistIds.includes(p.id)}
+          revealPhones={canRevealPhones}
+          onOpenDetail={() => onOpenProperty(p)}
+          onToggleCompare={() => toggleCompare(p.id)}
+          onToggleShortlist={() => toggleShortlist(p.id)}
+          onToggleFavorite={() => toggleFavorite(p.id)}
+          onShareWhatsApp={() => onShareProperties([p])}
+        />
+      ))}
+    </div>
+  );
   const advancedStaffFiltersActive = filter.verificationFilter !== 'All Active' || filter.tab !== 'All';
   return (
     <div className="space-y-3.5">
@@ -510,7 +538,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <span id="explore-top-locations" className="text-xs font-semibold shrink-0">Top locations</span>
               <div className="flex flex-wrap items-center justify-end gap-1.5">
-                <button type="button" aria-expanded={filtersExpanded} aria-controls="explore-advanced-filters" className={chip(filtersExpanded)+' inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap'} onClick={()=>setFiltersExpanded(v=>!v)}><Filter className="w-4 h-4 shrink-0"/>More filters</button>
+                <button type="button" aria-expanded={filtersExpanded} aria-controls="explore-advanced-filters" className={chip(filtersExpanded || advancedPublicFiltersCount > 0)+' inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap'} onClick={()=>setFiltersExpanded(v=>!v)}><Filter className="w-4 h-4 shrink-0"/>More filters{advancedPublicFiltersCount > 0 ? ` (${advancedPublicFiltersCount})` : ''}</button>
                 <button type="button" className="min-h-11 px-2 text-xs sm:text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E96932]" onClick={resetAllPublicFilters}>Clear all</button>
               </div>
             </div>
@@ -1101,23 +1129,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             ) : (
               <>
                 <PublicPagination label="Map split search results" {...publicPage} onPage={publicPage.setPage} />
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-3">
-                  {displayedProperties.map((p) => (
-                    <PropertyCard
-                      key={p.id}
-                      property={p}
-                      areaBasis={AreaRateBasis.BUILT_UP}
-                      isCompared={compareIds.includes(p.id)}
-                      isShortlisted={shortlistIds.includes(p.id)}
-                      revealPhones={canRevealPhones}
-                      onOpenDetail={() => onOpenProperty(p)}
-                      onToggleCompare={() => toggleCompare(p.id)}
-                      onToggleShortlist={() => toggleShortlist(p.id)}
-                      onToggleFavorite={() => toggleFavorite(p.id)}
-                      onShareWhatsApp={() => onShareProperties([p])}
-                    />
-                  ))}
-                </div>
+                {renderPropertyCards('grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-3')}
               </>
             )}
           </div>
@@ -1173,23 +1185,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           </div>
         )
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-5">
-          {displayedProperties.map((p) => (
-            <PropertyCard
-              key={p.id}
-              property={p}
-              areaBasis={AreaRateBasis.BUILT_UP}
-              isCompared={compareIds.includes(p.id)}
-              isShortlisted={shortlistIds.includes(p.id)}
-              revealPhones={canRevealPhones}
-              onOpenDetail={() => onOpenProperty(p)}
-              onToggleCompare={() => toggleCompare(p.id)}
-              onToggleShortlist={() => toggleShortlist(p.id)}
-              onToggleFavorite={() => toggleFavorite(p.id)}
-              onShareWhatsApp={() => onShareProperties([p])}
-            />
-          ))}
-        </div>
+        renderPropertyCards('grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-5')
       ) : canSearchPrivate ? (
         <ul aria-label="Super Admin inventory" className="divide-y divide-[#E6E3DD] rounded-xl border border-[#E6E3DD] bg-white dark:divide-[#343D44] dark:border-[#343D44] dark:bg-[#171C20]">
           {filteredProperties.map(p => {
