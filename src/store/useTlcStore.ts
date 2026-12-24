@@ -1624,10 +1624,19 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
     const pendingTarget = pendingRouteRef.current;
     pendingRouteRef.current = null;
+    const inviteRedirectExplore =
+      typeof window !== 'undefined' &&
+      nextAcc.role === UserRole.BROKER &&
+      (() => {
+        const sp = new URLSearchParams(window.location.search);
+        return sp.get('redirect') === 'explore' || sp.get('inviteRole') === 'broker';
+      })();
     const targetRoute =
       pendingTarget && canAccessRoute(nextAcc.role, pendingTarget)
         ? pendingTarget
-        : getDefaultRouteForRole(nextAcc.role);
+        : inviteRedirectExplore
+          ? 'explore'
+          : getDefaultRouteForRole(nextAcc.role);
     setPortalViewRaw(isInternalStaffRole(nextAcc.role) ? 'admin' : 'public');
     setRouteRaw(targetRoute);
     setAuthModalOpen(false);

@@ -7,6 +7,7 @@ import { OperationalDashboard } from '../components/OperationalDashboard';
 import { BetaIntakeAndFeedbackPanel } from '../components/BetaIntakeAndFeedbackPanel';
 import { DeveloperPartnerPortalPanel } from '../components/DeveloperPartnerPortalPanel';
 import { SuperAdminApprovalsCenter } from '../components/SuperAdminApprovalsCenter';
+import { GrowthInvitationsCard } from '../components/GrowthInvitationsCard';
 import { operationalSessionProvider, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
