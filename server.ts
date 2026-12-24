@@ -18,7 +18,7 @@ async function startServer() {
       appType: 'spa',
     });
 
-    app.get(['/property/:slug', '/properties/:slug', '/projects/:slug'], async (req, res, next) => {
+    app.get(['/property/:slug', '/properties/:slug', '/projects/:slug', '/commercial/:slug'], async (req, res, next) => {
       try {
         const indexPath = path.resolve(__dirname, 'index.html');
         if (!fs.existsSync(indexPath)) {
