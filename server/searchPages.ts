@@ -38,9 +38,8 @@ export async function sitemap(db: TlcDataRepository) {
     lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
   }));
 
-  const slugMap = buildProjectSlugMap(allProjects);
   const eligibleProjects = allProjects.filter(isProjectSeoEligible).map(p => ({
-    path: '/projects/' + encodeURIComponent(slugMap.get(p.id) || p.id),
+    path: '/projects/' + encodeURIComponent(p.id),
     lastmod: formatLastMod(p.updatedAt),
   }));
 

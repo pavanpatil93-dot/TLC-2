@@ -440,7 +440,7 @@ export async function buildOgMetadataForRoutePath(
       const resolved = resolveProjectBySlugOrId(publicProjects, slugOrId);
       if (resolved) {
         const prj = resolved.project;
-        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(resolved.canonicalSlug)}`;
+        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
         const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
         const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
         const cleanName = scrubPublicPlaceholder(prj.officialName);

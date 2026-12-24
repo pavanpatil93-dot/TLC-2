@@ -278,6 +278,7 @@ export function renderLocalSeoHtml(baseHtml: string, data: LocalSeoPageData): st
     `<nav aria-label="Breadcrumb"><a href="/">Home</a> / <a href="/properties">Commercial Properties</a> / <span>${escapeHtmlAttr(data.h1)}</span></nav>` +
     `<h1>${escapeHtmlAttr(data.h1)}</h1>` +
     `<p><strong>${data.availableCount}</strong> verified commercial listing(s) available${data.psfRangeLabel ? ` · Verified asking range: <strong>${escapeHtmlAttr(data.psfRangeLabel)}</strong> (n=${data.psfSampleSize})` : ''}.</p>` +
+    `<p><a href="/properties" style="display:inline-block;padding:10px 16px;background:#FF6B00;color:#fff;border-radius:8px;text-decoration:none;font-weight:600;">Submit Requirement / Enquire with TLC</a></p>` +
     `<section>${cardsHtml}</section>` +
     `<section><h2>Market Overview</h2><p>${escapeHtmlAttr(data.overview)}</p></section>` +
     relatedProjectsHtml +

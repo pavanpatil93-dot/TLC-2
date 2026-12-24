@@ -149,7 +149,7 @@ test('T-006: Sitemap excludes residential, archived, unapproved properties and p
   assert.ok(!xml.includes('tlc-resi-2'));
   assert.ok(!xml.includes('tlc-arch-2'));
   assert.ok(!xml.includes('tlc-pend-2'));
-  assert.ok(xml.includes('/projects/eon-free-zone-kharadi'));
+  assert.ok(xml.includes('/projects/PRJ-PUB-1'));
   assert.ok(!xml.includes('PRJ-RESI-2'));
   assert.ok(!xml.includes('TLC-PRJ-DRAFT-2'));
 });

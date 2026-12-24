@@ -182,7 +182,7 @@ test('empty valid locality page returns noindex, follow and is excluded from sit
   const xml = await sitemap(mockDb);
   assert.ok(xml.includes('/commercial/office-for-lease-in-kharadi-pune'));
   assert.ok(!xml.includes('/commercial/showroom-for-sale-in-mundhwa-pune'));
-  assert.ok(xml.includes('/projects/gera-imperium-alpha-kharadi'));
+  assert.ok(xml.includes('/projects/prj-cp-0197'));
   assert.ok(!xml.includes('prj-thin-01'));
   assert.ok(!xml.includes('prj-resi-01'));
   assert.ok(!xml.includes('tlc-kh-arch'));
@@ -239,7 +239,7 @@ test('raw HTTP server test verifies 200 SSR, 404 invalid route, and 308 legacy r
     const rId = await fetch(`http://127.0.0.1:${port}/projects/prj-cp-0197`, { redirect: 'manual' });
     assert.equal(rId.status, 200);
     const idBody = await rId.text();
-    assert.ok(idBody.includes('https://www.theleasingcompany.in/projects/gera-imperium-alpha-kharadi'));
+    assert.ok(idBody.includes('https://www.theleasingcompany.in/projects/prj-cp-0197'));
   } finally {
     server.close();
   }
