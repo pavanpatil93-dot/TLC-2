@@ -48,6 +48,7 @@ import { getListingsForAccount } from '../screens/RoleDashboardScreen';
 import { TlcLogo } from './TlcLogo';
 import { InstallAppButton } from './InstallAppButton';
 import { OfflineNotice } from './OfflineNotice';
+import { makePublicSearchSnapshot, serializePublicSearch } from '../utils/publicSearchUrl';
 
 interface NavItem {
   id: AppRoute;
@@ -841,8 +842,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             >
               {([
                 { id: 'dashboard' as AppRoute, label: 'Home', active: route === 'dashboard', click: () => handleNav('dashboard') },
-                { id: 'explore' as AppRoute, label: 'Lease', active: route === 'explore' && (filter.tab === InventoryTab.OFFICE_LEASE || filter.tab === InventoryTab.SHOP_LEASE || filter.tab === 'All'), click: () => { resetFilter(); setFilter((f) => ({ ...f, portfolio: 'Commercial', tab: InventoryTab.OFFICE_LEASE })); handleNav('explore'); } },
-                { id: 'explore' as AppRoute, label: 'Buy', active: route === 'explore' && (filter.tab === InventoryTab.OFFICE_OUTRIGHT || filter.tab === InventoryTab.SHOP_OUTRIGHT || filter.tab === InventoryTab.PRE_LEASED), click: () => { resetFilter(); setFilter((f) => ({ ...f, portfolio: 'Commercial', tab: InventoryTab.OFFICE_OUTRIGHT })); handleNav('explore'); } },
+                { id: 'explore' as AppRoute, label: 'Lease', active: route === 'explore' && (filter.tab === InventoryTab.OFFICE_LEASE || filter.tab === InventoryTab.SHOP_LEASE || filter.tab === 'All'), click: () => { resetFilter(); setFilter((f) => ({ ...f, portfolio: 'Commercial', tab: 'All' })); handleNav('explore'); if (typeof window !== 'undefined') { const hash = serializePublicSearch(makePublicSearchSnapshot({ tab: 'All' }, 'All', 'Lease')); window.history.replaceState(null, '', hash ? `#${hash}` : window.location.pathname + window.location.search); } } },
+                { id: 'explore' as AppRoute, label: 'Buy', active: route === 'explore' && (filter.tab === InventoryTab.OFFICE_OUTRIGHT || filter.tab === InventoryTab.SHOP_OUTRIGHT || filter.tab === InventoryTab.PRE_LEASED), click: () => { resetFilter(); setFilter((f) => ({ ...f, portfolio: 'Commercial', tab: 'All' })); handleNav('explore'); if (typeof window !== 'undefined') { const hash = serializePublicSearch(makePublicSearchSnapshot({ tab: 'All' }, 'All', 'Sale')); window.history.replaceState(null, '', hash ? `#${hash}` : window.location.pathname + window.location.search); } } },
                 { id: 'projects' as AppRoute, label: 'Projects', active: route === 'projects' || route === 'project-detail', click: () => handleNav('projects') },
                 { id: 'flex' as AppRoute, label: 'Coworking', active: route === 'flex', click: () => handleNav('flex') },
               ]).filter((item) => canAccessRoute(activeAccount.role, item.id)).map((item) => (
