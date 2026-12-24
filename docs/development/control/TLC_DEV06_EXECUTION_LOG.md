@@ -207,3 +207,17 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
   - **PR #299 (`b3ffdc1`, 18/18 CI PASS):** Consolidated integration of **PR #297** (DEV05 Flex/Shorts/Services), **PR #295** (DEV03 `#285` + `#288` + Private Residential Exchange + migration #16 `20261224010000_developer_partner_hub.sql`), **PR #294** (`TLC-SEO-LOCAL-P001`), **PR #291** (`DEV04-P009`), and **PR #233** (public-surface leak tests).
 * **Progress:** 21-segment engineering completion `72.6%` → **`75.0%`** (`+2.4 pp`; all 21 segments at `75%`); Residential workstream `25%` → **`50%`** (`+25.0 pp`).
 * **Render Readiness:** **READY FOR RENDER MANUAL DEPLOY** of `b3ffdc1` (apply additive RLS migration #16 `20261224010000_developer_partner_hub.sql` on Supabase `cphnghmxnylcmpusmnvl` before or alongside deploy).
+
+---
+
+## DEV06-20261224T0601Z — Task #257: PR #232 (`dev06/control-ledger`) P0 Consolidated Recovery Sync & Gate Verification
+
+* **Prompt:** `TLC-DEV06-AUTO` · **IST:** `2026-12-24 11:31 IST` (before 19:00 IST; daily founder report skipped)
+* **Locks:** `agent-dev06` & `task-257` acquired (`DEV06-20261224T0601Z`), `health-check` cycle verified, no stale locks; posted `HEALTH` on `#270`.
+* **Task #257 (`status:ready` → `status:done`):**
+  - Pre-merge state: PR `#232` (`de20831`) already had 9/9 green checks (including `TLC P0 consolidated recovery` run `51515043699` at `05:09Z`), but was diverged behind `main` (`cc36996` merge base).
+  - Non-force merged `origin/main` (`85ac8f9`, including PR `#301` integrating PRs `#300` & `#298` merged at `06:02:14Z`) into `dev06/control-ledger` → **`b5ffeba2b92ba0aef405dc37b7ac9275c14a73cf`** (0 conflicts; diff vs `origin/main` strictly the 7 files under `docs/development/control/`).
+  - **PR `#232` CI on `b5ffeba`:** **9/9 PASS** — `TLC P0 consolidated recovery` (`p0`, run `51523033908`, 38s, includes `tests/release-http-gate.test.mjs`), `CRM Android Build Check` (`51523033975`, 8s), `DEV1 Segment05 Detail Acceptance` (`51523033945`, 34s), `GIA Backend Regression` (`51523033949`, 10s), `Inventory Publication Regression` (`51523034006`, 2m4s), `Public lookup PostgreSQL parity` (`51523034007`, 33s), `TLC V2 Production Build & TypeCheck` (`51523033937`, 50s), `Vercel` (`SUCCESS`), `Vercel Preview Comments` (`SUCCESS`).
+  - **Main `85ac8f9` push checks:** `CRM Android Build Check` (`51522876700`) & `TLC V2 Production Build & TypeCheck` (`51522876735`) both `SUCCESS`.
+* **Live production check:** Read-only `GET https://www.theleasingcompany.in/api/health` blocked by VM egress DNS (`curl: (6) Could not resolve host: www.theleasingcompany.in`).
+* **Next queue observed (not touched this bounded run):** `#268` (P1 `owner:dev06` `status:ready` — add P0 + key mobile acceptance to `push:main`), open PR `#302` (`dev01/tlc-dev01-p011-20261224` @ `a4d9341`), review-stage tasks `#260`, `#261`, `#264`, `#265`, `#266`, `#267`, and founder decisions `#269`.
