@@ -1,0 +1,60 @@
+﻿{
+  "schema_version": 1,
+  "controller": "TLC-DEV06-AUTO",
+  "spec_version": "TLC-CONNECT-MASTER-V1.1",
+  "master_cycle": "TLC-PARALLEL-BETA-P005",
+  "cycle": {
+    "status": "idle",
+    "run_id": null,
+    "started_at": null,
+    "expires_at": null,
+    "last_completed_run_id": "DEV06-20261224T0507Z-FINAL-P005",
+    "last_completed_at": "2026-12-24T05:08:00Z",
+    "last_fingerprint": "live=3eba86e|main=b3ffdc1|merged=296,299(233,291,294,295,297)|migrations=16|residential=50%",
+    "overnight_launch_completed": true,
+    "overnight_stop_deadline_ist": "2026-12-24T07:30:00+05:30",
+    "mode_of_last_run": "TLC-DEV06-FINAL-RELEASE-P005 (integrated #233, #291, #294, #295, #297 on #296 via PR #299 -> b3ffdc1; 18/18 CI PASS)"
+  },
+  "baseline": {
+    "master_founder_baseline_percent": 58.3,
+    "previous_ledger_reported_percent": 85.7,
+    "strict_audit_21_segment_percent": 72.6,
+    "current_overall_percent": 75.0,
+    "production_functional_readiness_percent": 68.0,
+    "residential_workstream_percent": 50.0,
+    "delta_pp_this_cycle": 2.4,
+    "source": "Strict 0/25/50/75/100 evidence scale across 21 segments (21x75 = 1575/21 = 75.0% engineering completion; awaiting Render deploy of b3ffdc1 for 100% live acceptance)"
+  },
+  "active_manual_executions": [
+    {"prompt_id": "TLC-DEV01-P005", "agent": "DEV01", "status": "active-manual", "skip_scheduled_auto": true, "scope": "Property/project persistence, DB schema/validation, inventory reconciliation (171 queue), media governance, Super Admin"},
+    {"prompt_id": "TLC-DEV02-P005", "agent": "DEV02", "status": "active-manual", "skip_scheduled_auto": true, "scope": "Property/project upload/edit UI, reusable forms, mobile UX, public discovery"},
+    {"prompt_id": "TLC-DEV03-P005", "agent": "DEV03", "status": "active-manual", "skip_scheduled_auto": true, "scope": "Auth/RBAC, Broker & Developer Connect (#285/#288), CRM/visits/ledger, Residential RBAC"},
+    {"prompt_id": "TLC-DEV04-P005", "agent": "DEV04", "status": "active-manual", "skip_scheduled_auto": true, "scope": "Technical Local SEO (#294), AI Smart Post, Market Intelligence, Marketing & Calculators (#291)"},
+    {"prompt_id": "TLC-DEV05-P005", "agent": "DEV05", "status": "active-manual", "skip_scheduled_auto": true, "scope": "TLC Flex, Managed Offices, TLC Shorts, Commercial Services"}
+  ],
+  "shared_file_reservations": [
+    {"file": "server/app.ts", "integration_owner": "DEV06", "rule": "Route registration only; agents add isolated router modules and minimal mount lines; DEV06 resolves conflicts sequentially"},
+    {"file": "package.json", "integration_owner": "DEV06", "rule": "Append test scripts only; no dependency changes without DEV06 review"},
+    {"file": "server/db.ts", "integration_owner": "DEV01", "rule": "DEV01 owns DB schema/manifest contracts"},
+    {"file": "server/projections.ts", "integration_owner": "DEV01 + DEV03", "rule": "Public-safe projection contract; DEV04 consumes read-only for SEO/AI"},
+    {"file": "server/roles.ts", "integration_owner": "DEV03", "rule": "DEV03 owns RBAC/authorization contracts"},
+    {"file": "src/types/tlc.ts", "integration_owner": "DEV01 + DEV03", "rule": "Additive fields only; never break existing serialized shapes"},
+    {"file": "src/lib/apiClient.ts", "integration_owner": "DEV06", "rule": "All nested-envelope routes must use apiDataRequest<T>()"},
+    {"file": "src/store/useTlcStore.ts", "integration_owner": "DEV02 + DEV06", "rule": "Additive actions/state only; rebase before PR"},
+    {"file": "supabase/migrations/*", "integration_owner": "DEV01 + DEV06", "rule": "Unique timestamp prefixes, additive idempotent SQL, RLS + REVOKE ALL mandatory"}
+  ],
+  "protected_branches": [
+    {
+      "pattern": "development/tlc-auth-001",
+      "reason": "PR #221 auth work; frozen pending founder decision vs merged PR #234.",
+      "owner": "founder decision",
+      "allowed_by_others": "read-only"
+    }
+  ],
+  "superseded_prs": [
+    {"pr": 223, "superseded_by": 292, "status": "merged-successor", "note": "Property Form V2 merged in PR #292 (2756203)"},
+    {"pr": 282, "superseded_by": 287, "status": "merged-successor", "note": "DEV01-P007 reconciled & merged in PR #287 (7620873)"},
+    {"pr": 286, "superseded_by": 291, "status": "open-successor", "note": "DEV04-P007 folded into PR #291"},
+    {"pr": 289, "superseded_by": 291, "status": "open-successor", "note": "DEV04-P008 folded into PR #291"}
+  ]
+}
