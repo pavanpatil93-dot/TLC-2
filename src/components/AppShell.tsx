@@ -333,16 +333,16 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
 
       case 'admin': {
         const primaryAdminItems: NavItem[] = [
-          { id: 'role-dashboard', label: 'Admin Dashboard', icon: LayoutDashboard },
+          { id: 'role-dashboard', label: 'Overview', icon: LayoutDashboard },
           { id: 'explore', label: 'Inventory', icon: Compass },
           { id: 'project-admin', label: 'Projects', icon: Building2 },
           {
             id: 'enquiries',
-            label: 'Enquiries',
+            label: 'CRM & Operations',
             icon: MessageSquare,
             badge: roleEnquiryCount || undefined,
           },
-          { id: 'settings', label: 'Users & Access', icon: Settings },
+          { id: 'settings', label: 'Administration', icon: Settings },
         ];
         const secondaryAdminItems: NavItem[] = [
           {
