@@ -106,8 +106,8 @@ export interface PublicSearchEntry {
 }
 const compactSearch = (value: string) => value.replace(/\s+/g, '');
 
-export function buildPublicSearchIndex(rows: readonly PropertyItem[], canonicalLocation: SearchNormalizer, canonicalProject: SearchNormalizer): PublicSearchEntry[] {
-  return rows.filter(isPublicDiscoveryRow).map(property => {
+export function buildPublicSearchIndex(rows: readonly PropertyItem[], canonicalLocation: SearchNormalizer, canonicalProject: SearchNormalizer, options: { includeLandOrPlot?: boolean } = {}): PublicSearchEntry[] {
+  return rows.filter(p => isPublicDiscoveryRowForView(p, options)).map(property => {
     const identity = [...new Set([property.projectName, property.location, canonicalLocation(property.location), canonicalProject(property.projectName)].map(normalizeSearch).filter(Boolean).flatMap(value=>[value,expandPublicAliases(value)]))];
     const fields=[...identity,...[property.propertyCode,property.propertyType,property.subType,property.transactionType,property.furnishing].map(value=>normalizeSearch(String(value??'')))];
     return {property,identity,fields,tokenSet:new Set(fields.flatMap(f=>f.split(' '))),identityWords:[...new Set(identity.flatMap(f=>f.split(' ')))],compactIdentity:new Set(identity.map(compactSearch)),normalizedCode:normalizeSearch(property.propertyCode),normalizedProject:normalizeSearch(property.projectName),normalizedLocation:normalizeSearch(property.location)};
@@ -158,7 +158,7 @@ export function scorePublicSearchIndex(query:string,index:readonly PublicSearchE
 }
 
 export interface PublicSearchSuggestion { kind: 'Project' | 'Location'; label: string; }
-export function publicSearchSuggestions(query: string, index: readonly PublicSearchEntry[], canonicalLocation: SearchNormalizer): PublicSearchSuggestion[] {
+export function publicSearchSuggestions(query: string, index: readonly PublicSearchEntry[], canonicalLocation: SearchNormalizer, options: { includeLandOrPlot?: boolean } = {}): PublicSearchSuggestion[] {
   if (query.length > 160) return [];
   const q = normalizeSearch(query);
   if (q.length < 2) return [];
@@ -166,7 +166,7 @@ export function publicSearchSuggestions(query: string, index: readonly PublicSea
   for (const entry of index) {
     // Defend against accidentally passing an unscoped index; labels are only
     // the actual eligible public project's name or its public location.
-    if (!isPublicDiscoveryRow(entry.property)) continue;
+    if (!isPublicDiscoveryRowForView(entry.property, options)) continue;
     const p = entry.property;
     for (const [kind, label] of [['Project', p.projectName], ['Location', canonicalLocation(p.location) || p.location]] as const) {
       const field = normalizeSearch(label);
