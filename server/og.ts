@@ -48,7 +48,7 @@ export async function resolvePropertyBySlugOrId(
   db: Pick<TlcDataRepository, 'isConfigured' | 'getPropertyByIdOrCode'> & Partial<Pick<TlcDataRepository, 'listProperties'>>,
   rawSlugOrId: string
 ): Promise<PropertyItem | null> {
-  if (!db.isConfigured()) return null;
+  if (typeof db.isConfigured === 'function' && !db.isConfigured()) return null;
   const decoded = decodeURIComponent(String(rawSlugOrId || '')).trim();
   if (!decoded) return null;
   const lower = decoded.toLowerCase();
