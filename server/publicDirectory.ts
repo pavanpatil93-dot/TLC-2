@@ -26,6 +26,15 @@ export function overlayStoredProjectGovernance(
     ...(stored.identityLocked !== undefined ? { identityLocked: stored.identityLocked } : {}),
     ...(stored.mergedIntoProjectId !== undefined ? { mergedIntoProjectId: stored.mergedIntoProjectId } : {}),
     ...(stored.dataQualityFlagged !== undefined ? { dataQualityFlagged: stored.dataQualityFlagged } : {}),
+    ...(stored.developerStockStatus !== undefined ? { developerStockStatus: stored.developerStockStatus } : {}),
+    ...(stored.developerId !== undefined ? { developerId: stored.developerId } : {}),
+    ...(stored.submittedById !== undefined ? { submittedById: stored.submittedById } : {}),
+    ...(Array.isArray(stored.authorizedAccountIds) && stored.authorizedAccountIds.length > 0
+      ? { authorizedAccountIds: stored.authorizedAccountIds }
+      : {}),
+    ...(stored.pendingDeveloperProposal !== undefined
+      ? { pendingDeveloperProposal: stored.pendingDeveloperProposal }
+      : {}),
   };
 }
 

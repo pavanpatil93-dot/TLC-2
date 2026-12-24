@@ -33,7 +33,15 @@ import {
   requestBrokerMembershipUpgrade,
   validateVerificationEvidence,
 } from './brokerMembership.js';
-import { resolveBrokerMembershipSummary } from '../src/utils/brokerMembership.js';
+import {
+  BROKER_MEMBERSHIP_PLANS,
+  normalizeBrokerMembershipTier,
+  resolveBrokerMembershipSummary,
+} from '../src/utils/brokerMembership.js';
+import {
+  createPortalGovernanceStore,
+  type ReviewDecisionAction,
+} from './portalNotifications.js';
 import {buildProjectContactDirectory,contactDirectoryPage,projectContactChange} from './projectContactDirectory.js';
 import { createSafeTextIntake } from './ai/safeTextIntake.js';
 import { createAiRouter } from './ai/routes.js';
@@ -252,6 +260,80 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   const { config, authService, db, masterSheet } = deps;
   const databaseAuthority = databasePublicationEnabled();
   const databaseProjectAuthority = databaseProjectAuthorityEnabled();
+  const portalGovernance = createPortalGovernanceStore(db.getRawPool?.() ?? deps.pgPool ?? null);
+
+  async function resolveBrokerQuotaLimit(userId: string): Promise<number | undefined> {
+    try {
+      const profiles = await db.listBrokerProfiles();
+      const mine = profiles.find((b) => b.claimedByAccountId === userId);
+      if (!mine) return undefined;
+      const tier = normalizeBrokerMembershipTier(mine.membershipTier);
+      return tier === 'Free' ? undefined : BROKER_MEMBERSHIP_PLANS[tier].activeListingLimit;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function loadAllEffectiveCommercialProjectsForPortals(): Promise<DirectoryProject[]> {
+    const stored = await db.listProjects().catch(() => []);
+    const sheetProjects =
+      masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+        ? (await masterSheet.fetchActiveProjects(false).catch(() => ({ projects: [] }))).projects
+        : [];
+    const dbById = new Map(stored.map((p) => [p.id, p]));
+    const merged: DirectoryProject[] = [];
+    const seen = new Set<string>();
+    for (const sheetMatch of sheetProjects) {
+      seen.add(sheetMatch.id);
+      merged.push(overlayStoredProjectGovernance(sheetMatch, dbById.get(sheetMatch.id)));
+    }
+    for (const dbProj of stored) {
+      if (!seen.has(dbProj.id)) merged.push(dbProj);
+    }
+    return db.applyProjectEdits(merged).catch(() => merged);
+  }
+
+  async function associateDeveloperWithProject(projectId: string, developerUserId: string): Promise<boolean> {
+    const cleanProjectId = projectId.trim();
+    const cleanDevId = developerUserId.trim();
+    if (!cleanProjectId || !cleanDevId) return false;
+    const all = await loadAllEffectiveCommercialProjectsForPortals();
+    const target = all.find((p) => p.id === cleanProjectId);
+    if (!target) return false;
+    const existingIds = Array.isArray(target.authorizedAccountIds) ? target.authorizedAccountIds : [];
+    const nextIds = Array.from(new Set([...existingIds, cleanDevId]));
+    if (typeof db.saveProjectGovernanceFields === 'function') {
+      await db.saveProjectGovernanceFields(target, { authorizedAccountIds: nextIds });
+    } else {
+      await db.saveProjectEdit(target, { authorizedAccountIds: nextIds } as Partial<DirectoryProject>);
+    }
+    const rawPool = db.getRawPool?.() ?? deps.pgPool;
+    if (rawPool) {
+      try {
+        await rawPool.query(
+          `UPDATE tlc_projects
+           SET payload = payload || jsonb_build_object('authorizedAccountIds', $2::jsonb),
+               updated_at = NOW()
+           WHERE id = $1`,
+          [target.id, JSON.stringify(nextIds)],
+        );
+      } catch {
+        // Non-fatal if Master-Sheet-only (overlay in tlc_metrics.project_edits already persisted)
+      }
+      try {
+        await rawPool.query(
+          `UPDATE tlc_projects SET authorized_account_ids = $2::text[] WHERE id = $1`,
+          [target.id, nextIds],
+        );
+      } catch {
+        // Non-fatal if column not yet present on target DB
+      }
+    }
+    return true;
+  }
+
+  let listAllDeveloperClaimsRef: (() => Promise<Array<{ id: string; status: string }>>) | null = null;
+  let listAllSourcingIntakesRef: (() => Promise<Array<{ id: string; status: string }>>) | null = null;
   // Apply the same authoritative read to listings, direct links, media, SEO and enquiries.
   async function confirmation() {
     try {
@@ -578,9 +660,73 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           }
         }
 
-        const publicCount = await publicDb.listProperties()
-          .then(rows => rows.filter(isVerifiedPublicAvailable).length)
-          .catch(() => null);
+        const [
+          publicCount,
+          allPropsForPending,
+          allBrokersForPending,
+          allCentralMediaForPending,
+          allProjectsForPending,
+          allDevClaimsForPending,
+          allNewProjReqsForPending,
+          allSourcingIntakesForPending,
+        ] = await Promise.all([
+          typeof publicDb.listProperties === 'function'
+            ? publicDb.listProperties()
+                .then(rows => rows.filter(isVerifiedPublicAvailable).length)
+                .catch(() => null)
+            : Promise.resolve(null),
+          typeof db.listProperties === 'function' ? db.listProperties().catch(() => []) : Promise.resolve([]),
+          typeof db.listBrokerProfiles === 'function' ? db.listBrokerProfiles().catch(() => []) : Promise.resolve([]),
+          typeof db.listCentralMedia === 'function' ? db.listCentralMedia().catch(() => []) : Promise.resolve([]),
+          typeof db.listProjects === 'function' ? loadAllEffectiveCommercialProjectsForPortals().catch(() => []) : Promise.resolve([]),
+          listAllDeveloperClaimsRef ? listAllDeveloperClaimsRef().catch(() => []) : Promise.resolve([]),
+          portalGovernance.listNewProjectRequests().catch(() => []),
+          listAllSourcingIntakesRef ? listAllSourcingIntakesRef().catch(() => []) : Promise.resolve([]),
+        ]);
+
+        const pendingBrokerVerifications = allBrokersForPending.filter(
+          (b) =>
+            b.claimStatus === 'Pending Review' ||
+            b.verificationStatus === 'Pending Verification' ||
+            b.membershipRequest?.status === 'Pending Admin Approval',
+        ).length;
+        const pendingDeveloperClaims = allDevClaimsForPending.filter(
+          (c) => c.status === 'Submitted' || c.status === 'Under Review',
+        ).length;
+        const pendingDeveloperProposals = allProjectsForPending.filter(
+          (p) => Boolean(p.pendingDeveloperProposal),
+        ).length;
+        const pendingNewProjectRequests =
+          allNewProjReqsForPending.filter((r) => r.status === 'Pending Review').length +
+          allSourcingIntakesForPending.filter((s) => s.status === 'Submitted').length +
+          allProjectsForPending.filter((p) => p.publicationState === 'Under Review').length;
+        const pendingPropertyApprovals = allPropsForPending.filter(
+          (p) =>
+            p.portfolio === 'Commercial' &&
+            p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+            p.approvalStatus === 'Pending Review',
+        ).length;
+        const pendingUnitMedia = allPropsForPending.reduce(
+          (sum, p) =>
+            sum +
+            (Array.isArray(p.mediaItems)
+              ? p.mediaItems.filter((m) => m.approvalStatus === 'Pending Review').length
+              : 0),
+          0,
+        );
+        const pendingMediaApprovals =
+          allCentralMediaForPending.filter(
+            (m) => m.approvalStatus === 'Pending Review' || (!m.approvedForPublic && m.approvalStatus !== 'Rejected'),
+          ).length + pendingUnitMedia;
+        const totalPendingApprovals =
+          (stats.accountsPendingApproval || 0) +
+          pendingBrokerVerifications +
+          pendingDeveloperClaims +
+          pendingDeveloperProposals +
+          pendingNewProjectRequests +
+          pendingPropertyApprovals +
+          pendingMediaApprovals;
+
         res.json({
           ok: true,
           stats: {
@@ -589,6 +735,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             projectsTotal: liveProjects.total,
             projectsCommercial: liveProjects.commercial,
             projectsResidential: liveProjects.residential,
+            pendingBrokerVerifications,
+            pendingDeveloperClaims,
+            pendingDeveloperProposals,
+            pendingNewProjectRequests,
+            pendingPropertyApprovals,
+            pendingMediaApprovals,
+            totalPendingApprovals,
           },
           projectsSource: liveProjects.source,
           masterSheetSync: syncMeta,
@@ -646,7 +799,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           res.status(400).json({ ok: false, message: 'userId is required.' });
           return;
         }
-        const body = (req.body ?? {}) as { role?: string; status?: AccountStatus };
+        const body = (req.body ?? {}) as {
+          role?: string;
+          status?: AccountStatus;
+          decision?: ReviewDecisionAction;
+          reason?: string;
+          requestedDocuments?: string[];
+        };
         const users = await db.listUserProfiles();
         const existing = users.find((u) => u.userId === targetUserId);
         if (!existing) {
@@ -674,16 +833,76 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        const nextStatus =
-          body.status !== undefined ? normalizeAccountStatus(body.status) : undefined;
+        const derivedStatus: AccountStatus | undefined =
+          body.decision === 'Approved'
+            ? 'Active'
+            : body.decision === 'Rejected'
+              ? 'Suspended'
+              : body.decision === 'Documents Requested'
+                ? 'Pending Approval'
+                : body.status !== undefined
+                  ? normalizeAccountStatus(body.status)
+                  : undefined;
 
         const updated = await db.updateUserProfileAccess(targetUserId, {
           role: nextRole,
-          status: nextStatus,
+          status: derivedStatus,
         });
         if (!updated) {
           res.status(404).json({ ok: false, message: 'Unable to update user profile.' });
           return;
+        }
+
+        const reasonText = typeof body.reason === 'string' ? body.reason.trim().slice(0, 400) : '';
+        const reqDocs = Array.isArray(body.requestedDocuments)
+          ? body.requestedDocuments.filter((d): d is string => typeof d === 'string' && d.trim().length > 0).slice(0, 10)
+          : undefined;
+        const decisionAction: ReviewDecisionAction | undefined =
+          body.decision ??
+          (derivedStatus === 'Active' && existing.status === 'Pending Approval'
+            ? 'Approved'
+            : derivedStatus === 'Suspended'
+              ? 'Rejected'
+              : undefined);
+
+        if (decisionAction) {
+          await portalGovernance.saveReviewDecision({
+            entityType: 'user_account',
+            entityId: targetUserId,
+            decision: decisionAction,
+            reason: reasonText || (decisionAction === 'Approved' ? 'Account verified and activated by TLC Super Admin.' : 'Status updated by TLC Super Admin.'),
+            requestedDocuments: reqDocs,
+            reviewedBy: principal.id,
+            reviewedByName: principal.name,
+            reviewedAt: new Date().toISOString(),
+            actorEmail: principal.email,
+            actorRole: principal.role,
+          });
+          await portalGovernance.createNotification({
+            recipientUserId: targetUserId,
+            recipientRole: updated.role,
+            category: 'account_verification',
+            title:
+              decisionAction === 'Approved'
+                ? 'Account Approved & Activated'
+                : decisionAction === 'Documents Requested'
+                  ? 'Additional Verification Documents Requested'
+                  : 'Account Verification Update',
+            message:
+              reasonText ||
+              (decisionAction === 'Approved'
+                ? `Your ${updated.role} account is now Active on The Leasing Company.`
+                : decisionAction === 'Documents Requested'
+                  ? `Please upload the requested verification documents: ${(reqDocs || ['MahaRERA / Company KYC']).join(', ')}.`
+                  : 'Your account verification request was declined or suspended. Contact TLC Desk (+91 9766880099).'),
+            status: decisionAction,
+            actionRoute: 'settings',
+            entityType: 'user_account',
+            entityId: targetUserId,
+            actorId: principal.id,
+            actorEmail: principal.email,
+            actorRole: principal.role,
+          });
         }
 
         await db.recordAuditLog({
@@ -697,6 +916,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             targetEmail: updated.email,
             role: updated.role,
             status: updated.status,
+            ...(decisionAction ? { decision: decisionAction } : {}),
+            ...(reasonText ? { reason: reasonText } : {}),
           },
         });
 
@@ -719,6 +940,289 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         handleRouteError(res, err);
       }
     }
+  );
+
+  // Self-profile update for authenticated users (Broker, Developer, Owner, Client, Staff) — never elevates role/status
+  app.patch('/api/auth/profile', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      if (!principal.tokenVerified || principal.status === 'Suspended') {
+        res.status(403).json({ ok: false, message: 'Authenticated active or pending account required.' });
+        return;
+      }
+      const existing = await db.getUserProfileById(principal.id);
+      if (!existing) {
+        res.status(404).json({ ok: false, message: 'Account profile not found.' });
+        return;
+      }
+      const body = (req.body ?? {}) as {
+        name?: unknown;
+        company?: unknown;
+        phone?: unknown;
+        reraNumber?: unknown;
+      };
+      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : existing.name;
+      const company = typeof body.company === 'string' ? body.company.trim().slice(0, 160) : existing.company;
+      const phoneRaw = typeof body.phone === 'string' ? body.phone.trim() : existing.phone;
+      const phoneDigits = phoneRaw.replace(/\D/g, '');
+      const cleanPhone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : existing.phone;
+      const reraNumber = typeof body.reraNumber === 'string' ? body.reraNumber.trim().slice(0, 64) : existing.reraNumber;
+
+      const saved = await db.upsertUserProfile({
+        ...existing,
+        name,
+        company,
+        phone: cleanPhone,
+        reraNumber: reraNumber || undefined,
+      });
+      if (!saved) {
+        res.status(503).json({ ok: false, message: 'Could not persist profile update.' });
+        return;
+      }
+      const normalizedRole = normalizeRole(saved.role);
+      const userOut = {
+        id: saved.userId,
+        name: saved.name,
+        email: saved.email,
+        phone: saved.phone,
+        role: normalizedRole,
+        status: normalizeAccountStatus(saved.status),
+        company: saved.company,
+        reraNumber: saved.reraNumber,
+        division: isStaffRole(normalizedRole) ? 'All Businesses' : 'External Portal',
+      };
+      res.json({
+        ok: true,
+        user: userOut,
+        profile: userOut,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // Persistent User Notifications (Broker, Developer, Owner, Client, Super Admin)
+  app.get('/api/notifications', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      const items = await portalGovernance.listNotificationsForUser(principal.id, principal.role);
+      res.json({
+        ok: true,
+        notifications: items,
+        unreadCount: items.filter((n) => !n.read).length,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.post('/api/notifications/:id/read', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      const id = String(req.params.id || '').trim();
+      if (!id) {
+        res.status(400).json({ ok: false, message: 'Notification ID is required.' });
+        return;
+      }
+      await portalGovernance.markNotificationRead(id, principal.id);
+      res.json({ ok: true });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // New Project Requests (Broker, Developer, Owner, Property Upload -> Super Admin Review -> Auto Draft + Association)
+  app.get('/api/projects/requests', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      if (!principal.tokenVerified || principal.status === 'Suspended') {
+        res.status(403).json({ ok: false, message: 'Authenticated account required.' });
+        return;
+      }
+      const isStaff = principal.status === 'Active' && isApprovalRole(principal.role);
+      const requests = await portalGovernance.listNewProjectRequests(
+        isStaff ? undefined : { submittedById: principal.id },
+      );
+      res.json({ ok: true, requests });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.post('/api/projects/requests', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      if (
+        !principal.tokenVerified ||
+        principal.status === 'Suspended' ||
+        ![
+          UserRole.DEVELOPER,
+          UserRole.BROKER,
+          UserRole.OWNER,
+          UserRole.SUPER_ADMIN,
+          UserRole.ADMIN,
+          UserRole.COMMERCIAL_MANAGER,
+          UserRole.INVENTORY_MANAGER,
+          UserRole.SALES_EXECUTIVE,
+        ].includes(principal.role)
+      ) {
+        res.status(403).json({ ok: false, message: 'Only registered commercial partners or staff can request a new project.' });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const officialName = typeof body.officialName === 'string' ? body.officialName.trim().slice(0, 160) : '';
+      const locality = typeof body.locality === 'string' ? body.locality.trim().slice(0, 120) : '';
+      const developerName = typeof body.developerName === 'string' ? body.developerName.trim().slice(0, 160) : (principal.company || '');
+      if (!officialName || !locality) {
+        res.status(400).json({ ok: false, message: 'Project name and locality are required.' });
+        return;
+      }
+      const created = await portalGovernance.createNewProjectRequest({
+        officialName,
+        locality,
+        developerName: developerName || 'To be confirmed by TLC',
+        reraNumber: typeof body.reraNumber === 'string' && body.reraNumber.trim() ? body.reraNumber.trim().slice(0, 64) : undefined,
+        category: typeof body.category === 'string' && body.category.trim() ? body.category.trim().slice(0, 80) : 'Commercial',
+        subcategory: typeof body.subcategory === 'string' && body.subcategory.trim() ? body.subcategory.trim().slice(0, 80) : undefined,
+        areaRange: typeof body.areaRange === 'string' && body.areaRange.trim() ? body.areaRange.trim().slice(0, 120) : undefined,
+        priceRange: typeof body.priceRange === 'string' && body.priceRange.trim() ? body.priceRange.trim().slice(0, 120) : undefined,
+        configurationsSummary: typeof body.configurationsSummary === 'string' && body.configurationsSummary.trim() ? body.configurationsSummary.trim().slice(0, 240) : undefined,
+        note: typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 500) : undefined,
+        submittedById: principal.id,
+        submittedByName: principal.name,
+        submittedByEmail: principal.email,
+        submittedByRole: principal.role,
+      });
+      res.status(201).json({ ok: true, request: created });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.patch(
+    '/api/admin/projects/requests/:id',
+    requirePermission(
+      (p) => p.tokenVerified === true && p.status === 'Active' && isApprovalRole(p.role),
+      'Only active TLC approval staff can review new project requests.',
+    ),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const reqId = String(req.params.id || '').trim();
+        const existing = await portalGovernance.getNewProjectRequest(reqId);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'New project request not found.' });
+          return;
+        }
+        const body = (req.body ?? {}) as {
+          decision?: ReviewDecisionAction;
+          reason?: string;
+          requestedDocuments?: string[];
+        };
+        const decision = body.decision;
+        if (decision !== 'Approved' && decision !== 'Rejected' && decision !== 'Documents Requested') {
+          res.status(400).json({ ok: false, message: 'decision must be Approved, Rejected, or Documents Requested.' });
+          return;
+        }
+        const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+        if ((decision === 'Rejected' || decision === 'Documents Requested') && !reason) {
+          res.status(400).json({ ok: false, message: 'A review reason or required document note is required.' });
+          return;
+        }
+        const requestedDocuments = Array.isArray(body.requestedDocuments)
+          ? body.requestedDocuments.filter((d): d is string => typeof d === 'string' && d.trim().length > 0).slice(0, 10)
+          : undefined;
+
+        let createdProjectId: string | undefined = existing.createdProjectId;
+        if (decision === 'Approved' && !createdProjectId) {
+          const nowIso = new Date().toISOString();
+          const newDraftId = `TLC-PRJ-DRAFT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+          const draftProject: DirectoryProject = {
+            id: newDraftId,
+            canonicalSlug: buildCanonicalProjectSlug({
+              id: newDraftId,
+              officialName: existing.officialName,
+              locality: existing.locality,
+            }),
+            officialName: existing.officialName,
+            developerId: '',
+            developerName: existing.developerName || 'TLC Verified Developer',
+            division: 'Commercial',
+            category: existing.category || 'Commercial',
+            subcategory: existing.subcategory || 'Office & Retail',
+            zone: 'Pune',
+            locality: existing.locality,
+            reraNumber: existing.reraNumber || '',
+            constructionStatus: 'Under Construction',
+            expectedPossession: '',
+            areaRange: existing.areaRange || '',
+            priceRange: existing.priceRange || '',
+            configurationsSummary: existing.configurationsSummary || '',
+            verificationStatus: 'Needs Review',
+            publicationState: 'Draft',
+            submittedById: existing.submittedById,
+            authorizedAccountIds: existing.submittedByRole === UserRole.DEVELOPER ? [existing.submittedById] : [],
+            updatedAt: nowIso,
+          };
+          try {
+            await db.createProjectDraft(draftProject);
+            createdProjectId = newDraftId;
+          } catch {
+            // Keep approval recorded even if a duplicate draft already exists
+          }
+        }
+
+        const updated = await portalGovernance.updateNewProjectRequest(
+          reqId,
+          {
+            status: decision,
+            reviewReason: reason || undefined,
+            requestedDocuments,
+            reviewedBy: principal.id,
+            reviewedByName: principal.name,
+            reviewedAt: new Date().toISOString(),
+            createdProjectId,
+          },
+          { id: principal.id, email: principal.email, role: principal.role },
+        );
+
+        await portalGovernance.createNotification({
+          recipientUserId: existing.submittedById,
+          recipientRole: existing.submittedByRole,
+          category: 'new_project_request',
+          title:
+            decision === 'Approved'
+              ? `New Project Approved: ${existing.officialName}`
+              : decision === 'Documents Requested'
+                ? `Documents Requested for ${existing.officialName}`
+                : `New Project Request Declined: ${existing.officialName}`,
+          message:
+            reason ||
+            (decision === 'Approved'
+              ? `${existing.officialName} (${existing.locality}) has been approved and added to the TLC project directory draft queue.`
+              : decision === 'Documents Requested'
+                ? `Please provide requested project documents: ${(requestedDocuments || ['MahaRERA / Brochure']).join(', ')}.`
+                : 'Your new project request was not approved.'),
+          status: decision,
+          actionRoute: existing.submittedByRole === UserRole.DEVELOPER ? 'project-admin' : 'upload',
+          entityType: 'new_project_request',
+          entityId: existing.id,
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+        });
+
+        res.json({ ok: true, request: updated, createdProjectId });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    },
   );
 
   // =========================================================================
@@ -1287,6 +1791,112 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch(err) { handleRouteError(res,err); }
   });
 
+  // Submitter-scoped full property editor GET (returns submitter's own fields & pending media so Edit never wipes data)
+  app.get('/api/properties/:id/editor', requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      if (!principal.tokenVerified || principal.status === 'Suspended') {
+        res.status(403).json({ ok: false, message: 'Authenticated account required.' });
+        return;
+      }
+      const item = await db.getPropertyByIdOrCode(String(req.params.id));
+      if (!item || item.id !== req.params.id) {
+        res.status(404).json({ ok: false, message: 'Listing not found.' });
+        return;
+      }
+      const isApprover = principal.status === 'Active' && isApprovalRole(principal.role);
+      const isSubmitter = Boolean(item.submittedById && item.submittedById === principal.id);
+      if (!isApprover && !isSubmitter) {
+        res.status(403).json({ ok: false, message: 'You can only edit your own submitted listings.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        item: {
+          ...item,
+          adminFollowUpAt: undefined,
+          images: item.mediaItems?.length ? [] : item.images,
+        },
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // Dedicated submitter/admin Archive & Restore endpoint (preserves sanitizeNonAdminPropertyPayload immutability)
+  app.post('/api/properties/:id/archive', requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      if (!principal.tokenVerified || principal.status !== 'Active') {
+        res.status(403).json({ ok: false, message: 'Active authenticated account required.' });
+        return;
+      }
+      const id = String(req.params.id || '').trim();
+      const existing = await db.getPropertyByIdOrCode(id);
+      if (!existing || existing.id !== id) {
+        res.status(404).json({ ok: false, message: 'Listing not found.' });
+        return;
+      }
+      const isApprover = isApprovalRole(principal.role);
+      const isSubmitter = Boolean(existing.submittedById && existing.submittedById === principal.id);
+      if (!isApprover && !isSubmitter) {
+        res.status(403).json({ ok: false, message: 'You can only archive or restore your own listings.' });
+        return;
+      }
+      const action = req.body?.archive === false ? 'restore' : 'archive';
+      const today = new Date().toISOString().slice(0, 10);
+      const updated: PropertyItem =
+        action === 'archive'
+          ? {
+              ...existing,
+              archiveStatus: ArchiveStatus.ARCHIVED,
+              lastUpdated: today,
+            }
+          : {
+              ...existing,
+              archiveStatus: ArchiveStatus.ACTIVE,
+              verificationStatus: isApprover ? existing.verificationStatus : VerificationStatus.PENDING,
+              approvalStatus: isApprover ? existing.approvalStatus : 'Pending Review',
+              lastUpdated: today,
+            };
+      if (action === 'restore' && principal.role === UserRole.BROKER && !isCountableActiveBrokerListing(existing) && isCountableActiveBrokerListing(updated)) {
+        const limitOverride = await resolveBrokerQuotaLimit(principal.id);
+        const quota = evaluateBrokerListingQuota(await db.listProperties(), principal.id, 1, limitOverride);
+        if (!quota.allowed) {
+          res.status(403).json({
+            ok: false,
+            code: 'BROKER_FREE_LISTING_LIMIT_REACHED',
+            message: `Your broker plan limit (${quota.activeCount}/${quota.freeLimit} active listings) is reached. Archive or close another listing first.`,
+            quota,
+          });
+          return;
+        }
+      }
+      const saved = await db.commitPropertyChange(existing, updated, {
+        actorId: principal.id,
+        actorEmail: principal.email,
+        actorRole: principal.role,
+        action: action === 'archive' ? 'ARCHIVE_PROPERTY' : 'RESTORE_PROPERTY',
+        resourceType: 'property',
+        resourceId: existing.id,
+        metadata: {
+          propertyCode: updated.propertyCode,
+          archiveStatus: updated.archiveStatus,
+          approvalStatus: updated.approvalStatus,
+        },
+      });
+      if (!saved) {
+        res.status(409).json({ ok: false, message: 'Listing changed concurrently. Reload and try again.' });
+        return;
+      }
+      res.json({ ok: true, item: isApprover ? saved : { ...projectPublicProperty(saved), submittedById: principal.id, archiveStatus: saved.archiveStatus, approvalStatus: saved.approvalStatus } });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
   app.get('/api/properties/public', async (req, res) => {
     try {
       const includeLandOrPlot = req.query.includeLandOrPlot === 'true' || req.query.includeLandOrPlot === '1';
@@ -1333,14 +1943,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     try {
       const principal = req.principal!;
       const allRows = await db.listProperties();
+      const includeArchived = req.query.includeArchived === 'true' || req.query.includeArchived === '1';
       const rows = allRows.filter(p => p.portfolio === 'Commercial' &&
-        p.archiveStatus === ArchiveStatus.ACTIVE && p.submittedById === principal.id);
+        (includeArchived || p.archiveStatus === ArchiveStatus.ACTIVE) && p.submittedById === principal.id);
       // Read-only account summary: retain ownership identifier, not the confidential vault.
       // Public eligibility is independently checked against the authorized Master Sheet.
       const codes = databaseAuthority ? null : await confirmation().catch(() => null);
       const publicIds = new Set(databaseAuthority ? (await readDatabasePublicRows()).map(p=>p.id) : codes ? uniqueInventoryIdentities(allRows).filter(p =>
         codes.has(codeKey(p.propertyCode)) && isVerifiedPublicAvailable(p)).map(p => p.id) : []);
       const items = rows.map(p => ({...projectPublicProperty(p), submittedById: principal.id,
+        approvalStatus: p.approvalStatus, approvalNote: p.approvalNote, archiveStatus: p.archiveStatus,
         isLive: !databaseAuthority && codes === null ? null : publicIds.has(p.id)}));
       const brokerProfiles =
         principal.role === UserRole.BROKER && typeof db.listBrokerProfiles === 'function'
@@ -2119,6 +2731,45 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
         if (!saved || !confirmPropertyPublication(updated,saved).ok || (req.get('X-TLC-Publish') === '1' && !isVerifiedPublicAvailable(saved))) {
           res.status(409).json({ok:false,message:'Listing changed or publication was not confirmed. Reload and review.'});return;
+        }
+        if (
+          isAdmin &&
+          existing.submittedById &&
+          existing.submittedById !== principal.id &&
+          saved.approvalStatus &&
+          saved.approvalStatus !== existing.approvalStatus
+        ) {
+          const decisionLabel: ReviewDecisionAction =
+            saved.approvalStatus === 'Approved'
+              ? 'Approved'
+              : saved.approvalStatus === 'Rejected'
+                ? 'Rejected'
+                : 'Documents Requested';
+          await portalGovernance.createNotification({
+            recipientUserId: existing.submittedById,
+            recipientRole: existing.submittedByRole,
+            category: 'property_approval',
+            title:
+              saved.approvalStatus === 'Approved'
+                ? `Listing Approved: ${saved.projectName}`
+                : saved.approvalStatus === 'Rejected'
+                  ? `Listing Rejected: ${saved.projectName}`
+                  : `Action Required on Listing: ${saved.projectName}`,
+            message:
+              saved.approvalNote?.trim() ||
+              (saved.approvalStatus === 'Approved'
+                ? `${saved.propertyCode} (${saved.projectName}) has been approved by TLC.`
+                : saved.approvalStatus === 'Rejected'
+                  ? `${saved.propertyCode} was not approved. Please review TLC guidelines.`
+                  : `${saved.propertyCode} needs updated details or supporting documents before approval.`),
+            status: decisionLabel,
+            actionRoute: 'my-listings',
+            entityType: 'property',
+            entityId: saved.id,
+            actorId: principal.id,
+            actorEmail: principal.email,
+            actorRole: principal.role,
+          });
         }
         res.json({
           ok: true,
@@ -3036,7 +3687,11 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        const patch = (req.body ?? {}) as Partial<PropertyMediaItem>;
+        const patch = (req.body ?? {}) as Partial<PropertyMediaItem> & {
+          decision?: ReviewDecisionAction;
+          reason?: string;
+          requestedDocuments?: string[];
+        };
         if (
           patch.approvalStatus !== undefined &&
           !['Approved', 'Rejected', 'Pending Review'].includes(patch.approvalStatus)
@@ -3051,7 +3706,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         const today = new Date().toISOString().slice(0, 10);
         const nextCategory = (patch.category ?? existing.category) as MediaCategory;
         const nextScope = (patch.scope ?? existing.scope ?? suggestScopeForCategory(nextCategory)) as MediaScope;
-        const nextApproval = patch.approvalStatus ?? existing.approvalStatus ?? 'Pending Review';
+        const derivedApproval =
+          patch.decision === 'Approved'
+            ? 'Approved'
+            : patch.decision === 'Rejected'
+              ? 'Rejected'
+              : patch.decision === 'Documents Requested'
+                ? 'Pending Review'
+                : patch.approvalStatus;
+        const nextApproval = derivedApproval ?? existing.approvalStatus ?? 'Pending Review';
         const nextApprovedForPublic =
           patch.approvedForPublic !== undefined
             ? Boolean(patch.approvedForPublic) && nextApproval === 'Approved'
@@ -3109,8 +3772,26 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             category: saved.category,
             scope: saved.scope,
             isProjectCover: Boolean(saved.isProjectCover),
+            ...(patch.decision ? { decision: patch.decision } : {}),
+            ...(typeof patch.reason === 'string' && patch.reason.trim() ? { reason: patch.reason.trim().slice(0, 300) } : {}),
           },
         });
+        if (patch.decision || patch.approvalStatus) {
+          const mediaDecision: ReviewDecisionAction =
+            patch.decision ?? (saved.approvalStatus === 'Approved' ? 'Approved' : 'Rejected');
+          await portalGovernance.saveReviewDecision({
+            entityType: 'media',
+            entityId: saved.id,
+            decision: mediaDecision,
+            reason: (typeof patch.reason === 'string' && patch.reason.trim()) || `Media ${mediaDecision} by TLC Super Admin.`,
+            requestedDocuments: Array.isArray(patch.requestedDocuments) ? patch.requestedDocuments : undefined,
+            reviewedBy: principal.id,
+            reviewedByName: principal.name,
+            reviewedAt: new Date().toISOString(),
+            actorEmail: principal.email,
+            actorRole: principal.role,
+          });
+        }
         res.json({ ok: true, item: saved });
       } catch (err) {
         handleRouteError(res, err);
@@ -3523,6 +4204,54 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   // =========================================================================
   // 6. TLC CONNECT — BROKER DIRECTORY & REQUIREMENTS (SERVER-SIDE PRIVACY GATE)
   // =========================================================================
+  // Privacy-safe Partner Broker Discovery for Broker Collaboration Hub (excludes self, strips private phones/emails)
+  app.get(
+    '/api/brokers/partners',
+    requirePermission(
+      (p) => canAccessBrokerNetworks(p.role, p.status),
+      'Partner broker directory is restricted to active Brokers and TLC Staff.',
+    ),
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const q = String(req.query.q || '').trim().toLowerCase();
+        const profiles = await db.listBrokerProfiles();
+        const partners = profiles
+          .filter(
+            (b) =>
+              b.accessStatus === 'Active' &&
+              b.claimedByAccountId !== principal.id &&
+              (b.verificationStatus === 'Verified' || Boolean(b.claimedByAccountId)),
+          )
+          .filter((b) => {
+            if (!q) return true;
+            return (
+              b.name.toLowerCase().includes(q) ||
+              (b.company || '').toLowerCase().includes(q) ||
+              (b.reraNumber || '').toLowerCase().includes(q) ||
+              (b.workingLocations || []).some((l) => l.toLowerCase().includes(q))
+            );
+          })
+          .slice(0, 100)
+          .map((b) => ({
+            id: b.claimedByAccountId || b.id,
+            brokerProfileId: b.id,
+            name: b.name,
+            company: b.company || '',
+            locality: (b.workingLocations || [])[0] || 'Pune',
+            workingLocations: b.workingLocations || [],
+            specializations: b.specializations || [],
+            reraNumber: b.reraNumber || undefined,
+            verified: b.verificationStatus === 'Verified',
+          }));
+        res.json({ ok: true, partners });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    },
+  );
+
   app.get(
     '/api/brokers',
     requirePermission(
@@ -4249,12 +4978,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       try {
         const principal = req.principal!;
         const id = String(req.params.id || '').trim();
-        const { decision, reason } = (req.body ?? {}) as {
-          decision?: 'Approved' | 'Rejected';
+        const { decision, reason, requestedDocuments } = (req.body ?? {}) as {
+          decision?: ReviewDecisionAction;
           reason?: string;
+          requestedDocuments?: string[];
         };
-        if (decision !== 'Approved' && decision !== 'Rejected') {
-          res.status(400).json({ ok: false, message: 'decision must be Approved or Rejected.' });
+        if (decision !== 'Approved' && decision !== 'Rejected' && decision !== 'Documents Requested') {
+          res.status(400).json({ ok: false, message: 'decision must be Approved, Rejected, or Documents Requested.' });
           return;
         }
         const existing = await db.getBrokerProfile(id);
@@ -4296,27 +5026,81 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
                 verifiedBy: principal.name,
                 updatedAt: today,
               }
-            : {
-                ...existing,
-                verificationStatus: existing.claimedByAccountId ? existing.verificationStatus : 'Unclaimed',
-                claimStatus: 'Rejected',
-                claimRejectionReason: reason?.trim() || 'Verification details could not be confirmed.',
-                claimRequest: undefined,
-                updatedAt: today,
-              };
+            : decision === 'Documents Requested'
+              ? {
+                  ...existing,
+                  verificationStatus: 'Pending Verification',
+                  claimStatus: 'Pending Review',
+                  claimRejectionReason:
+                    reason?.trim() || 'Additional verification documents requested by TLC Super Admin.',
+                  updatedAt: today,
+                }
+              : {
+                  ...existing,
+                  verificationStatus: existing.claimedByAccountId ? existing.verificationStatus : 'Unclaimed',
+                  claimStatus: 'Rejected',
+                  claimRejectionReason: reason?.trim() || 'Verification details could not be confirmed.',
+                  claimRequest: undefined,
+                  updatedAt: today,
+                };
 
         const saved = await db.upsertBrokerProfile(updated);
+        const targetBrokerUserId = existing.claimRequest?.accountId || existing.claimedByAccountId;
+        await portalGovernance.saveReviewDecision({
+          entityType: 'broker_claim',
+          entityId: saved.id,
+          decision,
+          reason: reason?.trim() || (decision === 'Approved' ? 'Broker profile verified by TLC.' : 'Review updated.'),
+          requestedDocuments: Array.isArray(requestedDocuments) ? requestedDocuments : undefined,
+          reviewedBy: principal.id,
+          reviewedByName: principal.name,
+          reviewedAt: new Date().toISOString(),
+          actorEmail: principal.email,
+          actorRole: principal.role,
+        });
+        if (targetBrokerUserId) {
+          await portalGovernance.createNotification({
+            recipientUserId: targetBrokerUserId,
+            recipientRole: UserRole.BROKER,
+            category: 'broker_verification',
+            title:
+              decision === 'Approved'
+                ? 'Broker Profile Verified!'
+                : decision === 'Documents Requested'
+                  ? 'Additional Broker Verification Documents Requested'
+                  : 'Broker Verification Declined',
+            message:
+              reason?.trim() ||
+              (decision === 'Approved'
+                ? 'Your Channel Partner profile is now Verified. You have full access to Developer CP Offers and Empanelment.'
+                : decision === 'Documents Requested'
+                  ? 'Please upload your MahaRERA certificate, GST registration, or firm visiting card in your Broker Dashboard.'
+                  : 'Your broker verification request could not be confirmed.'),
+            status: decision,
+            actionRoute: 'role-dashboard',
+            entityType: 'broker_claim',
+            entityId: saved.id,
+            actorId: principal.id,
+            actorEmail: principal.email,
+            actorRole: principal.role,
+          });
+        }
         await db.recordAuditLog({
           actorId: principal.id,
           actorEmail: principal.email,
           actorRole: principal.role,
-          action: decision === 'Approved' ? 'ADMIN_APPROVE_BROKER_CLAIM' : 'ADMIN_REJECT_BROKER_CLAIM',
+          action:
+            decision === 'Approved'
+              ? 'ADMIN_APPROVE_BROKER_CLAIM'
+              : decision === 'Documents Requested'
+                ? 'ADMIN_REQUEST_BROKER_DOCUMENTS'
+                : 'ADMIN_REJECT_BROKER_CLAIM',
           resourceType: 'broker_profile',
           resourceId: saved.id,
           metadata: {
             decision,
             name: saved.name,
-            ...(decision === 'Rejected' && typeof reason === 'string' && reason.trim()
+            ...(typeof reason === 'string' && reason.trim()
               ? { reason: reason.trim().slice(0, 300) }
               : {}),
           },
@@ -4554,6 +5338,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         }
         const today = new Date().toISOString().slice(0, 10);
         const code = `REQ-${Date.now().toString().slice(-4)}`;
+        const parsedMinArea =
+          body.minAreaSqFt !== undefined && body.minAreaSqFt !== null && String(body.minAreaSqFt).trim() !== ''
+            ? Number(body.minAreaSqFt)
+            : null;
+        const parsedMaxArea =
+          body.maxAreaSqFt !== undefined && body.maxAreaSqFt !== null && String(body.maxAreaSqFt).trim() !== ''
+            ? Number(body.maxAreaSqFt)
+            : null;
         const record: BrokerRequirement = {
           id: `req-${crypto.randomUUID().slice(0, 8)}`,
           requirementCode: code,
@@ -4563,8 +5355,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           propertyType: body.propertyType?.trim() || 'Office',
           locations: body.locations,
           preferredProjects: Array.isArray(body.preferredProjects) ? body.preferredProjects : [],
-          minAreaSqFt: Number(body.minAreaSqFt) || 0,
-          maxAreaSqFt: Number(body.maxAreaSqFt) || 0,
+          minAreaSqFt: parsedMinArea !== null && Number.isFinite(parsedMinArea) && parsedMinArea > 0 ? parsedMinArea : null,
+          maxAreaSqFt: parsedMaxArea !== null && Number.isFinite(parsedMaxArea) && parsedMaxArea > 0 ? parsedMaxArea : null,
           budgetMin: body.budgetMin ?? null,
           budgetMax: body.budgetMax ?? null,
           furnishingPreference: body.furnishingPreference,
@@ -4692,6 +5484,76 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             requesterPhone: enq.requesterPhone, requesterEmail: enq.requesterEmail, message: '',
             status: enq.status, createdAt: enq.createdAt, updatedAt: enq.updatedAt });
         }
+        // Associated project-level enquiries for active Developers (privacy-masked unless consented)
+        if (principal.role === UserRole.DEVELOPER) {
+          const allProjects = await loadAllEffectiveCommercialProjectsForPortals().catch(() => []);
+          const devProjectIds = new Set(
+            allProjects
+              .filter(
+                (p) =>
+                  p.submittedById === principal.id ||
+                  p.developerId === principal.id ||
+                  (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principal.id)),
+              )
+              .map((p) => p.id),
+          );
+          for (const enq of all) {
+            if (!enq.projectId || !devProjectIds.has(enq.projectId)) continue;
+            if (items.some((item) => item.id === enq.id)) continue;
+            items.push({
+              id: enq.id,
+              kind: enq.kind,
+              propertyId: enq.propertyId,
+              propertyCode: enq.propertyCode,
+              projectId: enq.projectId,
+              projectName: enq.projectName,
+              location: enq.location,
+              requesterId: '',
+              requesterName: 'TLC Protected Client',
+              requesterRole: enq.requesterRole,
+              ownerAccountId: principal.id,
+              referringBrokerId: enq.referringBrokerId,
+              referringBrokerName: enq.referringBrokerName,
+              referringBrokerCompany: enq.referringBrokerCompany,
+              preferredDate: enq.preferredDate,
+              preferredTime: enq.preferredTime,
+              message: '',
+              status: enq.status,
+              createdAt: enq.createdAt,
+              updatedAt: enq.updatedAt,
+            });
+          }
+        }
+        // Referral-attributed enquiries for active Brokers (privacy-masked, enables real referral tracking)
+        if (principal.role === UserRole.BROKER) {
+          const brokerProfiles = await db.listBrokerProfiles().catch(() => []);
+          const myProfile = brokerProfiles.find((b) => b.claimedByAccountId === principal.id);
+          if (myProfile) {
+            for (const enq of all) {
+              if (enq.referringBrokerId !== myProfile.id) continue;
+              if (items.some((item) => item.id === enq.id)) continue;
+              items.push({
+                id: enq.id,
+                kind: enq.kind,
+                propertyId: enq.propertyId,
+                propertyCode: enq.propertyCode,
+                projectId: enq.projectId,
+                projectName: enq.projectName,
+                location: enq.location,
+                requesterId: '',
+                requesterName: 'TLC Referred Client',
+                requesterRole: enq.requesterRole,
+                referringBrokerId: enq.referringBrokerId,
+                referringBrokerName: enq.referringBrokerName,
+                referringBrokerCompany: enq.referringBrokerCompany,
+                message: '',
+                status: enq.status,
+                createdAt: enq.createdAt,
+                updatedAt: enq.updatedAt,
+              });
+            }
+          }
+        }
       }
       res.json({ ok: true, items });
     } catch (err) {
@@ -4779,6 +5641,81 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch (err) {
       if (err instanceof StalePartnerConsent) { res.status(409).json({ok:false,code:'STALE_PARTNER_CONSENT',message:err.message}); return; }
       if (err instanceof EnquiryRetryConflict) { res.status(409).json({ok:false,code:'ENQUIRY_RETRY_CONFLICT',message:err.message}); return; }
+      handleRouteError(res, err);
+    }
+  });
+
+  // Scoped Enquiry Follow-Up Notes (Staff, Developer on associated project enquiry, Broker on own/consented enquiry)
+  async function canAccessEnquiryForFollowUp(principal: NonNullable<Request['principal']>, enquiry: PropertyEnquiry): Promise<boolean> {
+    if (principal.status !== 'Active' || !principal.tokenVerified) return false;
+    if (isStaffRole(principal.role) && principal.role !== UserRole.READ_ONLY) return true;
+    if (enquiry.requesterId === principal.id) return true;
+    if (enquiry.ownerAccountId === principal.id) return true;
+    if (enquiry.leadDelivery?.recipient?.accountId === principal.id) return true;
+    if (principal.role === UserRole.DEVELOPER && enquiry.projectId) {
+      const allProjects = await loadAllEffectiveCommercialProjectsForPortals().catch(() => []);
+      return allProjects.some(
+        (p) =>
+          p.id === enquiry.projectId &&
+          (p.submittedById === principal.id ||
+            p.developerId === principal.id ||
+            (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.includes(principal.id))),
+      );
+    }
+    return false;
+  }
+
+  app.get('/api/enquiries/:id/follow-ups', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      const id = String(req.params.id || '').trim();
+      const all = await db.listEnquiries();
+      const target = all.find((e) => e.id === id);
+      if (!target || !(await canAccessEnquiryForFollowUp(principal, target))) {
+        res.status(404).json({ ok: false, message: 'Enquiry not found.' });
+        return;
+      }
+      const followUps = await portalGovernance.listEnquiryFollowUps(id);
+      res.json({ ok: true, followUps });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.post('/api/enquiries/:id/follow-ups', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const principal = req.principal!;
+      const id = String(req.params.id || '').trim();
+      const all = await db.listEnquiries();
+      const target = all.find((e) => e.id === id);
+      if (!target || !(await canAccessEnquiryForFollowUp(principal, target))) {
+        res.status(403).json({ ok: false, message: 'Not authorized to log follow-ups on this enquiry.' });
+        return;
+      }
+      const body = (req.body ?? {}) as { note?: unknown; nextFollowUpDate?: unknown; outcome?: unknown };
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 600) : '';
+      if (!note) {
+        res.status(400).json({ ok: false, message: 'Follow-up note is required.' });
+        return;
+      }
+      const nextFollowUpDate =
+        typeof body.nextFollowUpDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(body.nextFollowUpDate.trim())
+          ? body.nextFollowUpDate.trim().slice(0, 16)
+          : undefined;
+      const outcome = typeof body.outcome === 'string' ? body.outcome.trim().slice(0, 80) : undefined;
+      const created = await portalGovernance.addEnquiryFollowUp({
+        enquiryId: id,
+        note,
+        nextFollowUpDate,
+        outcome,
+        createdById: principal.id,
+        createdByName: principal.name,
+        createdByRole: principal.role,
+      });
+      res.status(201).json({ ok: true, followUp: created });
+    } catch (err) {
       handleRouteError(res, err);
     }
   });
@@ -5411,6 +6348,53 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     databaseProjectAuthority,
     isStaffRole,
     isApprovalRole,
+    onDeveloperProposalDecision: async ({ project, proposal, decision, note, requestedDocuments, actor }) => {
+      const decisionAction: ReviewDecisionAction =
+        decision === 'apply'
+          ? 'Approved'
+          : decision === 'request_documents'
+            ? 'Documents Requested'
+            : 'Rejected';
+      await portalGovernance.saveReviewDecision({
+        entityType: 'developer_proposal',
+        entityId: proposal.id,
+        decision: decisionAction,
+        reason: note || proposal.note,
+        requestedDocuments,
+        reviewedBy: actor.id,
+        reviewedByName: actor.name,
+        reviewedAt: new Date().toISOString(),
+        actorEmail: actor.email,
+        actorRole: actor.role,
+      });
+      if (proposal.submittedById) {
+        await portalGovernance.createNotification({
+          recipientUserId: proposal.submittedById,
+          recipientRole: UserRole.DEVELOPER,
+          category: 'developer_project_update',
+          title:
+            decision === 'apply'
+              ? `Project Update Approved: ${project.officialName}`
+              : decision === 'request_documents'
+                ? `Documents Requested for ${project.officialName}`
+                : `Project Update Dismissed: ${project.officialName}`,
+          message:
+            note ||
+            (decision === 'apply'
+              ? `Your submitted project update for ${project.officialName} has been applied live.`
+              : decision === 'request_documents'
+                ? `Please submit supporting documents (${(requestedDocuments || ['RERA / Official Brochure']).join(', ')}) for your proposed update.`
+                : `Your proposed update for ${project.officialName} was not applied.`),
+          status: decisionAction,
+          actionRoute: 'project-admin',
+          entityType: 'developer_proposal',
+          entityId: project.id,
+          actorId: actor.id,
+          actorEmail: actor.email,
+          actorRole: actor.role,
+        });
+      }
+    },
   });
   app.use('/api/projects', projectManagementRoutes.publicRouter);
   app.use('/api/admin/projects', projectManagementRoutes.adminRouter);
@@ -5627,10 +6611,15 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
 
   const siteVisitPool = db.getRawPool?.() ?? deps.pgPool;
+  const siteVisitStore = siteVisitPool
+    ? createPostgresSiteVisitStore(siteVisitPool)
+    : process.env.NODE_ENV === 'production'
+      ? null
+      : createInMemorySiteVisitStore();
   app.use(
     '/api/crm/site-visits',
     createSiteVisitsRouter({
-      store: siteVisitPool ? createPostgresSiteVisitStore(siteVisitPool) : process.env.NODE_ENV === 'production' ? null : createInMemorySiteVisitStore(),
+      store: siteVisitStore,
       getPrincipal: (req) =>
         req.principal
           ? {
@@ -5707,6 +6696,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       : createInMemorySourcingIntakeStore();
 
   if (sourcingIntakeStore) {
+    listAllSourcingIntakesRef = () => sourcingIntakeStore.listSubmissions('system', true);
     app.use(
       '/api/intake',
       createSourcingIntakeRouter({
@@ -5739,107 +6729,29 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       : createInMemoryDeveloperPortalStore();
 
   if (developerPortalStore) {
-    const mergeStoredAndSheetProject = (
-      sheetMatch: ReturnType<typeof db.listProjects> extends Promise<Array<infer P>> ? P : never,
-      dbMatch: (ReturnType<typeof db.listProjects> extends Promise<Array<infer P>> ? P : never) & {
-        submittedById?: string;
-        authorizedAccountIds?: string[];
-      } | undefined,
-    ) =>
-      dbMatch
-        ? {
-            ...sheetMatch,
-            ...(dbMatch.publicationState !== undefined ? { publicationState: dbMatch.publicationState } : {}),
-            ...(dbMatch.developerStockStatus !== undefined
-              ? { developerStockStatus: dbMatch.developerStockStatus }
-              : {}),
-            ...(dbMatch.developerId !== undefined ? { developerId: dbMatch.developerId } : {}),
-            ...(dbMatch.submittedById !== undefined ? { submittedById: dbMatch.submittedById } : {}),
-            ...(dbMatch.authorizedAccountIds !== undefined
-              ? { authorizedAccountIds: dbMatch.authorizedAccountIds }
-              : {}),
-          }
-        : sheetMatch;
+    listAllDeveloperClaimsRef = () =>
+      developerPortalStore.listAllClaims ? developerPortalStore.listAllClaims() : Promise.resolve([]);
 
-    app.use(
-      '/api/developer',
-      createDeveloperPortalRouter({
-        store: developerPortalStore,
-        getPrincipal: (req) =>
-          req.principal
-            ? {
-                userId: req.principal.id,
-                name: req.principal.name,
-                company: req.principal.company,
-                phone: req.principal.phone,
-                email: req.principal.email,
-                reraNumber: req.principal.reraNumber,
-                role: req.principal.role,
-                status: req.principal.status,
-                tokenVerified: req.principal.tokenVerified,
-              }
-            : null,
-        listProjects: async () => {
-          const stored = await db.listProjects();
-          const sheetProjects =
-            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
-              ? (await masterSheet.fetchActiveProjects(false)).projects
-              : [];
-          const dbById = new Map(stored.map((p) => [p.id, p]));
-          const merged: typeof stored = [];
-          const seen = new Set<string>();
-          for (const sheetMatch of sheetProjects) {
-            seen.add(sheetMatch.id);
-            merged.push(mergeStoredAndSheetProject(sheetMatch, dbById.get(sheetMatch.id)));
-          }
-          for (const dbProj of stored) {
-            if (!seen.has(dbProj.id)) merged.push(dbProj);
-          }
-          const effective = await db.applyProjectEdits(merged);
-          return effective.map((target) => {
-            const ext = target as typeof target & {
-              submittedById?: string;
-              authorizedAccountIds?: string[];
-              updatedAt?: string;
-            };
-            return {
-              id: target.id,
-              officialName: target.officialName,
-              division: target.division,
-              category: target.category,
-              subcategory: target.subcategory,
-              locality: target.locality,
-              developerName: target.developerName,
-              reraNumber: target.reraNumber,
-              areaRange: target.areaRange,
-              priceRange: target.priceRange,
-              configurationsSummary: target.configurationsSummary,
-              totalFloors: target.totalFloors,
-              developerStockStatus: target.developerStockStatus,
-              developerId: target.developerId,
-              publicationState: target.publicationState,
-              submittedById: ext.submittedById,
-              authorizedAccountIds: ext.authorizedAccountIds,
-              updatedAt: ext.updatedAt,
-            };
-          });
-        },
-        getProjectById: async (projectId: string) => {
-          const stored = await db.listProjects();
-          const sheetProjects =
-            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
-              ? (await masterSheet.fetchActiveProjects(false)).projects
-              : [];
-          const dbMatch = stored.find((p) => p.id === projectId) as
-            | (typeof stored[number] & { submittedById?: string; authorizedAccountIds?: string[] })
-            | undefined;
-          const sheetMatch = sheetProjects.find((p) => p.id === projectId);
-          const found = sheetMatch
-            ? mergeStoredAndSheetProject(sheetMatch, dbMatch)
-            : (dbMatch ?? null);
-          if (!found) return null;
-          const [effective] = await db.applyProjectEdits([found]);
-          const target = (effective || found) as typeof found & {
+    const developerRouter = createDeveloperPortalRouter({
+      store: developerPortalStore,
+      getPrincipal: (req) =>
+        req.principal
+          ? {
+              userId: req.principal.id,
+              name: req.principal.name,
+              company: req.principal.company,
+              phone: req.principal.phone,
+              email: req.principal.email,
+              reraNumber: req.principal.reraNumber,
+              role: req.principal.role,
+              status: req.principal.status,
+              tokenVerified: req.principal.tokenVerified,
+            }
+          : null,
+      listProjects: async () => {
+        const effective = await loadAllEffectiveCommercialProjectsForPortals();
+        return effective.map((target) => {
+          const ext = target as typeof target & {
             submittedById?: string;
             authorizedAccountIds?: string[];
             updatedAt?: string;
@@ -5860,30 +6772,311 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             developerStockStatus: target.developerStockStatus,
             developerId: target.developerId,
             publicationState: target.publicationState,
-            submittedById: target.submittedById,
-            authorizedAccountIds: target.authorizedAccountIds,
-            updatedAt: target.updatedAt,
+            submittedById: ext.submittedById,
+            authorizedAccountIds: ext.authorizedAccountIds,
+            updatedAt: ext.updatedAt,
           };
-        },
-        isVerifiedBroker: async (userId: string) => {
-          const profiles = await db.listBrokerProfiles().catch(() => []);
-          const owned = profiles.find(
-            (b) =>
-              b.claimedByAccountId === userId &&
-              b.verificationStatus === 'Verified' &&
-              b.accessStatus === 'Active',
-          );
-          if (!owned) return { verified: false };
-          return {
+        });
+      },
+      getProjectById: async (projectId: string) => {
+        const [effective, stored] = await Promise.all([
+          loadAllEffectiveCommercialProjectsForPortals(),
+          typeof db.listProjects === 'function' ? db.listProjects().catch(() => []) : Promise.resolve([]),
+        ]);
+        const dbMatch = stored.find((p) => p.id === projectId);
+        const target = (effective.find((p) => p.id === projectId) ?? dbMatch) as
+          | (DirectoryProject & { submittedById?: string; authorizedAccountIds?: string[]; updatedAt?: string })
+          | undefined;
+        if (!target) return null;
+        return {
+          id: target.id,
+          officialName: target.officialName,
+          division: target.division,
+          category: target.category,
+          subcategory: target.subcategory,
+          locality: target.locality,
+          developerName: target.developerName,
+          reraNumber: target.reraNumber,
+          areaRange: target.areaRange,
+          priceRange: target.priceRange,
+          configurationsSummary: target.configurationsSummary,
+          totalFloors: target.totalFloors,
+          developerStockStatus: target.developerStockStatus,
+          developerId: target.developerId || dbMatch?.developerId,
+          publicationState: target.publicationState || dbMatch?.publicationState,
+          submittedById: target.submittedById || (dbMatch as DirectoryProject & { submittedById?: string } | undefined)?.submittedById,
+          authorizedAccountIds: target.authorizedAccountIds?.length
+            ? target.authorizedAccountIds
+            : (dbMatch as DirectoryProject & { authorizedAccountIds?: string[] } | undefined)?.authorizedAccountIds,
+          updatedAt: target.updatedAt,
+        };
+      },
+      isVerifiedBroker: async (userId: string) => {
+        const profiles = await db.listBrokerProfiles().catch(() => []);
+        const owned = profiles.find(
+          (b) =>
+            b.claimedByAccountId === userId &&
+            b.verificationStatus === 'Verified' &&
+            b.accessStatus === 'Active',
+        );
+        if (!owned) return { verified: false };
+        return {
+          verified: true,
+          brokerProfileId: owned.id,
+          name: owned.name,
+          company: owned.company,
+          reraNumber: owned.reraNumber,
+        };
+      },
+      onProjectReconfirmed: async (project, record) => {
+        const fullProjects = await loadAllEffectiveCommercialProjectsForPortals();
+        const full = fullProjects.find((p) => p.id === project.id);
+        if (!full) return;
+        const mappedStatus =
+          record.stockStatus === 'Sold Out'
+            ? 'Sold Out'
+            : record.stockStatus === 'Limited'
+              ? 'Limited Inventory'
+              : 'Available';
+        if (typeof db.saveProjectGovernanceFields === 'function') {
+          await db.saveProjectGovernanceFields(full, { developerStockStatus: mappedStatus });
+        } else {
+          await db.saveProjectEdit(full, { developerStockStatus: mappedStatus } as Partial<DirectoryProject>);
+        }
+      },
+      countDeveloperUniqueLeads: async (principal, associatedProjectIds) => {
+        const allEnquiries = await db.listEnquiries().catch(() => []);
+        const projSet = new Set(associatedProjectIds);
+        const uniqueKeys = new Set<string>();
+        for (const enq of allEnquiries) {
+          const matchesDev =
+            (enq.projectId && projSet.has(enq.projectId)) ||
+            enq.ownerAccountId === principal.userId ||
+            enq.leadDelivery?.recipient?.accountId === principal.userId;
+          if (!matchesDev) continue;
+          const key = (enq.requesterPhone || enq.requesterEmail || enq.requesterId || enq.id).trim().toLowerCase();
+          if (key) uniqueKeys.add(key);
+        }
+        return uniqueKeys.size;
+      },
+      listVerifiedBrokers: async () => {
+        const [profiles, allProps] = await Promise.all([
+          db.listBrokerProfiles().catch(() => []),
+          db.listProperties().catch(() => []),
+        ]);
+        const activeCounts = new Map<string, number>();
+        for (const prop of allProps) {
+          if (prop.submittedById && prop.archiveStatus !== ArchiveStatus.ARCHIVED && prop.portfolio === 'Commercial') {
+            activeCounts.set(prop.submittedById, (activeCounts.get(prop.submittedById) || 0) + 1);
+          }
+        }
+        return profiles
+          .filter((b) => b.verificationStatus === 'Verified' && b.accessStatus === 'Active')
+          .map((b) => ({
+            id: b.id,
+            userId: b.claimedByAccountId,
+            name: b.name,
+            company: b.company || '',
+            locality: (b.workingLocations || [])[0] || 'Pune',
+            specializations: b.specializations || [],
+            reraNumber: b.reraNumber || undefined,
             verified: true,
-            brokerProfileId: owned.id,
-            name: owned.name,
-            company: owned.company,
-            reraNumber: owned.reraNumber,
+            activeListingsCount: b.claimedByAccountId ? activeCounts.get(b.claimedByAccountId) || 0 : 0,
+          }));
+      },
+      computeCpPerformance: async (_principal, associatedProjectIds, empanelments) => {
+        const [allEnquiries, allDeals, allVisits] = await Promise.all([
+          db.listEnquiries().catch(() => []),
+          brokerageLedgerStore ? brokerageLedgerStore.listDeals().catch(() => []) : Promise.resolve([]),
+          siteVisitStore ? siteVisitStore.list().catch(() => []) : Promise.resolve([]),
+        ]);
+        const projSet = new Set(associatedProjectIds);
+        const byBroker = new Map<string, {
+          brokerUserId: string;
+          brokerProfileId?: string;
+          brokerName: string;
+          brokerCompany: string;
+          brokerRera?: string;
+          empanelmentStatus: string;
+          projectsEmpaneled: Set<string>;
+          enquiriesCount: number;
+          siteVisitsCount: number;
+          dealsCount: number;
+          lastActivityAt?: string;
+        }>();
+        for (const emp of empanelments) {
+          const entry = byBroker.get(emp.brokerUserId) ?? {
+            brokerUserId: emp.brokerUserId,
+            brokerProfileId: emp.brokerProfileId,
+            brokerName: emp.brokerName,
+            brokerCompany: emp.brokerCompany,
+            brokerRera: emp.brokerRera,
+            empanelmentStatus: emp.status,
+            projectsEmpaneled: new Set<string>(),
+            enquiriesCount: 0,
+            siteVisitsCount: 0,
+            dealsCount: 0,
+            lastActivityAt: emp.updatedAt,
           };
-        },
-      }),
-    );
+          entry.projectsEmpaneled.add(emp.projectName);
+          if (emp.status === 'Approved') entry.empanelmentStatus = 'Approved';
+          if (!entry.lastActivityAt || emp.updatedAt > entry.lastActivityAt) entry.lastActivityAt = emp.updatedAt;
+          byBroker.set(emp.brokerUserId, entry);
+        }
+        for (const enq of allEnquiries) {
+          if (!enq.projectId || !projSet.has(enq.projectId)) continue;
+          const brokerKey = enq.requesterRole === UserRole.BROKER ? enq.requesterId : enq.referringBrokerId;
+          if (!brokerKey) continue;
+          const existing = Array.from(byBroker.values()).find(
+            (r) => r.brokerUserId === brokerKey || r.brokerProfileId === brokerKey,
+          );
+          if (existing) {
+            existing.enquiriesCount += 1;
+            if (!existing.lastActivityAt || enq.updatedAt > existing.lastActivityAt) existing.lastActivityAt = enq.updatedAt;
+          } else {
+            byBroker.set(brokerKey, {
+              brokerUserId: brokerKey,
+              brokerProfileId: enq.referringBrokerId,
+              brokerName: enq.referringBrokerName || enq.requesterName || 'Verified CP',
+              brokerCompany: enq.referringBrokerCompany || enq.requesterCompany || '',
+              empanelmentStatus: 'Active Enquiry',
+              projectsEmpaneled: new Set([enq.projectName].filter(Boolean)),
+              enquiriesCount: 1,
+              siteVisitsCount: 0,
+              dealsCount: 0,
+              lastActivityAt: enq.updatedAt,
+            });
+          }
+        }
+        for (const v of allVisits) {
+          const match = byBroker.get(v.createdBy);
+          if (match) match.siteVisitsCount += 1;
+        }
+        for (const d of allDeals) {
+          const key = d.brokerId || d.coBrokerId;
+          if (key && byBroker.has(key)) {
+            byBroker.get(key)!.dealsCount += 1;
+          }
+        }
+        return Array.from(byBroker.values()).map((r) => ({
+          ...r,
+          projectsEmpaneled: Array.from(r.projectsEmpaneled),
+        }));
+      },
+      enrichClaimsForAdmin: async (claims) => {
+        const [users, decisions] = await Promise.all([
+          db.listUserProfiles().catch(() => []),
+          portalGovernance.listReviewDecisions('developer_claim').catch(() => new Map()),
+        ]);
+        const userById = new Map(users.map((u) => [u.userId, u]));
+        return claims.map((c) => {
+          const u = userById.get(c.developerId);
+          const rev = decisions.get(c.id);
+          return {
+            ...c,
+            ...(u
+              ? {
+                  developerName: u.name,
+                  developerCompany: u.company,
+                  developerEmail: u.email,
+                  developerPhone: u.phone,
+                  developerAccountStatus: u.status,
+                }
+              : {}),
+            ...(rev
+              ? {
+                  reviewDecision: rev.decision,
+                  reviewReason: rev.reason,
+                  requestedDocuments: rev.requestedDocuments,
+                  reviewedBy: rev.reviewedBy,
+                  reviewedByName: rev.reviewedByName,
+                  reviewedAt: rev.reviewedAt,
+                }
+              : {}),
+          };
+        });
+      },
+      onClaimReviewed: async ({ claim, decision, reason, requestedDocuments, actor }) => {
+        let associatedProject = false;
+        if (decision === 'Approved') {
+          associatedProject = await associateDeveloperWithProject(claim.projectId, claim.developerId).catch(() => false);
+        }
+        await portalGovernance.saveReviewDecision({
+          entityType: 'developer_claim',
+          entityId: claim.id,
+          decision,
+          reason: reason || (decision === 'Approved' ? 'Project claim verified and linked.' : 'Claim reviewed.'),
+          requestedDocuments,
+          reviewedBy: actor.userId,
+          reviewedByName: actor.name || 'TLC Super Admin',
+          reviewedAt: new Date().toISOString(),
+          actorEmail: actor.email || '',
+          actorRole: actor.role,
+        });
+        await portalGovernance.createNotification({
+          recipientUserId: claim.developerId,
+          recipientRole: UserRole.DEVELOPER,
+          category: 'developer_claim',
+          title:
+            decision === 'Approved'
+              ? `Project Claim Approved: ${claim.projectName}`
+              : decision === 'Documents Requested'
+                ? `Documents Requested for ${claim.projectName}`
+                : `Project Claim Declined: ${claim.projectName}`,
+          message:
+            reason ||
+            (decision === 'Approved'
+              ? `${claim.projectName} is now linked to your Developer Portal. You can manage Unit Stock, POCs, CP Offers, and project updates.`
+              : decision === 'Documents Requested'
+                ? `Please submit requested authorization documents: ${(requestedDocuments || ['RERA Registration / Authorization Letter']).join(', ')}.`
+                : `Your ${claim.type.toLowerCase()} for ${claim.projectName} was not approved.`),
+          status: decision,
+          actionRoute: 'project-admin',
+          entityType: 'developer_claim',
+          entityId: claim.id,
+          actorId: actor.userId,
+          actorEmail: actor.email || '',
+          actorRole: actor.role,
+        });
+        await db.recordAuditLog({
+          actorId: actor.userId,
+          actorEmail: actor.email || '',
+          actorRole: actor.role,
+          action: `ADMIN_REVIEW_DEVELOPER_CLAIM_${decision.toUpperCase().replace(/\s+/g, '_')}`,
+          resourceType: 'developer_project_claim',
+          resourceId: claim.id,
+          metadata: {
+            projectId: claim.projectId,
+            projectName: claim.projectName,
+            developerId: claim.developerId,
+            decision,
+            associatedProject,
+            reason,
+          },
+        });
+        return { associatedProject };
+      },
+      onEmpanelmentUpdated: async ({ empanelment, actor }) => {
+        await portalGovernance.createNotification({
+          recipientUserId: empanelment.brokerUserId,
+          recipientRole: UserRole.BROKER,
+          category: 'cp_empanelment',
+          title: `CP Empanelment ${empanelment.status}: ${empanelment.projectName}`,
+          message:
+            empanelment.decisionReason ||
+            `Your Channel Partner empanelment for ${empanelment.projectName} is now ${empanelment.status}.`,
+          status: empanelment.status,
+          actionRoute: 'tlc-connect',
+          entityType: 'cp_empanelment',
+          entityId: empanelment.id,
+          actorId: actor.userId,
+          actorEmail: actor.email || '',
+          actorRole: actor.role,
+        });
+      },
+    });
+
+    app.use('/api/developer', developerRouter);
   } else {
     app.use('/api/developer', (_req, res) => {
       res.status(503).json({

@@ -31,7 +31,8 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
   onOpenProperty,
   onShareProperties,
 }) => {
-  const { properties, shortlistIds, toggleShortlist, isStaffSession, portalView, inventoryLoadError } = useTlcStore();
+  const { properties, shortlistIds, toggleShortlist, isStaffSession, portalView, inventoryLoadError, addBrokerRequirement, activeAccount, notify } = useTlcStore();
+  const [savingReq, setSavingReq] = useState(false);
   const eligibleInventory = useMemo(()=>advisorEligibleInventory(properties, isStaffSession && portalView==='admin'),[properties,isStaffSession,portalView]);
 
   const [requirementText, setRequirementText] = useState('');
@@ -103,7 +104,43 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
 
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="matcher-brief" className="text-sm font-semibold">Client requirement</label>
-          <button type="button" disabled={!hasRequirement} onClick={() => { setRequirementText(''); setMatchTab('best'); }} className="min-h-11 px-3 text-sm font-medium text-[#B84514] dark:text-[#F48A5D] disabled:opacity-40">Clear</button>
+          <div className="flex items-center gap-2">
+            {hasRequirement && (
+              <button
+                type="button"
+                disabled={savingReq}
+                onClick={async () => {
+                  setSavingReq(true);
+                  const tx =
+                    parsed.transaction === 'Sale'
+                      ? 'Sale'
+                      : parsed.transaction === 'Pre-Leased'
+                        ? 'Pre-Leased'
+                        : 'Lease';
+                  const ok = await addBrokerRequirement({
+                    title: requirementText.trim().slice(0, 90),
+                    segment: 'Commercial',
+                    transactionType: tx,
+                    propertyType: parsed.assetClass || 'Office',
+                    locations: parsed.locations.length ? parsed.locations : ['Pune'],
+                    preferredProjects: [],
+                    minAreaSqFt: parsed.targetAreaSqFt ? Math.round(parsed.targetAreaSqFt * 0.85) : null,
+                    maxAreaSqFt: parsed.targetAreaSqFt ? Math.round(parsed.targetAreaSqFt * 1.15) : null,
+                    budgetMin: null,
+                    budgetMax: parsed.targetBudget || null,
+                    publicBrief: requirementText.trim(),
+                    contactSharingAllowed: false,
+                  });
+                  setSavingReq(false);
+                  if (ok) notify('Saved as Active Client Requirement in TLC Connect.', 'success');
+                }}
+                className="min-h-10 px-3 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold disabled:opacity-50"
+              >
+                {savingReq ? 'Saving…' : 'Save as Active Requirement'}
+              </button>
+            )}
+            <button type="button" disabled={!hasRequirement} onClick={() => { setRequirementText(''); setMatchTab('best'); }} className="min-h-11 px-3 text-sm font-medium text-[#B84514] dark:text-[#F48A5D] disabled:opacity-40">Clear</button>
+          </div>
         </div>
         <textarea
           id="matcher-brief"

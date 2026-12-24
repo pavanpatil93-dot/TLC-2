@@ -1,0 +1,814 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  CheckCircle2,
+  FileCheck2,
+  FileQuestion,
+  Image as ImageIcon,
+  RefreshCw,
+  ShieldCheck,
+  UserCheck,
+  XCircle,
+} from 'lucide-react';
+import { tlcApi, type AdminManagedUserRecord } from '../lib/apiClient';
+import { useTlcStore } from '../store/useTlcStore';
+import { ArchiveStatus, UserRole } from '../types/tlc';
+
+type ApprovalTab =
+  | 'developer-claims'
+  | 'new-projects'
+  | 'project-updates'
+  | 'verifications'
+  | 'properties-media';
+
+interface DeveloperClaimRow {
+  id: string;
+  projectId: string;
+  projectName: string;
+  developerId: string;
+  type: 'Claim' | 'Correction';
+  status: string;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+  reviewDecision?: string;
+  reviewReason?: string;
+  requestedDocuments?: string[];
+  developerName?: string;
+  developerCompany?: string;
+  developerEmail?: string;
+  developerPhone?: string;
+  developerAccountStatus?: string;
+}
+
+interface NewProjectReqRow {
+  id: string;
+  officialName: string;
+  locality: string;
+  developerName: string;
+  reraNumber?: string;
+  category: string;
+  areaRange?: string;
+  priceRange?: string;
+  note?: string;
+  submittedByName: string;
+  submittedByRole: string;
+  status: string;
+  reviewReason?: string;
+  createdProjectId?: string;
+  createdAt: string;
+}
+
+export const SuperAdminApprovalsCenter: React.FC = () => {
+  const {
+    properties,
+    projects,
+    centralMediaLibrary,
+    brokerProfiles,
+    activeAccount,
+    reviewPropertySubmission,
+    approveOrRejectMedia,
+    refreshLiveWorkspace,
+    refreshAdminSummary,
+    notify,
+  } = useTlcStore();
+
+  const [tab, setTab] = useState<ApprovalTab>('developer-claims');
+  const [devClaims, setDevClaims] = useState<DeveloperClaimRow[]>([]);
+  const [newProjReqs, setNewProjReqs] = useState<NewProjectReqRow[]>([]);
+  const [pendingUsers, setPendingUsers] = useState<AdminManagedUserRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notesById, setNotesById] = useState<Record<string, string>>({});
+  const [statusFilter, setStatusFilter] = useState<'pending' | 'all'>('pending');
+
+  const isSuperAdmin = activeAccount.role === UserRole.SUPER_ADMIN;
+
+  const loadQueues = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [claimsRes, reqsRes, usersRes] = await Promise.all([
+        tlcApi.listAdminDeveloperClaims().catch(() => ({ ok: false as const })),
+        tlcApi.listNewProjectRequests().catch(() => ({ ok: false as const })),
+        tlcApi.getAdminUsers().catch(() => ({ ok: false as const })),
+      ]);
+      if (claimsRes.ok && 'data' in claimsRes && claimsRes.data?.claims) {
+        setDevClaims(claimsRes.data.claims);
+      }
+      if (reqsRes.ok && 'data' in reqsRes && reqsRes.data?.requests) {
+        setNewProjReqs(reqsRes.data.requests);
+      }
+      if (usersRes.ok && 'data' in usersRes && usersRes.data?.users) {
+        setPendingUsers(usersRes.data.users.filter((u) => u.status === 'Pending Approval'));
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadQueues();
+  }, [loadQueues]);
+
+  const pendingDevClaims = useMemo(
+    () =>
+      devClaims.filter(
+        (c) =>
+          statusFilter === 'all' ||
+          c.status === 'Submitted' ||
+          c.status === 'Under Review' ||
+          c.reviewDecision === 'Documents Requested',
+      ),
+    [devClaims, statusFilter],
+  );
+
+  const pendingDevClaimsCount = devClaims.filter(
+    (c) => c.status === 'Submitted' || c.status === 'Under Review',
+  ).length;
+
+  const pendingNewProjReqs = useMemo(
+    () =>
+      newProjReqs.filter(
+        (r) =>
+          statusFilter === 'all' ||
+          r.status === 'Pending Review' ||
+          r.status === 'Documents Requested',
+      ),
+    [newProjReqs, statusFilter],
+  );
+
+  const pendingNewProjCount = newProjReqs.filter((r) => r.status === 'Pending Review').length;
+
+  const pendingProposals = useMemo(
+    () => projects.filter((p) => Boolean(p.pendingDeveloperProposal)),
+    [projects],
+  );
+
+  const pendingBrokerClaims = useMemo(
+    () =>
+      brokerProfiles.filter(
+        (b) =>
+          b.claimStatus === 'Pending Review' ||
+          b.verificationStatus === 'Pending Verification' ||
+          b.membershipRequest?.status === 'Pending Admin Approval',
+      ),
+    [brokerProfiles],
+  );
+
+  const pendingProperties = useMemo(
+    () =>
+      properties.filter(
+        (p) =>
+          p.portfolio === 'Commercial' &&
+          p.archiveStatus !== ArchiveStatus.ARCHIVED &&
+          p.approvalStatus === 'Pending Review',
+      ),
+    [properties],
+  );
+
+  const pendingMedia = useMemo(
+    () =>
+      centralMediaLibrary.filter(
+        (m) => m.approvalStatus === 'Pending Review' || (!m.approvedForPublic && m.approvalStatus !== 'Rejected'),
+      ),
+    [centralMediaLibrary],
+  );
+
+  const totalPending =
+    pendingDevClaimsCount +
+    pendingNewProjCount +
+    pendingProposals.length +
+    pendingUsers.length +
+    pendingBrokerClaims.length +
+    pendingProperties.length +
+    pendingMedia.length;
+
+  const getNote = (id: string) => (notesById[id] || '').trim();
+
+  const handleReviewDevClaim = async (
+    claim: DeveloperClaimRow,
+    decision: 'Approved' | 'Rejected' | 'Documents Requested',
+  ) => {
+    const reason = getNote(claim.id);
+    if ((decision === 'Rejected' || decision === 'Documents Requested') && !reason) {
+      notify(`Enter a short reason or requested documents note before selecting ${decision}.`, 'warning');
+      return;
+    }
+    setBusyId(claim.id);
+    const res = await tlcApi.reviewAdminDeveloperClaim(claim.id, {
+      decision,
+      reason: reason || undefined,
+      requestedDocuments:
+        decision === 'Documents Requested' ? [reason || 'RERA Certificate / Developer Authorization Letter'] : undefined,
+    });
+    setBusyId(null);
+    if (res.ok) {
+      notify(
+        decision === 'Approved'
+          ? `Approved ${claim.projectName} claim${res.data?.associatedProject ? ' and automatically associated project to developer' : ''}.`
+          : `${claim.projectName} claim updated: ${decision}. Developer notified.`,
+        'success',
+      );
+      await Promise.all([loadQueues(), refreshLiveWorkspace(false), refreshAdminSummary()]);
+    } else {
+      notify(res.message || 'Could not review developer claim.', 'warning');
+    }
+  };
+
+  const handleReviewNewProject = async (
+    req: NewProjectReqRow,
+    decision: 'Approved' | 'Rejected' | 'Documents Requested',
+  ) => {
+    const reason = getNote(req.id);
+    if ((decision === 'Rejected' || decision === 'Documents Requested') && !reason) {
+      notify(`Enter a note or requested documents list before selecting ${decision}.`, 'warning');
+      return;
+    }
+    setBusyId(req.id);
+    const res = await tlcApi.reviewAdminNewProjectRequest(req.id, {
+      decision,
+      reason: reason || undefined,
+      requestedDocuments: decision === 'Documents Requested' ? [reason] : undefined,
+    });
+    setBusyId(null);
+    if (res.ok) {
+      notify(
+        decision === 'Approved'
+          ? `Approved new project ${req.officialName} and created directory draft.`
+          : `New project request ${req.officialName} marked ${decision}.`,
+        'success',
+      );
+      await Promise.all([loadQueues(), refreshLiveWorkspace(false), refreshAdminSummary()]);
+    } else {
+      notify(res.message || 'Could not review new project request.', 'warning');
+    }
+  };
+
+  const handleReviewProposal = async (
+    projectId: string,
+    projectName: string,
+    decision: 'apply' | 'dismiss' | 'request_documents',
+  ) => {
+    const note = getNote(projectId);
+    if (decision === 'request_documents' && !note) {
+      notify('Enter which documents are needed before requesting documents.', 'warning');
+      return;
+    }
+    setBusyId(projectId);
+    const res = await tlcApi.decideDeveloperProjectProposal(
+      projectId,
+      decision,
+      note || undefined,
+      decision === 'request_documents' ? [note] : undefined,
+    );
+    setBusyId(null);
+    if (res.ok) {
+      notify(
+        decision === 'apply'
+          ? `Applied developer project update for ${projectName}.`
+          : decision === 'request_documents'
+            ? `Requested documents for ${projectName} update.`
+            : `Dismissed developer update for ${projectName}.`,
+        'success',
+      );
+      await Promise.all([refreshLiveWorkspace(false), refreshAdminSummary()]);
+    } else {
+      notify(res.message || 'Could not process project update proposal.', 'warning');
+    }
+  };
+
+  const handleReviewAccount = async (
+    user: AdminManagedUserRecord,
+    decision: 'Approved' | 'Rejected' | 'Documents Requested',
+  ) => {
+    const reason = getNote(user.id);
+    if ((decision === 'Rejected' || decision === 'Documents Requested') && !reason) {
+      notify(`Enter a note before selecting ${decision}.`, 'warning');
+      return;
+    }
+    setBusyId(user.id);
+    const res = await tlcApi.updateAdminUser(user.id, {
+      decision,
+      reason: reason || undefined,
+      requestedDocuments: decision === 'Documents Requested' ? [reason] : undefined,
+    });
+    setBusyId(null);
+    if (res.ok) {
+      notify(`${user.name} (${user.role}): ${decision}. Notification sent.`, 'success');
+      await Promise.all([loadQueues(), refreshAdminSummary()]);
+    } else {
+      notify(res.message || 'Could not review user account.', 'warning');
+    }
+  };
+
+  const handleReviewBrokerClaim = async (
+    brokerId: string,
+    brokerName: string,
+    decision: 'Approved' | 'Rejected' | 'Documents Requested',
+  ) => {
+    const reason = getNote(brokerId);
+    if ((decision === 'Rejected' || decision === 'Documents Requested') && !reason) {
+      notify(`Enter a note before selecting ${decision}.`, 'warning');
+      return;
+    }
+    setBusyId(brokerId);
+    const res = await tlcApi.reviewBrokerClaim(
+      brokerId,
+      decision,
+      reason || undefined,
+      decision === 'Documents Requested' ? [reason] : undefined,
+    );
+    setBusyId(null);
+    if (res.ok) {
+      notify(`Broker ${brokerName}: ${decision}. Notification sent.`, 'success');
+      await Promise.all([refreshLiveWorkspace(false), refreshAdminSummary()]);
+    } else {
+      notify(res.message || 'Could not review broker claim.', 'warning');
+    }
+  };
+
+  const handleReviewProperty = async (
+    propId: string,
+    decision: 'Approved' | 'Rejected' | 'Returned for Correction',
+  ) => {
+    const note = getNote(propId);
+    if (decision !== 'Approved' && !note) {
+      notify('Enter a note or requested documents details before returning/rejecting.', 'warning');
+      return;
+    }
+    setBusyId(propId);
+    await reviewPropertySubmission(propId, decision, note || undefined);
+    setBusyId(null);
+    await refreshAdminSummary();
+  };
+
+  const handleReviewMedia = async (
+    mediaId: string,
+    decision: 'Approved' | 'Rejected' | 'Documents Requested',
+  ) => {
+    const reason = getNote(mediaId);
+    setBusyId(mediaId);
+    if (decision === 'Documents Requested') {
+      const res = await tlcApi.patchCentralMedia(mediaId, {
+        decision: 'Documents Requested',
+        reason: reason || 'Please upload clear, unwatermarked commercial photos.',
+      });
+      if (res.ok) notify('Media document/re-upload request saved.', 'success');
+      else notify(res.message || 'Could not update media.', 'warning');
+    } else {
+      await approveOrRejectMedia(mediaId, decision === 'Approved' ? 'Approved' : 'Rejected');
+    }
+    setBusyId(null);
+    await refreshAdminSummary();
+  };
+
+  const tabs: Array<{
+    id: ApprovalTab;
+    label: string;
+    count: number;
+    Icon: React.FC<{ className?: string }>;
+  }> = [
+    { id: 'developer-claims', label: 'Project Claims', count: pendingDevClaimsCount, Icon: ShieldCheck },
+    { id: 'new-projects', label: 'New Projects', count: pendingNewProjCount, Icon: Building2 },
+    { id: 'project-updates', label: 'Project Updates', count: pendingProposals.length, Icon: FileCheck2 },
+    {
+      id: 'verifications',
+      label: 'Broker & Dev KYC',
+      count: pendingUsers.length + pendingBrokerClaims.length,
+      Icon: UserCheck,
+    },
+    {
+      id: 'properties-media',
+      label: 'Properties & Media',
+      count: pendingProperties.length + pendingMedia.length,
+      Icon: ImageIcon,
+    },
+  ];
+
+  return (
+    <section
+      aria-label="Super Admin Pending Approvals Center"
+      className="rounded-xl border border-[#E96932]/40 bg-white dark:bg-[#171C20] overflow-hidden shadow-xs"
+    >
+      <div className="px-4 py-3.5 sm:px-5 border-b border-[#ECE9E3] dark:border-[#252C32] bg-[#FFF8F4] dark:bg-[#1E1916] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">
+              Pending Portal Approvals
+            </h2>
+            <span className="rounded-full bg-[#E96932] px-2.5 py-0.5 text-xs font-bold text-[#121619] tabular-nums">
+              {totalPending} Pending
+            </span>
+          </div>
+          <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+            Review all Broker &amp; Developer verifications, project claims (including Gagan Grant Bay), new project requests, project updates, properties, and media.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStatusFilter((s) => (s === 'pending' ? 'all' : 'pending'))}
+            className="min-h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold"
+          >
+            {statusFilter === 'pending' ? 'Show All History' : 'Pending Only'}
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void Promise.all([loadQueues(), refreshLiveWorkspace(false), refreshAdminSummary()])}
+            className="min-h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Category Tabs with Live Pending Counters */}
+      <div className="px-4 pt-3 flex gap-1.5 overflow-x-auto pb-2 border-b border-[#ECE9E3] dark:border-[#252C32]" role="tablist">
+        {tabs.map(({ id, label, count, Icon }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(id)}
+              className={`min-h-10 inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                active
+                  ? 'bg-[#E96932] text-[#121619]'
+                  : 'bg-[#F4F2EE] dark:bg-[#20272C] text-[#525A5F] dark:text-[#9AA3A8]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{label}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                  active ? 'bg-[#121619]/15 text-[#121619]' : 'bg-white dark:bg-[#171C20]'
+                }`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="p-4 space-y-3 text-xs">
+        {/* TAB 1: Developer Project Claims & Corrections (Gagan Grant Bay visible here without auto-approval) */}
+        {tab === 'developer-claims' && (
+          pendingDevClaims.length === 0 ? (
+            <p className="text-[#646D72] dark:text-[#9AA3A8] py-3">
+              No {statusFilter === 'pending' ? 'pending' : ''} developer project claims or correction requests.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+              {pendingDevClaims.map((claim) => (
+                <div key={claim.id} className="py-3 space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                          {claim.projectName}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#FFF1EB] text-[#B84514] text-[10px] font-semibold">
+                          {claim.type} · {claim.reviewDecision || claim.status}
+                        </span>
+                      </div>
+                      <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                        Claimant: <strong>{claim.developerName || claim.developerId}</strong>
+                        {claim.developerCompany ? ` (${claim.developerCompany})` : ''}
+                        {claim.developerEmail ? ` · ${claim.developerEmail}` : ''}
+                        {claim.developerPhone ? ` · ${claim.developerPhone}` : ''}
+                      </div>
+                      <p className="text-[#444D52] dark:text-[#C5CDD2]">{claim.note}</p>
+                      {claim.reviewReason && (
+                        <p className="text-[#B45309] dark:text-[#FCD34D]">Last review note: {claim.reviewReason}</p>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-[#737C82] font-mono-num">
+                      {new Date(claim.createdAt).toLocaleDateString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={notesById[claim.id] || ''}
+                      onChange={(e) => setNotesById((prev) => ({ ...prev, [claim.id]: e.target.value }))}
+                      placeholder="Review reason or required documents (e.g. MahaRERA, Authorization Letter)"
+                      className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyId === claim.id}
+                      onClick={() => void handleReviewDevClaim(claim, 'Approved')}
+                      className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg bg-[#16A34A] text-white font-semibold disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Approve &amp; Associate
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === claim.id}
+                      onClick={() => void handleReviewDevClaim(claim, 'Documents Requested')}
+                      className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold disabled:opacity-50"
+                    >
+                      <FileQuestion className="w-3.5 h-3.5" />
+                      Request Documents
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === claim.id}
+                      onClick={() => void handleReviewDevClaim(claim, 'Rejected')}
+                      className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg border border-red-300 text-red-700 font-semibold disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        )}
+
+        {/* TAB 2: New Project Requests */}
+        {tab === 'new-projects' && (
+          pendingNewProjReqs.length === 0 ? (
+            <p className="text-[#646D72] dark:text-[#9AA3A8] py-3">
+              No {statusFilter === 'pending' ? 'pending' : ''} new project requests.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+              {pendingNewProjReqs.map((req) => (
+                <div key={req.id} className="py-3 space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                        {req.officialName} · {req.locality}
+                      </div>
+                      <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                        Developer: {req.developerName} · By {req.submittedByName} ({req.submittedByRole}) · Status: <strong>{req.status}</strong>
+                        {req.reraNumber ? ` · RERA ${req.reraNumber}` : ''}
+                      </div>
+                      {req.note && <p className="text-[#444D52] dark:text-[#C5CDD2] mt-0.5">{req.note}</p>}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={notesById[req.id] || ''}
+                      onChange={(e) => setNotesById((prev) => ({ ...prev, [req.id]: e.target.value }))}
+                      placeholder="Review note or requested documents"
+                      className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyId === req.id}
+                      onClick={() => void handleReviewNewProject(req, 'Approved')}
+                      className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg bg-[#16A34A] text-white font-semibold disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Approve &amp; Create Draft
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === req.id}
+                      onClick={() => void handleReviewNewProject(req, 'Documents Requested')}
+                      className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold disabled:opacity-50"
+                    >
+                      <FileQuestion className="w-3.5 h-3.5" />
+                      Request Documents
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === req.id}
+                      onClick={() => void handleReviewNewProject(req, 'Rejected')}
+                      className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg border border-red-300 text-red-700 font-semibold disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        )}
+
+        {/* TAB 3: Developer Project Update Proposals */}
+        {tab === 'project-updates' && (
+          pendingProposals.length === 0 ? (
+            <p className="text-[#646D72] dark:text-[#9AA3A8] py-3">
+              No pending developer project update proposals.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+              {pendingProposals.map((proj) => {
+                const prop = proj.pendingDeveloperProposal!;
+                return (
+                  <div key={proj.id} className="py-3 space-y-2">
+                    <div>
+                      <div className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                        {proj.officialName} ({proj.locality})
+                      </div>
+                      <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                        Proposed by {prop.submittedByName} · {prop.note}
+                      </div>
+                      <div className="mt-1 rounded bg-[#F8F7F4] dark:bg-[#121619] p-2 font-mono-num text-[11px] overflow-x-auto">
+                        {Object.entries(prop.proposedChanges || {})
+                          .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={notesById[proj.id] || ''}
+                        onChange={(e) => setNotesById((prev) => ({ ...prev, [proj.id]: e.target.value }))}
+                        placeholder="Decision note or requested proof documents"
+                        className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === proj.id}
+                        onClick={() => void handleReviewProposal(proj.id, proj.officialName, 'apply')}
+                        className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg bg-[#16A34A] text-white font-semibold disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Approve &amp; Apply
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === proj.id}
+                        onClick={() => void handleReviewProposal(proj.id, proj.officialName, 'request_documents')}
+                        className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold disabled:opacity-50"
+                      >
+                        <FileQuestion className="w-3.5 h-3.5" />
+                        Request Documents
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === proj.id}
+                        onClick={() => void handleReviewProposal(proj.id, proj.officialName, 'dismiss')}
+                        className="min-h-10 inline-flex items-center gap-1 px-3 rounded-lg border border-red-300 text-red-700 font-semibold disabled:opacity-50"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {/* TAB 4: Broker & Developer Account + Profile Verifications */}
+        {tab === 'verifications' && (
+          pendingUsers.length === 0 && pendingBrokerClaims.length === 0 ? (
+            <p className="text-[#646D72] dark:text-[#9AA3A8] py-3">
+              All Broker and Developer verification requests are up to date.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {pendingUsers.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-bold text-[#202629] dark:text-[#F5F5F2]">
+                    Pending Account Approvals ({pendingUsers.length})
+                  </h3>
+                  <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34] px-3">
+                    {pendingUsers.map((u) => (
+                      <div key={u.id} className="py-2.5 space-y-2">
+                        <div>
+                          <span className="font-bold">{u.name}</span> · <span className="text-[#B84514] font-semibold">{u.role}</span>
+                          <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                            {u.email} {u.company ? `· ${u.company}` : ''} {u.phone ? `· ${u.phone}` : ''} {u.reraNumber ? `· RERA ${u.reraNumber}` : ''}
+                          </div>
+                        </div>
+                        {isSuperAdmin && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={notesById[u.id] || ''}
+                              onChange={(e) => setNotesById((prev) => ({ ...prev, [u.id]: e.target.value }))}
+                              placeholder="Approval note or requested KYC documents"
+                              className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
+                            />
+                            <button type="button" disabled={busyId === u.id} onClick={() => void handleReviewAccount(u, 'Approved')} className="min-h-10 px-3 rounded-lg bg-[#16A34A] text-white font-semibold">Approve</button>
+                            <button type="button" disabled={busyId === u.id} onClick={() => void handleReviewAccount(u, 'Documents Requested')} className="min-h-10 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold">Request Documents</button>
+                            <button type="button" disabled={busyId === u.id} onClick={() => void handleReviewAccount(u, 'Rejected')} className="min-h-10 px-3 rounded-lg border border-red-300 text-red-700 font-semibold">Reject</button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {pendingBrokerClaims.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-bold text-[#202629] dark:text-[#F5F5F2]">
+                    Broker Verification Claims &amp; Evidence ({pendingBrokerClaims.length})
+                  </h3>
+                  <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34] px-3">
+                    {pendingBrokerClaims.map((b) => (
+                      <div key={b.id} className="py-2.5 space-y-2">
+                        <div>
+                          <span className="font-bold">{b.name}</span> {b.company ? `· ${b.company}` : ''}
+                          <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                            Claim: {b.claimStatus || b.verificationStatus}
+                            {b.reraNumber ? ` · RERA ${b.reraNumber}` : ''}
+                            {b.verificationEvidence?.evidenceType ? ` · Evidence: ${b.verificationEvidence.evidenceType} (${b.verificationEvidence.evidenceReference})` : ''}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={notesById[b.id] || ''}
+                            onChange={(e) => setNotesById((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                            placeholder="Verification note or requested documents"
+                            className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
+                          />
+                          <button type="button" disabled={busyId === b.id} onClick={() => void handleReviewBrokerClaim(b.id, b.name, 'Approved')} className="min-h-10 px-3 rounded-lg bg-[#16A34A] text-white font-semibold">Approve</button>
+                          <button type="button" disabled={busyId === b.id} onClick={() => void handleReviewBrokerClaim(b.id, b.name, 'Documents Requested')} className="min-h-10 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold">Request Documents</button>
+                          <button type="button" disabled={busyId === b.id} onClick={() => void handleReviewBrokerClaim(b.id, b.name, 'Rejected')} className="min-h-10 px-3 rounded-lg border border-red-300 text-red-700 font-semibold">Reject</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        )}
+
+        {/* TAB 5: Property & Media Approvals */}
+        {tab === 'properties-media' && (
+          pendingProperties.length === 0 && pendingMedia.length === 0 ? (
+            <p className="text-[#646D72] dark:text-[#9AA3A8] py-3">
+              No pending commercial property or media approvals.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {pendingProperties.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-bold">Pending Property Listings ({pendingProperties.length})</h3>
+                  <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34] px-3">
+                    {pendingProperties.slice(0, 12).map((p) => (
+                      <div key={p.id} className="py-2.5 space-y-2">
+                        <div>
+                          <span className="font-bold">{p.projectName}</span> · <span className="font-mono-num">{p.propertyCode}</span>
+                          <div className="text-[#646D72] dark:text-[#9AA3A8]">
+                            {p.location} · {p.propertyType} · By {p.submittedByName || 'Partner'} ({p.submittedByRole || 'User'})
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={notesById[p.id] || ''}
+                            onChange={(e) => setNotesById((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                            placeholder="Review note or requested documents/photos"
+                            className="flex-1 min-w-[200px] min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3"
+                          />
+                          <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Approved')} className="min-h-10 px-3 rounded-lg bg-[#16A34A] text-white font-semibold">Approve</button>
+                          <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Returned for Correction')} className="min-h-10 px-3 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold">Request Documents</button>
+                          <button type="button" disabled={busyId === p.id} onClick={() => void handleReviewProperty(p.id, 'Rejected')} className="min-h-10 px-3 rounded-lg border border-red-300 text-red-700 font-semibold">Reject</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {pendingMedia.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-bold">Pending Media Approvals ({pendingMedia.length})</h3>
+                  <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32] rounded-lg border border-[#E6E3DD] dark:border-[#272E34] px-3">
+                    {pendingMedia.slice(0, 12).map((m) => (
+                      <div key={m.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img src={m.url} alt={m.category} className="w-16 aspect-[16/9] object-cover rounded border border-[#E6E3DD]" />
+                          <div className="min-w-0">
+                            <div className="font-semibold truncate">{m.projectName || m.propertyCode || 'Media Asset'} · {m.category}</div>
+                            <div className="text-[11px] text-[#646D72]">Scope: {m.scope || 'UNIT'} · Status: {m.approvalStatus || 'Pending Review'}</div>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button type="button" disabled={busyId === m.id} onClick={() => void handleReviewMedia(m.id, 'Approved')} className="min-h-9 px-2.5 rounded-md bg-[#16A34A] text-white font-semibold">Approve</button>
+                          <button type="button" disabled={busyId === m.id} onClick={() => void handleReviewMedia(m.id, 'Documents Requested')} className="min-h-9 px-2.5 rounded-md border border-amber-400 text-amber-800 dark:text-amber-300 font-semibold">Request Docs</button>
+                          <button type="button" disabled={busyId === m.id} onClick={() => void handleReviewMedia(m.id, 'Rejected')} className="min-h-9 px-2.5 rounded-md border border-red-300 text-red-700 font-semibold">Reject</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        )}
+      </div>
+    </section>
+  );
+};

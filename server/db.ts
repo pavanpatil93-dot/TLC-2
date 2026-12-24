@@ -1567,7 +1567,11 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         if (typeof r.row_json?.submitted_by_id === 'string' && r.row_json.submitted_by_id.trim()) {
           merged.submittedById = r.row_json.submitted_by_id.trim();
         }
-        if (Array.isArray(r.row_json?.authorized_account_ids) && r.row_json.authorized_account_ids.length > 0 && !Array.isArray(merged.authorizedAccountIds)) {
+        if (
+          Array.isArray(r.row_json?.authorized_account_ids) &&
+          r.row_json.authorized_account_ids.length > 0 &&
+          (!Array.isArray(merged.authorizedAccountIds) || merged.authorizedAccountIds.length === 0)
+        ) {
           merged.authorizedAccountIds = r.row_json.authorized_account_ids;
         }
         if (r.row_json?.pending_developer_proposal && merged.pendingDeveloperProposal === undefined) {

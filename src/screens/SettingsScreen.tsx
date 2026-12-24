@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Bell, CheckCircle2, Download, FileQuestion, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
 import { AccountStatus, UserRole } from '../types/tlc';
-import { AdminManagedUserRecord, apiRequest } from '../lib/apiClient';
+import { AdminManagedUserRecord, apiRequest, tlcApi } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
 import { canApprovePublish, canRevealConfidentialPhones, canSubmitUpload, isInternalStaffRole } from '../utils/permissions';
 
-type AccessChange = { id: string; name: string; previous: string; role: UserRole } | { id: string; name: string; previous: string; status: AccountStatus };
+type AccessChange =
+  | { id: string; name: string; previous: string; role: UserRole }
+  | { id: string; name: string; previous: string; status: AccountStatus; decision?: 'Approved' | 'Rejected' | 'Documents Requested' };
 
 function canChangeAccess(role: UserRole, status: AccountStatus, authenticated: boolean): boolean {
   return authenticated && role === UserRole.SUPER_ADMIN && status === 'Active';
@@ -20,11 +22,74 @@ export const SettingsScreen: React.FC = () => {
   const {
     settings, updateSettings, activeAccount, isAuthenticated, isStaffSession, canRevealPhones,
     updateAccountStatus, updateAccountRole, exportInventoryCsv, properties, leads,
-    inventoryLoadError, adminSummary, refreshLiveWorkspace,
+    inventoryLoadError, adminSummary, refreshLiveWorkspace, signOut, notify, setRoute,
   } = useTlcStore();
+
+  const isStaff = isInternalStaffRole(activeAccount.role);
   const canManage = canChangeAccess(activeAccount.role, activeAccount.status, isAuthenticated);
   const canReadDirectory = isAuthenticated && isStaffSession && activeAccount.status === 'Active' && canApprovePublish(activeAccount.role);
   const canSetPhonePreference = isAuthenticated && activeAccount.status === 'Active' && canRevealConfidentialPhones(activeAccount.role, true);
+
+  // Self-profile editing (Broker, Developer, Owner, Client, Staff)
+  const [profileName, setProfileName] = useState(activeAccount.name || '');
+  const [profileCompany, setProfileCompany] = useState(activeAccount.company || '');
+  const [profilePhone, setProfilePhone] = useState(activeAccount.phone || '');
+  const [profileRera, setProfileRera] = useState(activeAccount.reraNumber || '');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileStatusMsg, setProfileStatusMsg] = useState<string | null>(null);
+
+  // Persistent user notifications
+  const [notifications, setNotifications] = useState<Array<{
+    id: string;
+    category: string;
+    title: string;
+    message: string;
+    status?: string;
+    actionRoute?: string;
+    read: boolean;
+    createdAt: string;
+  }>>([]);
+
+  useEffect(() => {
+    setProfileName(activeAccount.name || '');
+    setProfileCompany(activeAccount.company || '');
+    setProfilePhone(activeAccount.phone || '');
+    setProfileRera(activeAccount.reraNumber || '');
+  }, [activeAccount.id, activeAccount.name, activeAccount.company, activeAccount.phone, activeAccount.reraNumber]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    tlcApi.listNotifications().then((res) => {
+      if (active && res.ok && res.data?.notifications) {
+        setNotifications(res.data.notifications);
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [isAuthenticated, activeAccount.id]);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (profileSaving) return;
+    setProfileSaving(true);
+    setProfileStatusMsg(null);
+    const res = await tlcApi.updateMyProfile({
+      name: profileName.trim(),
+      company: profileCompany.trim(),
+      phone: profilePhone.trim(),
+      reraNumber: profileRera.trim(),
+    });
+    setProfileSaving(false);
+    if (res.ok) {
+      setProfileStatusMsg('Profile saved.');
+      notify('Account profile updated.', 'success');
+      await refreshLiveWorkspace(false);
+    } else {
+      setProfileStatusMsg(res.message || 'Could not save profile.');
+    }
+  };
+
+  // Admin directory state
   const [directory, setDirectory] = useState<{ accountId: string; rows: AdminManagedUserRecord[] } | null>(null);
   const [directoryError, setDirectoryError] = useState<{ accountId: string; message: string } | null>(null);
   const [reload, setReload] = useState(0);
@@ -32,16 +97,18 @@ export const SettingsScreen: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'All' | AccountStatus>('All');
   const [roleFilter, setRoleFilter] = useState<'All' | UserRole>('All');
   const [pending, setPending] = useState<AccessChange | null>(null);
+  const [decisionNote, setDecisionNote] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [verificationDays, setVerificationDays] = useState(String(settings.verificationValidityDays));
   const daysValid = /^\d+$/.test(verificationDays.trim()) && Number(verificationDays) >= 15 && Number(verificationDays) <= 180;
-  const inputClass = 'w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 disabled:opacity-60';
-  const actionClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-semibold disabled:opacity-50';
+  const inputClass = 'w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-sm disabled:opacity-60';
+  const actionClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-semibold text-xs disabled:opacity-50';
 
   useEffect(() => {
     setPending(null);
+    setDecisionNote('');
     setQuery('');
     setRoleFilter('All');
     setStatusFilter('All');
@@ -74,15 +141,25 @@ export const SettingsScreen: React.FC = () => {
 
   const applyChange = async () => {
     if (!pending || !canEdit || pending.id === activeAccount.id || lock.current) return;
-    const target = rows?.find(account => account.id === pending.id);
-    if (!target || ('role' in pending ? target.role : target.status) !== pending.previous) { setPending(null); setReload(n => n + 1); return; }
     lock.current = true;
     setBusy(true);
     try {
-      if ('role' in pending) await updateAccountRole(pending.id, pending.role);
-      else await updateAccountStatus(pending.id, pending.status);
+      if ('role' in pending) {
+        await updateAccountRole(pending.id, pending.role);
+      } else if (pending.decision) {
+        const res = await tlcApi.updateAdminUser(pending.id, {
+          status: pending.status,
+          decision: pending.decision,
+          reason: decisionNote.trim() || undefined,
+        });
+        if (res.ok) notify(`Account ${pending.decision.toLowerCase()} for ${pending.name}.`, 'success');
+        else notify(res.message || 'Could not update account status.', 'warning');
+      } else {
+        await updateAccountStatus(pending.id, pending.status);
+      }
     } finally {
       setPending(null);
+      setDecisionNote('');
       setDirectory(null);
       setReload(n => n + 1);
       setBusy(false);
@@ -97,9 +174,179 @@ export const SettingsScreen: React.FC = () => {
     finally { setReload(n => n + 1); setRefreshing(false); }
   };
 
+  // External portal users (Broker, Developer, Owner, Client): Clean Account & Profile Settings
+  if (!isStaff) {
+    return (
+      <div className="space-y-5 max-w-3xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E6E3DD] dark:border-[#272E34]">
+          <div>
+            <h2 className="text-xl font-bold text-[#202629] dark:text-[#F5F5F2]">Account Settings</h2>
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              Manage your {activeAccount.role} profile, verification details, and status notifications.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs font-semibold hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
+        </div>
+
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-[#E96932]" />
+              <h3 className="text-sm font-bold">Profile &amp; Organization</h3>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                activeAccount.status === 'Active'
+                  ? 'bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC]'
+                  : 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#2D2412] dark:text-[#FCD34D]'
+              }`}
+            >
+              {activeAccount.role} · {activeAccount.status}
+            </span>
+          </div>
+
+          <form onSubmit={(e) => void handleSaveProfile(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <label className="space-y-1">
+              <span className="font-semibold">Full Name</span>
+              <input
+                type="text"
+                required
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold">Email (Verified Login)</span>
+              <input type="email" value={activeAccount.email || ''} disabled className={inputClass} />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold">
+                {activeAccount.role === UserRole.DEVELOPER ? 'Developer / Group Name' : 'Firm / Company Name'}
+              </span>
+              <input
+                type="text"
+                value={profileCompany}
+                onChange={(e) => setProfileCompany(e.target.value)}
+                placeholder={activeAccount.role === UserRole.DEVELOPER ? 'e.g. Gagan Developers' : 'e.g. Pune Commercial Advisory'}
+                className={inputClass}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold">Mobile Number</span>
+              <input
+                type="tel"
+                inputMode="numeric"
+                value={profilePhone}
+                onChange={(e) => setProfilePhone(e.target.value)}
+                placeholder="10-digit mobile number"
+                className={inputClass}
+              />
+            </label>
+            {(activeAccount.role === UserRole.BROKER || activeAccount.role === UserRole.DEVELOPER) && (
+              <label className="space-y-1 sm:col-span-2">
+                <span className="font-semibold">MahaRERA Registration Number</span>
+                <input
+                  type="text"
+                  value={profileRera}
+                  onChange={(e) => setProfileRera(e.target.value)}
+                  placeholder="e.g. A521000XXXXX or P521000XXXXX"
+                  className={inputClass}
+                />
+              </label>
+            )}
+            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+              {profileStatusMsg ? (
+                <span role="status" className="text-xs font-medium text-[#16A34A]">
+                  {profileStatusMsg}
+                </span>
+              ) : (
+                <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                  Changes sync directly to your TLC account profile.
+                </span>
+              )}
+              <button
+                type="submit"
+                disabled={profileSaving}
+                className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold disabled:opacity-60"
+              >
+                {profileSaving ? 'Saving…' : 'Save Profile'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {/* Notifications & Status Updates */}
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 text-[#E96932]" />
+            <h3 className="text-sm font-bold">Notifications &amp; Approval Updates ({notifications.length})</h3>
+          </div>
+          {notifications.length === 0 ? (
+            <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              Status updates on your verification, project claims, listings, and empanelments will appear here.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+              {notifications.map((n) => (
+                <div key={n.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-semibold text-[#202629] dark:text-[#F5F5F2] flex items-center gap-1.5">
+                      <span>{n.title}</span>
+                      {n.status && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#FFF1EB] text-[#B84514] text-[10px]">
+                          {n.status}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[#646D72] dark:text-[#9AA3A8]">{n.message}</p>
+                    <p className="text-[10px] text-[#737C82]">{new Date(n.createdAt).toLocaleString('en-IN')}</p>
+                  </div>
+                  {!n.read && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void tlcApi.markNotificationRead(n.id);
+                        setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+                      }}
+                      className="min-h-9 px-2.5 rounded-md border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold shrink-0"
+                    >
+                      Mark Read
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {activeAccount.role === UserRole.DEVELOPER && (
+          <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>Looking for project-level reconfirmation, completeness, or POC settings?</span>
+            <button
+              type="button"
+              onClick={() => setRoute('project-admin')}
+              className="min-h-10 px-3 rounded-lg bg-[#E96932] text-[#121619] font-semibold"
+            >
+              Open My Projects
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Staff / Super Admin Workspace Controls & User Verification Directory
   return (
     <div className="space-y-5 max-w-5xl">
-      <div><h2 className="text-xl font-bold">Workspace controls</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Current access, account administration and operational readiness</p></div>
+      <div><h2 className="text-xl font-bold">Workspace controls</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Current access, account verification &amp; administration, and operational readiness</p></div>
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
         <h3 className="flex items-center gap-2 text-base font-semibold"><ShieldCheck className="w-4 h-4" /> Current session permissions</h3>
         <p>{activeAccount.name} · {activeAccount.role} · {activeAccount.status}</p>
@@ -113,38 +360,78 @@ export const SettingsScreen: React.FC = () => {
             ['Internal staff role', isInternalStaffRole(activeAccount.role)],
           ] as const).map(([label, allowed]) => <div key={label} className="rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] p-3"><p>{label}</p><p className="mt-1 font-semibold">{allowed ? 'Available' : 'Not available'}</p></div>)}
         </div>
-        <p className="text-[#646D72] dark:text-[#9AA3A8]">Interface visibility is not a server authorization audit. All privileged operations remain subject to existing API checks.</p>
       </section>
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
         <h3 className="text-base font-semibold">Workspace preferences</h3>
-        <p className="text-[#646D72] dark:text-[#9AA3A8]">Local workspace preferences, not production database policy.</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1"><span>Commercial division name</span><input type="text" disabled={!canManage} value={settings.companyNameCommercial} onChange={e => updateSettings({ companyNameCommercial: e.target.value })} className={inputClass} /></label>
-          <label className="space-y-1"><span>Verification validity window (days)</span><div className="flex gap-2"><input type="number" min="15" max="180" step="1" disabled={!canManage} value={verificationDays} onChange={e => setVerificationDays(e.target.value)} className={inputClass} /><button type="button" disabled={!canManage || !daysValid} onClick={() => updateSettings({ verificationValidityDays: Number(verificationDays) })} className={actionClass}>Apply</button></div></label>
+          <label className="space-y-1"><span>Verification validity window (days)</span><div className="flex gap-2"><input type="number" inputMode="numeric" min="15" max="180" step="1" disabled={!canManage} value={verificationDays} onChange={e => setVerificationDays(e.target.value)} className={inputClass} /><button type="button" disabled={!canManage || !daysValid} onClick={() => updateSettings({ verificationValidityDays: Number(verificationDays) })} className={actionClass}>Apply</button></div></label>
           <label className="flex min-h-11 items-center gap-2"><input type="checkbox" disabled={!canSetPhonePreference} checked={canSetPhonePreference && settings.revealConfidentialPhones} onChange={e => updateSettings({ revealConfidentialPhones: e.target.checked })} className="accent-[#E96932]" /> Show full contacts where already permitted</label>
         </div>
       </section>
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-base font-semibold">User accounts &amp; access</h3><p className="text-[#646D72] dark:text-[#9AA3A8]">Server-loaded directory. Access changes require an active Super Admin.</p></div>{canReadDirectory && <button type="button" disabled={busy} onClick={() => { setDirectory(null); setReload(n => n + 1); }} className={actionClass}><RefreshCw className="w-4 h-4" /> Refresh accounts</button>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-base font-semibold">User accounts &amp; verification approvals</h3><p className="text-[#646D72] dark:text-[#9AA3A8]">Approve, reject, or request documents from Broker and Developer accounts.</p></div>{canReadDirectory && <button type="button" disabled={busy} onClick={() => { setDirectory(null); setReload(n => n + 1); }} className={actionClass}><RefreshCw className="w-4 h-4" /> Refresh accounts</button>}</div>
         {!canReadDirectory ? <p>Account directory unavailable for this role or session.</p> : error ? <p role="alert" className="text-[#B84514] dark:text-[#F48A5D]">{error}</p> : !rows ? <p role="status">Loading account directory…</p> : <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{(['All', 'Active', 'Pending Approval', 'Suspended'] as const).map(status => <button type="button" key={status} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)} className={actionClass + ' flex-col items-start py-2 ' + (statusFilter === status ? 'border-[#E96932]' : '')}><span>{status}</span><strong className="text-lg tabular-nums">{status === 'All' ? rows.length : rows.filter(a => a.status === status).length}</strong></button>)}</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2"><input type="search" aria-label="Search accounts" placeholder="Name, email, company or role" value={query} onChange={e => setQuery(e.target.value)} className={inputClass} /><select aria-label="Filter account role" value={roleFilter} onChange={e => setRoleFilter(e.target.value as typeof roleFilter)} className={inputClass}><option value="All">All roles</option>{Object.values(UserRole).filter(role => role !== UserRole.GUEST).map(role => <option key={role}>{role}</option>)}</select></div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter account role">
+            {(['All', UserRole.BROKER, UserRole.DEVELOPER, UserRole.OWNER, UserRole.CLIENT, UserRole.SUPER_ADMIN, UserRole.ADMIN] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                aria-pressed={roleFilter === r}
+                onClick={() => setRoleFilter(r)}
+                className={`min-h-9 px-2.5 rounded-md border text-[11px] font-semibold ${
+                  roleFilter === r
+                    ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514]'
+                    : 'border-[#DCD8D0] dark:border-[#2F373D]'
+                }`}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          <input type="search" aria-label="Search accounts" placeholder="Name, email, company or role" value={query} onChange={e => setQuery(e.target.value)} className={inputClass} />
           <p role="status">{filtered.length} of {rows.length} server-loaded accounts</p>
-          {!canEdit && <p className="text-[#646D72] dark:text-[#9AA3A8]">Read-only account directory.</p>}
-          <div className="divide-y divide-[#E6E3DD] dark:divide-[#272E34]">{filtered.length === 0 ? <p className="py-4">No accounts match the filters.</p> : filtered.map(acc => <div key={acc.id} className="py-3 flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="font-semibold text-sm break-words">{acc.name} · {acc.status}{acc.id === activeAccount.id ? ' · Current session' : ''}</p><p className="text-[#646D72] dark:text-[#9AA3A8] break-all">{acc.role} · {acc.company || acc.division} · {acc.email}</p></div>
-            {canEdit && acc.id !== activeAccount.id && <div className="flex flex-wrap gap-2"><select aria-label={'Role for ' + acc.name} value={acc.role} disabled={busy || !!pending} onChange={e => setPending({ id: acc.id, name: acc.name, previous: acc.role, role: e.target.value as UserRole })} className="min-h-11 max-w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2">{Object.values(UserRole).filter(role => role !== UserRole.GUEST).map(role => <option key={role}>{role}</option>)}</select><button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: acc.status === 'Active' ? 'Suspended' : 'Active' })} className={actionClass}>{acc.status === 'Active' ? 'Suspend' : acc.status === 'Suspended' ? 'Reactivate' : 'Approve'}</button></div>}
+          <div className="divide-y divide-[#E6E3DD] dark:divide-[#272E34]">{filtered.length === 0 ? <p className="py-4">No accounts match the filters.</p> : filtered.map(acc => <div key={acc.id} className="py-3 flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="font-semibold text-sm break-words">{acc.name} · {acc.status}{acc.id === activeAccount.id ? ' · Current session' : ''}</p><p className="text-[#646D72] dark:text-[#9AA3A8] break-all">{acc.role} · {acc.company || acc.division} · {acc.email}{acc.reraNumber ? ` · RERA: ${acc.reraNumber}` : ''}</p></div>
+            {canEdit && acc.id !== activeAccount.id && (
+              <div className="flex flex-wrap gap-1.5">
+                {acc.status === 'Pending Approval' ? (
+                  <>
+                    <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Active', decision: 'Approved' })} className="min-h-10 inline-flex items-center gap-1 rounded-lg bg-[#16A34A] text-white px-3 text-xs font-semibold"><CheckCircle2 className="w-3.5 h-3.5" />Approve</button>
+                    <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Pending Approval', decision: 'Documents Requested' })} className="min-h-10 inline-flex items-center gap-1 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 px-3 text-xs font-semibold"><FileQuestion className="w-3.5 h-3.5" />Request Documents</button>
+                    <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: 'Suspended', decision: 'Rejected' })} className="min-h-10 rounded-lg border border-red-300 text-red-700 px-3 text-xs font-semibold">Reject</button>
+                  </>
+                ) : (
+                  <button type="button" disabled={busy || !!pending} onClick={() => setPending({ id: acc.id, name: acc.name, previous: acc.status, status: acc.status === 'Active' ? 'Suspended' : 'Active', decision: acc.status === 'Active' ? 'Rejected' : 'Approved' })} className={actionClass}>{acc.status === 'Active' ? 'Suspend' : 'Reactivate'}</button>
+                )}
+              </div>
+            )}
           </div>)}</div>
         </>}
-        {pending && canEdit && <div role="dialog" aria-label="Confirm account access change" className="rounded-lg border border-[#E96932] p-3 space-y-2"><p className="font-semibold">Confirm access change for {pending.name}</p><p>{pending.previous} → {'role' in pending ? pending.role : pending.status}</p><p>Server validation applies; staff roles require an authorized company email. The account's existing access may change.</p><div className="flex gap-2"><button type="button" disabled={busy} onClick={() => void applyChange()} className={actionClass}>{busy ? 'Submitting…' : 'Confirm change'}</button><button type="button" disabled={busy} onClick={() => setPending(null)} className={actionClass}>Cancel</button></div></div>}
+        {pending && canEdit && (
+          <div role="dialog" aria-label="Confirm account access change" className="rounded-lg border border-[#E96932] bg-[#FFF8F5] dark:bg-[#211A17] p-3.5 space-y-2.5">
+            <p className="font-semibold">Confirm {('decision' in pending && pending.decision) || 'access change'} for {pending.name}</p>
+            <p className="text-[#646D72] dark:text-[#9AA3A8]">{pending.previous} → {'role' in pending ? pending.role : pending.status}</p>
+            <input
+              type="text"
+              value={decisionNote}
+              onChange={(e) => setDecisionNote(e.target.value)}
+              placeholder={'decision' in pending && pending.decision === 'Documents Requested' ? 'Specify required documents (e.g. MahaRERA, GST, Authorization letter)' : 'Optional note sent to user'}
+              className={inputClass}
+            />
+            <div className="flex gap-2">
+              <button type="button" disabled={busy} onClick={() => void applyChange()} className="min-h-11 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold disabled:opacity-50">{busy ? 'Submitting…' : 'Confirm'}</button>
+              <button type="button" disabled={busy} onClick={() => { setPending(null); setDecisionNote(''); }} className={actionClass}>Cancel</button>
+            </div>
+          </div>
+        )}
       </section>
       <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-semibold">Operational readiness</h3><button type="button" disabled={refreshing || busy} onClick={() => void refreshWorkspace()} className={actionClass}><RefreshCw className="w-4 h-4" />{refreshing ? 'Refreshing…' : 'Refresh workspace'}</button></div>
         <p>Inventory refresh: {inventoryLoadError ? 'Unavailable; displayed counts may be stale' : 'No inventory error reported'}</p>
         <p>Loaded commercial properties: {properties.length} · Loaded workspace leads: {leads.length}</p>
         <p>Server summary: {adminSummary ? 'Loaded' : 'Not available'} · Last reported sync: {adminSummary?.masterSheetSync?.lastSyncAt || 'Not recorded'} · Sync status: {adminSummary?.masterSheetSync?.lastSyncStatus || 'Not recorded'}</p>
-        <p className="text-[#646D72] dark:text-[#9AA3A8]">These indicators do not certify deployment, security, database backup or production health.</p>
         {canEdit && <button type="button" disabled={!!inventoryLoadError || busy} onClick={() => { if (window.confirm('Export the loaded inventory? This file may contain confidential unit identifiers. Keep it private.')) exportInventoryCsv(); }} className={actionClass}><Download className="w-4 h-4" /> Export loaded inventory CSV</button>}
-        <p className="text-[#646D72] dark:text-[#9AA3A8]">Full local-state JSON export, restore and starter-data reset are not offered in production settings. Use an authorized database backup and recovery workflow.</p>
       </section>
     </div>
   );

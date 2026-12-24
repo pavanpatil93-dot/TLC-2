@@ -53,6 +53,17 @@ export interface DeveloperProjectClaim {
   note: string;
   createdAt: string;
   updatedAt: string;
+  reviewDecision?: 'Approved' | 'Rejected' | 'Documents Requested';
+  reviewReason?: string;
+  requestedDocuments?: string[];
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  developerName?: string;
+  developerCompany?: string;
+  developerEmail?: string;
+  developerPhone?: string;
+  developerAccountStatus?: string;
 }
 
 export interface DeveloperPortalPrincipal {
@@ -82,6 +93,9 @@ export interface DeveloperPortalStore {
     | { ok: false; code: 'CONFLICT' | 'SOLD_OUT_TLC_ROUTING'; message: string }
   >;
   listClaims(developerId: string): Promise<DeveloperProjectClaim[]>;
+  listAllClaims?: () => Promise<DeveloperProjectClaim[]>;
+  getClaimById?: (id: string) => Promise<DeveloperProjectClaim | null>;
+  updateClaimStatus?: (id: string, status: DeveloperClaimStatus) => Promise<DeveloperProjectClaim | null>;
   createClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim>;
   listReconfirmations?: () => Promise<DeveloperProjectReconfirmation[]>;
   saveReconfirmation?: (record: DeveloperProjectReconfirmation) => Promise<DeveloperProjectReconfirmation>;
@@ -183,6 +197,22 @@ export function createInMemoryDeveloperPortalStore(): DeveloperPortalStore {
       return structuredClone(claimsList.filter((c) => c.developerId === developerId));
     },
 
+    async listAllClaims(): Promise<DeveloperProjectClaim[]> {
+      return structuredClone(claimsList);
+    },
+
+    async getClaimById(id: string): Promise<DeveloperProjectClaim | null> {
+      const found = claimsList.find((c) => c.id === id);
+      return found ? structuredClone(found) : null;
+    },
+
+    async updateClaimStatus(id: string, status: DeveloperClaimStatus): Promise<DeveloperProjectClaim | null> {
+      const idx = claimsList.findIndex((c) => c.id === id);
+      if (idx === -1) return null;
+      claimsList[idx] = { ...claimsList[idx], status, updatedAt: new Date().toISOString() };
+      return structuredClone(claimsList[idx]);
+    },
+
     async createClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim> {
       const copy = structuredClone(claim);
       claimsList.unshift(copy);
@@ -260,6 +290,32 @@ export interface VerifiedBrokerContext {
   reraNumber?: string;
 }
 
+export interface VerifiedBrokerDirectoryItem {
+  id: string;
+  userId?: string;
+  name: string;
+  company: string;
+  locality: string;
+  specializations: string[];
+  reraNumber?: string;
+  verified: boolean;
+  activeListingsCount?: number;
+}
+
+export interface CpPerformanceRow {
+  brokerUserId: string;
+  brokerProfileId?: string;
+  brokerName: string;
+  brokerCompany: string;
+  brokerRera?: string;
+  empanelmentStatus: string;
+  projectsEmpaneled: string[];
+  enquiriesCount: number;
+  siteVisitsCount: number;
+  dealsCount: number;
+  lastActivityAt?: string;
+}
+
 export function createDeveloperPortalRouter(deps: {
   store: DeveloperPortalStore;
   getPrincipal: (req: Request) => DeveloperPortalPrincipal | null;
@@ -269,6 +325,32 @@ export function createDeveloperPortalRouter(deps: {
   getDeveloperProfileSnapshot?: (
     userId: string,
   ) => Promise<{ name?: string; company?: string; phone?: string; email?: string; reraNumber?: string } | null>;
+  onProjectReconfirmed?: (
+    project: DeveloperProjectSummary,
+    record: DeveloperProjectReconfirmation,
+  ) => Promise<void>;
+  countDeveloperUniqueLeads?: (
+    principal: DeveloperPortalPrincipal,
+    associatedProjectIds: string[],
+  ) => Promise<number>;
+  listVerifiedBrokers?: () => Promise<VerifiedBrokerDirectoryItem[]>;
+  computeCpPerformance?: (
+    principal: DeveloperPortalPrincipal,
+    associatedProjectIds: string[],
+    empanelments: DeveloperCpEmpanelment[],
+  ) => Promise<CpPerformanceRow[]>;
+  enrichClaimsForAdmin?: (claims: DeveloperProjectClaim[]) => Promise<DeveloperProjectClaim[]>;
+  onClaimReviewed?: (args: {
+    claim: DeveloperProjectClaim;
+    decision: 'Approved' | 'Rejected' | 'Documents Requested';
+    reason: string;
+    requestedDocuments?: string[];
+    actor: DeveloperPortalPrincipal;
+  }) => Promise<{ associatedProject?: boolean }>;
+  onEmpanelmentUpdated?: (args: {
+    empanelment: DeveloperCpEmpanelment;
+    actor: DeveloperPortalPrincipal;
+  }) => Promise<void>;
 }) {
   const router = Router();
 
@@ -282,6 +364,42 @@ export function createDeveloperPortalRouter(deps: {
     }
     if (p.role !== UserRole.DEVELOPER && p.role !== UserRole.SUPER_ADMIN) {
       return { errorStatus: 403, message: 'Developer account required.' };
+    }
+    return p;
+  }
+
+  function requireDeveloperOrPendingForClaims(
+    req: Request,
+  ): DeveloperPortalPrincipal | { errorStatus: number; message: string } {
+    const p = deps.getPrincipal(req);
+    if (!p || !p.tokenVerified) {
+      return { errorStatus: 401, message: 'Authentication required.' };
+    }
+    if (!p.userId?.trim() || p.status === 'Suspended') {
+      return { errorStatus: 403, message: 'Active or pending developer account required.' };
+    }
+    if (p.role !== UserRole.DEVELOPER && p.role !== UserRole.SUPER_ADMIN) {
+      return { errorStatus: 403, message: 'Developer account required.' };
+    }
+    return p;
+  }
+
+  function requireAdminReviewer(
+    req: Request,
+  ): DeveloperPortalPrincipal | { errorStatus: number; message: string } {
+    const p = deps.getPrincipal(req);
+    if (!p || !p.tokenVerified) {
+      return { errorStatus: 401, message: 'Authentication required.' };
+    }
+    if (p.status !== 'Active' || !p.userId?.trim()) {
+      return { errorStatus: 403, message: 'Active staff account required.' };
+    }
+    if (
+      p.role !== UserRole.SUPER_ADMIN &&
+      p.role !== UserRole.ADMIN &&
+      p.role !== UserRole.COMMERCIAL_MANAGER
+    ) {
+      return { errorStatus: 403, message: 'TLC approval staff role required.' };
     }
     return p;
   }
@@ -396,13 +514,14 @@ export function createDeveloperPortalRouter(deps: {
 
   router.get('/claims', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const auth = requireDeveloper(req);
+    const auth = requireDeveloperOrPendingForClaims(req);
     if ('errorStatus' in auth) {
       res.status(auth.errorStatus).json({ ok: false, message: auth.message });
       return;
     }
     try {
-      const claims = await deps.store.listClaims(auth.userId);
+      const rawClaims = await deps.store.listClaims(auth.userId);
+      const claims = deps.enrichClaimsForAdmin ? await deps.enrichClaimsForAdmin(rawClaims) : rawClaims;
       res.json({ ok: true, data: { claims } });
     } catch {
       res.status(503).json({ ok: false, message: 'Developer claims unavailable.' });
@@ -411,7 +530,7 @@ export function createDeveloperPortalRouter(deps: {
 
   router.post('/claims', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const auth = requireDeveloper(req);
+    const auth = requireDeveloperOrPendingForClaims(req);
     if ('errorStatus' in auth) {
       res.status(auth.errorStatus).json({ ok: false, message: auth.message });
       return;
@@ -422,6 +541,11 @@ export function createDeveloperPortalRouter(deps: {
       const projectName = typeof body.projectName === 'string' ? body.projectName.trim() : '';
       const type = body.type === 'Correction' ? 'Correction' : 'Claim';
       const note = typeof body.note === 'string' ? body.note.trim() : '';
+
+      if (type === 'Correction' && auth.status !== 'Active') {
+        res.status(403).json({ ok: false, message: 'Active developer account required for project correction requests.' });
+        return;
+      }
 
       if (!projectId || !note) {
         res.status(400).json({ ok: false, message: 'Project ID and claim/correction details are required.' });
@@ -461,6 +585,103 @@ export function createDeveloperPortalRouter(deps: {
     }
   });
 
+  // Super Admin / Approval Staff queue for ALL Developer Project Claims & Corrections (including existing Submitted rows like Gagan Grant Bay)
+  router.get('/admin/claims', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireAdminReviewer(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const rawClaims = deps.store.listAllClaims ? await deps.store.listAllClaims() : [];
+      const claims = deps.enrichClaimsForAdmin ? await deps.enrichClaimsForAdmin(rawClaims) : rawClaims;
+      res.json({ ok: true, data: { claims } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Admin developer claims queue unavailable.' });
+    }
+  });
+
+  router.patch('/admin/claims/:id', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireAdminReviewer(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const claimId = String(req.params.id || '').trim();
+      const existing = deps.store.getClaimById
+        ? await deps.store.getClaimById(claimId)
+        : (deps.store.listAllClaims ? (await deps.store.listAllClaims()).find((c) => c.id === claimId) ?? null : null);
+      if (!existing) {
+        res.status(404).json({ ok: false, message: 'Developer claim not found.' });
+        return;
+      }
+      const body = (req.body ?? {}) as {
+        decision?: unknown;
+        reason?: unknown;
+        requestedDocuments?: unknown;
+      };
+      const decision = String(body.decision || '').trim();
+      if (decision !== 'Approved' && decision !== 'Rejected' && decision !== 'Documents Requested') {
+        res.status(400).json({ ok: false, message: 'decision must be Approved, Rejected, or Documents Requested.' });
+        return;
+      }
+      const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+      if ((decision === 'Rejected' || decision === 'Documents Requested') && !reason) {
+        res.status(400).json({ ok: false, message: 'A review reason or document list note is required.' });
+        return;
+      }
+      const requestedDocuments = Array.isArray(body.requestedDocuments)
+        ? body.requestedDocuments
+            .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+            .map((d) => d.trim().slice(0, 120))
+            .slice(0, 10)
+        : undefined;
+
+      // Map decision safely onto existing live PostgreSQL CHECK constraint ('Submitted'|'Under Review'|'Approved'|'Needs Correction')
+      const nextBaseStatus: DeveloperClaimStatus =
+        decision === 'Approved' ? 'Approved' : 'Needs Correction';
+      const updated = deps.store.updateClaimStatus
+        ? await deps.store.updateClaimStatus(claimId, nextBaseStatus)
+        : { ...existing, status: nextBaseStatus, updatedAt: new Date().toISOString() };
+      if (!updated) {
+        res.status(404).json({ ok: false, message: 'Developer claim could not be updated.' });
+        return;
+      }
+
+      const hookResult = deps.onClaimReviewed
+        ? await deps.onClaimReviewed({
+            claim: updated,
+            decision,
+            reason,
+            requestedDocuments,
+            actor: auth,
+          })
+        : {};
+
+      const enriched: DeveloperProjectClaim = {
+        ...updated,
+        reviewDecision: decision,
+        reviewReason: reason || undefined,
+        requestedDocuments,
+        reviewedBy: auth.userId,
+        reviewedByName: auth.name || 'TLC Super Admin',
+        reviewedAt: new Date().toISOString(),
+      };
+      res.json({
+        ok: true,
+        data: {
+          claim: enriched,
+          associatedProject: Boolean(hookResult?.associatedProject),
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Could not review developer claim.' });
+    }
+  });
+
   router.get('/monetization-status', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const auth = requireDeveloper(req);
@@ -468,16 +689,86 @@ export function createDeveloperPortalRouter(deps: {
       res.status(auth.errorStatus).json({ ok: false, message: auth.message });
       return;
     }
-    res.json({
-      ok: true,
-      data: {
-        freeLeadThreshold: 10000,
-        uniqueLeadsUsed: 0,
-        freeLeadsRemaining: 10000,
-        billingActive: false,
-        planLabel: 'Free Developer Access (First 10,000 Unique Leads)',
-      },
-    });
+    try {
+      const freeLeadThreshold = 10000;
+      let uniqueLeadsUsed = 0;
+      if (deps.countDeveloperUniqueLeads) {
+        const allProjects = deps.listProjects ? await deps.listProjects() : [];
+        const associatedIds = allProjects
+          .filter(
+            (proj) =>
+              (!proj.division || proj.division === 'Commercial') &&
+              proj.publicationState !== 'Archived' &&
+              isDeveloperAssociatedWithProject(proj, auth),
+          )
+          .map((p) => p.id);
+        uniqueLeadsUsed = Math.max(0, await deps.countDeveloperUniqueLeads(auth, associatedIds));
+      }
+      const freeLeadsRemaining = Math.max(0, freeLeadThreshold - uniqueLeadsUsed);
+      res.json({
+        ok: true,
+        data: {
+          freeLeadThreshold,
+          uniqueLeadsUsed,
+          freeLeadsRemaining,
+          billingActive: false,
+          planLabel: 'Free Developer Access (First 10,000 Unique Leads)',
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Developer monetization status unavailable.' });
+    }
+  });
+
+  // Verified Broker Network for Developers (privacy-safe directory of TLC-verified active commercial CPs)
+  router.get('/verified-brokers', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireDeveloper(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const brokers = deps.listVerifiedBrokers ? await deps.listVerifiedBrokers() : [];
+      res.json({ ok: true, data: { brokers } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Verified broker network unavailable.' });
+    }
+  });
+
+  // Developer CP Performance Metrics across associated projects
+  router.get('/cp-performance', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireDeveloper(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const [allProjects, allEmpanelments] = await Promise.all([
+        deps.listProjects ? deps.listProjects() : Promise.resolve([]),
+        deps.store.listEmpanelments ? deps.store.listEmpanelments() : Promise.resolve([]),
+      ]);
+      const associatedIds = allProjects
+        .filter(
+          (proj) =>
+            (!proj.division || proj.division === 'Commercial') &&
+            proj.publicationState !== 'Archived' &&
+            isDeveloperAssociatedWithProject(proj, auth),
+        )
+        .map((p) => p.id);
+      const idSet = new Set(associatedIds);
+      const scopedEmpanelments =
+        auth.role === UserRole.SUPER_ADMIN
+          ? allEmpanelments
+          : allEmpanelments.filter((e) => idSet.has(e.projectId));
+      const rows = deps.computeCpPerformance
+        ? await deps.computeCpPerformance(auth, associatedIds, scopedEmpanelments)
+        : [];
+      res.json({ ok: true, data: { performance: rows } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'CP performance metrics unavailable.' });
+    }
   });
 
   async function requireVerifiedBrokerOrStaff(
@@ -617,6 +908,9 @@ export function createDeveloperPortalRouter(deps: {
       const saved = deps.store.saveReconfirmation
         ? await deps.store.saveReconfirmation(record)
         : record;
+      if (deps.onProjectReconfirmed) {
+        await deps.onProjectReconfirmed(project, saved).catch(() => undefined);
+      }
       res.json({ ok: true, data: { reconfirmation: saved } });
     } catch {
       res.status(503).json({ ok: false, message: 'Could not record 30-day inventory reconfirmation.' });
@@ -867,6 +1161,9 @@ export function createDeveloperPortalRouter(deps: {
         updatedAt: new Date().toISOString(),
       };
       const saved = deps.store.saveEmpanelment ? await deps.store.saveEmpanelment(updated) : updated;
+      if (deps.onEmpanelmentUpdated) {
+        await deps.onEmpanelmentUpdated({ empanelment: saved, actor: auth }).catch(() => undefined);
+      }
       res.json({ ok: true, data: { empanelment: saved } });
     } catch {
       res.status(503).json({ ok: false, message: 'Could not update empanelment status.' });
@@ -1000,6 +1297,67 @@ export function createDeveloperPortalRouter(deps: {
       res.status(201).json({ ok: true, data: { empanelment: saved } });
     } catch {
       res.status(503).json({ ok: false, message: 'Could not submit CP empanelment application.' });
+    }
+  });
+
+  // Verified Broker Hub: Verified Developer Projects with Active Stock + CP Offers + Empanelment
+  router.get('/broker-hub/projects', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = await requireVerifiedBrokerOrStaff(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, code: auth.code, message: auth.message });
+      return;
+    }
+    try {
+      const [allProjects, offers, empanelments, termsList] = await Promise.all([
+        deps.listProjects ? deps.listProjects() : Promise.resolve([]),
+        deps.store.listCpOffers ? deps.store.listCpOffers() : Promise.resolve([]),
+        deps.store.listEmpanelments ? deps.store.listEmpanelments() : Promise.resolve([]),
+        deps.store.listRegistrationTerms ? deps.store.listRegistrationTerms() : Promise.resolve([]),
+      ]);
+      const activeOfferByProj = new Map<string, DeveloperCpBrokerageOffer>();
+      for (const offer of offers) {
+        if (offer.status === 'Active' && !activeOfferByProj.has(offer.projectId)) {
+          activeOfferByProj.set(offer.projectId, offer);
+        }
+      }
+      const myEmpByProj = new Map<string, DeveloperCpEmpanelment>();
+      for (const emp of empanelments) {
+        if (emp.brokerUserId === auth.principal.userId && !myEmpByProj.has(emp.projectId)) {
+          myEmpByProj.set(emp.projectId, emp);
+        }
+      }
+      const termsByProj = new Map(termsList.map((t) => [t.projectId, t]));
+      const verifiedProjects = allProjects
+        .filter(
+          (p) =>
+            (!p.division || p.division === 'Commercial') &&
+            p.publicationState !== 'Archived' &&
+            p.publicationState !== 'Draft' &&
+            p.publicationState !== 'Withdrawn' &&
+            (Boolean(p.developerId) ||
+              Boolean(p.submittedById) ||
+              (Array.isArray(p.authorizedAccountIds) && p.authorizedAccountIds.length > 0) ||
+              activeOfferByProj.has(p.id)),
+        )
+        .map((p) => ({
+          id: p.id,
+          officialName: p.officialName,
+          locality: p.locality || '',
+          developerName: p.developerName || '',
+          category: p.category || '',
+          reraNumber: p.reraNumber || '',
+          areaRange: p.areaRange || '',
+          priceRange: p.priceRange || '',
+          developerStockStatus: p.developerStockStatus || 'Available',
+          soldOutTlcRouting: p.developerStockStatus === 'Sold Out',
+          activeOffer: p.developerStockStatus === 'Sold Out' ? null : (activeOfferByProj.get(p.id) ?? null),
+          myEmpanelment: myEmpByProj.get(p.id) ?? null,
+          registrationTerms: termsByProj.get(p.id) ?? null,
+        }));
+      res.json({ ok: true, data: { projects: verifiedProjects } });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Verified developer projects unavailable.' });
     }
   });
 

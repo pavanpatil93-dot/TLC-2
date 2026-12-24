@@ -50,6 +50,14 @@ export interface ProjectManagementRouterDeps {
   databaseProjectAuthority: boolean;
   isStaffRole: (role: UserRole) => boolean;
   isApprovalRole: (role: UserRole) => boolean;
+  onDeveloperProposalDecision?: (args: {
+    project: DirectoryProject;
+    proposal: NonNullable<DirectoryProject['pendingDeveloperProposal']>;
+    decision: 'apply' | 'dismiss' | 'request_documents';
+    note: string;
+    requestedDocuments?: string[];
+    actor: { id: string; email: string; name: string; role: UserRole };
+  }) => Promise<void>;
 }
 
 function getActivePrincipal(req: express.Request) {
@@ -963,15 +971,40 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
       'hvacDetails',
       'amenities',
       'officialUrl',
+      'towers',
+      'totalFloors',
+      'totalUnits',
+      'overviewDescription',
+      'buildingGrade',
+      'greenCertification',
+      'ocStatus',
+      'ccStatus',
+      'fireNocStatus',
+      'indicativeLeaseRate',
+      'indicativeSaleRate',
+      'maintenanceCharges',
+      'camCharges',
+      'brochureUrl',
+      'reraNumber',
+      'alternateName',
     ]);
+    const numericDeveloperFields = new Set(['totalFloors', 'totalUnits']);
     const sanitizedChanges: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rawChanges as Record<string, unknown>)) {
       if (!allowedDeveloperFields.has(k)) continue;
       if (k === 'amenities') {
         if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || x.trim().length > 60)) continue;
         sanitizedChanges.amenities = v.map((x) => x.trim()).filter(Boolean).slice(0, 40);
+      } else if (k === 'towers') {
+        if (!Array.isArray(v)) continue;
+        sanitizedChanges.towers = v.slice(0, 20);
+      } else if (numericDeveloperFields.has(k)) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num >= 0 && num <= 100000) {
+          sanitizedChanges[k] = num;
+        }
       } else if (typeof v === 'string') {
-        sanitizedChanges[k] = v.trim().slice(0, 240);
+        sanitizedChanges[k] = v.trim().slice(0, k === 'overviewDescription' ? 2000 : 300);
       }
     }
     if (Object.keys(sanitizedChanges).length === 0) {
@@ -1050,9 +1083,15 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
     if (!principal) return;
     const projectId = String(req.params.id || '').trim();
     const decision = String(req.body?.decision || '').trim();
-    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : '';
-    if (!['apply', 'dismiss'].includes(decision)) {
-      res.status(400).json({ ok: false, code: 'INVALID_DECISION', message: 'decision must be apply or dismiss.' });
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 400) : '';
+    const requestedDocuments = Array.isArray(req.body?.requestedDocuments)
+      ? (req.body.requestedDocuments as unknown[])
+          .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+          .map((d) => d.trim().slice(0, 120))
+          .slice(0, 10)
+      : undefined;
+    if (!['apply', 'dismiss', 'request_documents'].includes(decision)) {
+      res.status(400).json({ ok: false, code: 'INVALID_DECISION', message: 'decision must be apply, dismiss, or request_documents.' });
       return;
     }
     try {
@@ -1077,12 +1116,38 @@ export function createProjectManagementRouter(deps: ProjectManagementRouterDeps)
           await deps.db.saveProjectEdit(project, appliedPatch);
         }
         updatedProject = { ...project, ...appliedPatch };
+      } else if (decision === 'request_documents') {
+        const updatedProposal = {
+          ...existingProposal,
+          status: 'Documents Requested' as unknown as 'Pending',
+          reviewNote: note || 'Additional supporting documents requested by TLC Super Admin.',
+          requestedDocuments,
+          reviewedAt: nowIso,
+          reviewedBy: principal.id,
+        };
+        if (typeof deps.db.saveProjectGovernanceFields === 'function') {
+          await deps.db.saveProjectGovernanceFields(project, { pendingDeveloperProposal: updatedProposal });
+        } else {
+          await deps.db.saveProjectEdit(project, { pendingDeveloperProposal: updatedProposal } as Partial<DirectoryProject>);
+        }
+        updatedProject = { ...project, pendingDeveloperProposal: updatedProposal as DirectoryProject['pendingDeveloperProposal'] };
       } else {
         if (typeof deps.db.saveProjectGovernanceFields === 'function') {
           await deps.db.saveProjectGovernanceFields(project, { pendingDeveloperProposal: null });
         } else {
           await deps.db.saveProjectEdit(project, { pendingDeveloperProposal: null } as Partial<DirectoryProject>);
         }
+      }
+
+      if (typeof deps.onDeveloperProposalDecision === 'function') {
+        await deps.onDeveloperProposalDecision({
+          project: updatedProject,
+          proposal: existingProposal,
+          decision: decision as 'apply' | 'dismiss' | 'request_documents',
+          note,
+          requestedDocuments,
+          actor: principal,
+        }).catch(() => undefined);
       }
 
       const audit = await recordAudit({

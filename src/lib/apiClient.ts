@@ -171,6 +171,13 @@ export interface AdminDashboardSummaryPayload {
     enquiriesTotal: number;
     enquiriesOpen: number;
     reverificationRequestsOpen: number;
+    pendingBrokerVerifications?: number;
+    pendingDeveloperClaims?: number;
+    pendingDeveloperProposals?: number;
+    pendingNewProjectRequests?: number;
+    pendingPropertyApprovals?: number;
+    pendingMediaApprovals?: number;
+    totalPendingApprovals?: number;
   };
   projectsSource: 'supabase-postgres' | 'tlc-master-sheet-live';
   masterSheetSync: {
@@ -653,7 +660,8 @@ export const tlcApi = {
     return read();
   },
 
-  async getMyPropertySummaries() {
+  async getMyPropertySummaries(includeArchived = false) {
+    const qs = includeArchived ? '?includeArchived=1' : '';
     return apiRequest<{
       ok: boolean;
       items: Array<PropertyItem & { isLive: boolean | null }>;
@@ -664,7 +672,7 @@ export const tlcApi = {
         allowed: boolean;
         paidSlotsEnabled: boolean;
       };
-    }>('/api/properties/mine');
+    }>(`/api/properties/mine${qs}`);
   },
 
   async exportMyPropertiesCsv() {
@@ -705,6 +713,17 @@ export const tlcApi = {
 
   async getListingEditor(id: string) {
     return apiRequest<{item: PropertyItem}>(`/api/admin/listing-editor/${encodeURIComponent(id)}`);
+  },
+
+  async getMyPropertyEditor(id: string) {
+    return apiRequest<{ ok: boolean; item: PropertyItem }>(`/api/properties/${encodeURIComponent(id)}/editor`);
+  },
+
+  async archiveProperty(id: string, archive = true) {
+    return apiRequest<{ ok: boolean; item: PropertyItem }>(`/api/properties/${encodeURIComponent(id)}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ archive }),
+    });
   },
 
   async createProperty(
@@ -975,14 +994,37 @@ export const tlcApi = {
     );
   },
 
-  async reviewBrokerClaim(id: string, decision: 'Approved' | 'Rejected', reason?: string) {
+  async reviewBrokerClaim(
+    id: string,
+    decision: 'Approved' | 'Rejected' | 'Documents Requested',
+    reason?: string,
+    requestedDocuments?: string[],
+  ) {
     return apiRequest<{ ok: boolean; profile: BrokerProfile }>(
       `/api/admin/brokers/${encodeURIComponent(id)}/claim`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ decision, reason }),
+        body: JSON.stringify({ decision, reason, requestedDocuments }),
       }
     );
+  },
+
+  async listPartnerBrokers(q?: string) {
+    const qs = q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+    return apiRequest<{
+      ok: boolean;
+      partners: Array<{
+        id: string;
+        brokerProfileId: string;
+        name: string;
+        company: string;
+        locality: string;
+        workingLocations: string[];
+        specializations: string[];
+        reraNumber?: string;
+        verified: boolean;
+      }>;
+    }>(`/api/brokers/partners${qs}`);
   },
 
   async updateBrokerGovernance(
@@ -1087,7 +1129,13 @@ export const tlcApi = {
 
   async updateAdminUser(
     userId: string,
-    patch: { role?: UserRole; status?: AccountStatus }
+    patch: {
+      role?: UserRole;
+      status?: AccountStatus;
+      decision?: 'Approved' | 'Rejected' | 'Documents Requested';
+      reason?: string;
+      requestedDocuments?: string[];
+    }
   ) {
     return apiRequest<{ ok: boolean; user: AdminManagedUserRecord }>(
       `/api/admin/users/${encodeURIComponent(userId)}`,
@@ -1227,7 +1275,14 @@ export const tlcApi = {
     });
   },
 
-  async patchCentralMedia(id: string, patch: Partial<PropertyMediaItem>) {
+  async patchCentralMedia(
+    id: string,
+    patch: Partial<PropertyMediaItem> & {
+      decision?: 'Approved' | 'Rejected' | 'Documents Requested';
+      reason?: string;
+      requestedDocuments?: string[];
+    }
+  ) {
     return apiRequest<{ ok: boolean; item: PropertyMediaItem }>(
       `/api/admin/central-media/${encodeURIComponent(id)}`,
       {
@@ -1457,8 +1512,236 @@ export const tlcApi = {
         note: string;
         createdAt: string;
         updatedAt: string;
+        reviewDecision?: 'Approved' | 'Rejected' | 'Documents Requested';
+        reviewReason?: string;
+        requestedDocuments?: string[];
+        reviewedByName?: string;
+        reviewedAt?: string;
+        developerName?: string;
+        developerCompany?: string;
+        developerEmail?: string;
+        developerPhone?: string;
+        developerAccountStatus?: string;
       }>;
     }>('/api/developer/claims');
+  },
+
+  async listAdminDeveloperClaims() {
+    return apiDataRequest<{
+      claims: Array<{
+        id: string;
+        projectId: string;
+        projectName: string;
+        developerId: string;
+        type: 'Claim' | 'Correction';
+        status: 'Submitted' | 'Under Review' | 'Approved' | 'Needs Correction';
+        note: string;
+        createdAt: string;
+        updatedAt: string;
+        reviewDecision?: 'Approved' | 'Rejected' | 'Documents Requested';
+        reviewReason?: string;
+        requestedDocuments?: string[];
+        reviewedByName?: string;
+        reviewedAt?: string;
+        developerName?: string;
+        developerCompany?: string;
+        developerEmail?: string;
+        developerPhone?: string;
+        developerAccountStatus?: string;
+      }>;
+    }>('/api/developer/admin/claims');
+  },
+
+  async reviewAdminDeveloperClaim(
+    id: string,
+    payload: {
+      decision: 'Approved' | 'Rejected' | 'Documents Requested';
+      reason?: string;
+      requestedDocuments?: string[];
+    },
+  ) {
+    return apiDataRequest<{
+      claim: Record<string, unknown>;
+      associatedProject: boolean;
+    }>(`/api/developer/admin/claims/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listDeveloperVerifiedBrokers() {
+    return apiDataRequest<{
+      brokers: Array<{
+        id: string;
+        userId?: string;
+        name: string;
+        company: string;
+        locality: string;
+        specializations: string[];
+        reraNumber?: string;
+        verified: boolean;
+        activeListingsCount?: number;
+      }>;
+    }>('/api/developer/verified-brokers');
+  },
+
+  async listDeveloperCpPerformance() {
+    return apiDataRequest<{
+      performance: Array<{
+        brokerUserId: string;
+        brokerProfileId?: string;
+        brokerName: string;
+        brokerCompany: string;
+        brokerRera?: string;
+        empanelmentStatus: string;
+        projectsEmpaneled: string[];
+        enquiriesCount: number;
+        siteVisitsCount: number;
+        dealsCount: number;
+        lastActivityAt?: string;
+      }>;
+    }>('/api/developer/cp-performance');
+  },
+
+  async listBrokerHubVerifiedProjects() {
+    return apiDataRequest<{
+      projects: Array<{
+        id: string;
+        officialName: string;
+        locality: string;
+        developerName: string;
+        category: string;
+        reraNumber: string;
+        areaRange: string;
+        priceRange: string;
+        developerStockStatus: string;
+        soldOutTlcRouting: boolean;
+        activeOffer: DeveloperCpBrokerageOffer | null;
+        myEmpanelment: DeveloperCpEmpanelment | null;
+        registrationTerms: DeveloperClientRegistrationTerms | null;
+      }>;
+    }>('/api/developer/broker-hub/projects');
+  },
+
+  async listNotifications() {
+    return apiRequest<{
+      ok: boolean;
+      notifications: Array<{
+        id: string;
+        category: string;
+        title: string;
+        message: string;
+        status?: string;
+        actionRoute?: string;
+        entityType?: string;
+        entityId?: string;
+        read: boolean;
+        createdAt: string;
+      }>;
+      unreadCount: number;
+    }>('/api/notifications');
+  },
+
+  async markNotificationRead(id: string) {
+    return apiRequest<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'POST',
+    });
+  },
+
+  async listNewProjectRequests() {
+    return apiRequest<{
+      ok: boolean;
+      requests: Array<{
+        id: string;
+        officialName: string;
+        locality: string;
+        developerName: string;
+        reraNumber?: string;
+        category: string;
+        subcategory?: string;
+        areaRange?: string;
+        priceRange?: string;
+        configurationsSummary?: string;
+        note?: string;
+        submittedById: string;
+        submittedByName: string;
+        submittedByEmail?: string;
+        submittedByRole: string;
+        status: 'Pending Review' | 'Approved' | 'Rejected' | 'Documents Requested';
+        reviewReason?: string;
+        requestedDocuments?: string[];
+        reviewedByName?: string;
+        reviewedAt?: string;
+        createdProjectId?: string;
+        createdAt: string;
+        updatedAt: string;
+      }>;
+    }>('/api/projects/requests');
+  },
+
+  async submitNewProjectRequest(payload: {
+    officialName: string;
+    locality: string;
+    developerName?: string;
+    reraNumber?: string;
+    category?: string;
+    subcategory?: string;
+    areaRange?: string;
+    priceRange?: string;
+    configurationsSummary?: string;
+    note?: string;
+  }) {
+    return apiRequest<{ ok: boolean; request: Record<string, unknown> }>('/api/projects/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async reviewAdminNewProjectRequest(
+    id: string,
+    payload: {
+      decision: 'Approved' | 'Rejected' | 'Documents Requested';
+      reason?: string;
+      requestedDocuments?: string[];
+    },
+  ) {
+    return apiRequest<{ ok: boolean; request: Record<string, unknown>; createdProjectId?: string }>(
+      `/api/admin/projects/requests/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  async listEnquiryFollowUps(enquiryId: string) {
+    return apiRequest<{
+      ok: boolean;
+      followUps: Array<{
+        id: string;
+        enquiryId: string;
+        note: string;
+        nextFollowUpDate?: string;
+        outcome?: string;
+        createdById: string;
+        createdByName: string;
+        createdByRole: string;
+        createdAt: string;
+      }>;
+    }>(`/api/enquiries/${encodeURIComponent(enquiryId)}/follow-ups`);
+  },
+
+  async addEnquiryFollowUp(
+    enquiryId: string,
+    payload: { note: string; nextFollowUpDate?: string; outcome?: string },
+  ) {
+    return apiRequest<{ ok: boolean; followUp: Record<string, unknown> }>(
+      `/api/enquiries/${encodeURIComponent(enquiryId)}/follow-ups`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
   },
 
   async createDeveloperClaim(payload: { projectId: string; projectName?: string; type: 'Claim' | 'Correction'; note: string }) {
@@ -1950,14 +2233,15 @@ export const tlcApi = {
 
   async decideDeveloperProjectProposal(
     id: string,
-    decision: 'apply' | 'dismiss',
-    note?: string
+    decision: 'apply' | 'dismiss' | 'request_documents',
+    note?: string,
+    requestedDocuments?: string[],
   ) {
     return apiRequest<{ ok: boolean; decision: string; project: DirectoryProject }>(
       `/api/admin/projects/${encodeURIComponent(id)}/developer-proposal/decision`,
       {
         method: 'POST',
-        body: JSON.stringify({ decision, note }),
+        body: JSON.stringify({ decision, note, requestedDocuments }),
       }
     );
   },

@@ -235,14 +235,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           {
             label: 'Broker Workspace',
             items: [
-              { id: 'role-dashboard', label: 'Broker Dashboard', icon: LayoutDashboard },
+              { id: 'role-dashboard', label: 'Dashboard', icon: LayoutDashboard },
+              { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
               { id: 'explore', label: 'Explore Inventory', icon: Compass },
-              {
-                id: 'reverification',
-                label: 'Reverification Required',
-                icon: ShieldAlert,
-                badge: reverificationRequiredCount || undefined,
-              },
               { id: 'upload', label: 'Post Property', icon: Upload },
               {
                 id: 'my-listings',
@@ -250,27 +245,34 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 icon: ListChecks,
                 badge: myListings.length || undefined,
               },
-              { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
               {
                 id: 'enquiries',
-                label: 'Enquiries',
+                label: 'Enquiries & Visits',
                 icon: MessageSquare,
                 badge: roleEnquiryCount || undefined,
               },
+              { id: 'pipeline', label: 'Deals & Brokerage', icon: Briefcase },
+              {
+                id: 'reverification',
+                label: 'Reverification Required',
+                icon: ShieldAlert,
+                badge: reverificationRequiredCount || undefined,
+              },
+              { id: 'settings', label: 'Settings', icon: Settings },
             ],
           },
           {
-            label: 'Discovery & Tools',
+            label: 'Tools & Matching',
             items: [
+              { id: 'matcher', label: 'Requirement Matcher', icon: Sparkles },
+              { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
               { id: 'projects', label: 'Projects', icon: Building2 },
               { id: 'flex', label: 'Flex Coworking', icon: Building2 },
               { id: 'shorts', label: 'TLC Reels', icon: Compass },
               { id: 'services', label: 'Commercial Services', icon: Briefcase },
-              { id: 'saved', label: 'Shortlist', icon: Bookmark, badge: savedCount || undefined },
               { id: 'compare', label: 'Compare Properties', icon: GitCompare },
               { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
               { id: 'pune-intel', label: 'Market Intelligence & Copy', icon: BarChart3 },
-              { id: 'matcher', label: 'Requirement Matcher', icon: Sparkles },
             ],
           },
         ];
@@ -340,6 +342,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             icon: ShieldCheck,
             badge: pendingVerificationCount || undefined,
           },
+          { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
           {
             id: 'enquiries',
             label: 'Enquiries',
@@ -447,7 +450,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     'pune-intel': 'Pune Micro-Markets',
     'brokerage-calc': 'Brokerage Calculator',
     'daily-ops': 'Daily Operations',
-    settings: activeAccount.role === UserRole.DEVELOPER ? 'Settings' : 'Users & Access Management',
+    settings:
+      isAdminView
+        ? 'Users & Access Management'
+        : 'Account Settings',
   };
 
   const quickHeaderLinks: [AppRoute, string][] = useMemo(() => {
@@ -539,7 +545,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
       ? 'Schedule Visit'
       : isAdminView
         ? 'Add Listing'
-        : 'List Property Free';
+        : activeAccount.role === UserRole.DEVELOPER
+          ? 'Post Unit Stock'
+          : effectiveRole === 'broker'
+            ? 'Post Property'
+            : 'List Property Free';
 
   // Only mounted, permitted destinations; posting remains a separate action.
   const mobileSlots: MobileNavSlot[] = (() => {
@@ -555,13 +565,29 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     let slots: MobileNavSlot[];
     switch (effectiveRole) {
       case 'client': slots = [home, explore, shorts, item('saved', 'Saved', Bookmark), enquiries]; break;
-      case 'broker': slots = [home, explore, shorts, item('my-listings', 'Inventory', ListChecks), enquiries]; break;
+      case 'broker': slots = [
+        item('role-dashboard', 'Dashboard', LayoutDashboard),
+        explore,
+        item('tlc-connect', 'Connect', Users),
+        item('my-listings', 'Listings', ListChecks),
+        enquiries,
+      ]; break;
       case 'owner': slots = activeAccount.role === UserRole.DEVELOPER
-        ? [home, item('projects', 'Projects', Building2), shorts, item('my-listings', 'Listings', ListChecks), enquiries]
-        : [home, explore, shorts, item('my-listings', 'My Properties', ListChecks), enquiries]; break;
-      case 'admin': slots = [home, item('explore', 'Inventory', Compass), enquiries,
-        ...(canApprovePublish(activeAccount.role) ? [item('reverification', 'Review', ShieldCheck)] : []),
-        item('role-dashboard', 'Dashboard', LayoutDashboard)]; break;
+        ? [
+            item('role-dashboard', 'Dashboard', LayoutDashboard),
+            item('tlc-connect', 'Connect', Users),
+            item('project-admin', 'Projects', Building2),
+            item('my-listings', 'Unit Stock', ListChecks),
+            enquiries,
+          ]
+        : [item('role-dashboard', 'Dashboard', LayoutDashboard), explore, item('my-listings', 'My Listings', ListChecks), enquiries]; break;
+      case 'admin': slots = [
+        item('role-dashboard', 'Dashboard', LayoutDashboard),
+        item('explore', 'Inventory', Compass),
+        item('project-admin', 'Projects', Building2),
+        ...(canApprovePublish(activeAccount.role) ? [item('upload', 'Review', ShieldCheck)] : []),
+        enquiries,
+      ]; break;
       default: slots = [home, explore, shorts, item('saved', 'Saved', Bookmark), account];
     }
     return slots.filter(slot => slot.id === 'auth' || canAccessRoute(activeAccount.role, slot.id));
@@ -671,11 +697,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => { closeMobileDrawer(); openAuthModal(isStaffSession ? 'team' : 'signin'); }}
+                onClick={() => handleNav('settings')}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
               >
                 <UserCheck className="w-3.5 h-3.5" />
-                <span>Switch Role</span>
+                <span>Account</span>
               </button>
               <button
                 type="button"
@@ -797,28 +823,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
             </div>}
           </div>
 
-          {/* Zone 2: 4 Role-Specific Quick Links */}
-          <nav
-            aria-label="Primary quick links"
-            className={`${publicNavigation ? "hidden lg:flex gap-1 xl:gap-3" : "hidden xl:flex gap-6"} items-center text-sm font-medium text-[#525A5F] dark:text-[#A5AEB4]`}
-          >
-            {publicNavigation ? ([{id:"dashboard",label:"Home",active:route==="dashboard",click:()=>handleNav("dashboard")},{id:"explore",label:"Properties",active:route==="property-detail"||(route==="explore"&&filter.tab!==InventoryTab.PRE_LEASED),click:()=>openPublicInventory()},{id:"projects",label:"Projects",active:route==="projects"||route==="project-detail",click:()=>handleNav("projects")},{id:"flex",label:"Flex",active:route==="flex",click:()=>handleNav("flex")},{id:"shorts",label:"Reels",active:route==="shorts",click:()=>handleNav("shorts")},{id:"services",label:"Services",active:route==="services",click:()=>handleNav("services")},{id:"saved",label:"Shortlist",active:route==="saved",click:()=>handleNav("saved")}] as {id:AppRoute;label:string;active:boolean;click:()=>void}[]).filter(item=>canAccessRoute(activeAccount.role,item.id)).map(item=><button key={item.label} type="button" onClick={item.click} aria-current={item.active?"page":undefined} className={`min-h-11 rounded-lg px-2 xl:px-3 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${item.active?"bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]":"hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"}`}>{item.label}</button>) : quickHeaderLinks
-              .filter(([id]) => canAccessRoute(activeAccount.role, id))
-              .map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setRoute(id)}
-                  className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#202629] dark:hover:text-[#F5F5F2] ${
-                    route === id
-                      ? 'text-[#202629] dark:text-[#F5F5F2] underline underline-offset-4 decoration-[#E96932]'
-                      : ''
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-          </nav>
+          {/* Zone 2: Public Quick Links only (authenticated portals use the left sidebar, eliminating duplicate desktop nav) */}
+          {publicNavigation && (
+            <nav
+              aria-label="Primary quick links"
+              className="hidden lg:flex gap-1 xl:gap-3 items-center text-sm font-medium text-[#525A5F] dark:text-[#A5AEB4]"
+            >
+              {([{id:"dashboard",label:"Home",active:route==="dashboard",click:()=>handleNav("dashboard")},{id:"explore",label:"Properties",active:route==="property-detail"||(route==="explore"&&filter.tab!==InventoryTab.PRE_LEASED),click:()=>openPublicInventory()},{id:"projects",label:"Projects",active:route==="projects"||route==="project-detail",click:()=>handleNav("projects")},{id:"flex",label:"Flex",active:route==="flex",click:()=>handleNav("flex")},{id:"shorts",label:"Reels",active:route==="shorts",click:()=>handleNav("shorts")},{id:"services",label:"Services",active:route==="services",click:()=>handleNav("services")},{id:"saved",label:"Shortlist",active:route==="saved",click:()=>handleNav("saved")}] as {id:AppRoute;label:string;active:boolean;click:()=>void}[]).filter(item=>canAccessRoute(activeAccount.role,item.id)).map(item=><button key={item.label} type="button" onClick={item.click} aria-current={item.active?"page":undefined} className={`min-h-11 rounded-lg px-2 xl:px-3 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E96932] ${item.active?"bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]":"hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"}`}>{item.label}</button>)}
+            </nav>
+          )}
 
           {/* Zone 3: Role / Auth + Theme + 1 Primary Action */}
           <div className={`flex items-center shrink-0 ${publicNavigation ? "gap-1 sm:gap-2" : "gap-1 sm:gap-2"}`}>

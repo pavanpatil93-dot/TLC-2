@@ -238,6 +238,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     if (!isAuthenticated) return;
     const canLog =
       activeAccount.role === UserRole.BROKER ||
+      activeAccount.role === UserRole.DEVELOPER ||
       [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMMERCIAL_MANAGER, UserRole.SALES_EXECUTIVE].includes(
         activeAccount.role,
       );
