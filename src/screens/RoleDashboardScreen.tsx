@@ -305,7 +305,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
   const [brokerSelfReloadTick, setBrokerSelfReloadTick] = useState(0);
 
   useEffect(() => {
-    if (activeAccount?.role !== UserRole.BROKER) return;
+    if (activeAccount?.role !== UserRole.BROKER || !operationalSessionProvider.getSession()) return;
     let cancelled = false;
     tlcApi
       .getMyBrokerProfile()
