@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { UserRole } from '../src/types/tlc.js';
 import { ServerRuntimeConfig } from './config.js';
-import { TlcDataRepository } from './db.js';
+import { resolveAccountBrokerProfiles, TlcDataRepository } from './db.js';
 import { isStaffRole, normalizeAccountStatus, normalizeRole } from './roles.js';
 
 export interface VerifiedReferralAttribution {
@@ -116,10 +116,13 @@ export async function issueReferralTokenForPrincipal(
   const isBroker = principal.role === UserRole.BROKER;
   if (!staff && !isBroker) return null;
 
-  const profiles = db.isConfigured()
-    ? await db.listBrokerProfiles().catch(() => [])
-    : [];
-  const claimedProfile = profiles.find((bp) => bp.claimedByAccountId === principal.id);
+  const { claimed: claimedProfile } = db.isConfigured()
+    ? await resolveAccountBrokerProfiles(db, principal.id).catch(() => ({
+        claimed: null,
+        pendingClaim: null,
+        phoneMatch: null,
+      }))
+    : { claimed: null };
 
   if (isBroker && claimedProfile) {
     if (claimedProfile.accessStatus === 'Suspended' || claimedProfile.verificationStatus === 'Suspended') {
@@ -188,8 +191,11 @@ export async function verifyAndResolveReferral(
   const staff = isStaffRole(role);
   if (role !== UserRole.BROKER && !staff) return null;
 
-  const brokers = await db.listBrokerProfiles().catch(() => []);
-  const claimed = brokers.find((bp) => bp.claimedByAccountId === account.userId);
+  const { claimed } = await resolveAccountBrokerProfiles(db, account.userId).catch(() => ({
+    claimed: null,
+    pendingClaim: null,
+    phoneMatch: null,
+  }));
   if (claimed && (claimed.accessStatus === 'Suspended' || claimed.verificationStatus === 'Suspended')) {
     return null;
   }

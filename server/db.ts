@@ -7,6 +7,14 @@ import { canUpdateEnquiryStatus, isEnquiryStatus, InvalidEnquiryStatusError } fr
 import { sameEnquiryReplay, EnquiryRetryConflict } from './enquiryDeliveryPolicy.js';
 import { isStaffRole, resolveAuthoritativeRole, type AuthenticatedPrincipal } from './roles.js';
 import { createAuthSessionLookup } from './authSessionRepository.js';
+import {
+  BoundedKeyedSingleflightCache,
+  BoundedSingleflightCache,
+  classifySqlBucket,
+  EgressTelemetryCollector,
+  estimateRowsWireBytes,
+  type EgressTelemetrySnapshot,
+} from './egressCacheAndTelemetry.js';
 import { recordTraffic, trafficReport } from './traffic.js';
 import dns from 'dns';
 import { Pool } from 'pg';
@@ -489,6 +497,9 @@ export interface TlcDataRepository {
     mergedIntoDeveloperId?: string
   ): Promise<DeveloperProfile | null>;
   listCentralMedia(): Promise<PropertyMediaItem[]>;
+  listApprovedCentralMedia?(): Promise<PropertyMediaItem[]>;
+  getCentralMediaById?(id: string): Promise<PropertyMediaItem | null>;
+  queryCentralMediaPage?(options: CentralMediaQueryOptions): Promise<CentralMediaPageResult>;
   upsertCentralMedia(media: PropertyMediaItem): Promise<PropertyMediaItem>;
   deleteCentralMedia(id: string): Promise<boolean>;
   reorderCentralMedia(orderedIds: string[]): Promise<number>;
@@ -498,11 +509,27 @@ export interface TlcDataRepository {
     projectName: string
   ): Promise<PropertyMediaItem | null>;
   listBrokerProfiles(): Promise<BrokerProfile[]>;
+  getBrokerProfilesForAccount?(
+    accountId: string,
+    phoneDigits?: string
+  ): Promise<AccountBrokerLookupResult>;
+  queryBrokerProfiles?(options: BrokerDirectoryQueryOptions): Promise<{
+    items: BrokerProfile[];
+    total: number;
+  }>;
   getBrokerProfile(id: string): Promise<BrokerProfile | null>;
   upsertBrokerProfile(profile: BrokerProfile): Promise<BrokerProfile>;
   bulkUpsertBrokerProfiles(profiles: BrokerProfile[]): Promise<number>;
   reconcileMasterSheetBrokers(profiles: BrokerProfile[]): Promise<number>;
   deleteBrokerProfile(id: string): Promise<boolean>;
+  listPropertiesBySubmitter?(submitterId: string): Promise<PropertyItem[]>;
+  getEgressTelemetry?(): EgressTelemetrySnapshot;
+  getEgressTelemetryCollector?(): EgressTelemetryCollector;
+  resetEgressTelemetry?(): void;
+  invalidateEgressCache?(
+    scope?: 'all' | 'projects' | 'properties' | 'central_media' | 'user_profiles'
+  ): void;
+  getEgressCacheEpoch?(scope: 'projects' | 'properties' | 'central_media'): number;
   listBrokerRequirements(): Promise<BrokerRequirement[]>;
   upsertBrokerRequirement(req: BrokerRequirement): Promise<BrokerRequirement>;
   listReverificationRequests(): Promise<ReverificationRequest[]>;
@@ -555,6 +582,48 @@ export interface TlcDataRepository {
   close(): Promise<void>;
 }
 
+export interface CentralMediaQueryOptions {
+  projectId?: string;
+  scope?: string;
+  approvalStatus?: string;
+  approvedOnly?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CentralMediaPageResult {
+  items: PropertyMediaItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+export interface AccountBrokerLookupResult {
+  claimed: BrokerProfile | null;
+  pendingClaim: BrokerProfile | null;
+  phoneMatch: BrokerProfile | null;
+}
+
+export interface BrokerDirectoryQueryOptions {
+  accountIdForNonAdmin?: string;
+  q?: string;
+  segment?: string;
+  tier?: string;
+  verificationStatus?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PostgresRepositoryOptions {
+  poolOverride?: Pool | null;
+  projectCacheTtlMs?: number;
+  inventoryCacheTtlMs?: number;
+  mediaCacheTtlMs?: number;
+  userProfileCacheTtlMs?: number;
+  onUserProfileMutated?: (userId: string, email?: string) => void;
+}
+
 export class DatabaseUnavailableError extends Error {
   public readonly statusCode = 503;
   public readonly code: string;
@@ -580,23 +649,121 @@ function sanitizePgConnectionString(rawUrl: string): string {
  * Parameterized PostgreSQL repository connected to the Neon / Supabase Postgres database (TLC_DATABASE_POOLER_URL / TLC_DATABASE_URL).
  * Never executes destructive DDL automatically; expects the documented schema migrations.
  */
-export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRepository {
-  const pool = config.databaseUrl
-    ? new Pool({
-        connectionString: sanitizePgConnectionString(config.databaseUrl),
-        ssl: config.databaseUrl.includes('localhost') || config.databaseUrl.includes('127.0.0.1') ? false : { rejectUnauthorized: false },
-        max: config.isVercel ? 5 : 10,
-        idleTimeoutMillis: config.isVercel ? 15_000 : 30_000,
-        connectionTimeoutMillis: 10_000,
-        keepAlive: true,
-        allowExitOnIdle: config.isVercel,
-      })
-    : null;
+export function createPostgresRepository(
+  config: ServerRuntimeConfig,
+  options: PostgresRepositoryOptions = {}
+): TlcDataRepository {
+  const pool: Pool | null =
+    options.poolOverride !== undefined
+      ? options.poolOverride
+      : config.databaseUrl
+        ? new Pool({
+            connectionString: sanitizePgConnectionString(config.databaseUrl),
+            ssl:
+              config.databaseUrl.includes('localhost') || config.databaseUrl.includes('127.0.0.1')
+                ? false
+                : { rejectUnauthorized: false },
+            max: config.isVercel ? 5 : 10,
+            idleTimeoutMillis: config.isVercel ? 15_000 : 30_000,
+            connectionTimeoutMillis: 10_000,
+            keepAlive: true,
+            allowExitOnIdle: config.isVercel,
+          })
+        : null;
 
-  if (pool) {
+  if (pool && options.poolOverride === undefined) {
     pool.on('error', (err) => {
       console.error('[TLC DB Pool] Unexpected idle client error:', err.message);
     });
+  }
+
+  const telemetry = new EgressTelemetryCollector();
+  const projectTtlMs =
+    options.projectCacheTtlMs ??
+    Math.max(0, Number(process.env.TLC_PROJECT_CACHE_TTL_MS ?? 60_000) || 60_000);
+  const inventoryTtlMs =
+    options.inventoryCacheTtlMs ??
+    Math.max(0, Number(process.env.TLC_INVENTORY_CACHE_TTL_MS ?? 30_000) || 30_000);
+  const mediaTtlMs =
+    options.mediaCacheTtlMs ??
+    Math.max(0, Number(process.env.TLC_MEDIA_CACHE_TTL_MS ?? 60_000) || 60_000);
+  const userProfileTtlMs =
+    options.userProfileCacheTtlMs ??
+    Math.max(0, Number(process.env.TLC_USER_PROFILE_CACHE_TTL_MS ?? 20_000) || 20_000);
+
+  const projectsCache = new BoundedSingleflightCache<DirectoryProject[]>({
+    ttlMs: projectTtlMs,
+    maxTtlMs: 300_000,
+    bucket: 'projects',
+    telemetry,
+  });
+  const projectEditsCache = new BoundedSingleflightCache<
+    Array<{
+      project_id: string;
+      source_name: string;
+      source_locality: string;
+      changes: Partial<DirectoryProject>;
+    }>
+  >({
+    ttlMs: projectTtlMs,
+    maxTtlMs: 300_000,
+    bucket: 'project_edits',
+    telemetry,
+  });
+  const propertiesCache = new BoundedSingleflightCache<PropertyItem[]>({
+    ttlMs: inventoryTtlMs,
+    maxTtlMs: 180_000,
+    bucket: 'properties',
+    telemetry,
+  });
+  const publicPublicationRowsCache = new BoundedSingleflightCache<RecoveryPublicationRow[]>({
+    ttlMs: inventoryTtlMs,
+    maxTtlMs: 180_000,
+    bucket: 'properties_public',
+    telemetry,
+  });
+  const centralMediaCache = new BoundedSingleflightCache<PropertyMediaItem[]>({
+    ttlMs: mediaTtlMs,
+    maxTtlMs: 300_000,
+    bucket: 'central_media',
+    telemetry,
+  });
+  const approvedCentralMediaCache = new BoundedSingleflightCache<PropertyMediaItem[]>({
+    ttlMs: mediaTtlMs,
+    maxTtlMs: 300_000,
+    bucket: 'central_media',
+    telemetry,
+  });
+  const userProfilesCache = new BoundedKeyedSingleflightCache<UserProfileRecord | null>({
+    ttlMs: userProfileTtlMs,
+    maxEntries: 1_000,
+    bucket: 'user_profiles',
+    telemetry,
+  });
+
+  function invalidateProjectCaches(): void {
+    projectsCache.invalidate();
+    projectEditsCache.invalidate();
+  }
+
+  function invalidatePropertyCaches(): void {
+    propertiesCache.invalidate();
+    publicPublicationRowsCache.invalidate();
+  }
+
+  function invalidateMediaCaches(): void {
+    centralMediaCache.invalidate();
+    approvedCentralMediaCache.invalidate();
+  }
+
+  function invalidateUserProfileEntry(userId: string, email?: string): void {
+    if (userId) {
+      userProfilesCache.invalidateByTag(`uid:${userId}`);
+    }
+    if (email && email.trim()) {
+      userProfilesCache.invalidateByTag(`email:${email.trim().toLowerCase()}`);
+    }
+    options.onUserProfileMutated?.(userId, email);
   }
 
   function requirePool(): Pool {
@@ -650,10 +817,13 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     params: unknown[] = []
   ): Promise<T[]> {
     const p = requirePool();
+    const bucket = classifySqlBucket(sql);
     try {
       const res = await p.query<T>(sql, params);
+      telemetry.recordDbQuery(bucket, res.rows.length, estimateRowsWireBytes(res.rows));
       return res.rows;
     } catch (err) {
+      telemetry.recordDbError(bucket);
       const pgErr = err as { code?: string; message?: string };
       if (pgErr.code === '42P01') {
         throw new DatabaseUnavailableError(
@@ -685,6 +855,28 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       Boolean(pool) && process.env.TLC_SHORTS_ENABLE_PUBLIC_READ !== 'false',
       resolveDefaultShortsCursorKey(process.env)
     ),
+    getEgressTelemetry() {
+      return telemetry.snapshot();
+    },
+    getEgressTelemetryCollector() {
+      return telemetry;
+    },
+    resetEgressTelemetry() {
+      telemetry.reset();
+    },
+    invalidateEgressCache(scope = 'all') {
+      if (scope === 'all' || scope === 'projects') invalidateProjectCaches();
+      if (scope === 'all' || scope === 'properties') invalidatePropertyCaches();
+      if (scope === 'all' || scope === 'central_media') invalidateMediaCaches();
+      if (scope === 'all' || scope === 'user_profiles') userProfilesCache.clearAll();
+    },
+    getEgressCacheEpoch(scope) {
+      if (scope === 'projects') return projectsCache.getEpoch() + projectEditsCache.getEpoch();
+      if (scope === 'properties') {
+        return propertiesCache.getEpoch() + publicPublicationRowsCache.getEpoch();
+      }
+      return centralMediaCache.getEpoch() + approvedCentralMediaCache.getEpoch();
+    },
     recordTraffic: values => recordTraffic(requirePool(),values),
     trafficReport: days => trafficReport(requirePool(),days),
     isConfigured() {
@@ -861,39 +1053,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     async getUserProfile(userId: string, email: string): Promise<UserProfileRecord | null> {
       // Fail closed on missing or broken DB connection so role lookup can never silently downgrade a user
       requirePool();
-      const rows = await safeQuery<{
-        user_id: string;
-        email: string;
-        name: string;
-        phone: string;
-        role: string;
-        status: AccountStatus;
-        company: string | null;
-        rera_number: string | null;
-      }>(
-        `SELECT user_id, email, name, phone, role, status, company, rera_number
-         FROM tlc_user_profiles
-         WHERE user_id = $1 OR LOWER(email) = LOWER($2)
-         LIMIT 1`,
-        [userId, email]
-      );
-      const r = rows[0];
-      if (!r) return null;
-      return {
-        userId: r.user_id,
-        email: r.email,
-        name: r.name,
-        phone: r.phone || '',
-        role: r.role,
-        status: r.status,
-        company: r.company ?? undefined,
-        reraNumber: r.rera_number ?? undefined,
-      };
-    },
-
-    async getUserProfileById(userId: string): Promise<UserProfileRecord | null> {
-      if (!pool) return null;
-      try {
+      const normEmail = (email || '').trim().toLowerCase();
+      const key = `lookup:${userId}::${normEmail}`;
+      return userProfilesCache.getOrLoad(key, async () => {
         const rows = await safeQuery<{
           user_id: string;
           email: string;
@@ -906,13 +1068,18 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         }>(
           `SELECT user_id, email, name, phone, role, status, company, rera_number
            FROM tlc_user_profiles
-           WHERE user_id = $1
+           WHERE user_id = $1 OR LOWER(email) = LOWER($2)
            LIMIT 1`,
-          [userId]
+          [userId, email]
         );
         const r = rows[0];
-        if (!r) return null;
-        return {
+        if (!r) {
+          return {
+            value: null,
+            tags: [`uid:${userId}`, ...(normEmail ? [`email:${normEmail}`] : [])],
+          };
+        }
+        const record: UserProfileRecord = {
           userId: r.user_id,
           email: r.email,
           name: r.name,
@@ -922,6 +1089,59 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           company: r.company ?? undefined,
           reraNumber: r.rera_number ?? undefined,
         };
+        const rowEmail = (r.email || '').trim().toLowerCase();
+        return {
+          value: record,
+          tags: Array.from(
+            new Set([
+              `uid:${userId}`,
+              `uid:${r.user_id}`,
+              ...(normEmail ? [`email:${normEmail}`] : []),
+              ...(rowEmail ? [`email:${rowEmail}`] : []),
+            ])
+          ),
+        };
+      });
+    },
+
+    async getUserProfileById(userId: string): Promise<UserProfileRecord | null> {
+      if (!pool) return null;
+      try {
+        return await userProfilesCache.getOrLoad(`byid:${userId}`, async () => {
+          const rows = await safeQuery<{
+            user_id: string;
+            email: string;
+            name: string;
+            phone: string;
+            role: string;
+            status: AccountStatus;
+            company: string | null;
+            rera_number: string | null;
+          }>(
+            `SELECT user_id, email, name, phone, role, status, company, rera_number
+             FROM tlc_user_profiles
+             WHERE user_id = $1
+             LIMIT 1`,
+            [userId]
+          );
+          const r = rows[0];
+          if (!r) return { value: null, tags: [`uid:${userId}`] };
+          const record: UserProfileRecord = {
+            userId: r.user_id,
+            email: r.email,
+            name: r.name,
+            phone: r.phone || '',
+            role: r.role,
+            status: r.status,
+            company: r.company ?? undefined,
+            reraNumber: r.rera_number ?? undefined,
+          };
+          const rowEmail = (r.email || '').trim().toLowerCase();
+          return {
+            value: record,
+            tags: [`uid:${userId}`, ...(rowEmail ? [`email:${rowEmail}`] : [])],
+          };
+        });
       } catch {
         return null;
       }
@@ -978,6 +1198,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         [userId, patch.role ?? null, patch.status ?? null]
       );
       const r = rows[0];
+      invalidateUserProfileEntry(userId, r?.email);
       if (!r) return null;
       return {
         userId: r.user_id,
@@ -1016,6 +1237,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             profile.reraNumber ?? null,
           ]
         );
+        invalidateUserProfileEntry(profile.userId, profile.email);
         return profile;
       } catch {
         return null;
@@ -1059,6 +1281,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           ]
         );
         const r = rows[0];
+        invalidateUserProfileEntry(profile.userId, r?.email || profile.email);
         if (!r) return null;
         return {
           userId: r.user_id,
@@ -1090,14 +1313,33 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async listProperties(): Promise<PropertyItem[]> {
+      return propertiesCache.getOrLoad(async () => {
+        const rows = await safeQuery<{ payload: PropertyItem }>(
+          `SELECT payload FROM tlc_properties ORDER BY updated_at DESC`
+        );
+        return rows.map((r) => r.payload);
+      });
+    },
+
+    async listPropertiesBySubmitter(submitterId: string): Promise<PropertyItem[]> {
+      const cleanId = (submitterId || '').trim();
+      if (!cleanId) return [];
       const rows = await safeQuery<{ payload: PropertyItem }>(
-        `SELECT payload FROM tlc_properties ORDER BY updated_at DESC`
+        `SELECT payload
+         FROM tlc_properties
+         WHERE payload->>'submittedById' = $1
+         ORDER BY updated_at DESC`,
+        [cleanId]
       );
       return rows.map((r) => r.payload);
     },
 
     async listDatabasePublicationRows(): Promise<RecoveryPublicationRow[]> {
-      return safeQuery<{ payload: PropertyItem; recovery_approved: boolean }>(historicalRecoveryPublicationRowsSql);
+      return publicPublicationRowsCache.getOrLoad(async () =>
+        safeQuery<{ payload: PropertyItem; recovery_approved: boolean }>(
+          historicalRecoveryPublicationRowsSql
+        )
+      );
     },
 
     async findPublicPropertyCandidates(key: string): Promise<PropertyItem[]> {
@@ -1151,6 +1393,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         ]
       );
       if (rows[0]?.payload.id !== item.id) throw new Error('Property save was not confirmed.');
+      invalidatePropertyCaches();
       return rows[0].payload;
     },
 
@@ -1164,6 +1407,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
          WHERE id=$1 AND property_code=$2 AND payload=$6::jsonb RETURNING payload`,
         [expected.id, expected.propertyCode, item.verificationStatus, item.availabilityStatus, JSON.stringify(item), JSON.stringify(expected)]
       );
+      if (rows[0]) invalidatePropertyCaches();
       return rows[0]?.payload ?? null;
     },
 
@@ -1213,6 +1457,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           [audit.actorId,audit.actorEmail,audit.actorRole,audit.action,audit.resourceType,audit.resourceId,JSON.stringify(audit.metadata??{})]
         );
         await client.query('COMMIT');
+        invalidatePropertyCaches();
         return result.rows[0].payload;
       }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     },
@@ -1248,7 +1493,9 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             [audit.actorId,audit.actorEmail,audit.actorRole,audit.action,audit.resourceType,audit.resourceId,JSON.stringify(audit.metadata??{})]);
           primary ??= saved.rows[0].payload;
         }
-        await client.query('COMMIT');return primary;
+        await client.query('COMMIT');
+        invalidatePropertyCaches();
+        return primary;
       }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     },
 
@@ -1330,6 +1577,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         );
         total += chunk.length;
       }
+      invalidatePropertyCaches();
       return total;
     },
 
@@ -1586,8 +1834,13 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async applyProjectEdits(projects) {
-      const edits = await safeQuery<{project_id: string; source_name: string; source_locality: string; changes: Partial<DirectoryProject>}>(
-        'SELECT project_id, source_name, source_locality, changes FROM tlc_metrics.project_edits'
+      const edits = await projectEditsCache.getOrLoad(async () =>
+        safeQuery<{
+          project_id: string;
+          source_name: string;
+          source_locality: string;
+          changes: Partial<DirectoryProject>;
+        }>('SELECT project_id, source_name, source_locality, changes FROM tlc_metrics.project_edits')
       );
       const byId = new Map(edits.map(edit => [edit.project_id, edit]));
       return projects.map(project => {
@@ -1612,6 +1865,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
              AND COALESCE(payload->>'publicationState','Draft') IN ('Draft', 'Returned for Correction')
            RETURNING payload`, [project.id, JSON.stringify(changes)]);
         if (!rows.length) throw new Error('Only private drafts in Draft or Returned for Correction state can be edited.');
+        invalidateProjectCaches();
         return rows[0].payload;
       }
       const rows = await safeQuery<{changes: Partial<DirectoryProject>}>(
@@ -1625,74 +1879,83 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
          RETURNING changes`,
         [project.id, project.officialName, project.locality, JSON.stringify(changes)]
       );
+      invalidateProjectCaches();
       return rows[0].changes;
     },
 
     async listProjects(): Promise<DirectoryProject[]> {
-      const rows = await safeQuery<{
-        payload: DirectoryProject;
-        row_json: Record<string, unknown>;
-      }>(`SELECT payload, to_jsonb(t) AS row_json FROM tlc_projects t ORDER BY official_name ASC`);
-      return rows.map((r) => {
-        const merged: Record<string, unknown> = { ...(r.payload as unknown as Record<string, unknown>) };
-        if (typeof r.row_json?.publication_state === 'string' && r.row_json.publication_state.trim()) {
-          merged.publicationState = r.row_json.publication_state.trim();
-        }
-        if (typeof r.row_json?.archive_reason === 'string' && r.row_json.archive_reason.trim()) {
-          merged.archiveReason = r.row_json.archive_reason.trim();
-        }
-        if (typeof r.row_json?.provenance === 'string' && r.row_json.provenance.trim()) {
-          merged.provenance = r.row_json.provenance.trim();
-        }
-        if (typeof r.row_json?.canonical_slug === 'string' && r.row_json.canonical_slug.trim()) {
-          merged.canonicalSlug = r.row_json.canonical_slug.trim();
-        }
-        if (typeof r.row_json?.identity_locked === 'boolean') {
-          merged.identityLocked = r.row_json.identity_locked;
-        }
-        if (typeof r.row_json?.return_reason === 'string' && r.row_json.return_reason.trim()) {
-          merged.returnReason = r.row_json.return_reason.trim();
-        }
-        if (typeof r.row_json?.completeness_score === 'number') {
-          merged.completenessScore = r.row_json.completeness_score;
-        }
-        if (typeof r.row_json?.completeness_tier === 'string' && r.row_json.completeness_tier.trim()) {
-          merged.completenessTier = r.row_json.completeness_tier.trim();
-        }
-        if (typeof r.row_json?.merged_into_project_id === 'string' && r.row_json.merged_into_project_id.trim()) {
-          merged.mergedIntoProjectId = r.row_json.merged_into_project_id.trim();
-        }
-        if (Array.isArray(r.row_json?.amenities) && r.row_json.amenities.length > 0 && !Array.isArray(merged.amenities)) {
-          merged.amenities = r.row_json.amenities;
-        }
-        if (typeof r.row_json?.data_quality_flagged === 'boolean') {
-          merged.dataQualityFlagged = r.row_json.data_quality_flagged;
-        }
-        if (typeof r.row_json?.data_quality_issue_type === 'string' && r.row_json.data_quality_issue_type.trim()) {
-          merged.dataQualityIssueType = r.row_json.data_quality_issue_type.trim();
-        }
-        if (typeof r.row_json?.data_quality_note === 'string' && r.row_json.data_quality_note.trim()) {
-          merged.dataQualityNote = r.row_json.data_quality_note.trim();
-        }
-        if (typeof r.row_json?.data_quality_flagged_by === 'string' && r.row_json.data_quality_flagged_by.trim()) {
-          merged.dataQualityFlaggedBy = r.row_json.data_quality_flagged_by.trim();
-        }
-        if (r.row_json?.data_quality_flagged_at) {
-          merged.dataQualityFlaggedAt = String(r.row_json.data_quality_flagged_at);
-        }
-        if (typeof r.row_json?.submitted_by_id === 'string' && r.row_json.submitted_by_id.trim()) {
-          merged.submittedById = r.row_json.submitted_by_id.trim();
-        }
-        if (Array.isArray(r.row_json?.authorized_account_ids) && r.row_json.authorized_account_ids.length > 0 && !Array.isArray(merged.authorizedAccountIds)) {
-          merged.authorizedAccountIds = r.row_json.authorized_account_ids;
-        }
-        if (r.row_json?.pending_developer_proposal && merged.pendingDeveloperProposal === undefined) {
-          merged.pendingDeveloperProposal = r.row_json.pending_developer_proposal;
-        }
-        if (r.row_json?.updated_at && !merged.updatedAt) {
-          merged.updatedAt = String(r.row_json.updated_at);
-        }
-        return merged as unknown as DirectoryProject;
+      return projectsCache.getOrLoad(async () => {
+        // Strip duplicate 'payload' and indexed base columns from to_jsonb(t) so wire
+        // transfer never sends project JSONB twice while preserving every governance column.
+        const rows = await safeQuery<{
+          payload: DirectoryProject;
+          row_json: Record<string, unknown>;
+        }>(
+          `SELECT payload, (to_jsonb(t) - 'payload' - 'official_name' - 'location' - 'locality' - 'division') AS row_json
+           FROM tlc_projects t
+           ORDER BY official_name ASC`
+        );
+        return rows.map((r) => {
+          const merged: Record<string, unknown> = { ...(r.payload as unknown as Record<string, unknown>) };
+          if (typeof r.row_json?.publication_state === 'string' && r.row_json.publication_state.trim()) {
+            merged.publicationState = r.row_json.publication_state.trim();
+          }
+          if (typeof r.row_json?.archive_reason === 'string' && r.row_json.archive_reason.trim()) {
+            merged.archiveReason = r.row_json.archive_reason.trim();
+          }
+          if (typeof r.row_json?.provenance === 'string' && r.row_json.provenance.trim()) {
+            merged.provenance = r.row_json.provenance.trim();
+          }
+          if (typeof r.row_json?.canonical_slug === 'string' && r.row_json.canonical_slug.trim()) {
+            merged.canonicalSlug = r.row_json.canonical_slug.trim();
+          }
+          if (typeof r.row_json?.identity_locked === 'boolean') {
+            merged.identityLocked = r.row_json.identity_locked;
+          }
+          if (typeof r.row_json?.return_reason === 'string' && r.row_json.return_reason.trim()) {
+            merged.returnReason = r.row_json.return_reason.trim();
+          }
+          if (typeof r.row_json?.completeness_score === 'number') {
+            merged.completenessScore = r.row_json.completeness_score;
+          }
+          if (typeof r.row_json?.completeness_tier === 'string' && r.row_json.completeness_tier.trim()) {
+            merged.completenessTier = r.row_json.completeness_tier.trim();
+          }
+          if (typeof r.row_json?.merged_into_project_id === 'string' && r.row_json.merged_into_project_id.trim()) {
+            merged.mergedIntoProjectId = r.row_json.merged_into_project_id.trim();
+          }
+          if (Array.isArray(r.row_json?.amenities) && r.row_json.amenities.length > 0 && !Array.isArray(merged.amenities)) {
+            merged.amenities = r.row_json.amenities;
+          }
+          if (typeof r.row_json?.data_quality_flagged === 'boolean') {
+            merged.dataQualityFlagged = r.row_json.data_quality_flagged;
+          }
+          if (typeof r.row_json?.data_quality_issue_type === 'string' && r.row_json.data_quality_issue_type.trim()) {
+            merged.dataQualityIssueType = r.row_json.data_quality_issue_type.trim();
+          }
+          if (typeof r.row_json?.data_quality_note === 'string' && r.row_json.data_quality_note.trim()) {
+            merged.dataQualityNote = r.row_json.data_quality_note.trim();
+          }
+          if (typeof r.row_json?.data_quality_flagged_by === 'string' && r.row_json.data_quality_flagged_by.trim()) {
+            merged.dataQualityFlaggedBy = r.row_json.data_quality_flagged_by.trim();
+          }
+          if (r.row_json?.data_quality_flagged_at) {
+            merged.dataQualityFlaggedAt = String(r.row_json.data_quality_flagged_at);
+          }
+          if (typeof r.row_json?.submitted_by_id === 'string' && r.row_json.submitted_by_id.trim()) {
+            merged.submittedById = r.row_json.submitted_by_id.trim();
+          }
+          if (Array.isArray(r.row_json?.authorized_account_ids) && r.row_json.authorized_account_ids.length > 0 && !Array.isArray(merged.authorizedAccountIds)) {
+            merged.authorizedAccountIds = r.row_json.authorized_account_ids;
+          }
+          if (r.row_json?.pending_developer_proposal && merged.pendingDeveloperProposal === undefined) {
+            merged.pendingDeveloperProposal = r.row_json.pending_developer_proposal;
+          }
+          if (r.row_json?.updated_at && !merged.updatedAt) {
+            merged.updatedAt = String(r.row_json.updated_at);
+          }
+          return merged as unknown as DirectoryProject;
+        });
       });
     },
 
@@ -1704,6 +1967,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
            RETURNING payload`,
           [project.id, JSON.stringify(patch)]
         );
+        invalidateProjectCaches();
         return rows[0]?.payload ?? patch;
       }
       const rows = await safeQuery<{ changes: Partial<DirectoryProject> }>(
@@ -1712,11 +1976,12 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
          ON CONFLICT (project_id) DO UPDATE SET
            changes = CASE WHEN existing.source_name = EXCLUDED.source_name
                             AND existing.source_locality = EXCLUDED.source_locality
-                           THEN existing.changes || EXCLUDED.changes ELSE EXCLUDED.changes END,
+                          THEN existing.changes || EXCLUDED.changes ELSE EXCLUDED.changes END,
            source_name = EXCLUDED.source_name, source_locality = EXCLUDED.source_locality
          RETURNING changes`,
         [project.id, project.officialName, project.locality, JSON.stringify(patch)]
       );
+      invalidateProjectCaches();
       return rows[0]?.changes ?? patch;
     },
 
@@ -1730,6 +1995,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
          RETURNING id`,
         [id]
       );
+      if (rows.length === 1) invalidateProjectCaches();
       return rows.length === 1;
     },
 
@@ -1750,6 +2016,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           WHERE id = $1 AND payload->>'division' = 'Commercial'
           AND COALESCE(payload->>'publicationState', 'Draft') = $2
           RETURNING id`, [id, expected, event.to, JSON.stringify(event), JSON.stringify(extraPatch)]);
+      if (rows.length === 1) invalidateProjectCaches();
       return rows.length === 1;
     },
 
@@ -1786,6 +2053,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             // Ignore only missing optional additive column on older schema
           }
         }
+        invalidateProjectCaches();
         return true;
       }
       return false;
@@ -1889,6 +2157,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         ]
       );
       if (rows.length !== 1) throw new Error('Merge preparation persistence was not confirmed.');
+      invalidateProjectCaches();
       return plan;
     },
 
@@ -1938,6 +2207,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     async createProjectDraft(project) {
       if (!project.id.startsWith('TLC-PRJ-DRAFT-') || project.division !== 'Commercial' || project.verificationStatus !== 'Needs Review') throw Error('Invalid project draft');
       const rows = await safeQuery<{id:string}>(`INSERT INTO tlc_projects (id, official_name, location, payload, updated_at) VALUES ($1,$2,$3,$4::jsonb,NOW()) ON CONFLICT (id) DO NOTHING RETURNING id`,[project.id,project.officialName,project.locality,JSON.stringify(project)]);
+      if (rows.length === 1) invalidateProjectCaches();
       return rows.length===1;
     },
 
@@ -1985,6 +2255,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         );
         total += chunk.length;
       }
+      invalidateProjectCaches();
       return total;
     },
 
@@ -2044,6 +2315,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           [activeIds]
         );
         await client.query('COMMIT');
+        invalidateProjectCaches();
         return projects.length;
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -2172,14 +2444,101 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
 
     async listCentralMedia(): Promise<PropertyMediaItem[]> {
+      return centralMediaCache.getOrLoad(async () => {
+        const rows = await safeQuery<{ payload: PropertyMediaItem }>(
+          `SELECT payload FROM tlc_central_media
+           ORDER BY
+             COALESCE((payload->>'isProjectCover')::boolean, false) DESC,
+             COALESCE((payload->>'displayOrder')::int, 999999) ASC,
+             updated_at DESC`
+        );
+        return rows.map((r) => r.payload);
+      });
+    },
+
+    async listApprovedCentralMedia(): Promise<PropertyMediaItem[]> {
+      return approvedCentralMediaCache.getOrLoad(async () => {
+        const rows = await safeQuery<{ payload: PropertyMediaItem }>(
+          `SELECT payload FROM tlc_central_media
+           WHERE approval_status = 'Approved'
+             AND COALESCE((payload->>'approvedForPublic')::boolean, false) = true
+           ORDER BY
+             COALESCE((payload->>'isProjectCover')::boolean, false) DESC,
+             COALESCE((payload->>'displayOrder')::int, 999999) ASC,
+             updated_at DESC`
+        );
+        return rows.map((r) => r.payload);
+      });
+    },
+
+    async getCentralMediaById(id: string): Promise<PropertyMediaItem | null> {
+      const cleanId = (id || '').trim();
+      if (!cleanId) return null;
       const rows = await safeQuery<{ payload: PropertyMediaItem }>(
-        `SELECT payload FROM tlc_central_media
+        `SELECT payload FROM tlc_central_media WHERE id = $1 LIMIT 1`,
+        [cleanId]
+      );
+      return rows[0]?.payload ?? null;
+    },
+
+    async queryCentralMediaPage(options: CentralMediaQueryOptions = {}): Promise<CentralMediaPageResult> {
+      const limit = Math.min(500, Math.max(1, Math.trunc(Number(options.limit) || 200)));
+      const offset = Math.max(0, Math.trunc(Number(options.offset) || 0));
+      const conditions: string[] = [];
+      const params: unknown[] = [];
+
+      if (options.projectId && options.projectId.trim()) {
+        params.push(options.projectId.trim());
+        conditions.push(`project_id = $${params.length}`);
+      }
+      if (options.scope && options.scope.trim() && options.scope !== 'ALL') {
+        params.push(options.scope.trim());
+        conditions.push(`scope = $${params.length}`);
+      }
+      if (options.approvalStatus && options.approvalStatus.trim() && options.approvalStatus !== 'ALL') {
+        params.push(options.approvalStatus.trim());
+        conditions.push(`approval_status = $${params.length}`);
+      }
+      if (options.approvedOnly === true) {
+        conditions.push(
+          `approval_status = 'Approved' AND COALESCE((payload->>'approvedForPublic')::boolean, false) = true`
+        );
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      params.push(limit, offset);
+      const limitIdx = params.length - 1;
+      const offsetIdx = params.length;
+
+      const rows = await safeQuery<{ payload: PropertyMediaItem; total_count: number | string }>(
+        `SELECT payload, COUNT(*) OVER()::int AS total_count
+         FROM tlc_central_media
+         ${whereSql}
          ORDER BY
            COALESCE((payload->>'isProjectCover')::boolean, false) DESC,
            COALESCE((payload->>'displayOrder')::int, 999999) ASC,
-           updated_at DESC`
+           updated_at DESC
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        params
       );
-      return rows.map((r) => r.payload);
+
+      let total = rows.length > 0 ? Number(rows[0].total_count) || rows.length : 0;
+      if (rows.length === 0 && offset > 0) {
+        const countRows = await safeQuery<{ total_count: number | string }>(
+          `SELECT COUNT(*)::int AS total_count FROM tlc_central_media ${whereSql}`,
+          params.slice(0, params.length - 2)
+        );
+        total = Number(countRows[0]?.total_count) || 0;
+      }
+
+      const items = rows.map((r) => r.payload);
+      return {
+        items,
+        total,
+        limit,
+        offset,
+        hasMore: offset + items.length < total,
+      };
     },
 
     async upsertCentralMedia(media: PropertyMediaItem): Promise<PropertyMediaItem> {
@@ -2201,6 +2560,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           JSON.stringify(media),
         ]
       );
+      invalidateMediaCaches();
       return media;
     },
 
@@ -2209,6 +2569,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `DELETE FROM tlc_central_media WHERE id = $1 RETURNING id`,
         [id]
       );
+      if (rows.length > 0) invalidateMediaCaches();
       return rows.length > 0;
     },
 
@@ -2227,6 +2588,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         );
         if (rows.length > 0) updated += 1;
       }
+      if (updated > 0) invalidateMediaCaches();
       return updated;
     },
 
@@ -2235,18 +2597,30 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       projectId: string,
       projectName: string
     ): Promise<PropertyMediaItem | null> {
-      const all = await this.listCentralMedia();
-      const target = all.find((m) => m.id === mediaId);
+      const cleanId = (mediaId || '').trim();
+      if (!cleanId) return null;
+      const cleanProjId = (projectId || '').trim();
+      const normName = (projectName || '').trim().toLowerCase();
+
+      // Query strictly the target project's media rows instead of scanning the entire table
+      const projectMediaRows = await safeQuery<{ payload: PropertyMediaItem }>(
+        `SELECT payload
+         FROM tlc_central_media
+         WHERE id = $1
+            OR ($2 <> '' AND project_id = $2)
+            OR ($2 = '' AND $3 <> '' AND COALESCE(project_id, '') = '' AND LOWER(BTRIM(COALESCE(payload->>'projectName', ''))) = $3)`,
+        [cleanId, cleanProjId, normName]
+      );
+      const scoped = projectMediaRows.map((r) => r.payload);
+      const target = scoped.find((m) => m.id === cleanId);
       if (!target) return null;
 
-      const normName = (projectName || '').trim().toLowerCase();
-      for (const m of all) {
-        const sameProject =
-          projectId
-            ? m.projectId === projectId
-            : !m.projectId && normName && (m.projectName || '').trim().toLowerCase() === normName;
-        if (!sameProject) continue;
-        const shouldBeCover = m.id === mediaId;
+      for (const m of scoped) {
+        const sameProject = cleanProjId
+          ? m.projectId === cleanProjId
+          : !m.projectId && normName && (m.projectName || '').trim().toLowerCase() === normName;
+        if (!sameProject && m.id !== cleanId) continue;
+        const shouldBeCover = m.id === cleanId;
         if (Boolean(m.isProjectCover) !== shouldBeCover) {
           await this.upsertCentralMedia({
             ...m,
@@ -2255,6 +2629,7 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
           });
         }
       }
+      invalidateMediaCaches();
       return { ...target, isProjectCover: true, displayOrder: 0 };
     },
 
@@ -2263,6 +2638,128 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         `SELECT payload FROM tlc_broker_profiles ORDER BY updated_at DESC`
       );
       return rows.map((r) => r.payload);
+    },
+
+    async getBrokerProfilesForAccount(
+      accountId: string,
+      phoneDigits?: string
+    ): Promise<AccountBrokerLookupResult> {
+      const cleanAcc = (accountId || '').trim();
+      const cleanPhone = (phoneDigits || '').replace(/\D/g, '').slice(-10);
+      const validPhone = /^[6-9]\d{9}$/.test(cleanPhone) ? cleanPhone : '';
+      if (!cleanAcc && !validPhone) {
+        return { claimed: null, pendingClaim: null, phoneMatch: null };
+      }
+      const rows = await safeQuery<{ payload: BrokerProfile }>(
+        `SELECT payload
+         FROM tlc_broker_profiles
+         WHERE ($1 <> '' AND (
+                 payload->>'claimedByAccountId' = $1
+              OR payload->'claimRequest'->>'accountId' = $1
+         ))
+            OR ($2 <> '' AND (
+                 RIGHT(REGEXP_REPLACE(COALESCE(payload->>'phone', ''), '[^0-9]', '', 'g'), 10) = $2
+              OR RIGHT(REGEXP_REPLACE(COALESCE(payload->>'whatsappPhone', ''), '[^0-9]', '', 'g'), 10) = $2
+            ))
+         ORDER BY updated_at DESC
+         LIMIT 10`,
+        [cleanAcc, validPhone]
+      );
+      const list = rows.map((r) => r.payload);
+      const claimed = cleanAcc
+        ? list.find((p) => p.claimedByAccountId === cleanAcc) ?? null
+        : null;
+      const pendingClaim = cleanAcc
+        ? claimed ?? list.find((p) => p.claimRequest?.accountId === cleanAcc) ?? null
+        : null;
+      const phoneMatch = validPhone
+        ? list.find(
+            (p) =>
+              (p.phone || '').replace(/\D/g, '').slice(-10) === validPhone ||
+              (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === validPhone
+          ) ?? null
+        : null;
+      return { claimed, pendingClaim, phoneMatch };
+    },
+
+    async queryBrokerProfiles(options: BrokerDirectoryQueryOptions = {}): Promise<{
+      items: BrokerProfile[];
+      total: number;
+    }> {
+      const conditions: string[] = [];
+      const params: unknown[] = [];
+
+      if (options.accountIdForNonAdmin !== undefined) {
+        params.push(options.accountIdForNonAdmin);
+        conditions.push(`payload->>'claimedByAccountId' = $${params.length}`);
+      }
+      if (options.verificationStatus && options.verificationStatus !== 'All') {
+        params.push(options.verificationStatus);
+        conditions.push(`verification_status = $${params.length}`);
+      }
+      if (options.segment && options.segment !== 'All') {
+        params.push(options.segment);
+        conditions.push(`COALESCE(payload->'segments', '[]'::jsonb) ? $${params.length}`);
+      }
+      if (options.tier && options.tier !== 'All') {
+        params.push(options.tier);
+        conditions.push(`COALESCE(payload->>'betaPriorityTier', '') = $${params.length}`);
+      }
+      const q = (options.q || '').trim().toLowerCase();
+      if (q) {
+        const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
+        params.push(pattern);
+        const idx = params.length;
+        conditions.push(
+          `(LOWER(name) LIKE $${idx} ESCAPE '\\'
+            OR LOWER(COALESCE(payload->>'company', '')) LIKE $${idx} ESCAPE '\\'
+            OR COALESCE(payload->>'phone', '') LIKE $${idx} ESCAPE '\\'
+            OR LOWER(COALESCE(payload->>'reraNumber', '')) LIKE $${idx} ESCAPE '\\'
+            OR LOWER(COALESCE((payload->'workingLocations')::text, '')) LIKE $${idx} ESCAPE '\\')`
+        );
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const hasLimit = Number.isFinite(options.limit) && Number(options.limit) > 0;
+      const limit = hasLimit ? Math.min(500, Math.max(1, Math.trunc(Number(options.limit)))) : 500;
+      const offset =
+        Number.isFinite(options.offset) && Number(options.offset) > 0
+          ? Math.trunc(Number(options.offset))
+          : 0;
+
+      params.push(limit, offset);
+      const limitIdx = params.length - 1;
+      const offsetIdx = params.length;
+
+      const rows = await safeQuery<{ payload: BrokerProfile; total_count: number | string }>(
+        `SELECT payload, COUNT(*) OVER()::int AS total_count
+         FROM tlc_broker_profiles
+         ${whereSql}
+         ORDER BY
+           CASE
+             WHEN COALESCE(payload->>'claimStatus', 'None') = 'Pending Review' THEN 0
+             WHEN verification_status IN ('Verified', 'Pending Verification') THEN 1
+             WHEN NULLIF(COALESCE(payload->>'claimedByAccountId', ''), '') IS NOT NULL THEN 2
+             ELSE 3
+           END ASC,
+           updated_at DESC
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        params
+      );
+
+      let total = rows.length > 0 ? Number(rows[0].total_count) || rows.length : 0;
+      if (rows.length === 0 && offset > 0) {
+        const countRows = await safeQuery<{ total_count: number | string }>(
+          `SELECT COUNT(*)::int AS total_count FROM tlc_broker_profiles ${whereSql}`,
+          params.slice(0, params.length - 2)
+        );
+        total = Number(countRows[0]?.total_count) || 0;
+      }
+
+      return {
+        items: rows.map((r) => r.payload),
+        total,
+      };
     },
 
     async getBrokerProfile(id: string): Promise<BrokerProfile | null> {
@@ -2918,3 +3415,60 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
     },
   };
 }
+
+/**
+ * Scoped single-account/phone broker lookup that uses indexed/filtered SQL in
+ * production (`getBrokerProfilesForAccount`) and falls back gracefully to
+ * `listBrokerProfiles()` for lightweight in-memory test doubles.
+ */
+export async function resolveAccountBrokerProfiles(
+  db: Partial<Pick<TlcDataRepository, 'getBrokerProfilesForAccount' | 'listBrokerProfiles'>>,
+  accountId: string,
+  phoneDigits?: string
+): Promise<AccountBrokerLookupResult> {
+  if (typeof db.getBrokerProfilesForAccount === 'function') {
+    return db.getBrokerProfilesForAccount(accountId, phoneDigits);
+  }
+  const profiles =
+    typeof db.listBrokerProfiles === 'function'
+      ? await db.listBrokerProfiles().catch(() => [] as BrokerProfile[])
+      : [];
+  const cleanAcc = (accountId || '').trim();
+  const cleanPhone = (phoneDigits || '').replace(/\D/g, '').slice(-10);
+  const validPhone = /^[6-9]\d{9}$/.test(cleanPhone) ? cleanPhone : '';
+  const claimed = cleanAcc
+    ? profiles.find((p) => p.claimedByAccountId === cleanAcc) ?? null
+    : null;
+  const pendingClaim = cleanAcc
+    ? claimed ?? profiles.find((p) => p.claimRequest?.accountId === cleanAcc) ?? null
+    : null;
+  const phoneMatch = validPhone
+    ? profiles.find(
+        (p) =>
+          (p.phone || '').replace(/\D/g, '').slice(-10) === validPhone ||
+          (p.whatsappPhone || '').replace(/\D/g, '').slice(-10) === validPhone
+      ) ?? null
+    : null;
+  return { claimed, pendingClaim, phoneMatch };
+}
+
+/**
+ * Scoped property lookup for a single submitter account, preferring SQL
+ * `WHERE payload->>'submittedById' = $1` when available.
+ */
+export async function resolveSubmitterProperties(
+  db: Partial<Pick<TlcDataRepository, 'listPropertiesBySubmitter' | 'listProperties'>>,
+  submitterId: string
+): Promise<PropertyItem[]> {
+  const cleanId = (submitterId || '').trim();
+  if (!cleanId) return [];
+  if (typeof db.listPropertiesBySubmitter === 'function') {
+    return db.listPropertiesBySubmitter(cleanId);
+  }
+  if (typeof db.listProperties === 'function') {
+    const all = await db.listProperties();
+    return all.filter((p) => p.submittedById === cleanId);
+  }
+  return [];
+}
+

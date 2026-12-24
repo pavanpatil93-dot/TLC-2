@@ -32,10 +32,18 @@ export function getServerRuntime(): TlcServerRuntime {
   }
 
   const config = loadServerConfig();
-  const db = createPostgresRepository(config);
-  const authService = createSupabaseAuthService(config, (userId, email) =>
-    db.getUserProfile(userId, email)
+  let authServiceRef: AuthService | null = null;
+  const db = createPostgresRepository(config, {
+    onUserProfileMutated: (userId, email) => {
+      authServiceRef?.invalidatePrincipalCache?.(userId, email);
+    },
+  });
+  const authService = createSupabaseAuthService(
+    config,
+    (userId, email) => db.getUserProfile(userId, email),
+    { telemetry: db.getEgressTelemetryCollector?.() }
   );
+  authServiceRef = authService;
   const masterSheet = createMasterSheetService(config);
   const operationalReader: OperationalSourceReader = {
     readInventory: async (scope) => {

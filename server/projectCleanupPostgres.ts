@@ -19,7 +19,8 @@ export function normalizeGovernanceProjectKey(name: string): string {
 
 export interface PostgresProjectCleanupDeps {
   pool: Pool | null;
-  db: Pick<TlcDataRepository, 'isConfigured' | 'listProperties'> & Partial<Pick<TlcDataRepository, 'listProjects'>>;
+  db: Pick<TlcDataRepository, 'isConfigured' | 'listProperties'> &
+    Partial<Pick<TlcDataRepository, 'listProjects' | 'invalidateEgressCache'>>;
   masterSheet?: Pick<MasterSheetService, 'isConfigured' | 'isAuthorizedSheet' | 'fetchActiveProjects'>;
 }
 
@@ -71,7 +72,7 @@ export function createPostgresProjectCleanupRepository(
         payload: DirectoryProject;
         row_json: Record<string, unknown>;
       }>(
-        `SELECT payload, to_jsonb(t) AS row_json
+        `SELECT payload, (to_jsonb(t) - 'payload' - 'official_name' - 'location' - 'locality' - 'division') AS row_json
          FROM public.tlc_projects t
          WHERE id = $1
          LIMIT 1`,
@@ -295,6 +296,7 @@ export function createPostgresProjectCleanupRepository(
         }
 
         await client.query('COMMIT');
+        deps.db.invalidateEgressCache?.('projects');
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         classifyGovernancePgError(err);
