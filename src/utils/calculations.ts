@@ -190,6 +190,9 @@ export function formatRateForBasis(
   return includeBasisSuffix ? `${base} (${basis})` : base;
 }
 
+export const DEFAULT_COMMERCIAL_LOADING_PERCENT = 35;
+export const APPROVED_LOADING_PRESETS = [25, 30, 35, 40, 45] as const;
+
 export function calculateLoadingPercentage(
   carpetSqFt: number,
   builtUpSqFt: number | null
@@ -197,6 +200,36 @@ export function calculateLoadingPercentage(
   if (!builtUpSqFt || !Number.isFinite(builtUpSqFt) || !Number.isFinite(carpetSqFt)) return null;
   if (builtUpSqFt <= carpetSqFt || carpetSqFt <= 0) return null;
   return ((builtUpSqFt - carpetSqFt) / carpetSqFt) * 100;
+}
+
+export function calculateBuiltUpFromCarpet(
+  carpetSqFt: number,
+  loadingPercent: number = DEFAULT_COMMERCIAL_LOADING_PERCENT
+): number | null {
+  if (!Number.isFinite(carpetSqFt) || carpetSqFt <= 0) return null;
+  if (!Number.isFinite(loadingPercent) || loadingPercent < 0 || loadingPercent > 200) return null;
+  return Math.round(carpetSqFt * (1 + loadingPercent / 100));
+}
+
+export function calculateCarpetFromBuiltUp(
+  builtUpSqFt: number,
+  loadingPercent: number = DEFAULT_COMMERCIAL_LOADING_PERCENT
+): number | null {
+  if (!Number.isFinite(builtUpSqFt) || builtUpSqFt <= 0) return null;
+  if (!Number.isFinite(loadingPercent) || loadingPercent < 0 || loadingPercent > 200) return null;
+  return Math.round(builtUpSqFt / (1 + loadingPercent / 100));
+}
+
+export function calculateTotalFromPsf(areaSqFt: number, psfRate: number): number | null {
+  if (!Number.isFinite(areaSqFt) || areaSqFt <= 0) return null;
+  if (!Number.isFinite(psfRate) || psfRate <= 0) return null;
+  return Math.round(areaSqFt * psfRate);
+}
+
+export function calculatePsfFromTotal(totalAmount: number, areaSqFt: number): number | null {
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) return null;
+  if (!Number.isFinite(areaSqFt) || areaSqFt <= 0) return null;
+  return Math.round((totalAmount / areaSqFt) * 100) / 100;
 }
 
 export function calculateGrossYield(monthlyRent: number, purchasePrice: number): number | null {

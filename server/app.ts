@@ -1,5 +1,6 @@
 import { createAdminRevenueRouter, postgresRevenueTargets } from './adminRevenue.js';
 import { resolveCommercialAssetCategory } from '../src/utils/commercialCategories.js';
+import { validateIntakeTerms } from '../src/utils/propertyIntakeTerms.js';
 import { canManageFollowUps, parseFollowUp, FollowUpConflict, stripEnquiryInternal, resolveEnquiryProject, reconciliationStatus } from './enquiryOperations.js';
 import { createBrokerageLedgerRouter, createInMemoryBrokerageLedgerStore } from './brokerageLedgerRoute.js';
 import { createSiteVisitsRouter, createInMemorySiteVisitStore } from './siteVisitsRoute.js';
@@ -1548,6 +1549,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             payload.projectId = matches[0].id;
           }
         }
+        const termsValidation = validateIntakeTerms(payload, undefined, requestedApproval === 'Draft');
+        if (!termsValidation.ok) {
+          res.status(422).json({ ok: false, message: 'Invalid commercial terms.', field: termsValidation.field });
+          return;
+        }
+        payload = termsValidation.patch;
         const pricing=commercialFormPrice(payload);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
         const sanitizedItem: PropertyItem = {
@@ -1800,6 +1807,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
         patch = { ...patch, ...patchTerms.patch };
+        const patchIntakeTerms = validateIntakeTerms(
+          patch,
+          existing,
+          isAdmin ? (patch.approvalStatus ?? existing.approvalStatus) === 'Draft' : patch.approvalStatus === 'Draft' && existing.approvalStatus === 'Draft'
+        );
+        if (!patchIntakeTerms.ok) {
+          res.status(422).json({ ok: false, message: 'Invalid commercial terms.', field: patchIntakeTerms.field });
+          return;
+        }
+        patch = patchIntakeTerms.patch;
         for(const [field] of unitSpecificationFields){if(!Object.hasOwn(patch,field))continue;const allowed:readonly string[]=legalSpecificationField(field)?legalEvidenceStates:specificationStates;if(typeof patch[field]!=='string'||!allowed.includes(patch[field]!)||(!isAdmin&&patch[field]==='Verified by TLC')){res.status(400).json({ok:false,message:'Invalid specification or verification status.',field});return;}}
         const pricing=commercialFormPrice(patch,existing);
         if(!pricing){res.status(422).json({ok:false,message:'Enter consistent INR asking amounts for the commercial transaction.'});return;}
