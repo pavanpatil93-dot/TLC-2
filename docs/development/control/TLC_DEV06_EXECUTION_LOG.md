@@ -62,6 +62,7 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
 
 ## DEV06-20261223T2010Z-OVERNIGHT-P002 — V1.1 Reconciliation & Release Execution
 
+
 * **Prompt:** `TLC-OVERNIGHT-BETA-LAUNCH-P002` · **Main SHA:** `0070aaf` → **`a139ef4`** (PR #277)
 * **Overall (21-segment):** `63.1%` → **`65.5%`** (`+2.4 pp`: SEG-07 `50% → 75%`, SEG-16 `50% → 75%`)
 * **Implemented & Merged PR #277 (`d6d6a3c` + `f19a7ca` → `a139ef4`, 13/13 CI pass):**
@@ -182,3 +183,16 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
   - **Photo Footer & Sticky Bar:** Per-photo `Replace` button in individual photo footer; sticky bottom `Save Draft` / `Save Changes` (`Submit Review`) / `Publish` bar; `Governance & Audit History` + `Archive/Restore Listing` controls when editing; `isIdentityGovernanceLocked` on published listings.
   - **Backend & Privacy:** `src/utils/propertyIntakeTerms.ts` (`validateIntakeTerms`, `activeUnitConflict`), PostgreSQL exact-unit conflict guard (`server/db.ts`), `server/app.ts`, `server/projections.ts`, `server/superAdminPublicationPolicy.ts`, `server/superAdminSubmissionPolicy.ts`, `src/utils/projectMedia.ts`.
 * **Local Verification:** `npm run lint` (`tsc --noEmit`) PASS, `npm run build` (`vite build`, `7.80s`) PASS, `53/53` intake/governance/release-gate tests PASS, `124/124` P0 CI tests PASS. (Mounted browser `dev03-upload-browser.test.py` requires disposable Postgres + test fixture bundle in CI).
+
+---
+
+## DEV06-20261224T0410Z-P005 — Master Parallel Beta Cycle (TLC-DEV06-P005)
+
+* **Prompt:** `TLC-DEV06-P005` (`TLC-PARALLEL-BETA-P005`) · **Main SHA:** `7620873` → **`2756203`**
+* **Live Render:** `3eba86e` (HTTP 200, DB `true`, `133` public properties, `423` public projects, `masterApprovalWritesEnabled: false`)
+* **Merged sequentially (100% green CI, zero force-push):**
+  1. **PR #290** (`bb14fbd` → `08a5d2a`, 11/11 CI pass): DEV01 CORS gate headers, central-media PATCH/cover locks, public project edit parity & `tokenVerified` RBAC.
+  2. **PR #293** (`05fdc6c` → `6493e74`, 9/9 CI pass): DEV02 mobile dashboard acceptance baseline & attribution (`#267`).
+  3. **PR #292** (`a50c965` → `2756203`, 12/12 CI pass): Property Form V2 (`TLC-PROPERTY-FORM-FINAL-P006`: Quick/AI Smart/Detailed, Loading/PSF, Photo Replace, Sticky Actions & V2 Terms — supersedes `#223`).
+* **Pending integration (rebase onto `2756203` required):** PR `#294` (`TLC-SEO-LOCAL-P001`, 13/13 CI passed pre-merge, now `CONFLICTING`), PR `#285` (DEV03 verification/memberships/R-01), PR `#288` (DEV03 Developer >90%/CP offers), PR `#291` (DEV04 AI/calculators/marketing, supersedes `#286`/`#289`).
+* **Registered active manual P005 runs** (`TLC-DEV01-P005`..`TLC-DEV05-P005`) & **Shared-File Reservation Register** in `TLC_CONTROL_LOCK.json`. Lock released cleanly (`status=idle`).
