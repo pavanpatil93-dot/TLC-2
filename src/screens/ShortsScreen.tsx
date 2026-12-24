@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, ShieldCheck, Upload, Video } from 'lucide-react';
 import { ShortsFeed } from '../features/shorts/ShortsFeed';
+import { ShortsVerticalReelDeck } from '../features/shorts/ShortsVerticalReelDeck';
+import { Dev05OperationalDeskPanel } from '../components/Dev05OperationalDeskPanel';
 import { createShortsHttpLoader } from '../features/shorts/shortsHttpLoader';
 import { createShortsActionLoader } from '../features/shorts/shortsActionLoader';
 import type { AssociationResult } from '../features/shorts/shortsActionController.mjs';
@@ -322,11 +324,32 @@ export const ShortsScreen: React.FC = () => {
               <input
                 required
                 type="text"
+                list={assocType === 'project' ? 'tlc-shorts-projects' : 'tlc-shorts-properties'}
                 value={assocId}
                 onChange={(e) => setAssocId(e.target.value)}
                 placeholder={assocType === 'project' ? 'prj-cp-0197' : 'CRI-0043'}
                 className={`mt-1 min-h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm ${FOCUS_RING}`}
               />
+              <datalist id="tlc-shorts-projects">
+                {projects
+                  .filter((p) => p.division === 'Commercial')
+                  .slice(0, 100)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.officialName} ({p.locality})
+                    </option>
+                  ))}
+              </datalist>
+              <datalist id="tlc-shorts-properties">
+                {properties
+                  .filter((p) => p.portfolio === 'Commercial')
+                  .slice(0, 100)
+                  .map((p) => (
+                    <option key={p.id} value={p.propertyCode || p.id}>
+                      {p.projectName} · {p.location}
+                    </option>
+                  ))}
+              </datalist>
             </label>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -346,6 +369,12 @@ export const ShortsScreen: React.FC = () => {
             </button>
           </div>
         </form>
+      )}
+
+      <Dev05OperationalDeskPanel moduleScope="shorts" refreshToken={feedKey} />
+
+      {available === true && (
+        <ShortsVerticalReelDeck onOperationalChange={() => setFeedKey((k) => k + 1)} />
       )}
 
       {available === true ? (

@@ -16,6 +16,7 @@ import {
 } from './security.js';
 import {
   AiModuleError,
+  COMMERCIAL_ASSET_CLASSES,
   type CommercialAssetClass,
   type ConfidenceLevel,
   type DuplicateCandidate,
@@ -35,7 +36,7 @@ const PROPERTY_EXTRACTION_SCHEMA: Record<string, unknown> = {
     transactionType: { type: ['string', 'null'], enum: ['Lease', 'Sale', 'Pre-Leased Sale', null] },
     assetClass: {
       type: ['string', 'null'],
-      enum: ['Office', 'Shop', 'Showroom', 'Warehouse', 'Industrial', 'Commercial Land', 'Hospitality', 'Pre-Leased', null],
+      enum: [...COMMERCIAL_ASSET_CLASSES, null],
     },
     propertyType: { type: ['string', 'null'] },
     subType: { type: ['string', 'null'] },
@@ -155,7 +156,7 @@ function resolveTab(
   if (tx === 'Pre-Leased Sale' || assetClass === 'Pre-Leased') {
     return InventoryTab.PRE_LEASED;
   }
-  const isRetail = assetClass === 'Shop' || assetClass === 'Showroom';
+  const isRetail = assetClass === 'Shop' || assetClass === 'Showroom' || assetClass === 'Food & Beverage';
   if (tx === 'Lease') {
     return isRetail ? InventoryTab.SHOP_LEASE : InventoryTab.OFFICE_LEASE;
   }
@@ -172,13 +173,20 @@ function parseIndianAmountExpression(numStr: string, unitRaw: string | undefined
   return Math.round(num);
 }
 
+function matchesAsciiBoundary(lowerText: string, token: string): boolean {
+  const escaped = token.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(lowerText);
+}
+
 function detectLocationFromText(normalizedText: string): string | null {
   const lower = normalizedText.toLowerCase();
-  for (const loc of CANONICAL_PUNE_LOCATIONS) {
-    if (lower.includes(loc.toLowerCase())) return loc;
+  const sortedCanonical = [...CANONICAL_PUNE_LOCATIONS].sort((a, b) => b.length - a.length);
+  for (const loc of sortedCanonical) {
+    if (matchesAsciiBoundary(lower, loc)) return loc;
   }
-  for (const [alias, target] of Object.entries(EXTRA_PUNE_INDUSTRIAL_HINTS)) {
-    if (lower.includes(alias)) return target;
+  const sortedHints = Object.entries(EXTRA_PUNE_INDUSTRIAL_HINTS).sort(([a], [b]) => b.length - a.length);
+  for (const [alias, target] of sortedHints) {
+    if (matchesAsciiBoundary(lower, alias)) return target;
   }
   // Devanagari micro-market aliases
   const devanagariMap: Array<[RegExp, string]> = [
@@ -228,13 +236,31 @@ function detectAssetClass(text: string): {
   if (/\b(?:hotel|hospitality|resort|guest\s*house|banquet|service\s*apartment)\b|होटल|हॉस्पिटॅलिटी/i.test(text)) {
     return { assetClass: 'Hospitality', propertyType: 'Hospitality' };
   }
+  if (/\b(?:co-?working|flexible\s*workspace|managed\s*office|flex\s*space|hot\s*desk|private\s*cabin)\b|को-?वर्किंग/i.test(text)) {
+    return { assetClass: 'Coworking', propertyType: 'Coworking / Flexible Workspace' };
+  }
+  if (/\b(?:food\s*(?:&|and)?\s*beverage|f\s*&\s*b|restaurant|cafe|cloud\s*kitchen|qsr|bakery|bar|pub|lounge)\b|रेस्टॉरंट|कॅफे|हॉटेल/i.test(lower)) {
+    return { assetClass: 'Food & Beverage', propertyType: 'Food & Beverage' };
+  }
+  if (/\b(?:healthcare|wellness|clinic|hospital|diagnostic|pathology|dental|pharma|salon|spa)\b|क्लिनिक|हॉस्पिटल|दवाखाना/i.test(lower)) {
+    return { assetClass: 'Healthcare / Wellness', propertyType: 'Healthcare / Wellness' };
+  }
+  if (/\b(?:education|institutional|school|college|coaching|training\s*cent(?:re|er)|academy|university)\b|शाळा|महाविद्यालय|क्लासेस/i.test(lower)) {
+    return { assetClass: 'Education / Institutional', propertyType: 'Education / Institutional' };
+  }
+  if (/\b(?:data\s*cent(?:re|er)|r\s*&\s*d\s*lab|studio|gym|fitness|cold\s*chain|specialized\s*commercial)\b/i.test(lower)) {
+    return { assetClass: 'Specialized Commercial', propertyType: 'Specialized Commercial' };
+  }
+  if (/\b(?:entire\s*building|full\s*building|standalone\s*building|commercial\s*(?:building|development|tower|complex)|bts\s*building)\b/i.test(lower)) {
+    return { assetClass: 'Commercial Building', propertyType: 'Commercial Building' };
+  }
   if (/\b(?:showroom|corner\s*retail|automobile\s*display)\b|शोरूम/i.test(text)) {
     return { assetClass: 'Showroom', propertyType: 'Showroom' };
   }
-  if (/\b(?:shop|retail|store|outlet|boutique|salon|cafe|restaurant)\b|दुकान/i.test(lower)) {
+  if (/\b(?:shop|retail|store|outlet|boutique)\b|दुकान/i.test(lower)) {
     return { assetClass: 'Shop', propertyType: 'Retail Shop' };
   }
-  if (/\b(?:office|workstation|it\s*park|commercial\s*space|co-?working)\b|ऑफिस|कार्यालय/i.test(text)) {
+  if (/\b(?:office|workstation|it\s*park|commercial\s*space)\b|ऑफिस|कार्यालय/i.test(text)) {
     return { assetClass: 'Office', propertyType: 'Office' };
   }
   return { assetClass: null, propertyType: null };
@@ -245,7 +271,7 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const { assetClass, propertyType } = detectAssetClass(text);
 
   let transactionType: ExtractedPropertyData['transactionType'] = null;
-  if (/pre[\s-]*leased|preleased|tenanted\s*investment|pre\s*lease/i.test(text)) {
+  if (/pre[\s-]*leased|preleased|tenanted(?:\s*(?:investment|asset))?|pre\s*lease|running\s+tenant|lease\s+rental\s+discount|रनिंग\s*टेनंट/i.test(text)) {
     transactionType = 'Pre-Leased Sale';
   } else if (/(?:for\s*lease|for\s*rent|on\s*lease|on\s*rent|rental|rent\s*pe|किराए|किराया|भाड्याने|भाडे|\/mo|per\s*month|pm\b)/i.test(text)) {
     transactionType = 'Lease';
@@ -297,15 +323,17 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   if (!priceOnRequest) {
     const rentMatch = text.match(
-      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?/i
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i
+    ) ?? text.match(
+      /(?:rent|rental|lease(?:\s*amount)?|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी|\/?\s*mo(?:nth)?|pm|per\s*month)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i
     );
     const trailingPerMonthMatch = text.match(
-      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
+      /(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख|करोड़|कोटी)\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month|monthly)/i
     );
     const saleMatch = text.match(
-      /(?:price|asking(?:\s*price)?|sale(?:\s*price)?|outright|budget|मूल्य|किंमत|बिक्री)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|करोड़|कोटी|लाख)/i
+      /(?:price|asking(?:\s*price)?|sale(?:\s*price)?|outright|budget|मूल्य|किंमत|बिक्री)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|करोड़|कोटी|लाख)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i
     );
-    const croreDefaultMatch = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|कोटी|करोड़)/i);
+    const croreDefaultMatch = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|कोटी|करोड़)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i);
 
     if (rentMatch) {
       rent = parseIndianAmountExpression(rentMatch[1], rentMatch[2]);
@@ -322,12 +350,24 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
 
   // Fallback currency inference if tx clear
   if (transactionType === 'Lease' && rent === null && !priceOnRequest) {
-    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|l|k)?/i);
+    const bareAmount = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/i);
     if (bareAmount) rent = parseIndianAmountExpression(bareAmount[1], bareAmount[2]);
   }
   if ((transactionType === 'Sale' || transactionType === 'Pre-Leased Sale') && priceSale === null && !priceOnRequest) {
-    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?)/i);
-    if (bareSale) priceSale = parseIndianAmountExpression(bareSale[1], bareSale[2]);
+    const bareSale = text.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|लाख|करोड़|कोटी)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/i);
+    if (bareSale) {
+      priceSale = parseIndianAmountExpression(bareSale[1], bareSale[2]);
+    } else {
+      const fullInrSale = text.match(
+        /(?:asking(?:\s*price)?|sale(?:\s*price)?|outright|price|मूल्य|किंमत)\s*[:=@-]?\s*(?:rs\.?|inr|₹)\s*(\d[\d,]{5,12})(?!\d)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|\/?\s*mo))/i
+      );
+      if (fullInrSale) {
+        const parsedFull = Number(fullInrSale[1].replace(/,/g, ''));
+        if (Number.isFinite(parsedFull) && parsedFull >= 100_000) {
+          priceSale = Math.round(parsedFull);
+        }
+      }
+    }
   }
 
   const priceOrRent =
@@ -372,9 +412,19 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const heightMatch = text.match(/(?:ceiling\s*height|clear\s*height|height)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|mtr)?/i);
   const powerMatch = text.match(/(?:power(?:\s*load)?)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(?:kw|kva|hp)/i);
   const roadMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:ft|feet|mtr)?\s*(?:wide\s*road|road\s*width)/i);
-  const unitMatch = text.match(/(?:unit|office|shop|gala|plot)\s*(?:no\.?|number|#)?\s*[:=-]?\s*([A-Z]?\d{2,4}[A-Z]?|[A-Z]-\d{2,4})/i);
+  const unitMatch = text.match(
+    /(?:unit\s*(?:no\.?|number|#)?|(?:office|shop|gala|plot)\s*(?:no\.?|number|#))\s*[:=-]?\s*([A-Z]?\d{1,4}[A-Z]?|[A-Z]-\d{1,4})(?!\s*(?:sq\.?\s*ft|sqft|sft|ft\b|acre|guntha|seat|ws\b|lac|lakh|cr|k\b))/i
+  );
   const floorMatch = text.match(/(\d+(?:st|nd|rd|th)?\s*floor|ground\s*floor|gf\b|mezzanine)/i);
   const projectMatch = text.match(/(?:project|building|park|tower|बिल्डिंग|प्रकल्प)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,45})/i);
+  const rawProjectCandidate = projectMatch?.[1]?.trim() || null;
+  const extractedProjectName =
+    rawProjectCandidate &&
+    !/^(?:for\s+(?:rent|lease|sale)|in\s+|at\s+|on\s+|available\b|with\b)/i.test(rawProjectCandidate) &&
+    !/^(?:office|shop|showroom|space|unit|premises|floor|godown|warehouse|gala|plot|land|hotel|clinic|restaurant|cafe)\b/i.test(rawProjectCandidate) &&
+    !/^\d[\d,.]*\s*(?:sq\.?\s*ft|sqft|sft|ft|acre|guntha)\b/i.test(rawProjectCandidate)
+      ? rawProjectCandidate
+      : null;
   const tenantMatch = text.match(/(?:tenant|leased\s*to|rented\s*to)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,40})/i);
 
   let possession: string | null = null;
@@ -385,6 +435,46 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const location = detectLocationFromText(text);
   const tab = resolveTab(assetClass, transactionType);
 
+  const tenureMatch = text.match(
+    /(?:lease\s*(?:tenure|term|period)|tenure)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)|(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)\s*(?:lease\s*(?:tenure|term|period)?)/i
+  );
+  let leaseTenureMonths: number | null = null;
+  if (tenureMatch) {
+    const val = Number(tenureMatch[1] || tenureMatch[3]);
+    const unit = (tenureMatch[2] || tenureMatch[4] || '').toLowerCase();
+    if (Number.isFinite(val) && val > 0) {
+      leaseTenureMonths = /^y/.test(unit) ? Math.round(val * 12) : Math.round(val);
+    }
+  }
+
+  const lockInMatch = text.match(
+    /(?:lock[-\s]?in(?:\s*period)?)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)|(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mths?)\s*lock[-\s]?in/i
+  );
+  let lockInMonths: number | null = null;
+  if (lockInMatch) {
+    const val = Number(lockInMatch[1] || lockInMatch[3]);
+    const unit = (lockInMatch[2] || lockInMatch[4] || '').toLowerCase();
+    if (Number.isFinite(val) && val >= 0) {
+      lockInMonths = /^y/.test(unit) ? Math.round(val * 12) : Math.round(val);
+    }
+  }
+
+  const rentFreeMatch = text.match(
+    /(?:rent[-\s]?free(?:\s*(?:period|fit[-\s]?out))?|fit[-\s]?out\s*(?:period|rent[-\s]?free))\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*(days?|months?|mths?)|(\d+(?:\.\d+)?)\s*(days?|months?|mths?)\s*(?:rent[-\s]?free|fit[-\s]?out)/i
+  );
+  let rentFreeDays: number | null = null;
+  if (rentFreeMatch) {
+    const val = Number(rentFreeMatch[1] || rentFreeMatch[3]);
+    const unit = (rentFreeMatch[2] || rentFreeMatch[4] || '').toLowerCase();
+    if (Number.isFinite(val) && val >= 0) {
+      rentFreeDays = /^m/.test(unit) ? Math.round(val * 30) : Math.round(val);
+    }
+  }
+
+  const maintenanceMatch = text.match(
+    /(?:maintenance|cam(?:\s*charges?)?)\s*[:=@-]?\s*([^\n,;]{2,60})/i
+  );
+
   return {
     tab,
     portfolio: 'Commercial',
@@ -392,7 +482,7 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     assetClass,
     propertyType,
     subType: null,
-    projectName: projectMatch?.[1]?.trim() || null,
+    projectName: extractedProjectName,
     towerName: null,
     location,
     unitNumber: unitMatch?.[1]?.trim() || null,
@@ -418,11 +508,11 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     roadWidthFt: roadMatch ? Number(roadMatch[1]) : null,
     powerLoadKw: powerMatch ? Number(powerMatch[1]) : null,
     ceilingHeightFt: heightMatch ? Number(heightMatch[1]) : null,
-    leaseTenureMonths: null,
-    lockInMonths: null,
-    rentFreeDays: null,
+    leaseTenureMonths,
+    lockInMonths,
+    rentFreeDays,
     escalationText: text.match(/(\d+%\s*(?:annual\s*)?escalation[^\n,;]*)/i)?.[1]?.trim() || null,
-    maintenanceText: null,
+    maintenanceText: maintenanceMatch?.[1]?.trim() || null,
     tenantName: tenantMatch?.[1]?.trim() || null,
     zoningType: /commercial\s*zone|i-?zone|industrial\s*zone|yellow\s*zone/i.test(text)
       ? text.match(/(commercial\s*zone|i-?zone|industrial\s*zone|yellow\s*zone)/i)?.[1] ?? null
@@ -456,6 +546,24 @@ function detectConflicts(rawWorkingText: string, data: ExtractedPropertyData): F
     });
   }
 
+  // Check conflicting built-up figures explicitly labeled as built-up in source text
+  const builtUpMatches = Array.from(
+    normalized.matchAll(/(?:(\d[\d,]{2,})\s*(?:sq\.?\s*ft\.?|sqft|sft)?\s*(?:built[-\s]?up|bua|बिल्ट[\s-]?अप)|(?:built[-\s]?up(?:\s*area)?|bua|बिल्ट[\s-]?अप)\s*[:=-]?\s*(\d[\d,]{2,}))/gi)
+  )
+    .map((m) => Number((m[1] || m[2]).replace(/,/g, '')))
+    .filter((n) => Number.isFinite(n) && n > 10);
+
+  const uniqueBuiltUp = Array.from(new Set(builtUpMatches));
+  if (uniqueBuiltUp.length > 1) {
+    data.builtUpAreaSqFt = null;
+    conflicts.push({
+      field: 'builtUpAreaSqFt',
+      values: uniqueBuiltUp,
+      resolution: 'held_null',
+      note: 'Multiple conflicting built-up area figures detected in source input; held null for human verification.',
+    });
+  }
+
   // Built-up < carpet impossible physically
   if (
     data.builtUpAreaSqFt != null &&
@@ -472,9 +580,14 @@ function detectConflicts(rawWorkingText: string, data: ExtractedPropertyData): F
   }
 
   // Conflicting explicit monthly rent amounts
-  const rentVals = Array.from(
-    normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s*[:=@-]?\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|लाख)?/gi)
-  )
+  const rentVals = [
+    ...Array.from(
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)(?:\s*[:=@-]\s*(?:rs\.?|inr|₹)?\s*|\s+(?:rs\.?|inr|₹)\s*)(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)?(?:\s*(?:\/?\s*mo(?:nth)?|pm|per\s*month))?(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?|%))/gi)
+    ),
+    ...Array.from(
+      normalized.matchAll(/(?:rent|rental|किराया|भाडे)\s+(\d[\d,]*(?:\.\d+)?)(?!\d)\s*(crores?|cr\.?|lakhs?|lacs?|l\.?|k|thousand|लाख|करोड़|कोटी)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/gi)
+    ),
+  ]
     .map((m) => parseIndianAmountExpression(m[1], m[2]))
     .filter((v): v is number => v !== null && v > 0);
   const uniqueRent = Array.from(new Set(rentVals));
@@ -645,16 +758,7 @@ function normalizeModelExtractedData(raw: Record<string, unknown>, rawWorkingTex
   data: ExtractedPropertyData;
   detectedLanguage: SupportedLanguage;
 } {
-  const validAssetClasses = new Set<CommercialAssetClass>([
-    'Office',
-    'Shop',
-    'Showroom',
-    'Warehouse',
-    'Industrial',
-    'Commercial Land',
-    'Hospitality',
-    'Pre-Leased',
-  ]);
+  const validAssetClasses = new Set<CommercialAssetClass>(COMMERCIAL_ASSET_CLASSES);
   const validTx = new Set(['Lease', 'Sale', 'Pre-Leased Sale']);
   const validFurnishing = new Set<string>(Object.values(FurnishingType));
   const validGrades = new Set(['Grade A+', 'Grade A', 'Grade B', 'Boutique']);

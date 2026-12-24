@@ -5,6 +5,7 @@ import {
   BrokerProfile,
   BrokerRequirement,
   BrokerSegment,
+  BrokerVerificationEvidenceType,
 } from '../types/tlc';
 import {
   formatRequirementForWhatsApp,
@@ -501,6 +502,11 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
   const [phone, setPhone] = useState('');
   const [company, setCompany] = useState('');
   const [reraNumber, setReraNumber] = useState('');
+  const [gstNumber, setGstNumber] = useState('');
+  const [evidenceType, setEvidenceType] = useState<BrokerVerificationEvidenceType>('MahaRERA Certificate');
+  const [evidenceReference, setEvidenceReference] = useState('');
+  const [documentName, setDocumentName] = useState('');
+  const [documentUrl, setDocumentUrl] = useState('');
   const [note, setNote] = useState('');
   const [otpIssued, setOtpIssued] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState('');
@@ -509,17 +515,46 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
 
   useEffect(() => {
     if (!profile) return;
-    setPhone(activeAccount.phone || '');
+    const acctPhone = normalizeIndianPhone(activeAccount.phone || '');
+    const defaultRera = activeAccount.reraNumber || profile.reraNumber || '';
+    setPhone(acctPhone || activeAccount.phone || '');
     setCompany(activeAccount.company || profile.company || '');
-    setReraNumber(activeAccount.reraNumber || profile.reraNumber || '');
+    setReraNumber(defaultRera);
+    setGstNumber(profile.gstNumber || '');
+    setEvidenceType(defaultRera ? 'MahaRERA Certificate' : 'Visiting Card');
+    setEvidenceReference(defaultRera);
+    setDocumentName('');
+    setDocumentUrl('');
     setNote('');
     setOtpIssued(null);
     setOtpInput('');
-    setOtpVerified(false);
+    setOtpVerified(Boolean(acctPhone));
     setError('');
   }, [profile, activeAccount]);
 
   if (!profile) return null;
+
+  const accountVerifiedPhone = normalizeIndianPhone(activeAccount.phone || '');
+  const matchesAccountPhone =
+    Boolean(accountVerifiedPhone) && normalizeIndianPhone(phone) === accountVerifiedPhone;
+
+  const handleEvidenceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1_000_000) {
+      setError('Verification document must be 1 MB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDocumentUrl(reader.result);
+        setDocumentName(file.name);
+        setError('');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleSendOtp = async () => {
     const digits = normalizeIndianPhone(phone);
@@ -542,9 +577,11 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
 
   const handleVerifyOtp = async () => {
     const digits = normalizeIndianPhone(phone);
-    if (!otpIssued || !/^\d{6}$/.test(otpInput.trim())) {
-      setError('Enter the 6-digit SMS verification code sent to your mobile.');
-      return;
+    if (otpIssued || !/^\d{6}$/.test(otpInput.trim())) {
+      if (!otpIssued || !/^\d{6}$/.test(otpInput.trim())) {
+        setError('Enter the 6-digit SMS verification code sent to your mobile.');
+        return;
+      }
     }
     const { tlcApi } = await import('../lib/apiClient');
     const res = await tlcApi.verifyPhoneOtp(digits, otpInput.trim());
@@ -565,8 +602,13 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
       setError('Valid 10-digit mobile number is required.');
       return;
     }
-    if (!otpVerified) {
+    if (!otpVerified && !matchesAccountPhone) {
       setError('Please complete mobile OTP verification before submitting your claim.');
+      return;
+    }
+    const cleanRef = evidenceReference.trim() || reraNumber.trim() || gstNumber.trim();
+    if (cleanRef.length < 2) {
+      setError('Provide professional verification evidence reference (RERA, GST, visiting card, or empanelment ID).');
       return;
     }
     const res = await submitBrokerClaimRequest(profile.id, {
@@ -575,8 +617,17 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
       requesterEmail: activeAccount.email,
       company: company.trim() || undefined,
       reraNumber: reraNumber.trim() || undefined,
+      gstNumber: gstNumber.trim().toUpperCase() || undefined,
       note: note.trim() || undefined,
-      otpVerified: true,
+      verificationEvidence: {
+        evidenceType,
+        evidenceReference: cleanRef,
+        ...(gstNumber.trim() ? { gstNumber: gstNumber.trim().toUpperCase() } : {}),
+        ...(documentName.trim() ? { documentName: documentName.trim() } : {}),
+        ...(documentUrl.trim() ? { documentUrl: documentUrl.trim() } : {}),
+        submittedAt: new Date().toISOString(),
+      },
+      otpVerified: Boolean(otpVerified || matchesAccountPhone),
     });
     if (!res.ok) {
       setError(res.message);
@@ -649,24 +700,99 @@ export const ClaimBrokerProfileModal: React.FC<ClaimBrokerProfileModalProps> = (
             </div>
           </div>
 
-          <div>
-            <label className="block font-medium mb-1">MahaRERA Registration Number (Recommended)</label>
-            <input
-              type="text"
-              value={reraNumber}
-              onChange={(e) => setReraNumber(e.target.value)}
-              placeholder="e.g. A52100028491"
-              className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium mb-1">MahaRERA Registration Number</label>
+              <input
+                type="text"
+                value={reraNumber}
+                onChange={(e) => setReraNumber(e.target.value)}
+                placeholder="e.g. A52100028491"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">GSTIN (Optional)</label>
+              <input
+                type="text"
+                value={gstNumber}
+                onChange={(e) => setGstNumber(e.target.value)}
+                placeholder="e.g. 27AABCU9603R1ZM"
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num uppercase"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2.5">
+            <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              Professional Verification Evidence (Rule 11) *
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block font-medium mb-1">Evidence Type</label>
+                <select
+                  value={evidenceType}
+                  onChange={(e) => setEvidenceType(e.target.value as BrokerVerificationEvidenceType)}
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-2"
+                >
+                  <option value="MahaRERA Certificate">MahaRERA Certificate</option>
+                  <option value="Visiting Card">Visiting Card</option>
+                  <option value="GST Registration">GST Registration</option>
+                  <option value="Developer Empanelment">Developer Empanelment</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Document / Registration Reference *</label>
+                <input
+                  type="text"
+                  required
+                  value={evidenceReference}
+                  onChange={(e) => setEvidenceReference(e.target.value)}
+                  placeholder="RERA ID, GSTIN, visiting card or CP code"
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 py-2"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+              <div>
+                <label className="block font-medium mb-1">Attach File (PNG/JPG/PDF, max 1 MB)</label>
+                <input
+                  type="file"
+                  accept=".png,.jpg,.jpeg,.webp,.pdf"
+                  onChange={handleEvidenceFile}
+                  className="w-full text-[11px] text-[#646D72] dark:text-[#9AA3A8]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Or Secure Document URL (https://)</label>
+                <input
+                  type="url"
+                  value={documentUrl.startsWith('data:') ? '' : documentUrl}
+                  onChange={(e) => {
+                    setDocumentUrl(e.target.value);
+                    setDocumentName(e.target.value ? 'External Document Link' : '');
+                  }}
+                  placeholder="https://..."
+                  className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 py-2"
+                />
+              </div>
+            </div>
+            {documentName && (
+              <div className="text-[11px] text-[#15803D] dark:text-[#4ADE80]">
+                Attached: {documentName}
+              </div>
+            )}
           </div>
 
           <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold flex items-center gap-1.5">
-                <Lock className={`w-3.5 h-3.5 ${otpVerified ? 'text-[#16A34A]' : 'text-[#E96932]'}`} />
-                {otpVerified ? 'Mobile OTP Verified' : 'Mobile OTP Verification Required'}
+                <Lock className={`w-3.5 h-3.5 ${otpVerified || matchesAccountPhone ? 'text-[#16A34A]' : 'text-[#E96932]'}`} />
+                {otpVerified || matchesAccountPhone
+                  ? 'Authenticated Account Mobile Matched'
+                  : 'Mobile OTP Verification Required'}
               </span>
-              {!otpVerified && (
+              {!otpVerified && !matchesAccountPhone && (
                 <button
                   type="button"
                   onClick={handleSendOtp}

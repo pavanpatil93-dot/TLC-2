@@ -1,11 +1,12 @@
 import { useTraffic } from './lib/traffic';
 import React, { useState } from 'react';
-import { DirectoryProject, PropertyItem } from './types/tlc';
+import { DirectoryProject, PropertyItem, UserRole } from './types/tlc';
 import { TlcProvider, useTlcStore } from './store/useTlcStore';
 import { AppShell } from './components/AppShell';
 import { PropertyDetailDrawer } from './components/PropertyDetailDrawer';
 import { AddEditPropertyModal } from './components/AddEditPropertyModal';
 import { AuthModal } from './components/AuthModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { RoleDashboardScreen } from './screens/RoleDashboardScreen';
@@ -192,14 +193,20 @@ export const TlcWorkspaceRouter: React.FC = () => {
         );
       case 'pipeline':
         return <DealPipelineScreen />;
-      case 'matcher':
-        if(!(isStaffSession && portalView==='admin'))return <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/>;
+      case 'matcher': {
+        const canUseBrokerOrStaffMatcher =
+          (isStaffSession && portalView === 'admin') ||
+          (isAuthenticated && activeAccount.role === UserRole.BROKER && activeAccount.status === 'Active');
+        if (!canUseBrokerOrStaffMatcher) {
+          return <PublicRequirementRecommendations key={activeAccount.id} inventory={properties} inventoryLoadError={inventoryLoadError} shortlistIds={shortlistIds} onOpenProperty={openPropertyPage} onToggleShortlist={toggleShortlist}/>;
+        }
         return (
           <ClientMatcherScreen
             onOpenProperty={openDetailDrawer}
             onShareProperties={(list) => setShareProperties(list)}
           />
         );
+      }
       case 'shorts':
         return <ShortsScreen key={`${activeAccount.id}:${activeAccount.role}:${activeAccount.status}`} />;
       case 'flex':
@@ -242,7 +249,12 @@ export const TlcWorkspaceRouter: React.FC = () => {
 
   return (
     <AppShell onAddProperty={openAddModal}>
-      {renderScreen()}
+      <ErrorBoundary
+        resetKey={`${route}:${activeAccount.id}:${activeAccount.role}:${portalView}`}
+        onGoHome={() => setRoute('dashboard')}
+      >
+        {renderScreen()}
+      </ErrorBoundary>
 
       <PropertyDetailDrawer
         key={activeAccount.id}
@@ -281,9 +293,14 @@ export const TlcWorkspaceRouter: React.FC = () => {
 
 export function App() {
   return (
-    <TlcProvider>
-      <TlcWorkspaceRouter />
-    </TlcProvider>
+    <ErrorBoundary
+      title="Unable to load The Leasing Company"
+      description="An unexpected error interrupted this page. Your account and records are safe. Click Retry View or reload the page."
+    >
+      <TlcProvider>
+        <TlcWorkspaceRouter />
+      </TlcProvider>
+    </ErrorBoundary>
   );
 }
 

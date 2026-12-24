@@ -8,6 +8,7 @@ interface BetaIntakeAndFeedbackPanelProps {
   activeStatus: string;
   onPostProperty: () => void;
   onImportWhatsApp: () => void;
+  showQuickActions?: boolean;
 }
 
 export const BetaIntakeAndFeedbackPanel: React.FC<BetaIntakeAndFeedbackPanelProps> = ({
@@ -15,6 +16,7 @@ export const BetaIntakeAndFeedbackPanel: React.FC<BetaIntakeAndFeedbackPanelProp
   activeStatus,
   onPostProperty,
   onImportWhatsApp,
+  showQuickActions = true,
 }) => {
   const isAdmin =
     (activeRole === UserRole.SUPER_ADMIN ||
@@ -53,15 +55,24 @@ export const BetaIntakeAndFeedbackPanel: React.FC<BetaIntakeAndFeedbackPanelProp
 
   useEffect(() => {
     let cancelled = false;
-    tlcApi.listSourcingIntake().then((res) => {
-      if (!cancelled && res.ok && res.data?.items) setSubmissions(res.data.items);
-    });
-    tlcApi.listIntakeInvitations().then((res) => {
-      if (!cancelled && res.ok && res.data?.items) setInvitations(res.data.items);
-    });
-    tlcApi.listBetaFeedback().then((res) => {
-      if (!cancelled && res.ok && res.data?.items) setFeedbackList(res.data.items);
-    });
+    tlcApi
+      .listSourcingIntake()
+      .then((res) => {
+        if (!cancelled && res.ok && Array.isArray(res.data?.items)) setSubmissions(res.data.items);
+      })
+      .catch(() => {});
+    tlcApi
+      .listIntakeInvitations()
+      .then((res) => {
+        if (!cancelled && res.ok && Array.isArray(res.data?.items)) setInvitations(res.data.items);
+      })
+      .catch(() => {});
+    tlcApi
+      .listBetaFeedback()
+      .then((res) => {
+        if (!cancelled && res.ok && Array.isArray(res.data?.items)) setFeedbackList(res.data.items);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -70,6 +81,7 @@ export const BetaIntakeAndFeedbackPanel: React.FC<BetaIntakeAndFeedbackPanelProp
   return (
     <div className="space-y-5">
       {/* P0.1 Broker Beta Quick Actions */}
+      {showQuickActions && (
       <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -96,6 +108,7 @@ export const BetaIntakeAndFeedbackPanel: React.FC<BetaIntakeAndFeedbackPanelProp
           </div>
         </div>
       </section>
+      )}
 
       {/* P0.3 Shareable Builder / Sourcing Manager Intake */}
       <section className="rounded-xl border border-[#E6E3DD] bg-white p-5 space-y-4">

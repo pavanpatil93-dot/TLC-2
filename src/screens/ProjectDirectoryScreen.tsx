@@ -45,7 +45,27 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
     openProjectPage,
   } = useTlcStore();
 
-  const [tab, setTab] = useState<DirectoryTab>('available');
+  const [tab, setTab] = useState<DirectoryTab>(() => {
+    if (typeof window === 'undefined') return 'available';
+    const path = window.location.pathname.toLowerCase();
+    const paramTab = new URLSearchParams(window.location.search).get('tab');
+    let storedTab: string | null = null;
+    try {
+      storedTab = window.sessionStorage.getItem('tlc.projects.initialTab');
+    } catch {
+      storedTab = null;
+    }
+    return path.startsWith('/developers') || paramTab === 'developers' || storedTab === 'developers'
+      ? 'developers'
+      : 'available';
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.removeItem('tlc.projects.initialTab');
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
@@ -560,6 +580,28 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             </div>
           </div>
         </section>
+      )}
+
+      {/* Mobile Result Status & Quick Reset (visible when filter panel is collapsed) */}
+      {tab !== 'developers' && (
+        <div className="lg:hidden flex items-center justify-between gap-2 px-1 text-xs">
+          <span role="status" aria-live="polite" className="text-[#646D72] dark:text-[#9AA3A8]">
+            <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">
+              {filteredEntries.length}
+            </strong>{' '}
+            {tab === 'available' || availableOnly ? 'available projects' : 'commercial buildings'}
+          </span>
+          {(search || activeFilterCount > 0) && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="inline-flex items-center gap-1 min-h-11 px-3 rounded-lg font-semibold text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] whitespace-nowrap"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
       )}
 
       {/* Main Tab Content */}

@@ -954,4 +954,22 @@ test('POST /api/ai/assistant/* fails closed (503 API_KEY_MISSING) when GEMINI_AP
   }
 });
 
+test('extracts expanded Blueprint Q021 commercial categories cleanly via deterministic fallback', async () => {
+  const cases: Array<[string, string]> = [
+    ['Managed coworking workspace 40 seats in Baner for lease, Rent 3.2 Lac/mo', 'Coworking'],
+    ['Food & beverage cafe unit 1200 sq ft carpet in Koregaon Park for rent 1.8 Lac', 'Food & Beverage'],
+    ['Healthcare clinic 1800 sq ft carpet in Aundh for lease 1.4 Lac/mo', 'Healthcare / Wellness'],
+    ['Coaching institute education space 3500 sq ft in Shivajinagar for lease 2.5 Lac', 'Education / Institutional'],
+    ['Data centre specialized commercial space 10000 sq ft in Hinjewadi for lease 8 Lac', 'Specialized Commercial'],
+    ['Entire standalone commercial building 25000 sq ft in Kharadi for sale 35 Cr', 'Commercial Building'],
+  ];
+
+  for (const [text, expectedClass] of cases) {
+    const res = await extractCommercialPropertyFromText(text);
+    assert.equal(res.extracted.assetClass, expectedClass, text);
+    const lead = await extractClientRequirementAndLead(text);
+    assert.equal(lead.leadBrief.assetClass, expectedClass, text);
+  }
+});
+
 

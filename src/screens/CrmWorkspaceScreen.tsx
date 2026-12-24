@@ -105,18 +105,41 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   const [visitInstructions, setVisitInstructions] = useState('');
   const [visitBusy, setVisitBusy] = useState(false);
   const [visitFeedback, setVisitFeedback] = useState<string | null>(null);
+  const [rescheduleVisitId, setRescheduleVisitId] = useState<string | null>(null);
+  const [rescheduleDateIst, setRescheduleDateIst] = useState(today);
+  const [rescheduleTimeIst, setRescheduleTimeIst] = useState('11:00 AM IST');
+  const [leadCommLogs, setLeadCommLogs] = useState<Array<{ id: string; targetType: string; summary: string; deliveryState: string; createdAt: string }>>([]);
 
   useEffect(() => {
     let cancelled = false;
     tlcApi.listSiteVisits().then((res) => {
-      if (!cancelled && res.ok && Array.isArray(res.data?.visits)) {
+      if (cancelled) return;
+      if (res.ok && Array.isArray(res.data?.visits)) {
         setSiteVisits(res.data.visits as typeof siteVisits);
+      } else if (res.status === 503) {
+        setVisitFeedback(res.message || 'Site visit storage is temporarily unavailable.');
       }
-    });
+    }).catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!selectedLeadId) {
+      setLeadCommLogs([]);
+      return;
+    }
+    let cancelled = false;
+    tlcApi.listWhatsAppCommunications(selectedLeadId).then((res) => {
+      if (!cancelled && res.ok && Array.isArray(res.data?.items)) {
+        setLeadCommLogs(res.data.items as typeof leadCommLogs);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLeadId]);
 
   // New lead form
   const [name, setName] = useState('');
@@ -518,15 +541,15 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
               )}
             </div>
 
-            {/* Auto-Matched Inventory */}
+            {/* Auto-Matched Inventory & Site Visit / WhatsApp Actions */}
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-[#E96932]" />
                   <span>Auto-Matched Inventory ({matchedForSelected.length})</span>
                 </h3>
-                {matchedForSelected.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {matchedForSelected.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
@@ -545,6 +568,10 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                           leadId: selectedLead.id,
                           targetType: 'Shortlist',
                           summary,
+                        }).then((r) => {
+                          if (r.ok && r.data?.event) {
+                            setLeadCommLogs((prev) => [r.data!.event as (typeof leadCommLogs)[number], ...prev]);
+                          }
                         }).catch(() => {});
                       }}
                       className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[#E8622A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#D45520] focus-visible:outline-2 focus-visible:outline-[#E96932]"
@@ -552,44 +579,60 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                       <Share2 className="w-3.5 h-3.5" />
                       <span>WhatsApp Shortlist ({Math.min(3, matchedForSelected.length)})</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVisitLocation(selectedLead.location || 'Site Reception');
-                        setVisitFormOpen((v) => !v);
-                        setVisitFeedback(null);
-                      }}
-                      className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    >
-                      <Calendar className="w-3.5 h-3.5 text-[#E8622A]" />
-                      <span>{visitFormOpen ? 'Close Visit Form' : 'Schedule Site Visit'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const msg = redactWhatsAppShareText(
-                          `Hi ${selectedLead.name}, confirming your commercial property visit in ${selectedLead.location} via The Leasing Company (TLC). Reply if you need to reschedule.`,
-                        );
-                        const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
-                        window.open(url, '_blank', 'noopener,noreferrer');
-                        const summary = `Share Initiated: Site Visit confirmation template for ${selectedLead.name}`;
-                        addLeadActivity(selectedLead.id, {
-                          type: 'WhatsApp',
-                          summary,
-                          actor: currentEmployee?.name || 'TLC Staff',
-                        });
-                        void tlcApi.logWhatsAppCommunication({
-                          leadId: selectedLead.id,
-                          targetType: 'Site Visit',
-                          templateKey: 'site_visit_confirmation',
-                          summary,
-                        }).catch(() => {});
-                      }}
-                      className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    >
-                      <Share2 className="w-3.5 h-3.5 text-[#E8622A]" />
-                      <span>WhatsApp Visit Template</span>
-                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVisitLocation(selectedLead.location || 'Site Reception');
+                      setVisitFormOpen((v) => !v);
+                      setVisitFeedback(null);
+                    }}
+                    className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                  >
+                    <Calendar className="w-3.5 h-3.5 text-[#E8622A]" />
+                    <span>{visitFormOpen ? 'Close Visit Form' : 'Schedule Site Visit'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activeVisit = siteVisits.find(
+                        (v) =>
+                          v.leadId === selectedLead.id &&
+                          v.status !== 'Cancelled' &&
+                          v.status !== 'No Show',
+                      );
+                      const visitDetail = activeVisit
+                        ? ` on ${activeVisit.visitDateIst} at ${activeVisit.visitTimeIst} (${activeVisit.meetingLocation})`
+                        : ` in ${selectedLead.location}`;
+                      const msg = redactWhatsAppShareText(
+                        `Hi ${selectedLead.name}, confirming your commercial property visit${visitDetail} via The Leasing Company (TLC). Reply if you need to reschedule.`,
+                      );
+                      const url = buildWhatsAppUrl(msg, canRevealPhones ? selectedLead.phone : undefined);
+                      window.open(url, '_blank', 'noopener,noreferrer');
+                      const summary = `Share Initiated: Site Visit confirmation template for ${selectedLead.name}${activeVisit ? ` (${activeVisit.visitDateIst} ${activeVisit.visitTimeIst})` : ''}`;
+                      addLeadActivity(selectedLead.id, {
+                        type: 'WhatsApp',
+                        summary,
+                        actor: currentEmployee?.name || 'TLC Staff',
+                      });
+                      void tlcApi.logWhatsAppCommunication({
+                        leadId: selectedLead.id,
+                        targetType: 'Site Visit',
+                        targetId: activeVisit?.id,
+                        templateKey: 'site_visit_confirmation',
+                        summary,
+                      }).then((r) => {
+                        if (r.ok && r.data?.event) {
+                          setLeadCommLogs((prev) => [r.data!.event as (typeof leadCommLogs)[number], ...prev]);
+                        }
+                      }).catch(() => {});
+                    }}
+                    className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1.5 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4] dark:hover:bg-[#20272C] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-[#E8622A]" />
+                    <span>WhatsApp Visit Template</span>
+                  </button>
+                  {matchedForSelected.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
@@ -600,8 +643,8 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                       <Share2 className="w-3.5 h-3.5" />
                       <span>Share Modal</span>
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
               {visitFormOpen && (
@@ -704,7 +747,7 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                           <span className="text-[#646D72] dark:text-[#9AA3A8]"> · {v.visitDateIst} {v.visitTimeIst} · {v.meetingLocation} · <strong>{v.status}</strong></span>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          {(['Confirmed', 'Completed', 'Cancelled'] as const).map((nextStatus) => (
+                          {(['Confirmed', 'Completed', 'No Show', 'Cancelled'] as const).map((nextStatus) => (
                             <button
                               key={nextStatus}
                               type="button"
@@ -729,7 +772,61 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                               {nextStatus}
                             </button>
                           ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRescheduleVisitId(rescheduleVisitId === v.id ? null : v.id);
+                              setRescheduleDateIst(v.visitDateIst);
+                              setRescheduleTimeIst(v.visitTimeIst);
+                            }}
+                            className="min-h-11 rounded border border-[#DCD8D0] dark:border-[#2F373D] px-3 py-1 text-[11px] font-semibold text-[#B84514] dark:text-[#F48A5D] hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                          >
+                            Reschedule
+                          </button>
                         </div>
+                        {rescheduleVisitId === v.id && (
+                          <div className="w-full flex flex-wrap items-center gap-2 pt-2 border-t border-[#ECE9E3] dark:border-[#252C32]">
+                            <input
+                              type="date"
+                              aria-label="Reschedule visit date (IST)"
+                              value={rescheduleDateIst}
+                              onChange={(e) => setRescheduleDateIst(e.target.value)}
+                              className="min-h-10 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-xs"
+                            />
+                            <input
+                              type="text"
+                              aria-label="Reschedule visit time (IST)"
+                              value={rescheduleTimeIst}
+                              onChange={(e) => setRescheduleTimeIst(e.target.value)}
+                              className="min-h-10 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res = await tlcApi.updateSiteVisit(v.id, {
+                                    status: 'Rescheduled',
+                                    visitDateIst: rescheduleDateIst,
+                                    visitTimeIst: rescheduleTimeIst.trim(),
+                                    expectedVersion: v.version ?? 1,
+                                  });
+                                  if (res.ok && res.data?.visit) {
+                                    setSiteVisits((prev) => prev.map((item) => (item.id === v.id ? (res.data!.visit as typeof v) : item)));
+                                    setRescheduleVisitId(null);
+                                    setVisitFeedback(`Site visit rescheduled to ${rescheduleDateIst} ${rescheduleTimeIst.trim()}.`);
+                                  } else {
+                                    setVisitFeedback(res.message || 'Conflict or error rescheduling site visit.');
+                                  }
+                                } catch {
+                                  setVisitFeedback('Network error rescheduling site visit.');
+                                }
+                              }}
+                              className="min-h-10 rounded bg-[#E8622A] px-3 text-[11px] font-semibold text-white hover:bg-[#D45520]"
+                            >
+                              Save Reschedule
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                 </div>
@@ -778,12 +875,24 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!actSummary.trim()) return;
+                  const cleanSummary = actSummary.trim();
+                  if (!cleanSummary) return;
                   addLeadActivity(selectedLead.id, {
                     type: actType,
-                    summary: actSummary.trim(),
+                    summary: cleanSummary,
                     actor: currentEmployee.name,
                   });
+                  if (actType === 'WhatsApp') {
+                    void tlcApi.logWhatsAppCommunication({
+                      leadId: selectedLead.id,
+                      targetType: 'Follow-Up',
+                      summary: cleanSummary,
+                    }).then((r) => {
+                      if (r.ok && r.data?.event) {
+                        setLeadCommLogs((prev) => [r.data!.event as (typeof leadCommLogs)[number], ...prev]);
+                      }
+                    }).catch(() => {});
+                  }
                   setActSummary('');
                 }}
                 className="flex flex-col sm:flex-row gap-2 text-xs"
@@ -812,6 +921,22 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
                   Log
                 </button>
               </form>
+
+              {leadCommLogs.length > 0 && (
+                <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-1.5 text-xs">
+                  <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                    Persisted WhatsApp Communication Log ({leadCommLogs.length})
+                  </div>
+                  <div className="space-y-1">
+                    {leadCommLogs.slice(0, 5).map((log) => (
+                      <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#525A5F] dark:text-[#A5AEB4]">
+                        <span>{log.targetType} · {log.summary}</span>
+                        <span className="font-mono-num">{log.deliveryState} · {String(log.createdAt).slice(0, 10)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2">
                 {selectedLead.activities.map((a) => (

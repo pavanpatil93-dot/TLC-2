@@ -1,7 +1,7 @@
 import { AreaRateBasis, FurnishingType, InventoryTab, type SmartFilterCriteria } from '../types/tlc.js';
 import { CANONICAL_PUNE_LOCATIONS } from './matching.js';
 
-const TYPES = ['All','Office','Shop','Showroom','Commercial Building','Land / Plot','Warehouse'] as const;
+const TYPES = ['All','Office','Coworking / Flex','Shop','Showroom','Commercial Building','Land / Plot','Warehouse','Industrial','Hospitality','Food & Beverage','Healthcare','Education'] as const;
 const TRANSACTIONS = ['All','Lease','Sale','Pre-Leased'] as const;
 const TABS = ['All',InventoryTab.OFFICE_LEASE,InventoryTab.OFFICE_OUTRIGHT,InventoryTab.SHOP_LEASE,InventoryTab.SHOP_OUTRIGHT,InventoryTab.PRE_LEASED] as const;
 const FURNISHING = ['All',...Object.values(FurnishingType)] as const;

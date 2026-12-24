@@ -3,6 +3,7 @@ import {
   InventoryTab,
   type PropertyItem,
   StandardTransactionType,
+  VerificationStatus,
 } from '../../src/types/tlc.js';
 import {
   isClosedOrArchived,
@@ -33,6 +34,7 @@ import {
 } from './security.js';
 import {
   AiModuleError,
+  COMMERCIAL_ASSET_CLASSES,
   type CommercialAssetClass,
   type ConfidenceLevel,
   type ExtractedLeadBrief,
@@ -52,7 +54,7 @@ const LEAD_EXTRACTION_SCHEMA: Record<string, unknown> = {
     clientTypeHint: { type: ['string', 'null'], enum: ['Direct Client', 'Broker / CP', 'Owner', null] },
     assetClass: {
       type: ['string', 'null'],
-      enum: ['Office', 'Shop', 'Showroom', 'Warehouse', 'Industrial', 'Commercial Land', 'Hospitality', 'Pre-Leased', null],
+      enum: [...COMMERCIAL_ASSET_CLASSES, null],
     },
     propertyType: { type: ['string', 'null'] },
     transaction: { type: ['string', 'null'], enum: ['Lease', 'Sale', 'Pre-Leased', null] },
@@ -141,7 +143,7 @@ function deterministicExtractLead(rawWorkingText: string): {
 
   // Enhance EN/HI/MR transaction & asset detection
   let transaction: ExtractedLeadBrief['transaction'] = null;
-  if (/pre[\s-]*leased|preleased|tenanted|रनिंग\s*टेनंट/i.test(normalized)) {
+  if (/pre[\s-]*leased|preleased|tenanted|running\s+tenant|lease\s+rental\s+discount|रनिंग\s*टेनंट/i.test(normalized)) {
     transaction = 'Pre-Leased';
   } else if (baseParsed.transaction === 'Lease' || /(?:rent|lease|किराए|किराया|भाड्याने|भाडे)/i.test(normalized)) {
     transaction = 'Lease';
@@ -151,30 +153,48 @@ function deterministicExtractLead(rawWorkingText: string): {
 
   let assetClass: CommercialAssetClass | null = null;
   let propertyType: string | null = null;
-  if (transaction === 'Pre-Leased') {
-    assetClass = 'Pre-Leased';
-    propertyType = 'Pre-Leased Commercial';
-  } else if (/warehouse|godown|गोदाम/i.test(normalized)) {
+  if (/\b(?:warehouse|godown|logistics\s*park|cold\s*storage)\b|गोदाम|वेअरहाऊस/i.test(normalized)) {
     assetClass = 'Warehouse';
     propertyType = 'Warehouse / Godown';
-  } else if (/industrial|gala|factory|shed|औद्योगिक/i.test(normalized)) {
+  } else if (/\b(?:industrial|gala|factory|shed|midc)\b|कारखाना|औद्योगिक/i.test(normalized)) {
     assetClass = 'Industrial';
     propertyType = 'Industrial Gala / Shed';
-  } else if (/plot|land|भूखंड|जमीन/i.test(normalized)) {
+  } else if (/\b(?:commercial\s*(?:land|plot)|na\s*plot|land\s*parcel|plot|land|fsi)\b|भूखंड|जमीन/i.test(normalized)) {
     assetClass = 'Commercial Land';
     propertyType = 'Commercial Land / Plot';
-  } else if (/hotel|hospitality|guest\s*house/i.test(normalized)) {
+  } else if (/\b(?:hotel|hospitality|resort|guest\s*house|banquet)\b|होटल|हॉस्पिटॅलिटी/i.test(normalized)) {
     assetClass = 'Hospitality';
     propertyType = 'Hospitality';
-  } else if (/showroom|शोरूम/i.test(normalized)) {
+  } else if (/\b(?:co-?working|managed\s*office|flexible\s*workspace|flex\s*space|hot\s*desk)\b|को-?वर्किंग/i.test(normalized)) {
+    assetClass = 'Coworking';
+    propertyType = 'Coworking / Flexible Workspace';
+  } else if (/\b(?:food\s*(?:&|and)?\s*beverage|f\s*&\s*b|restaurant|cafe|cloud\s*kitchen|qsr|bakery)\b|रेस्टॉरंट|कॅफे/i.test(normalized)) {
+    assetClass = 'Food & Beverage';
+    propertyType = 'Food & Beverage';
+  } else if (/\b(?:healthcare|wellness|clinic|hospital|diagnostic|dental|pharma)\b|क्लिनिक|हॉस्पिटल|दवाखाना/i.test(normalized)) {
+    assetClass = 'Healthcare / Wellness';
+    propertyType = 'Healthcare / Wellness';
+  } else if (/\b(?:education|institutional|school|college|coaching|training\s*cent(?:re|er)|academy)\b|शाळा|महाविद्यालय/i.test(normalized)) {
+    assetClass = 'Education / Institutional';
+    propertyType = 'Education / Institutional';
+  } else if (/\b(?:data\s*cent(?:re|er)|studio|r\s*&\s*d\s*lab|specialized\s*commercial)\b/i.test(normalized)) {
+    assetClass = 'Specialized Commercial';
+    propertyType = 'Specialized Commercial';
+  } else if (/\b(?:entire\s*building|standalone\s*building|commercial\s*building|commercial\s*tower)\b/i.test(normalized)) {
+    assetClass = 'Commercial Building';
+    propertyType = 'Commercial Building';
+  } else if (/\bshowroom\b|शोरूम/i.test(normalized)) {
     assetClass = 'Showroom';
     propertyType = 'Showroom';
-  } else if (/shop|retail|cafe|restaurant|दुकान/i.test(normalized)) {
+  } else if (/\b(?:shop|retail|store|outlet|boutique)\b|दुकान/i.test(normalized)) {
     assetClass = 'Shop';
     propertyType = 'Retail Shop';
-  } else if (/office|workstation|it\s*space|ऑफिस|कार्यालय/i.test(normalized)) {
+  } else if (/\b(?:office|workstation|it\s*space)\b|ऑफिस|कार्यालय/i.test(normalized)) {
     assetClass = 'Office';
     propertyType = 'Office';
+  } else if (transaction === 'Pre-Leased') {
+    assetClass = 'Pre-Leased';
+    propertyType = 'Pre-Leased Commercial';
   }
 
   const locationsSet = new Set<string>(baseParsed.locations.map(canonicalizeLocation));
@@ -191,12 +211,25 @@ function deterministicExtractLead(rawWorkingText: string): {
     [/वाकड/, 'Wakad'],
     [/बालेवाडी/, 'Balewadi'],
     [/औंध/, 'Aundh'],
+    [/मुंढवा/, 'Mundhwa'],
+    [/वाघोली/, 'Wagholi'],
+    [/येरवडा/, 'Yerawada'],
+    [/पिंपरी|चिंचवड/, 'PCMC'],
+    [/चाकण/, 'Chakan MIDC'],
+    [/भोसरी/, 'Bhosari MIDC'],
   ];
   for (const [re, name] of devLocs) {
     if (re.test(normalized)) locationsSet.add(name);
   }
-  for (const loc of CANONICAL_PUNE_LOCATIONS) {
-    if (normalized.toLowerCase().includes(loc.toLowerCase())) locationsSet.add(loc);
+  let maskedCanonical = normalized.toLowerCase();
+  const sortedCanonical = [...CANONICAL_PUNE_LOCATIONS].sort((a, b) => b.length - a.length);
+  for (const loc of sortedCanonical) {
+    const escaped = loc.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'gi');
+    if (re.test(maskedCanonical)) {
+      locationsSet.add(loc);
+      maskedCanonical = maskedCanonical.replace(re, '$1 ');
+    }
   }
 
   // Area range (e.g. 2000-3000 sq ft or Hindi/Marathi चौरस फूट)
@@ -222,7 +255,7 @@ function deterministicExtractLead(rawWorkingText: string): {
 
   // Budget extraction across EN/HI/MR
   const budgetMatches = Array.from(
-    normalized.matchAll(/(?:rs\.?|inr|₹|budget|बजट|किंमत|रेंज)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)\b/gi)
+    normalized.matchAll(/(?:rs\.?|inr|₹|budget|बजट|किंमत|रेंज)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)(?=$|[^a-zA-Z0-9\u0900-\u097F])/gi)
   );
   const parsedBudgets = budgetMatches
     .map((m) => {
@@ -332,9 +365,7 @@ export async function extractClientRequirementAndLead(
     });
 
     const r = res.data;
-    const validAssets = new Set<CommercialAssetClass>([
-      'Office', 'Shop', 'Showroom', 'Warehouse', 'Industrial', 'Commercial Land', 'Hospitality', 'Pre-Leased',
-    ]);
+    const validAssets = new Set<CommercialAssetClass>(COMMERCIAL_ASSET_CLASSES);
     const validTx = new Set(['Lease', 'Sale', 'Pre-Leased']);
     const validFurn = new Set<string>(Object.values(FurnishingType));
     const validUrgency = new Set(['Immediate', 'Within 30 Days', 'Within 90 Days', 'Flexible']);
@@ -520,6 +551,9 @@ export async function matchCommercialInventory(
       p.portfolio === 'Commercial' &&
       !isClosedOrArchived(p) &&
       !isTestOrDummyProperty(p) &&
+      !p.sourceMissingFromMasterSheet &&
+      p.verificationStatus === VerificationStatus.VERIFIED &&
+      (!p.approvalStatus || p.approvalStatus === 'Approved') &&
       !isPreLeasedInvestmentBlockedFromPublic(p) &&
       (allowLandOrPlot || !isCommercialLandOrPlot(p))
   );
@@ -555,7 +589,18 @@ export async function matchCommercialInventory(
       const assetMatch =
         propTypeLower.includes(targetLower) ||
         (targetLower === 'pre-leased' && stdTx === StandardTransactionType.PRE_LEASED_SALE) ||
-        (targetLower === 'shop' && (prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
+        (targetLower === 'office' && /office|it\s*park|corporate/.test(propTypeLower)) ||
+        ((targetLower === 'shop' || targetLower === 'retail') && (/shop|retail|store|outlet|boutique/.test(propTypeLower) || prop.tab === InventoryTab.SHOP_LEASE || prop.tab === InventoryTab.SHOP_OUTRIGHT)) ||
+        ((targetLower === 'coworking' || targetLower === 'coworking / flexible workspace') && /cowork|co-work|managed|flex/.test(propTypeLower)) ||
+        ((targetLower === 'warehouse' || targetLower === 'warehouse / logistics') && /warehouse|godown|logistics|cold\s*storage/.test(propTypeLower)) ||
+        (targetLower === 'industrial' && /industrial|gala|factory|shed|midc/.test(propTypeLower)) ||
+        (targetLower === 'commercial land' && /land|plot|fsi/.test(propTypeLower)) ||
+        (targetLower === 'hospitality' && /hospitality|hotel|resort|guest\s*house/.test(propTypeLower)) ||
+        (targetLower === 'food & beverage' && /food|beverage|f&b|restaurant|cafe|kitchen/.test(propTypeLower)) ||
+        (targetLower === 'healthcare / wellness' && /health|clinic|hospital|wellness|medical|dental/.test(propTypeLower)) ||
+        (targetLower === 'education / institutional' && /educat|institut|school|college|academy|coaching/.test(propTypeLower)) ||
+        (targetLower === 'specialized commercial' && /special|data\s*cent|studio|lab/.test(propTypeLower)) ||
+        ((targetLower === 'commercial building' || targetLower === 'commercial building / development') && /building|tower|complex|development/.test(propTypeLower)) ||
         (targetLower === 'showroom' && propTypeLower.includes('showroom'));
       if (assetMatch) {
         score += 15;
@@ -608,7 +653,16 @@ export async function matchCommercialInventory(
 
     // 4. Area fit (weight 20)
     const refArea = prop.carpetAreaSqFt > 0 ? prop.carpetAreaSqFt : prop.builtUpAreaSqFt ?? 0;
-    if (parsedRequirement.targetAreaSqFt && refArea > 0) {
+    if (
+      parsedRequirement.minAreaSqFt != null &&
+      parsedRequirement.maxAreaSqFt != null &&
+      refArea > 0 &&
+      refArea >= parsedRequirement.minAreaSqFt &&
+      refArea <= parsedRequirement.maxAreaSqFt
+    ) {
+      score += 20;
+      reasons.push('Within requested area range');
+    } else if (parsedRequirement.targetAreaSqFt && refArea > 0) {
       const diffPct = Math.abs(refArea - parsedRequirement.targetAreaSqFt) / parsedRequirement.targetAreaSqFt;
       if (diffPct <= 0.15) {
         score += 20;

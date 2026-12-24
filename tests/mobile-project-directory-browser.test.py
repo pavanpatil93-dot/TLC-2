@@ -1,18 +1,23 @@
 """Mounted candidate bundle; read-only public inventory snapshot, no production mutations."""
-import json, time, urllib.request
+import json, re, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 LOCAL = 'http://127.0.0.1:4173'
-LIVE = 'https://tlc-pune.onrender.com'
-def read(path):
-    with urllib.request.urlopen(LIVE + path, timeout=90) as r:
-        return json.load(r)
-inventory = read('/api/properties/public')
-projects = read('/api/projects')
-gia = read('/api/public/projects/prj-cp-0197')
-assert gia.get('ok') and gia.get('project', {}).get('id') == 'prj-cp-0197' and gia.get('properties') and gia.get('centralMedia')
-assert inventory.get('ok') and len(inventory.get('items', [])) > 0
-assert projects.get('ok') and any(p.get('id') == 'prj-cp-0197' for p in projects.get('projects', []))
+# Fixed, version-controlled fixture (tests/fixtures/project-directory.fixture.json).
+# No production requests: eligibility rules are exercised deterministically with
+# positive (eligible) and negative (placeholder developer, residential, no media) projects.
+import pathlib
+FX = json.loads((pathlib.Path(__file__).parent / 'fixtures' / 'project-directory.fixture.json').read_text())
+GIA_PROJECT = FX['giaProject']
+POSITIVES = [p['officialName'] for p in FX['positives']]
+NEGATIVES = [p['officialName'] for p in FX['negatives']]
+ALL_PROPS = FX['giaProperties'] + FX['positiveProperties']
+inventory = dict(ok=True, items=ALL_PROPS, count=len(ALL_PROPS))
+projects = dict(ok=True, projects=[GIA_PROJECT, *FX['positives'], *FX['negatives']],
+                count=1 + len(FX['positives']) + len(FX['negatives']), centralMediaLibrary=FX['mediaLibrary'])
+gia = dict(ok=True, project=GIA_PROJECT, centralMedia=FX['giaMedia'], properties=FX['giaProperties'])
+assert gia['project']['id'] == 'prj-cp-0197' and gia['properties'] and gia['centralMedia']
+assert inventory['items'] and len(POSITIVES) >= 2 and len(NEGATIVES) >= 3
 for _ in range(40):
     try:
         urllib.request.urlopen(LOCAL, timeout=2).close()
@@ -44,8 +49,9 @@ with sync_playwright() as p:
         page.route('**/*', intercept)
         page.goto(LOCAL, wait_until='domcontentloaded')
         nav = page.get_by_role('navigation', name='Mobile navigation')
-        nav.get_by_role('button', name='Projects', exact=True).click()
-        expect(page.get_by_role('heading', name='Commercial projects', exact=True)).to_be_visible(timeout=20000)
+        nav.get_by_role('button', name='Account', exact=True).click()
+        page.get_by_role('dialog', name='Navigation menu').get_by_role('button', name='Projects', exact=True).click()
+        expect(page.get_by_role('heading', name='Commercial Projects in Pune', exact=True)).to_be_visible(timeout=20000)
         # Verify equal row heights and bottom-aligned actions at a desktop breakpoint.
         original_viewport = page.viewport_size
         page.set_viewport_size({'width':1440,'height':1000})
@@ -68,29 +74,42 @@ with sync_playwright() as p:
         page.set_viewport_size(original_viewport)
         expect(cards.first).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Mobile card overflow'
-        search = page.get_by_role('searchbox', name='Search projects and developers')
+        search = page.get_by_role('searchbox', name='Search project, developer, locality or RERA number')
+        # Positive: eligible fixture projects are listed. Negative: incomplete/restricted ones never are.
+        for name in POSITIVES:
+            search.fill(name)
+            expect(page.get_by_role('button', name='Open ' + name + ' project page', exact=True)).to_be_visible()
+        for name in NEGATIVES:
+            search.fill(name)
+            expect(page.get_by_role('button', name='Open ' + name + ' project page', exact=True)).to_have_count(0)
+            expect(page.get_by_role('heading', name='No matching commercial projects')).to_be_visible()
         search.fill('Gera Imperium Alpha')
-        cover = page.get_by_role('button', name='View Gera Imperium Alpha project details', exact=True)
+        cover = page.get_by_role('button', name='Open Gera Imperium Alpha project page', exact=True)
         expect(cover).to_be_visible()
-        expect(page.get_by_role('status').filter(has_text='matching projects')).to_contain_text('1 matching projects')
-        page.get_by_role('button', name='Clear filters', exact=True).click()
+        expect(page.get_by_role('status').filter(has_text='available projects')).to_contain_text('1 available projects')
+        page.get_by_role('button', name='Reset', exact=True).click()
         expect(search).to_have_value('')
         search.fill('Gera Imperium Alpha')
         cover.click()
         expect(page.get_by_role('heading', name='Gera Imperium Alpha', exact=True)).to_be_visible(timeout=20000)
         expect(page.get_by_text('TLC Leasing Mandate', exact=True)).to_be_visible()
         expect(page.get_by_role('heading', name='Project & tower gallery')).to_be_visible()
-        expect(page.get_by_role('heading', name='Building Specifications & Campus Profile')).to_be_visible()
-        page.get_by_role('link', name='View properties', exact=True).click()
+        expect(page.get_by_role('heading', name='Overview & Technical Specifications')).to_be_visible()
+        page.get_by_role('button', name=re.compile(r'^View \d+ Propert(?:y|ies)$')).click()
         matrix = page.locator('#tlc-project-units')
-        expect(matrix.get_by_role('heading')).to_contain_text('Project listings')
-        expect(matrix.get_by_role('status')).to_contain_text(str(len(gia['properties']))+' matching listings')
-        lease = matrix.get_by_role('button', name='Lease', exact=True)
+        expect(matrix.get_by_role('heading')).to_contain_text('Live Inventory in Gera Imperium Alpha')
+        expect(matrix.get_by_role('heading')).to_contain_text('of '+str(len(gia['properties']))+')')
+        all_tab = matrix.get_by_role('tab', name=re.compile(r'^All Verified\b'))
+        all_tab.click()
+        expect(all_tab).to_have_attribute('aria-selected','true')
+        expect(matrix.get_by_role('status')).to_contain_text(str(len(gia['properties']))+' matching verified listing')
+        lease = matrix.get_by_role('tab', name=re.compile(r'^Lease\b'))
         lease.click()
-        expect(lease).to_have_attribute('aria-pressed','true')
+        expect(lease).to_have_attribute('aria-selected','true')
         matrix.get_by_role('button', name='Clear filters', exact=True).click()
-        expect(matrix.get_by_role('status')).to_contain_text(str(len(gia['properties']))+' matching listings')
-        page.get_by_role('link', name='Enquire / site visit').click()
+        expect(matrix.get_by_role('status')).to_contain_text('matching verified listing')
+        # Hero CTA precedes the enquiry rail's same-named mode toggle in DOM order; target the CTA.
+        page.get_by_role('button', name='Schedule Site Visit', exact=True).first.click()
         expect(page.locator('#tlc-project-enquiry').get_by_role('heading', name='Enquire or Schedule Project Visit')).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'Project detail overflow'
         page.set_viewport_size({'width':320,'height':720})

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Share2, Trash2, X } from 'lucide-react';
+import { Plus, Printer, Share2, Trash2, X } from 'lucide-react';
 import { ArchiveStatus, AreaRateBasis, AvailabilityStatus, PropertyItem, VerificationStatus } from '../types/tlc';
 import {
   computeDetailedCompleteness,
@@ -11,7 +11,7 @@ import {
   primaryAmountForProperty,
 } from '../utils/calculations';
 import { useTlcStore } from '../store/useTlcStore';
-import { comparisonSelection, comparisonRows, comparisonDifferences } from '../utils/propertyComparison';
+import { COMPARISON_LIMIT, comparisonSelection, comparisonRows, comparisonDifferences } from '../utils/propertyComparison';
 
 interface CompareScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -43,7 +43,7 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-6 sm:p-12 text-center space-y-3">
         <h2 className="text-lg font-semibold">{inventoryLoadError ? 'Comparison temporarily unavailable' : unavailableCount > 0 ? 'Selected properties are no longer visible' : 'No properties selected for comparison'}</h2>
         <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
-          {inventoryLoadError ? 'Retry the inventory refresh before comparing listings.' : 'Select up to 4 properties in Inventory to evaluate built-up rates, furnishing and commercial terms side by side.'}
+          {inventoryLoadError ? 'Retry the inventory refresh before comparing listings.' : `Select up to ${COMPARISON_LIMIT} properties in Inventory to evaluate built-up rates, furnishing and commercial terms side by side.`}
         </p>
         {inventoryLoadError && <button type="button" onClick={() => void refreshLiveWorkspace()} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-xs font-semibold">Retry refresh</button>}
         {unavailableCount > 0 && <button type="button" onClick={clearCompare} className="min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-4 text-xs font-semibold">Clear selection</button>}
@@ -99,10 +99,19 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4">
+      <div className="hidden print:flex items-center justify-between border-b-2 border-[#E96932] pb-3 mb-2 text-xs">
+        <div>
+          <div className="text-base font-bold text-[#202629]">The Leasing Company</div>
+          <div className="text-[#525A5F]">Commercial Property Comparison · Pune · +91 9766880099</div>
+        </div>
+        <div className="text-right font-mono-num font-semibold text-[#202629]">
+          {items.map((p) => p.propertyCode).join(' vs ')}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 print:hidden">
         <div>
           <h2 className="text-base font-semibold">
-            Comparing {items.length} of 4 Properties
+            Comparing {items.length} of {COMPARISON_LIMIT} Properties
           </h2>
           <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
             Built-up rates · Swipe horizontally to compare
@@ -121,6 +130,14 @@ export const CompareScreen: React.FC<CompareScreenProps> = ({
             />
             <span>Show Differences Only</span>
           </label>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-medium hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print Comparison</span>
+          </button>
           <button
             type="button"
             disabled={Boolean(inventoryLoadError)}

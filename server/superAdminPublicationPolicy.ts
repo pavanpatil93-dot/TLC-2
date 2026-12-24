@@ -37,6 +37,8 @@ export function confirmPropertyPublication(
       'projectId', 'transactionType', 'submittedById', 'sourceRef', 'databasePublicationApprovedAt',
       'priceMode', 'askingPriceUnit', 'priceOrRent', 'rent', 'priceSale',
       'carpetAreaSqFt', 'builtUpAreaSqFt', 'saleableAreaSqFt',
+      'gstApplicable','gstIncluded','maintenanceBasis','maintenanceAmount','maintenanceText',
+      'carParkingCount','twoWheelerParkingCount','parkingCharges','parking','workstations','cabins','conferenceRooms',
     ] as const satisfies readonly (keyof PropertyItem)[];
     if (confirmedFields.some(field => intended[field] !== saved[field])) {
       return { ok: false, reason: 'state-mismatch' };

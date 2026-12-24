@@ -1,3 +1,4 @@
+import { activeUnitConflict, isActiveIntakeUnit } from '../src/utils/propertyIntakeTerms.js';
 import { databasePublicationEnabled } from './databasePublication.js';
 import { historicalRecoveryPublicationRowsSql, type RecoveryPublicationRow } from './historicalRecoveryPublication.js';
 import { canManageFollowUps, parseFollowUp, followUpHistory, appendFollowUp, type FollowUp, type FollowUpInput } from './enquiryOperations.js';
@@ -78,6 +79,262 @@ export const ALL_REQUIRED_TLC_TABLES = Array.from(
   ])
 );
 
+export interface AdditiveMigrationEntry {
+  order: number;
+  file: string;
+  requiredTables: ReadonlyArray<{ schema: 'public' | 'tlc_metrics'; table: string }>;
+  requiredColumns?: ReadonlyArray<{ table: string; column: string }>;
+  rlsTables?: ReadonlyArray<{ schema: 'public' | 'tlc_metrics'; table: string }>;
+}
+
+export interface AdditiveMigrationStatus {
+  order: number;
+  file: string;
+  applied: boolean;
+  tablesPresent: string[];
+  tablesMissing: string[];
+  columnsMissing: string[];
+  rlsMissing: string[];
+}
+
+export const ADDITIVE_MIGRATION_MANIFEST: readonly AdditiveMigrationEntry[] = [
+  {
+    order: 1,
+    file: '20261218060000_private_project_contacts.sql',
+    requiredTables: [{ schema: 'tlc_metrics', table: 'project_contacts' }],
+    rlsTables: [{ schema: 'tlc_metrics', table: 'project_contacts' }],
+  },
+  {
+    order: 2,
+    file: '20261218063500_sourcing_requests.sql',
+    requiredTables: [{ schema: 'tlc_metrics', table: 'sourcing_requests' }],
+    rlsTables: [{ schema: 'tlc_metrics', table: 'sourcing_requests' }],
+  },
+  {
+    order: 3,
+    file: '20261218220500_project_governance_audit.sql',
+    requiredTables: [{ schema: 'public', table: 'project_governance_audit' }],
+    requiredColumns: [
+      { table: 'tlc_projects', column: 'publication_state' },
+      { table: 'tlc_projects', column: 'archive_reason' },
+      { table: 'tlc_projects', column: 'provenance' },
+    ],
+    rlsTables: [{ schema: 'public', table: 'project_governance_audit' }],
+  },
+  {
+    order: 4,
+    file: '20261219090000_crm_site_visits.sql',
+    requiredTables: [{ schema: 'public', table: 'tlc_crm_site_visits' }],
+    rlsTables: [{ schema: 'public', table: 'tlc_crm_site_visits' }],
+  },
+  {
+    order: 5,
+    file: '20261219093000_crm_brokerage_ledger.sql',
+    requiredTables: [
+      { schema: 'public', table: 'tlc_crm_deals' },
+      { schema: 'public', table: 'tlc_crm_deal_receipts' },
+      { schema: 'public', table: 'tlc_crm_deal_audit' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'tlc_crm_deals' },
+      { schema: 'public', table: 'tlc_crm_deal_receipts' },
+      { schema: 'public', table: 'tlc_crm_deal_audit' },
+    ],
+  },
+  {
+    order: 6,
+    file: '20261219100000_tlc_shorts_persistence.sql',
+    requiredTables: [
+      { schema: 'public', table: 'tlc_shorts_p1_video' },
+      { schema: 'public', table: 'tlc_shorts_p1_evidence' },
+      { schema: 'public', table: 'tlc_shorts_p1_audit' },
+      { schema: 'public', table: 'tlc_shorts_p3_visit' },
+      { schema: 'public', table: 'tlc_shorts_p3_visit_audit' },
+      { schema: 'public', table: 'tlc_shorts_p5_library' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'tlc_shorts_p1_video' },
+      { schema: 'public', table: 'tlc_shorts_p1_evidence' },
+      { schema: 'public', table: 'tlc_shorts_p1_audit' },
+      { schema: 'public', table: 'tlc_shorts_p3_visit' },
+      { schema: 'public', table: 'tlc_shorts_p3_visit_audit' },
+      { schema: 'public', table: 'tlc_shorts_p5_library' },
+    ],
+  },
+  {
+    order: 7,
+    file: '20261219120000_beta_broker_intake_and_feedback.sql',
+    requiredTables: [
+      { schema: 'public', table: 'tlc_beta_feedback' },
+      { schema: 'public', table: 'tlc_intake_invitations' },
+      { schema: 'public', table: 'tlc_sourcing_intake_submissions' },
+    ],
+  },
+  {
+    order: 8,
+    file: '20261219120500_developer_portal_and_visit_version.sql',
+    requiredTables: [
+      { schema: 'public', table: 'tlc_developer_project_contacts' },
+      { schema: 'public', table: 'tlc_developer_project_claims' },
+    ],
+  },
+  {
+    order: 9,
+    file: '20261219121000_crm_whatsapp_communications.sql',
+    requiredTables: [{ schema: 'public', table: 'tlc_crm_communications' }],
+  },
+  {
+    order: 10,
+    file: '20261220122200_beta_private_tables_rls.sql',
+    requiredTables: [
+      { schema: 'public', table: 'tlc_beta_feedback' },
+      { schema: 'public', table: 'tlc_intake_invitations' },
+      { schema: 'public', table: 'tlc_sourcing_intake_submissions' },
+      { schema: 'public', table: 'tlc_developer_project_contacts' },
+      { schema: 'public', table: 'tlc_developer_project_claims' },
+      { schema: 'public', table: 'tlc_crm_communications' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'tlc_beta_feedback' },
+      { schema: 'public', table: 'tlc_intake_invitations' },
+      { schema: 'public', table: 'tlc_sourcing_intake_submissions' },
+      { schema: 'public', table: 'tlc_developer_project_contacts' },
+      { schema: 'public', table: 'tlc_developer_project_claims' },
+      { schema: 'public', table: 'tlc_crm_communications' },
+    ],
+  },
+  {
+    order: 11,
+    file: '20261221094500_project_directory_v1_foundation.sql',
+    requiredTables: [
+      { schema: 'public', table: 'project_field_audit' },
+      { schema: 'public', table: 'project_merge_preparations' },
+    ],
+    requiredColumns: [
+      { table: 'tlc_projects', column: 'canonical_slug' },
+      { table: 'tlc_projects', column: 'merged_into_project_id' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'project_field_audit' },
+      { schema: 'public', table: 'project_merge_preparations' },
+    ],
+  },
+  {
+    order: 12,
+    file: '20261221113000_project_directory_v2_management.sql',
+    requiredTables: [{ schema: 'public', table: 'tlc_projects' }],
+    requiredColumns: [
+      { table: 'tlc_projects', column: 'data_quality_flagged' },
+      { table: 'tlc_projects', column: 'data_quality_issue_type' },
+    ],
+  },
+  {
+    order: 13,
+    file: '20261221140000_project_directory_v3_developers_and_recovery.sql',
+    requiredTables: [{ schema: 'public', table: 'tlc_developers' }],
+    requiredColumns: [
+      { table: 'tlc_projects', column: 'overview_description' },
+      { table: 'tlc_projects', column: 'maharera_applicable' },
+    ],
+    rlsTables: [{ schema: 'public', table: 'tlc_developers' }],
+  },
+  {
+    order: 14,
+    file: '20261223150000_broker_collaboration_and_disputes.sql',
+    requiredTables: [
+      { schema: 'public', table: 'broker_collaborations' },
+      { schema: 'public', table: 'referral_disputes' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'broker_collaborations' },
+      { schema: 'public', table: 'referral_disputes' },
+    ],
+  },
+  {
+    order: 15,
+    file: '20261223201000_residential_exchange_aggregates.sql',
+    requiredTables: [{ schema: 'public', table: 'tlc_residential_exchange_aggregates' }],
+    rlsTables: [{ schema: 'public', table: 'tlc_residential_exchange_aggregates' }],
+  },
+  {
+    order: 16,
+    file: '20261224010000_developer_partner_hub.sql',
+    requiredTables: [
+      { schema: 'public', table: 'tlc_developer_reconfirmations' },
+      { schema: 'public', table: 'tlc_developer_cp_offers' },
+      { schema: 'public', table: 'tlc_developer_cp_empanelments' },
+      { schema: 'public', table: 'tlc_developer_registration_terms' },
+    ],
+    rlsTables: [
+      { schema: 'public', table: 'tlc_developer_reconfirmations' },
+      { schema: 'public', table: 'tlc_developer_cp_offers' },
+      { schema: 'public', table: 'tlc_developer_cp_empanelments' },
+      { schema: 'public', table: 'tlc_developer_registration_terms' },
+    ],
+  },
+];
+
+export function evaluateAdditiveMigrationAudit(
+  existingQualifiedTables: ReadonlySet<string>,
+  tableColumns: Record<string, Array<{ column: string; type: string }>>,
+  rlsQualifiedTables?: ReadonlySet<string>
+): {
+  totalMigrations: number;
+  appliedCount: number;
+  pendingCount: number;
+  migrations: AdditiveMigrationStatus[];
+} {
+  const colsByTable = new Map<string, Set<string>>();
+  for (const [tbl, cols] of Object.entries(tableColumns)) {
+    colsByTable.set(
+      tbl,
+      new Set(cols.map((c) => c.column))
+    );
+  }
+  const migrations: AdditiveMigrationStatus[] = ADDITIVE_MIGRATION_MANIFEST.map((entry) => {
+    const tablesPresent: string[] = [];
+    const tablesMissing: string[] = [];
+    for (const req of entry.requiredTables) {
+      const qual = `${req.schema}.${req.table}`;
+      if (existingQualifiedTables.has(qual)) tablesPresent.push(qual);
+      else tablesMissing.push(qual);
+    }
+    const columnsMissing: string[] = [];
+    for (const col of entry.requiredColumns ?? []) {
+      const set = colsByTable.get(col.table);
+      if (!set || !set.has(col.column)) {
+        columnsMissing.push(`${col.table}.${col.column}`);
+      }
+    }
+    const rlsMissing: string[] = [];
+    if (rlsQualifiedTables) {
+      for (const rls of entry.rlsTables ?? []) {
+        const qual = `${rls.schema}.${rls.table}`;
+        if (!rlsQualifiedTables.has(qual)) {
+          rlsMissing.push(qual);
+        }
+      }
+    }
+    const applied = tablesMissing.length === 0 && columnsMissing.length === 0 && rlsMissing.length === 0;
+    return {
+      order: entry.order,
+      file: entry.file,
+      applied,
+      tablesPresent,
+      tablesMissing,
+      columnsMissing,
+      rlsMissing,
+    };
+  });
+  const appliedCount = migrations.filter((m) => m.applied).length;
+  return {
+    totalMigrations: migrations.length,
+    appliedCount,
+    pendingCount: migrations.length - appliedCount,
+    migrations,
+  };
+}
+
 export interface SchemaInspectionResult {
   select1Ok: boolean;
   latencyMs?: number;
@@ -97,6 +354,13 @@ export interface SchemaInspectionResult {
     found: boolean;
     role: string | null;
     status: string | null;
+  };
+  migrationAudit?: {
+    totalMigrations: number;
+    appliedCount: number;
+    pendingCount: number;
+    migrations: AdditiveMigrationStatus[];
+    rlsChecked: boolean;
   };
 }
 
@@ -124,6 +388,7 @@ export interface TlcDataRepository {
     patch: { role?: string; status?: AccountStatus }
   ): Promise<UserProfileRecord | null>;
   upsertUserProfile(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
+  completeUserOnboarding?(profile: UserProfileRecord): Promise<UserProfileRecord | null>;
   listProperties(): Promise<PropertyItem[]>;
   listDatabasePublicationRows?(): Promise<RecoveryPublicationRow[]>;
   findPublicPropertyCandidates?(key: string): Promise<PropertyItem[]>;
@@ -442,14 +707,36 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         const select1Ok = pingRes.rows[0]?.ok === 1;
         const latencyMs = Date.now() - started;
 
-        const tablesRes = await pool.query<{ table_name: string }>(
-          `SELECT table_name
+        const tablesRes = await pool.query<{ table_schema: string; table_name: string }>(
+          `SELECT table_schema, table_name
            FROM information_schema.tables
-           WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-           ORDER BY table_name ASC`
+           WHERE table_schema IN ('public', 'tlc_metrics') AND table_type = 'BASE TABLE'
+           ORDER BY table_schema ASC, table_name ASC`
         );
-        const existingPublicTables = tablesRes.rows.map((r) => r.table_name);
+        const existingPublicTables = tablesRes.rows
+          .filter((r) => r.table_schema === 'public')
+          .map((r) => r.table_name);
         const existingSet = new Set(existingPublicTables);
+        const existingQualifiedSet = new Set(
+          tablesRes.rows.map((r) => `${r.table_schema}.${r.table_name}`)
+        );
+
+        let rlsQualifiedSet: Set<string> | undefined;
+        try {
+          const rlsRes = await pool.query<{ schema_name: string; table_name: string }>(
+            `SELECT n.nspname AS schema_name, c.relname AS table_name
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname IN ('public', 'tlc_metrics')
+               AND c.relkind IN ('r', 'p')
+               AND c.relrowsecurity = true`
+          );
+          rlsQualifiedSet = new Set(
+            rlsRes.rows.map((r) => `${r.schema_name}.${r.table_name}`)
+          );
+        } catch {
+          rlsQualifiedSet = undefined;
+        }
 
         const colsRes = await pool.query<{
           table_name: string;
@@ -508,6 +795,10 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
             tlcConnect: REQUIRED_TLC_TABLES.tlcConnect.filter((t) => !existingSet.has(t)),
           },
           superAdminProfileStatus,
+          migrationAudit: {
+            ...evaluateAdditiveMigrationAudit(existingQualifiedSet, tableColumns, rlsQualifiedSet),
+            rlsChecked: rlsQualifiedSet !== undefined,
+          },
         };
       } catch (err) {
         const classified = classifyPgError(err);
@@ -693,6 +984,59 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       }
     },
 
+    async completeUserOnboarding(profile: UserProfileRecord): Promise<UserProfileRecord | null> {
+      if (!pool) return null;
+      try {
+        const rows = await safeQuery<{
+          user_id: string;
+          email: string;
+          name: string;
+          phone: string;
+          role: string;
+          status: AccountStatus;
+          company: string | null;
+          rera_number: string | null;
+        }>(
+          `UPDATE tlc_user_profiles
+           SET name = $2,
+               phone = $3,
+               role = $4,
+               status = $5,
+               company = NULLIF($6, ''),
+               rera_number = NULLIF($7, ''),
+               updated_at = NOW()
+           WHERE user_id = $1
+             AND role = 'Registered Client'
+             AND status = 'Active'
+             AND COALESCE(phone, '') = ''
+           RETURNING user_id, email, name, phone, role, status, company, rera_number`,
+          [
+            profile.userId,
+            profile.name,
+            profile.phone,
+            profile.role,
+            profile.status,
+            profile.company ?? '',
+            profile.reraNumber ?? '',
+          ]
+        );
+        const r = rows[0];
+        if (!r) return null;
+        return {
+          userId: r.user_id,
+          email: r.email,
+          name: r.name,
+          phone: r.phone || '',
+          role: r.role,
+          status: r.status,
+          company: r.company ?? undefined,
+          reraNumber: r.rera_number ?? undefined,
+        };
+      } catch {
+        return null;
+      }
+    },
+
     async searchPrivatePropertyIds(query) {
       const text = query.toLowerCase().replace(/\s+/g, ' ');
       const digits = /^[+0-9 ().-]+$/.test(query) ? query.replace(/\D/g, '') : '';
@@ -793,6 +1137,18 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       const client=await requirePool().connect();
       try {
         await client.query('BEGIN');
+        if (['projectId','projectName','location','towerName','unitNumber','floor','transactionType'].some(key =>
+            expected[key as keyof PropertyItem] !== item[key as keyof PropertyItem]) || (!isActiveIntakeUnit(expected) && isActiveIntakeUnit(item))) {
+          await client.query('LOCK TABLE tlc_properties IN SHARE ROW EXCLUSIVE MODE');
+          const candidates = await client.query<{payload: PropertyItem}>(
+            `SELECT payload FROM tlc_properties WHERE id<>$1 AND regexp_replace(lower(trim(payload->>'unitNumber')), '[[:space:]]+', ' ', 'g')=regexp_replace(lower(trim($2)), '[[:space:]]+', ' ', 'g')`,
+            [item.id, item.unitNumber ?? '']
+          );
+          if (candidates.rows.some(row => activeUnitConflict(item, row.payload))) {
+            await client.query('ROLLBACK');
+            return null;
+          }
+        }
         const result=await client.query<{payload: PropertyItem}>(
           `UPDATE tlc_properties SET verification_status=$3, availability_status=$4, payload=$5::jsonb, updated_at=NOW()
            WHERE id=$1 AND property_code=$2 AND payload=$6::jsonb RETURNING payload`,
@@ -838,6 +1194,10 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         for(const {item,audit} of entries){
           const duplicate=await client.query('SELECT id FROM tlc_properties WHERE id=$1 OR lower(trim(property_code))=lower(trim($2))',[item.id,item.propertyCode]);
           if(duplicate.rowCount){await client.query('ROLLBACK');return null;}
+          if(item.unitNumber?.trim()){
+            const candidates=await client.query<{payload:PropertyItem}>(`SELECT payload FROM tlc_properties WHERE regexp_replace(lower(trim(payload->>'unitNumber')), '[[:space:]]+', ' ', 'g')=regexp_replace(lower(trim($1)), '[[:space:]]+', ' ', 'g')`,[item.unitNumber]);
+            if(candidates.rows.some(row=>activeUnitConflict(item,row.payload))){await client.query('ROLLBACK');return null;}
+          }
           const saved=await client.query<{payload:PropertyItem}>(
             'INSERT INTO tlc_properties(id,property_code,verification_status,availability_status,payload,updated_at) VALUES ($1,$2,$3,$4,$5::jsonb,NOW()) RETURNING payload',
             [item.id,item.propertyCode,item.verificationStatus,item.availabilityStatus,JSON.stringify(item)]);

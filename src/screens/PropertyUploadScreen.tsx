@@ -37,11 +37,21 @@ import {
   VerificationStatus,
 } from '../types/tlc';
 import {
+  APPROVED_LOADING_PRESETS,
+  DEFAULT_COMMERCIAL_LOADING_PERCENT,
+  MAX_PROPERTY_PHOTOS,
+  MIN_SUBMISSION_COMPLETENESS_PERCENT,
   TAB_METADATA,
+  calculateBuiltUpFromCarpet,
+  calculateCarpetFromBuiltUp,
   calculateGrossYield,
   calculateLoadingPercentage,
+  calculatePsfFromTotal,
+  calculateTotalFromPsf,
   computeDetailedCompleteness,
+  evaluateSubmissionCompleteness,
   formatIndianCurrency,
+  hasValidPhoneDigits,
   isRentalTab,
   minimumRequiredMissingFields,
 } from '../utils/calculations';
@@ -66,7 +76,21 @@ import {
   suggestScopeForCategory,
 } from '../utils/projectMedia';
 import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminPanel';
+import { PropertyMediaCard } from '../components/PropertyMediaCard';
 import { useTlcStore } from '../store/useTlcStore';
+import {
+  COMMERCIAL_ASSET_CATEGORIES,
+  type CommercialAssetCategory,
+  resolveCommercialAssetCategory,
+  validateCommercialSubtypeSelection,
+} from '../utils/commercialCategories';
+
+export {
+  COMMERCIAL_ASSET_CATEGORIES,
+  type CommercialAssetCategory,
+  resolveCommercialAssetCategory,
+  validateCommercialSubtypeSelection,
+};
 
 function Choices({label,options,value,choose}:{label:string;options:readonly string[];value:string;choose:(choice:string)=>void}){
   return <div role="group" aria-label={label} className="flex flex-wrap gap-2">{options.map(o=>
@@ -77,108 +101,8 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
 // Launch safety: re-enable only after multilingual intake acceptance.
 const ENABLE_WHATSAPP_INTAKE = false;
 
-export const COMMERCIAL_ASSET_CATEGORIES = [
-  'Office',
-  'Retail',
-  'Coworking / Flexible Workspace',
-  'Industrial',
-  'Warehouse / Logistics',
-  'Commercial Land',
-  'Hospitality',
-  'Food & Beverage',
-  'Healthcare / Wellness',
-  'Education / Institutional',
-  'Specialized Commercial',
-  'Commercial Building / Development',
-] as const;
-
-export type CommercialAssetCategory = (typeof COMMERCIAL_ASSET_CATEGORIES)[number];
-
-const COMMERCIAL_CATEGORY_ALIASES: Record<string, CommercialAssetCategory> = {
-  'office': 'Office',
-  'office space': 'Office',
-  'pre-leased office': 'Office',
-  'it park office': 'Office',
-  'corporate office': 'Office',
-  'retail': 'Retail',
-  'shop': 'Retail',
-  'showroom': 'Retail',
-  'showroom / retail shop': 'Retail',
-  'retail shop': 'Retail',
-  'coworking': 'Coworking / Flexible Workspace',
-  'co-working': 'Coworking / Flexible Workspace',
-  'flexible workspace': 'Coworking / Flexible Workspace',
-  'coworking / flexible workspace': 'Coworking / Flexible Workspace',
-  'industrial': 'Industrial',
-  'factory': 'Industrial',
-  'manufacturing': 'Industrial',
-  'warehouse': 'Warehouse / Logistics',
-  'logistics': 'Warehouse / Logistics',
-  'godown': 'Warehouse / Logistics',
-  'warehouse / logistics': 'Warehouse / Logistics',
-  'commercial land': 'Commercial Land',
-  'commercial plot': 'Commercial Land',
-  'land': 'Commercial Land',
-  'plot': 'Commercial Land',
-  'hospitality': 'Hospitality',
-  'hotel': 'Hospitality',
-  'resort': 'Hospitality',
-  'food & beverage': 'Food & Beverage',
-  'f&b': 'Food & Beverage',
-  'restaurant': 'Food & Beverage',
-  'cafe': 'Food & Beverage',
-  'healthcare': 'Healthcare / Wellness',
-  'healthcare / wellness': 'Healthcare / Wellness',
-  'clinic': 'Healthcare / Wellness',
-  'hospital': 'Healthcare / Wellness',
-  'education': 'Education / Institutional',
-  'education / institutional': 'Education / Institutional',
-  'institutional': 'Education / Institutional',
-  'school': 'Education / Institutional',
-  'college': 'Education / Institutional',
-  'specialized commercial': 'Specialized Commercial',
-  'commercial building / development': 'Commercial Building / Development',
-  'commercial building': 'Commercial Building / Development',
-  'development': 'Commercial Building / Development',
-};
-
-export function resolveCommercialAssetCategory(raw: string): CommercialAssetCategory | null {
-  const clean = raw.trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!clean) return null;
-  const exact = COMMERCIAL_ASSET_CATEGORIES.find((c) => c.toLowerCase() === clean);
-  if (exact) return exact;
-  return COMMERCIAL_CATEGORY_ALIASES[clean] ?? null;
-}
-
-export function validateCommercialSubtypeSelection(input: {
-  portfolio: 'Commercial' | 'Residential';
-  propertyType: string;
-  tab: InventoryTab;
-}): { valid: boolean; normalizedCategory?: CommercialAssetCategory; error?: string } {
-  if (input.portfolio !== 'Commercial') {
-    return { valid: false, error: 'Only Commercial properties are supported in this upload studio.' };
-  }
-  const commercialTabs = new Set<InventoryTab>([
-    InventoryTab.OFFICE_LEASE,
-    InventoryTab.OFFICE_OUTRIGHT,
-    InventoryTab.SHOP_LEASE,
-    InventoryTab.SHOP_OUTRIGHT,
-    InventoryTab.PRE_LEASED,
-  ]);
-  if (!commercialTabs.has(input.tab)) {
-    return { valid: false, error: 'Select a Commercial transaction category (Lease, Sale, or Pre-Leased).' };
-  }
-  const normalized = resolveCommercialAssetCategory(input.propertyType);
-  if (!normalized) {
-    return {
-      valid: false,
-      error: 'Select one of the 12 approved commercial asset categories before saving.',
-    };
-  }
-  return { valid: true, normalizedCategory: normalized };
-}
-
 type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
+type PostingMethod = 'quick' | 'smart' | 'detailed';
 
 interface PropertyUploadScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -202,6 +126,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   } = useTlcStore();
 
   const [mode, setMode] = useState<UploadStudioMode>('single');
+  const [postingMethod, setPostingMethod] = useState<PostingMethod>('detailed');
+  const [loadingPreset, setLoadingPreset] = useState<number>(DEFAULT_COMMERCIAL_LOADING_PERCENT);
+  const [psfInput, setPsfInput] = useState('');
+  const [psfBasis, setPsfBasis] = useState<'carpet' | 'builtup'>('builtup');
+  const [replacingPhotoId, setReplacingPhotoId] = useState<string | null>(null);
+  const replacePhotoRef = useRef<HTMLInputElement | null>(null);
+  const [archiveUpdating, setArchiveUpdating] = useState(false);
   const [queueFilter, setQueueFilter] = useState<'review' | 'no-photos'>('review');
 
   // Single Property Form State
@@ -558,6 +489,98 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ? Number(preLeasedRent) > 0 && amountNum > 0 ? calculateGrossYield(Number(preLeasedRent), amountNum) : Number(roiStr) || null
       : null;
 
+  const isIdentityGovernanceLocked = Boolean(
+    editingId &&
+      originalEdit &&
+      (originalEdit.verificationStatus === VerificationStatus.VERIFIED ||
+        originalEdit.approvalStatus === 'Approved' ||
+        Boolean(originalEdit.databasePublicationApprovedAt))
+  );
+
+  const applyLoadingPercent = (pct: number) => {
+    setLoadingPreset(pct);
+    const c = Number(carpetArea);
+    const b = Number(builtUpArea);
+    if (Number.isFinite(c) && c > 0) {
+      const nextBua = calculateBuiltUpFromCarpet(c, pct);
+      if (nextBua) setBuiltUpArea(String(nextBua));
+    } else if (Number.isFinite(b) && b > 0) {
+      const nextCarpet = calculateCarpetFromBuiltUp(b, pct);
+      if (nextCarpet) setCarpetArea(String(nextCarpet));
+    }
+  };
+
+  const handlePsfChange = (val: string, basis: 'carpet' | 'builtup' = psfBasis) => {
+    setPsfInput(val);
+    setPsfBasis(basis);
+    const rate = Number(val);
+    const area = basis === 'carpet' ? carpetNum : buaNum || carpetNum;
+    if (Number.isFinite(rate) && rate > 0 && area > 0) {
+      const total = calculateTotalFromPsf(area, rate);
+      if (total) setAmountStr(String(total));
+    }
+  };
+
+  const handleReplacePhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetId = replacingPhotoId;
+    e.target.value = '';
+    setReplacingPhotoId(null);
+    if (!file || !targetId) return;
+    if (file.size > 15 * 1024 * 1024) {
+      notify('Selected photo exceeds 15 MB limit', 'warning');
+      return;
+    }
+    setMediaUploading(true);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setMediaItems((prev) =>
+        prev.map((m) =>
+          m.id === targetId
+            ? {
+                ...m,
+                url: compressed.url,
+                sizeBytes: compressed.sizeBytes,
+                approvedForPublic: false,
+                approvalStatus: 'Pending Review',
+              }
+            : m
+        )
+      );
+      notify('Photo replaced (reset to Pending Review until verified)', 'success');
+    } catch {
+      notify('Could not process replacement photo', 'warning');
+    } finally {
+      setMediaUploading(false);
+    }
+  };
+
+  const handleArchiveToggle = async () => {
+    if (!editingId || !originalEdit || archiveUpdating) return;
+    const nextArchive =
+      originalEdit.archiveStatus === ArchiveStatus.ARCHIVED
+        ? ArchiveStatus.ACTIVE
+        : ArchiveStatus.ARCHIVED;
+    setArchiveUpdating(true);
+    try {
+      const res = await tlcApi.updateProperty(originalEdit.id, {
+        archiveStatus: nextArchive,
+      });
+      if (res.ok && res.data?.item) {
+        upsertProperty(res.data.item);
+        setOriginalEdit(res.data.item);
+        notify(
+          nextArchive === ArchiveStatus.ARCHIVED ? 'Listing archived' : 'Listing restored to active',
+          'success'
+        );
+      } else {
+        notify(res.message || 'Could not update archive status', 'warning');
+      }
+    } finally {
+      setArchiveUpdating(false);
+    }
+  };
+
   const projectSuggestions = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
     if (!q || q.length < 2) return [];
@@ -856,9 +879,20 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   
   const missingForLive = basicPropertyVerificationMissing(draftCandidate);
   const transaction=tab===InventoryTab.PRE_LEASED?'Pre-Leased':isRental?'Lease':'Sale';
-  const progress=!picked?0:Math.round([picked,kindPicked,!!location.trim(),!!projectName.trim(),carpetNum>0,
-    amountNum>0,!!ownerName.trim(),/^\d{10}$/.test(ownerPhone.trim()),mediaItems.length>0,
-    !!floor.trim()].filter(Boolean).length*10);
+  const completeness = useMemo(
+    () =>
+      picked
+        ? evaluateSubmissionCompleteness(draftCandidate)
+        : {
+            percent: 0,
+            minPercent: MIN_SUBMISSION_COMPLETENESS_PERCENT,
+            ok: false,
+            completedFields: [] as string[],
+            missingFields: [] as string[],
+          },
+    [picked, draftCandidate]
+  );
+  const progress = completeness.percent;
   const selectKind=(tx:string,kind:string)=>{
     if(tx!==transaction){clearOffer();setAmountStr('');setPossession('');setDepositText('');setSavedDeposit(null);
       setSavedDepositText('');setLeaseTenureMonths('');setLockInMonths('');setRentFreeDays('');
@@ -1004,8 +1038,17 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   },[batchContext]);
 
   const handleProcessPhotoFiles = async (files: FileList | File[]) => {
-    const arr = Array.from(files);
-    if (arr.length === 0 || mediaUploading || photoBatchLock.current) return;
+    const rawFiles = Array.from(files);
+    if (rawFiles.length === 0 || mediaUploading || photoBatchLock.current) return;
+    const remainingSlots = MAX_PROPERTY_PHOTOS - mediaItems.length;
+    if (remainingSlots <= 0) {
+      notify(`Maximum ${MAX_PROPERTY_PHOTOS} photos allowed per listing. Remove an existing photo before adding more.`, 'warning');
+      return;
+    }
+    const arr = rawFiles.length > remainingSlots ? rawFiles.slice(0, remainingSlots) : rawFiles;
+    if (rawFiles.length > remainingSlots) {
+      notify(`Only ${remainingSlots} more photo(s) can be added (maximum ${MAX_PROPERTY_PHOTOS} per listing).`, 'warning');
+    }
     if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
     const version=batchVersion.current;
     const sessionAtStart=getSessionGeneration();
@@ -1103,6 +1146,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const handleAddPhotoUrl = () => {
     const clean = photoUrlInput.trim();
     if (!clean || mediaUploading || photoBatchLock.current) return;
+    if (mediaItems.length >= MAX_PROPERTY_PHOTOS) {
+      notify(`Maximum ${MAX_PROPERTY_PHOTOS} photos allowed per listing. Remove an existing photo before adding more.`, 'warning');
+      return;
+    }
     if (defaultMediaScope === 'TOWER' && !towerName.trim()) { notify('Enter the actual tower name before adding tower photos.', 'warning'); return; }
     try { const parsed = new URL(clean); if (!['https:', 'http:'].includes(parsed.protocol)) throw new Error(); } catch { notify('Enter a valid HTTP or HTTPS image URL.', 'warning'); return; }
     if (
@@ -1195,6 +1242,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       } else if (missingForLive.length > 0) {
         notify(
           `Cannot publish live yet — missing: ${missingForLive.slice(0, 3).join(', ')}`,
+          'warning'
+        );
+        return;
+      }
+    }
+    if (intent !== 'draft') {
+      if (!carpetNum || carpetNum <= 0 || amountNum <= 0 || !ownerName.trim() || !hasValidPhoneDigits(ownerPhone)) {
+        notify('Enter Carpet Area, Asking Price/Rent, Owner/Source Name, and a valid 10-digit phone before submitting.', 'warning');
+        return;
+      }
+      if (!completeness.ok) {
+        notify(
+          `Complete at least ${MIN_SUBMISSION_COMPLETENESS_PERCENT}% of applicable listing details (currently ${completeness.percent}%) before submitting, or Save as Draft. Missing: ${completeness.missingFields.slice(0, 3).join(', ')}`,
           'warning'
         );
         return;
@@ -1359,6 +1419,49 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setMode('single');
   };
 
+  const handleSmartPostExtract = () => {
+    if (!waText.trim() || saving || mediaUploading || loadingEdit) return;
+    if (editingId && !window.confirm('Populate form from smart text? Unsaved changes to the current listing will be replaced.')) return;
+    const parsed = parseWhatsAppPropertyText(waText);
+    resetForm(parsed.tab);
+    setWaHighlights(parsed.detectedHighlights);
+    setTab(parsed.tab);
+    clearOffer();
+    setPicked(true);
+    setKindPicked(true);
+    setPropertyCode('TLC-' + crypto.randomUUID());
+    if (parsed.projectName) {
+      setProjectName(parsed.projectName);
+      setProjectSearch(parsed.projectName);
+      const matched = projects.find(
+        (pr) =>
+          pr.division === 'Commercial' &&
+          pr.officialName.toLowerCase() === parsed.projectName.trim().toLowerCase()
+      );
+      if (matched) {
+        setSelectedProjectId(matched.id);
+        if (matched.developerName) setDeveloperName(matched.developerName);
+        if (matched.locality) setLocation(matched.locality);
+      }
+    }
+    if (parsed.location) setLocation(parsed.location);
+    setUnitNumber(parsed.unitNumber);
+    setFloor(parsed.floor);
+    setCarpetArea(parsed.carpetAreaSqFt);
+    setBuiltUpArea(parsed.builtUpAreaSqFt);
+    setAmountStr(parsed.amountStr);
+    setFurnishing(parsed.furnishing);
+    setWorkstations(parsed.workstations);
+    setCabins(parsed.cabins);
+    setParking(parsed.parking);
+    setOwnerName(parsed.ownerName);
+    setOwnerPhone(parsed.ownerPhone);
+    setSource(parsed.source);
+    setRemarks(parsed.remarks);
+    notify('AI Smart Post populated structured fields — review and Save Draft or Submit', 'success');
+    setPostingMethod('detailed');
+  };
+
   // Queue Data
   const submissionQueue = useMemo(
     () =>
@@ -1434,10 +1537,94 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       {/* MODE 1: SINGLE PROPERTY FORM + MEDIA STUDIO */}
       {mode === 'single' && (
         <div className="space-y-4 max-w-4xl mx-auto">
+          <input
+            ref={replacePhotoRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleReplacePhotoFile}
+          />
+          <section aria-label="Property posting method" className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs">
+              <strong className="text-[#202629] dark:text-[#F5F5F2]">
+                {editingId ? `Editing ${propertyCode} · ` : ''}Posting Method:
+              </strong>{' '}
+              <span className="text-[#646D72] dark:text-[#9AA3A8]">
+                {postingMethod === 'quick'
+                  ? 'Quick Post (essential fields)'
+                  : postingMethod === 'smart'
+                    ? 'AI Smart Post (paste text to auto-fill)'
+                    : 'Detailed Post (full specs & terms)'}
+              </span>
+            </div>
+            <div role="group" aria-label="Select posting method" className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['quick', 'Quick Post'],
+                  ['smart', 'AI Smart Post'],
+                  ['detailed', 'Detailed Post'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={postingMethod === id}
+                  onClick={() => setPostingMethod(id)}
+                  className={`min-h-11 px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                    postingMethod === id
+                      ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                      : 'border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {postingMethod === 'smart' && (
+            <section aria-label="AI Smart Post extractor" className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#221A17] p-3.5 sm:p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">AI Smart Post — Paste Listing Text</h3>
+                  <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                    Paste WhatsApp/brochure text (project, locality, carpet/built-up sq.ft., rent/price, furnishing, parking) to auto-fill the form.
+                  </p>
+                </div>
+              </div>
+              <textarea
+                rows={4}
+                value={waText}
+                onChange={(e) => setWaText(e.target.value)}
+                placeholder="e.g. Gera Imperium Alpha Kharadi 1850 sq.ft. carpet office for lease @ ₹1,45,000/month, furnished, 25 workstations, 2 car parks..."
+                className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] p-3 text-base sm:text-xs"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!waText.trim() || saving || mediaUploading || loadingEdit}
+                  onClick={handleSmartPostExtract}
+                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] font-semibold disabled:opacity-50"
+                >
+                  Extract &amp; Fill Listing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPostingMethod('detailed')}
+                  className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-medium"
+                >
+                  Switch to Detailed Post
+                </button>
+              </div>
+            </section>
+          )}
+
           <div className="sticky top-14 z-20 rounded-xl border bg-white dark:bg-[#171C20] p-2.5 sm:p-3 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <strong>Listing completeness</strong>
-              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">{progress}% details completed</span>
+              <span className="text-xs font-semibold text-[#646D72] dark:text-[#9AA3A8]">
+                {progress}% details completed{picked && !completeness.ok ? ` (${MIN_SUBMISSION_COMPLETENESS_PERCENT}% required to submit)` : ''}
+              </span>
             </div>
             <progress aria-label="Listing completeness" className="w-full h-2 accent-orange-600" max="100" value={progress}/><nav aria-label="Listing form sections" className="mt-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{[["Property","identity"],["Price & specs","pricing"],["Photos","media"],["Contacts","source"],["Review","review"]].map(([label,id])=><a key={id} href={"#tlc-upload-"+id} className="inline-flex min-h-11 shrink-0 items-center rounded-lg border px-2.5 text-xs font-semibold">{label}</a>)}</nav></div>
 
@@ -1746,6 +1933,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <label className="block font-medium mb-1">Carpet Area (Sq.Ft) *</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     step="any"
                     value={carpetArea}
@@ -1757,6 +1945,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <label className="block font-medium mb-1">Built-up Area (Sq.Ft)</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     step="any"
                     value={builtUpArea}
@@ -1768,12 +1957,43 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   <label className="block font-medium mb-1">Saleable Area (Sq.Ft)</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     step="any"
                     value={saleableArea}
                     onChange={(e) => setSaleableArea(e.target.value)}
                     className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
                   />
+                </div>
+
+                <div className="sm:col-span-3 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">
+                      Auto-Convert Carpet ↔ Built-up (Approved Loading %)
+                      {loadingPct !== null && (
+                        <strong className="ml-2 text-[#B84514] dark:text-[#F48A5D]">
+                          Current loading: {loadingPct.toFixed(1)}%
+                        </strong>
+                      )}
+                    </span>
+                    <div role="group" aria-label="Approved loading percentage" className="flex flex-wrap gap-1.5">
+                      {APPROVED_LOADING_PRESETS.map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          aria-pressed={loadingPreset === pct}
+                          onClick={() => applyLoadingPercent(pct)}
+                          className={`min-h-9 px-2.5 rounded-md border text-xs font-semibold ${
+                            loadingPreset === pct
+                              ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                              : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20]'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -1792,8 +2012,37 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <div role="status" className="mt-1 text-sm text-[#B84514] dark:text-[#F48A5D] font-semibold font-mono-num">
                       ₹{amountNum.toLocaleString('en-IN')} · {formatIndianCurrency(amountNum, isRental)}
                     {rateBua && <span className="block">₹{rateBua.toLocaleString('en-IN', { maximumFractionDigits: 2 })} / built-up sq.ft.</span>}
+                    {carpetNum > 0 && <span className="block">₹{(calculatePsfFromTotal(amountNum, carpetNum) ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} / carpet sq.ft.</span>}
                     </div>
                   )}
+                </div>
+
+                <div>
+                  <label htmlFor="posting-psf" className="block font-medium mb-1">
+                    Or Enter Rate (₹ / sq.ft.)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="posting-psf"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      placeholder="e.g. 95"
+                      value={psfInput}
+                      onChange={(e) => handlePsfChange(e.target.value, psfBasis)}
+                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm font-mono-num"
+                    />
+                    <select
+                      aria-label="PSF area basis"
+                      value={psfBasis}
+                      onChange={(e) => handlePsfChange(psfInput, e.target.value as 'carpet' | 'builtup')}
+                      className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2 text-xs font-medium"
+                    >
+                      <option value="builtup">Built-up</option>
+                      <option value="carpet">Carpet</option>
+                    </select>
+                  </div>
                 </div>
 
                 {canApprove && <div>
@@ -2344,192 +2593,76 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <div className="space-y-2" aria-label="Staged property photos" role="group">
                   <h4 className="text-sm font-bold">{mediaItems.length} photos · Choose your cover</h4>
                   <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                    Reorder photos or choose the intended cover. Cover selection does not approve a photo for public display.
+                    Up to {MAX_PROPERTY_PHOTOS} photos ({mediaItems.length}/{MAX_PROPERTY_PHOTOS} staged). Reorder photos or choose the intended cover. Cover selection does not approve a photo for public display.
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {mediaItems.map((m, idx) => (
-                    <div
+                    <PropertyMediaCard
                       key={m.id}
-                      draggable={!mediaUploading}
-                      onDragStart={() => setDraggedPhotoIdx(idx)}
-                      onDragOver={(e) => {
-                        if (draggedPhotoIdx == null || draggedPhotoIdx === idx) return;
-                        e.preventDefault();
-                        setDragOverPhotoIdx(idx);
+                      media={m}
+                      index={idx}
+                      total={mediaItems.length}
+                      categories={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap((g) => [...g.categories])}
+                      towerName={towerName}
+                      projectName={projectName}
+                      unitNumber={unitNumber}
+                      disabled={mediaUploading}
+                      canApprove={canApprovePublish(activeAccount.role)}
+                      isDragOver={dragOverPhotoIdx === idx}
+                      onDragStart={(i) => setDraggedPhotoIdx(i)}
+                      onDragOver={(i) => {
+                        if (draggedPhotoIdx == null || draggedPhotoIdx === i) return;
+                        setDragOverPhotoIdx(i);
                       }}
-                      onDragLeave={() => setDragOverPhotoIdx((cur) => (cur === idx ? null : cur))}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        if (draggedPhotoIdx != null && draggedPhotoIdx !== idx) {
-                          reorderMediaByIndex(draggedPhotoIdx, idx);
+                      onDrop={(i) => {
+                        if (draggedPhotoIdx != null && draggedPhotoIdx !== i) {
+                          reorderMediaByIndex(draggedPhotoIdx, i);
                         }
                         setDraggedPhotoIdx(null);
                         setDragOverPhotoIdx(null);
                       }}
-                      onDragEnd={() => {
-                        setDraggedPhotoIdx(null);
-                        setDragOverPhotoIdx(null);
-                      }}
-                      className={`rounded-lg border overflow-hidden bg-[#F8F7F4] dark:bg-[#121619] transition-all ${
-                        dragOverPhotoIdx === idx
-                          ? 'border-[#E96932] ring-2 ring-[#E96932]/40'
-                          : 'border-[#E6E3DD] dark:border-[#272E34]'
-                      }`}
-                    >
-                      <div className="relative aspect-video sm:aspect-auto sm:h-36 bg-[#ECE9E3] dark:bg-[#20272C]">
-                        <img
-                          src={m.url}
-                          alt={m.caption || `${projectName || 'Property'} ${m.category}`}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute top-2 left-2 flex items-center gap-1">
-                          <span
-                            title="Drag to reorder"
-                            className="p-0.5 rounded bg-black/70 text-white cursor-grab active:cursor-grabbing"
-                          >
-                            <GripVertical className="w-3 h-3" />
-                          </span>
-                          {idx === 0 && (
-                            <span className="px-2 py-0.5 rounded bg-[#E96932] text-[#121619] text-[10px] font-bold">
-                              SELECTED COVER
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          className={`absolute top-2 right-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                            m.scope === 'PROJECT'
-                              ? 'bg-[#B84514] text-white'
-                              : m.scope === 'TOWER'
-                                ? 'bg-[#1D4ED8] text-white'
-                                : 'bg-[#15803D] text-white'
-                          }`}
-                        >
-                          {m.scope || 'UNIT'}
-                        </span>
-                        <span
-                          className={`absolute bottom-2 left-2 px-1.5 py-0.5 rounded text-[9px] font-semibold ${
-                            m.approvedForPublic
-                              ? 'bg-[#16A34A]/90 text-white'
-                              : 'bg-black/75 text-[#FCD34D]'
-                          }`}
-                        >
-                          {m.approvalStatus || (m.approvedForPublic ? 'Approved' : 'Pending Review')}
-                        </span>
-                        {m.sizeBytes && (
-                          <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-mono-num">
-                            {Math.max(1, Math.round(m.sizeBytes / 1024))} KB
-                          </span>
-                        )}
-                      </div>
-                      <div className="p-2.5 space-y-2">
-                        <input
-                          type="text"
-                          value={m.caption || ''}
-                          placeholder="Add photo caption (optional)..."
-                          onChange={(e) =>
-                            setMediaItems((prev) =>
-                              prev.map((x) =>
-                                x.id === m.id ? { ...x, caption: e.target.value } : x
-                              )
+                      onUpdate={(id, patch) =>
+                        setMediaItems((prev) =>
+                          prev.map((x) => {
+                            if (x.id !== id) return x;
+                            const nextCat = patch.category ?? x.category;
+                            const nextScope =
+                              patch.scope ?? (patch.category ? suggestScopeForCategory(nextCat) : x.scope);
+                            return { ...x, ...patch, category: nextCat, scope: nextScope };
+                          })
+                        )
+                      }
+                      onReplaceFile={async (id, file) => {
+                        try {
+                          const compressed = await compressImageFileToDataUrl(file);
+                          setMediaItems((prev) =>
+                            prev.map((x) =>
+                              x.id === id
+                                ? {
+                                    ...x,
+                                    url: compressed.url,
+                                    sizeBytes: compressed.sizeBytes,
+                                    approvedForPublic: false,
+                                    approvalStatus: 'Pending Review',
+                                  }
+                                : x
                             )
-                          }
-                          className="w-full min-h-11 rounded border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-2 text-base sm:text-xs"
-                        />
-                        <div className="min-w-0">
-                          <details><summary className="cursor-pointer min-h-11 rounded-lg border px-2 py-3 font-semibold">{m.category} · {m.scope||'UNIT'}</summary>
-                            <Choices label="Photo category" options={ALL_CANONICAL_MEDIA_CATEGORIES.flatMap(g=>[...g.categories])} value={m.category} choose={category=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,category:category as MediaCategory,scope:suggestScopeForCategory(category as MediaCategory)}:x))}/>
-                            <Choices label="Photo scope" options={['UNIT','TOWER','PROJECT']} value={m.scope||'UNIT'} choose={scope=>setMediaItems(prev=>prev.map(x=>x.id===m.id?{...x,scope:scope as MediaScope}:x))}/>
-                          </details>
-
-                        </div>
-
-                        <div className="flex items-center justify-between gap-1 text-[11px]">
-                          <span className="text-[#646D72] dark:text-[#9AA3A8] truncate">
-                            {m.scope === 'TOWER'
-                              ? `Tower: ${m.towerName || towerName || 'Not recorded'}`
-                              : m.scope === 'PROJECT'
-                                ? `Project: ${projectName || 'Shared'}`
-                                : `Unit: ${unitNumber || 'Exclusive'}`}
-                          </span>
-                          {canApprovePublish(activeAccount.role) ? (
-                            <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer shrink-0">
-                              <input
-                                type="checkbox"
-                                checked={m.approvedForPublic}
-                                onChange={(e) =>
-                                  setMediaItems((prev) =>
-                                    prev.map((x) =>
-                                      x.id === m.id
-                                        ? {
-                                            ...x,
-                                            approvedForPublic: e.target.checked,
-                                            approvalStatus: e.target.checked
-                                              ? 'Approved'
-                                              : 'Pending Review',
-                                          }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="accent-[#16A34A]"
-                              />
-                              <span>Sharing permitted — approve photo</span>
-                            </label>
-                          ) : (
-                            <span className="text-[10px] text-[#B45309] dark:text-[#FCD34D] shrink-0">
-                              Admin Approval Req.
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-[#E6E3DD] dark:border-[#272E34]">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => moveMedia(idx, -1)}
-                              disabled={mediaUploading || idx === 0}
-                              aria-label="Move photo left"
-                              className="min-h-11 min-w-11 flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
-                            >
-                              <ArrowLeft className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => moveMedia(idx, 1)}
-                              disabled={mediaUploading || idx === mediaItems.length - 1}
-                              aria-label="Move photo right"
-                              className="min-h-11 min-w-11 flex items-center justify-center rounded border border-[#DCD8D0] dark:border-[#2F373D] disabled:opacity-40"
-                            >
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
-                            {idx > 0 && (
-                              <button
-                                type="button"
-                                disabled={mediaUploading}
-                                onClick={() => setAsCover(idx)}
-                                aria-label={'Make photo ' + (idx + 1) + ' the cover'}
-                              className="min-h-11 rounded-lg border px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"
-                              >
-                                Make Cover
-                              </button>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMediaItems((prev) => prev.filter((x) => x.id !== m.id).map((item, i) => ({ ...item, isCover: i === 0, displayOrder: i })))
-                            }
-                            disabled={mediaUploading}
-                            aria-label="Remove photo"
-                            className="grid min-h-11 min-w-11 place-items-center rounded text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#2F1515]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
+                          );
+                          notify('Photo replaced and queued for verification', 'success');
+                        } catch {
+                          notify('Could not process replacement photo', 'warning');
+                        }
+                      }}
+                      onMove={moveMedia}
+                      onSetCover={setAsCover}
+                      onRemove={(id) =>
+                        setMediaItems((prev) =>
+                          prev
+                            .filter((x) => x.id !== id)
+                            .map((item, i) => ({ ...item, isCover: i === 0, displayOrder: i }))
+                        )
+                      }
+                    />
                   ))}
                   </div>
                 </div>
@@ -2752,6 +2885,39 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                 )}
 
+                {editingId && originalEdit && (
+                  <div className="rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <strong className="text-[#202629] dark:text-[#F5F5F2]">Governance &amp; Audit History</strong>
+                        <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                          Code: {originalEdit.propertyCode} · Status: {originalEdit.approvalStatus || originalEdit.verificationStatus} · Archive: {originalEdit.archiveStatus}
+                        </p>
+                        <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                          Added: {originalEdit.dateAdded || '—'} · Updated: {originalEdit.lastUpdated || '—'} · Verified: {originalEdit.lastVerifiedDate || 'Pending'} {originalEdit.verifiedBy ? `by ${originalEdit.verifiedBy}` : ''}
+                        </p>
+                        {isIdentityGovernanceLocked && (
+                          <p className="text-[11px] font-medium text-[#B45309] dark:text-[#FCD34D] mt-0.5">
+                            Published project, location, and transaction identity are governance-protected.
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={archiveUpdating || saving || loadingEdit}
+                        onClick={handleArchiveToggle}
+                        className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold disabled:opacity-50"
+                      >
+                        {archiveUpdating
+                          ? 'Updating…'
+                          : originalEdit.archiveStatus === ArchiveStatus.ARCHIVED
+                            ? 'Restore Listing'
+                            : 'Archive Listing'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Listings must meet the existing completeness and verification requirements. Choosing a cover does not approve photographs.</p>
                 <div className="space-y-2 pt-2">
                   {result && <p role="status" className="text-sm font-semibold">{result}</p>}
@@ -2776,7 +2942,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         : 'bg-[#E96932] hover:bg-[#D85A24] text-[#121619]'
                     }`}
                   >
-                    {paired?'Submit 2 listings for review':'Submit for review'}
+                    {paired ? 'Submit 2 listings for review' : editingId ? 'Save Changes' : 'Submit for review'}
                   </button>
                   <button
                     type="button"
@@ -2788,6 +2954,51 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </button>
                 </div>
               </section>
+            </div>
+          </div>
+
+          {/* Sticky Action Footer for Mobile & Desktop */}
+          <div
+            role="region"
+            aria-label="Sticky listing actions"
+            className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-3 z-30 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur px-3 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="flex items-center gap-2 min-w-0 text-xs text-[#646D72] dark:text-[#9AA3A8]">
+              <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{progress}% complete</strong>
+              {editingId && <span>· {propertyCode}</span>}
+              {missingForLive.length > 0 && (
+                <span className="text-[#B45309] dark:text-[#FCD34D] truncate">
+                  · {missingForLive.length} required left
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={paired || saving || loadingEdit || mediaUploading || exactCodeConflict}
+                onClick={() => saveListing('draft')}
+                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] disabled:opacity-50"
+              >
+                Save Draft
+              </button>
+              <button
+                type="button"
+                disabled={saving || loadingEdit || mediaUploading || hasUnacknowledgedDuplicate}
+                onClick={() => saveListing('review')}
+                className="min-h-11 px-3.5 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold disabled:opacity-50"
+              >
+                {editingId ? 'Save Changes' : 'Submit Review'}
+              </button>
+              {canApprove && !paired && (
+                <button
+                  type="button"
+                  disabled={saving || loadingEdit || mediaUploading || hasUnacknowledgedDuplicate || missingForLive.length > 0}
+                  onClick={() => saveListing('publish')}
+                  className="min-h-11 px-4 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-bold disabled:opacity-50"
+                >
+                  {editingId ? 'Update & Publish' : 'Publish Live'}
+                </button>
+              )}
             </div>
           </div>
         </div>

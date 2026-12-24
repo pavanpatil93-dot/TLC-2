@@ -30,8 +30,11 @@ export class ProjectGovernanceUnavailableError extends Error {
   }
 }
 
-export function isProjectPubliclyVisible(project: ProjectCleanupRecord): boolean {
+export function isProjectPubliclyVisible(project: ProjectCleanupRecord & { mergedIntoProjectId?: string }): boolean {
   if (project.division && project.division.toLowerCase() === 'residential') {
+    return false;
+  }
+  if (typeof project.mergedIntoProjectId === 'string' && project.mergedIntoProjectId.trim().length > 0) {
     return false;
   }
   const state = String(project.publicationState || 'Published').toLowerCase();

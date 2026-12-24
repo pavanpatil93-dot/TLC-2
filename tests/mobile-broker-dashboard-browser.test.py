@@ -46,12 +46,50 @@ with sync_playwright() as p:
                     route.fulfill(json={'ok':True,'items':[own,foreign]})
                 elif path.endswith(('/api/properties/reverification','/api/brokers','/api/reverification-requests')):
                     route.fulfill(json={'ok':True,'items':[]})
+                elif path.endswith('/api/brokers/me'):
+                    route.fulfill(json={
+                        'ok': True,
+                        'profile': None,
+                        'pendingClaim': None,
+                        'membership': {
+                            'tier': 'Free',
+                            'priceInrMonthly': 0,
+                            'activeListingLimit': 50,
+                            'activeListingCount': 1,
+                            'remainingListings': 49,
+                            'contactCreditsBalance': 0,
+                            'monthlyCreditsIncluded': 0,
+                            'verificationStatus': 'Pending',
+                            'paidActivationEnabled': False,
+                            'creditLedger': [],
+                        },
+                    })
+                elif path.endswith('/api/brokers/membership/me'):
+                    route.fulfill(json={
+                        'ok': True,
+                        'membership': {
+                            'tier': 'Free',
+                            'priceInrMonthly': 0,
+                            'activeListingLimit': 50,
+                            'activeListingCount': 1,
+                            'remainingListings': 49,
+                            'contactCreditsBalance': 0,
+                            'monthlyCreditsIncluded': 0,
+                            'verificationStatus': 'Pending',
+                            'paidActivationEnabled': False,
+                            'creditLedger': [],
+                        },
+                    })
                 elif path.endswith('/api/referrals/my-token'):
                     route.fulfill(json={'ok':True})
                 elif route.request.method == 'GET' and path.endswith('/api/properties/public'):
                     route.fulfill(json=inventory)
                 elif route.request.method == 'GET' and path.endswith('/api/projects'):
                     route.fulfill(json=projects)
+                elif route.request.method == 'GET' and path.endswith('/api/developers'):
+                    route.fulfill(json={'ok': True, 'developers': []})
+                elif route.request.method == 'GET' and ('/api/intake/' in path or path.endswith('/api/beta/feedback') or path.endswith('/api/brokers')):
+                    route.fulfill(json={'ok': True, 'data': {'items': []}, 'items': [], 'count': 0})
                 else:
                     route.fulfill(status=401, json={'ok': False})
             elif route.request.url.startswith(LOCAL + '/'):
@@ -62,10 +100,12 @@ with sync_playwright() as p:
         page.goto(LOCAL, wait_until='domcontentloaded')
         page.get_by_role('navigation', name='Mobile navigation').get_by_role('button', name='Account', exact=True).click()
         page.get_by_role('dialog', name='Navigation menu').get_by_role('button', name='Sign In', exact=True).click()
-        modal = page.get_by_role('dialog', name='Sign In to The Leasing Company')
-        modal.get_by_label('Email Address', exact=True).fill('broker@example.invalid')
+        modal = page.get_by_role('dialog', name='Welcome to TLC')
+        modal.get_by_label('Email address', exact=True).fill('broker@example.invalid')
+        modal.get_by_role('button', name='Continue with email', exact=True).click()
+        modal = page.get_by_role('dialog', name='Enter your password')
         modal.get_by_label('Password', exact=True).fill('fixture-only-password')
-        modal.locator('form').get_by_role('button', name='Sign In', exact=True).click()
+        modal.locator('form').get_by_role('button', name='Sign in', exact=True).click()
         expect(modal).not_to_be_visible(timeout=20000)
         expect(page.locator('dialog[open]')).to_have_count(0,timeout=20000)
         page.get_by_role('button', name='Open menu', exact=True).click()

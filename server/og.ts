@@ -4,6 +4,8 @@ import path from 'node:path';
 import { Request } from 'express';
 import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc.js';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../src/utils/calculations.js';
+import { isPricePrivate } from '../src/utils/publicPrice.js';
+import { sanitizePublicDeveloperName } from '../src/utils/projectDirectoryClassifier.js';
 import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/projectMedia.js';
 import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
@@ -11,6 +13,7 @@ import { MasterSheetService } from './masterSheet.js';
 import { isVerifiedPublicAvailable, isApprovedPropertyMedia, projectPublicProperty } from './projections.js';
 import { databaseProjectAuthorityEnabled } from './databasePublication.js';
 import { isProjectPubliclyVisible } from './projectCleanup.js';
+import { isProjectSeoEligible, resolveProjectBySlugOrId, scrubPublicPlaceholder } from './seo/projectSlugs.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -19,6 +22,8 @@ export interface OgPageMetadata {
   canonicalUrl: string;
   type: 'website' | 'article';
   noIndex?: boolean;
+  robots?: string;
+  structuredData?: Record<string, unknown> | Record<string, unknown>[];
 }
 
 export function slugifyText(input: string): string {
@@ -152,6 +157,20 @@ export function findProjectBySlugOrId(
   );
 }
 
+function scrubPublicSeoText(value: string): string {
+  return String(value || '')
+    .replace(
+      /(?<![A-Za-z0-9])(?:\+?91[\s.-]?)?(?:\(?0\d{2,4}\)?[\s.-]?)?(?:[6-9]\d{4}[\s.-]?\d{5}|[6-9]\d{2}[\s.-]?\d{3}[\s.-]?\d{4}|0\d{2,3}[\s.-]?\d{6,8})(?![A-Za-z0-9])/g,
+      (match) => {
+        const digits = match.replace(/\D/g, '');
+        return digits.length >= 10 && digits.length <= 13 ? '' : match;
+      }
+    )
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function escapeHtmlAttr(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -171,10 +190,17 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
   let out = html
     .replace(/<title>[\s\S]*?<\/title>/gi, '')
     .replace(/<meta\s+[^>]*(?:name=["'](?:description|twitter:[^"']+|robots)["']|property=["']og:[^"']+["'])[^>]*>/gi, '')
-    .replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>/gi, '');
+    .replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<script\s+[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, '');
 
+  const safeJsonLd =
+    !meta.noIndex && meta.structuredData
+      ? `<script type="application/ld+json">${JSON.stringify(meta.structuredData).replace(/</g, '\\u003c')}</script>`
+      : '';
+
+  const robotsContent = meta.robots || (meta.noIndex ? 'noindex' : '');
   const extraTags = [
-    meta.noIndex ? '<meta name="robots" content="noindex" />' : '',
+    robotsContent ? `<meta name="robots" content="${escapeHtmlAttr(robotsContent)}" />` : '',
     `<title>${safeTitle}</title>`,
     `<meta name="description" content="${safeDesc}" />`,
     `<meta property="og:title" content="${safeTitle}" />`,
@@ -188,7 +214,8 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     `<meta name="twitter:title" content="${safeTitle}" />`,
     `<meta name="twitter:description" content="${safeDesc}" />`,
     `<meta name="twitter:image" content="${safeImg}" />`,
-  ].join('\n    ');
+    safeJsonLd,
+  ].filter(Boolean).join('\n    ');
 
   return out.replace(/<\/head>/i, () => `    ${extraTags}\n  </head>`);
 }
@@ -336,12 +363,13 @@ export async function buildOgMetadataForRoutePath(
         ? await db.getPropertyByIdOrCode(codeOrId).catch(() => null)
         : null;
       if (prop && isVerifiedPublicAvailable(prop)) {
+        const pricePrivate = isPricePrivate(prop);
         const isRental = isRentalTab(prop.tab);
         const amount = primaryAmountForProperty(projectPublicProperty(prop));
-        const priceLabel = amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
+        const priceLabel = !pricePrivate && amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
         const areaText = prop.carpetAreaSqFt > 0 ? `${formatNumber(prop.carpetAreaSqFt)} sq.ft Carpet` : '';
-        const title = `${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`;
-        const desc = [
+        const title = scrubPublicSeoText(`${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`);
+        const desc = scrubPublicSeoText([
           `${prop.location}, Pune`,
           prop.transactionType,
           areaText,
@@ -350,13 +378,40 @@ export async function buildOgMetadataForRoutePath(
           prop.verificationStatus === 'Verified' ? 'TLC Verified Listing' : 'Availability subject to confirmation',
         ]
           .filter(Boolean)
-          .join(' · ');
+          .join(' · '));
+        const publicCode = encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase());
+        const canonicalPropUrl = `${origin}/properties/${publicCode}`;
+        const propImageUrl = `${origin}/api/og/image/property/${publicCode}`;
         return {
           title,
           description: desc,
-          imageUrl: origin + "/api/og/image/property/" + encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase()),
-          canonicalUrl: origin + "/properties/" + encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase()),
+          imageUrl: propImageUrl,
+          canonicalUrl: canonicalPropUrl,
           type: 'website',
+          structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'RealEstateListing',
+            name: title,
+            description: desc,
+            url: canonicalPropUrl,
+            image: propImageUrl,
+            address: {
+              '@type': 'PostalAddress',
+              addressLocality: scrubPublicSeoText(prop.location),
+              addressRegion: 'Maharashtra',
+              addressCountry: 'IN',
+            },
+            ...(amount > 0 && !pricePrivate
+              ? {
+                  offers: {
+                    '@type': 'Offer',
+                    price: amount,
+                    priceCurrency: 'INR',
+                    availability: 'https://schema.org/InStock',
+                  },
+                }
+              : {}),
+          },
         };
       }
     } catch {
@@ -385,14 +440,56 @@ export async function buildOgMetadataForRoutePath(
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) projects = live.projects;
       }
-      const prj = findProjectBySlugOrId(projects, slugOrId);
-      if (prj) {
+      const publicProjects = projects.filter(
+        (p) => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as Parameters<typeof isProjectPubliclyVisible>[0]),
+      );
+      const resolved = resolveProjectBySlugOrId(publicProjects, slugOrId);
+      if (resolved) {
+        const prj = resolved.project;
+        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
+        const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
+        const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
+        const cleanName = scrubPublicPlaceholder(prj.officialName);
+        const cleanLoc = scrubPublicPlaceholder(prj.locality);
+        const cleanStatus = scrubPublicPlaceholder(prj.constructionStatus);
+        const cleanArea = scrubPublicPlaceholder(prj.areaRange);
+        const cleanPrice = scrubPublicPlaceholder(prj.priceRange);
+        const eligible = isProjectSeoEligible(prj);
+        const projTitle = scrubPublicSeoText(`${cleanName} (${cleanLoc}, Pune) | The Leasing Company`);
+        const projDesc = scrubPublicSeoText([cleanName, publicDeveloper, cleanLoc, 'Pune', cleanStatus, cleanArea, cleanPrice].filter(Boolean).join(' · '));
         return {
-          title: `${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`,
-          description: [prj.officialName, prj.developerName, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '),
-          imageUrl: origin + "/api/og/image/project/" + encodeURIComponent(prj.id),
-          canonicalUrl: origin + "/projects/" + encodeURIComponent(prj.id),
+          title: projTitle,
+          description: projDesc,
+          imageUrl: projImageUrl,
+          canonicalUrl: canonicalProjUrl,
+          noIndex: !eligible,
+          robots: eligible ? 'index, follow' : 'noindex, follow',
           type: 'website',
+          structuredData: [
+            {
+              '@context': 'https://schema.org',
+              '@type': 'Place',
+              name: scrubPublicSeoText(cleanName),
+              description: projDesc,
+              url: canonicalProjUrl,
+              image: projImageUrl,
+              address: {
+                '@type': 'PostalAddress',
+                addressLocality: scrubPublicSeoText(cleanLoc),
+                addressRegion: 'Maharashtra',
+                addressCountry: 'IN',
+              },
+            },
+            {
+              '@context': 'https://schema.org',
+              '@type': 'BreadcrumbList',
+              itemListElement: [
+                { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+                { '@type': 'ListItem', position: 2, name: 'Projects', item: `${origin}/projects` },
+                { '@type': 'ListItem', position: 3, name: scrubPublicSeoText(cleanName), item: canonicalProjUrl },
+              ],
+            },
+          ],
         };
       }
     } catch {
@@ -413,6 +510,40 @@ export async function buildOgMetadataForRoutePath(
   const isIndexablePublicShell = /^\/(?:properties|projects|shorts)?\/?$/i.test(normalizedPath);
   if (isIndexablePublicShell) {
     return null;
+  }
+
+  const publicLandingMeta: Record<string, { title: string; description: string; canonicalPath: string }> = {
+    '/flex': {
+      title: 'Flex & Coworking Workspaces in Pune | The Leasing Company (TLC)',
+      description: 'Compare verified coworking centres, managed offices, and flexible workspaces across Pune and PCMC.',
+      canonicalPath: '/flex',
+    },
+    '/services': {
+      title: 'Commercial Real Estate Services in Pune | The Leasing Company (TLC)',
+      description: 'Interiors, architecture, legal, facility management, HVAC, IT, and commercial fit-out services in Pune.',
+      canonicalPath: '/services',
+    },
+    '/calculators': {
+      title: 'Commercial Real Estate Calculators (Yield, IRR, GST & Lease vs Buy) | The Leasing Company (TLC)',
+      description: 'Free commercial real estate calculators for rental yield, ROI, IRR, built-up PSF, escalation, GST, and lease vs buy in Pune.',
+      canonicalPath: '/calculators',
+    },
+    '/intelligence': {
+      title: 'Pune Commercial Real Estate Market Intelligence | The Leasing Company (TLC)',
+      description: 'Verified commercial asking-price benchmarks, building and micro-market supply insights across Pune and PCMC.',
+      canonicalPath: '/intelligence',
+    },
+  };
+  const cleanRouteKey = normalizedPath.toLowerCase().replace(/\/+$/, '') || '/';
+  const landing = publicLandingMeta[cleanRouteKey];
+  if (landing) {
+    return {
+      title: landing.title,
+      description: landing.description,
+      imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
+      canonicalUrl: `${origin}${landing.canonicalPath}`,
+      type: 'website',
+    };
   }
 
   return {

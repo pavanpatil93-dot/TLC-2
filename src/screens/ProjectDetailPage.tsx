@@ -12,6 +12,7 @@ import {
   Layers,
   MapPin,
   Phone,
+  Printer,
   ShieldAlert,
   ShieldCheck,
   UserCheck,
@@ -316,6 +317,15 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
   const canonicalUrl = getCanonicalProjectUrl(project, shareRefToken);
   const mapsUrl = mapPreview.mapsUrl;
   const isSoldOut = publicRouting.isSoldOut;
+  const contactPhoneDigits =
+    activeReferral?.contactSharingEnabled && activeReferral.phone
+      ? activeReferral.phone.replace(/\D/g, '').slice(-10)
+      : '';
+  const callHref =
+    contactPhoneDigits.length === 10 ? `tel:+91${contactPhoneDigits}` : 'tel:+919766880099';
+  const projectWhatsAppUrl = `https://wa.me/919766880099?text=${encodeURIComponent(
+    `Hi TLC, I am interested in ${project.officialName} (${mapPreview.localityLabel}).\n${canonicalUrl}`
+  )}`;
 
   const derivedTowers = Array.from(
     new Set([
@@ -356,9 +366,20 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
     project.verificationStatus === 'Portal Listed';
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5">
+    <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5 pb-24 lg:pb-0">
+      {/* Branded Print / PDF Brochure Masthead (Q024) */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-[#E96932] pb-3 mb-2 text-xs">
+        <div>
+          <div className="text-base font-bold text-[#202629]">The Leasing Company</div>
+          <div className="text-[#525A5F]">Commercial Project Brochure · Pune · +91 9766880099</div>
+        </div>
+        <div className="text-right">
+          <div className="font-bold text-[#202629]">{project.officialName}</div>
+          <div className="text-[11px] text-[#525A5F] break-all">{canonicalUrl}</div>
+        </div>
+      </div>
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 print:hidden">
         <button
           type="button"
           onClick={() => setRoute('projects')}
@@ -380,6 +401,14 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             <span>{copiedLink ? 'Link Copied' : 'Copy Project Link'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] whitespace-nowrap"
+          >
+            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Print / Brochure</span>
           </button>
           <button
             type="button"
@@ -904,7 +933,7 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
         {/* Sticky Right Authorized TLC / Sourcing POC + Enquiry & Site-Visit Rail */}
         <div
           id="tlc-project-enquiry"
-          className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24"
+          className="min-w-0 lg:col-span-4 lg:sticky lg:top-20 space-y-3 scroll-mt-24 print:hidden"
         >
           {/* Authorized TLC / Sourcing POC Routing Card */}
           <section
@@ -938,9 +967,39 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
             mapsUrl={mapsUrl}
             canonicalUrl={canonicalUrl}
           />
-          <p className="px-2 pb-16 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">
+          <p className="px-2 pb-2 lg:pb-0 text-[11px] text-center text-[#646D72] dark:text-[#9AA3A8]">
             Visit timing and property availability are subject to confirmation by TLC.
           </p>
+        </div>
+      </div>
+
+      <div
+        aria-label="Sticky mobile project actions"
+        className="fixed inset-x-0 bottom-16 z-30 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur-xs px-2.5 py-2 lg:hidden print:hidden"
+      >
+        <div className="max-w-lg mx-auto grid grid-cols-3 gap-1.5">
+          <a
+            href={callHref}
+            className="flex items-center justify-center gap-1 rounded-lg min-h-11 px-2 border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-[#202629] dark:text-[#F5F5F2] font-semibold text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+          >
+            <Phone className="w-3.5 h-3.5 text-[#E96932] shrink-0" aria-hidden="true" />
+            <span>Call TLC</span>
+          </a>
+          <a
+            href={projectWhatsAppUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-center gap-1 rounded-lg min-h-11 px-2 bg-[#157A3D] text-white font-semibold text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+          >
+            <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>WhatsApp</span>
+          </a>
+          <a
+            href="#tlc-project-enquiry"
+            className="flex items-center justify-center rounded-lg min-h-11 px-2 bg-[#E96932] text-[#121619] font-semibold text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+          >
+            Site Visit
+          </a>
         </div>
       </div>
     </div>

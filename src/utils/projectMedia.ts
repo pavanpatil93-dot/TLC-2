@@ -223,7 +223,8 @@ export function matchProjectForProperty(
   const key = normalizeProjectKey(property.projectName);
   const propLoc = canonicalProjectLocationKey(property.location);
   const byId = property.projectId && projects.find(p => p.id === property.projectId);
-  if (byId) {
+  if (property.projectId) {
+    if (!byId) return null;
     const divisionOk = !property.portfolio || byId.division === property.portfolio;
     const nameOk = !key || projectNameMatchesCandidate(property.projectName, byId);
     const projLoc = canonicalProjectLocationKey(byId.locality);

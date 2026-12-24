@@ -37,6 +37,7 @@ import {
   VerificationStatus,
 } from '../types/tlc';
 import { buildSeedInventory } from '../data/seedInventory';
+import { COMPARISON_LIMIT } from '../utils/propertyComparison';
 import {
   buildInitialCentralMediaLibrary,
   matchProjectForProperty,
@@ -60,7 +61,7 @@ import {
   SEED_TENANT_ISSUES,
   SEED_USER_ACCOUNTS,
 } from '../data/seedWorkspace';
-import { minimumRequiredMissingFields } from '../utils/calculations';
+import { isClosedOrArchived, minimumRequiredMissingFields } from '../utils/calculations';
 import {
   deduplicateIncomingProperties,
 } from '../utils/masterSheetSync';
@@ -113,7 +114,7 @@ export interface PasswordRecoverySession {
   errorDescription?: string;
 }
 
-export type AuthModalTab = 'signin' | 'register' | 'otp' | 'reset' | 'reset-confirm' | 'team';
+export type AuthModalTab = 'signin' | 'register' | 'verify' | 'onboarding' | 'reset' | 'reset-confirm' | 'team';
 
 function extractPasswordRecoveryFromWindow(): PasswordRecoverySession | null {
   if (typeof window === 'undefined') return null;
@@ -158,15 +159,27 @@ function parseBrowserLocationState(): {
 
   const page = pathname.replace(/\/$/, '').toLowerCase();
   const route =
-    page === '/properties'
+    page === '/properties' || page.startsWith('/commercial/')
       ? 'explore'
-      : page === '/projects'
+      : page === '/projects' || page === '/developers'
         ? 'projects'
         : page === '/project-admin'
           ? 'project-admin'
           : page === '/shorts'
             ? 'shorts'
-            : 'dashboard';
+            : page === '/flex'
+              ? 'flex'
+              : page === '/services'
+                ? 'services'
+                : page === '/compare'
+                  ? 'compare'
+                  : page === '/saved'
+                    ? 'saved'
+                    : page === '/calculators'
+                      ? 'brokerage-calc'
+                      : page === '/intelligence'
+                        ? 'pune-intel'
+                        : 'dashboard';
   return { route, propertySlug: null, projectSlug: null, urlRef };
 }
 
@@ -297,6 +310,7 @@ function principalToUserAccount(p: ServerPrincipal): UserAccount {
     passwordOrPin: '',
     status: p.status,
     authProvider: p.authProvider,
+    ...(p.needsOnboarding ? { needsOnboarding: true } : {}),
     createdAt: today,
     lastLoginAt: today,
   };
@@ -318,6 +332,13 @@ interface TlcContextValue {
   resetFilter: () => void;
   properties: PropertyItem[];
   ownListingSummaries?: Array<PropertyItem & {isLive:boolean|null}>;
+  ownListingQuota?: {
+    activeCount: number;
+    freeLimit: number;
+    remaining: number;
+    allowed: boolean;
+    paidSlotsEnabled: boolean;
+  } | null;
   ownListingSummaryStatus?: 'loading'|'ready'|'error';
   refreshOwnListingSummaries?: () => Promise<void>;
   submitOwnListingEdit?: (id:string, patch:Partial<Pick<PropertyItem,'priceOrRent'|'carpetAreaSqFt'|'builtUpAreaSqFt'|'furnishing'|'bathrooms'|'ceilingHeightFt'|'powerLoadKw'>>) => Promise<boolean>;
@@ -389,7 +410,8 @@ interface TlcContextValue {
   ) => Promise<{ ok: boolean; message: string }>;
   reviewBrokerClaim: (
     brokerId: string,
-    decision: 'Approved' | 'Rejected'
+    decision: 'Approved' | 'Rejected',
+    reason?: string
   ) => Promise<{ ok: boolean; message: string }>;
   updateBrokerGovernance: (
     brokerId: string,
@@ -512,6 +534,7 @@ interface TlcContextValue {
   clearPasswordRecoverySession: () => void;
   inventoryLoading?: boolean;
   inventoryLoadError: string | null;
+  authHydrating?: boolean;
   signInWithEmail: (
     email: string,
     passwordOrPin: string,
@@ -520,13 +543,30 @@ interface TlcContextValue {
   sendMobileOtp: (phone: string) => Promise<{ ok: boolean; message: string }>;
   verifyMobileOtp: (phone: string, otp: string) => Promise<{ ok: boolean; message: string }>;
   registerAccount: (payload: {
-    name: string;
+    name?: string;
     email: string;
-    phone: string;
-    role: UserRole;
+    phone?: string;
+    role?: UserRole;
     company?: string;
     reraNumber?: string;
     passwordOrPin: string;
+    deferredOnboarding?: boolean;
+  }) => Promise<{ ok: boolean; message: string; needsEmailVerification?: boolean }>;
+  resendVerificationEmail: (
+    email: string
+  ) => Promise<{ ok: boolean; message: string; retryAfterSeconds?: number }>;
+  completeOnboarding: (payload: {
+    role: UserRole;
+    name: string;
+    phone: string;
+    company?: string;
+    reraNumber?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  updateOwnProfile: (patch: {
+    name?: string;
+    phone?: string;
+    company?: string;
+    reraNumber?: string;
   }) => Promise<{ ok: boolean; message: string }>;
   resetPassword: (identifier: string, newPassword?: string) => Promise<{ ok: boolean; message: string }>;
   confirmPasswordReset: (newPassword: string) => Promise<{ ok: boolean; message: string }>;
@@ -600,7 +640,18 @@ const TlcContext = createContext<TlcContextValue | null>(null);
 export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialLocation = useMemo(() => parseBrowserLocationState(), []);
   const [state, setState] = useState<PersistedWorkspace>(() => loadState());
-  const [ownListingData,setOwnListingData] = useState<{accountId:string;items:Array<PropertyItem & {isLive:boolean|null}>;status:'loading'|'ready'|'error'}|null>(null);
+  const [ownListingData,setOwnListingData] = useState<{
+    accountId:string;
+    items:Array<PropertyItem & {isLive:boolean|null}>;
+    quota?: {
+      activeCount: number;
+      freeLimit: number;
+      remaining: number;
+      allowed: boolean;
+      paidSlotsEnabled: boolean;
+    } | null;
+    status:'loading'|'ready'|'error';
+  }|null>(null);
   const ownListingRequest = useRef(0);
   const [route, setRouteRaw] = useState<AppRoute>(initialLocation.route);
   const [selectedPropertySlug, setSelectedPropertySlug] = useState<string | null>(
@@ -616,9 +667,11 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [portalView, setPortalViewRaw] = useState<'public' | 'admin'>('public');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<AuthModalTab>('signin');
+  const pendingRouteRef = useRef<AppRoute | null>(null);
   const [passwordRecoverySession, setPasswordRecoverySession] =
     useState<PasswordRecoverySession | null>(null);
   const [inventoryLoading,setInventoryLoading] = useState(true);
+  const [authHydrating, setAuthHydrating] = useState(true);
   const workspaceRequest = useRef(0);
   const adminSummaryRequest = useRef(0);
   const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
@@ -763,7 +816,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetRootBrowserPathIfDetail = () => {
     if (typeof window === 'undefined') return;
-    if (/^\/(properties|projects|shorts)(?:\/|$)/i.test(window.location.pathname)) {
+    if (/^\/(properties|projects|shorts|flex|services|compare|saved|calculators|intelligence)(?:\/|$)/i.test(window.location.pathname)) {
       const suffix = activeReferral?.refToken
         ? `/?ref=${encodeURIComponent(activeReferral.refToken)}`
         : '/';
@@ -829,6 +882,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setRoute = (nextRoute: AppRoute) => {
     if (!canAccessRoute(activeAccount.role, nextRoute)) {
+      if (nextRoute !== 'dashboard') pendingRouteRef.current = nextRoute;
       notify('Please sign in with an authorized role to access this section.', 'warning');
       setAuthModalTab(
         nextRoute === 'upload' || nextRoute === 'my-listings'
@@ -845,16 +899,34 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         nextRoute === 'explore' ||
         nextRoute === 'projects' ||
         nextRoute === 'project-admin' ||
-        nextRoute === 'shorts'
+        nextRoute === 'shorts' ||
+        nextRoute === 'flex' ||
+        nextRoute === 'services' ||
+        nextRoute === 'compare' ||
+        nextRoute === 'saved' ||
+        nextRoute === 'brokerage-calc' ||
+        nextRoute === 'pune-intel'
       ) {
         const path =
           nextRoute === 'explore'
             ? '/properties'
             : nextRoute === 'shorts'
               ? '/shorts'
-              : nextRoute === 'project-admin'
-                ? '/project-admin'
-                : '/projects';
+              : nextRoute === 'flex'
+                ? '/flex'
+                : nextRoute === 'services'
+                  ? '/services'
+                  : nextRoute === 'compare'
+                    ? '/compare'
+                    : nextRoute === 'saved'
+                      ? '/saved'
+                      : nextRoute === 'brokerage-calc'
+                        ? '/calculators'
+                        : nextRoute === 'pune-intel'
+                          ? '/intelligence'
+                          : nextRoute === 'project-admin'
+                            ? '/project-admin'
+                            : '/projects';
         const ref = activeReferral?.refToken;
         if (window.location.pathname !== path) {
           window.history.pushState(null, '', path + (ref ? '?ref=' + encodeURIComponent(ref) : ''));
@@ -1103,8 +1175,13 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const result = await tlcApi.getMyPropertySummaries().catch(()=>null);
     if (request !== ownListingRequest.current || generation !== getSessionGeneration()) return;
     if (result?.ok && Array.isArray(result.data?.items)) {
-      setOwnListingData({accountId,status:'ready',items:result.data.items.filter(p=>p.submittedById===accountId && p.portfolio==='Commercial')});
-    } else setOwnListingData({accountId,items:[],status:'error'});
+      setOwnListingData({
+        accountId,
+        status:'ready',
+        items:result.data.items.filter(p=>p.submittedById===accountId && p.portfolio==='Commercial'),
+        quota: result.data.quota ?? null,
+      });
+    } else setOwnListingData({accountId,items:[],quota:null,status:'error'});
   };
   const refreshOwnListingSummaries = async () => {
     if (!enquiryCurrent()) return;
@@ -1304,9 +1381,28 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentEmployeeId: isInternalStaffRole(acc.role) ? acc.id : 'GUEST',
       accounts: [acc],
     }));
+    if (principal.needsOnboarding) {
+      setPortalViewRaw('public');
+      setAuthModalTab('onboarding');
+      setAuthModalOpen(true);
+      await hydrateAuthenticatedData(principal);
+      return;
+    }
+    const pendingTarget = pendingRouteRef.current;
+    pendingRouteRef.current = null;
+    const canUsePending = Boolean(pendingTarget && canAccessRoute(acc.role, pendingTarget));
     const keepRoute = preservePublicRoute && (route === 'property-detail' || route === 'project-detail');
-    setPortalViewRaw(isInternalStaffRole(acc.role) && !keepRoute ? 'admin' : 'public');
-    if (!keepRoute) setRouteRaw(getDefaultRouteForRole(acc.role));
+    const targetRoute = canUsePending && pendingTarget
+      ? pendingTarget
+      : keepRoute
+        ? route
+        : getDefaultRouteForRole(acc.role);
+    const useAdminPortal =
+      isInternalStaffRole(acc.role) &&
+      targetRoute !== 'property-detail' &&
+      targetRoute !== 'project-detail';
+    setPortalViewRaw(useAdminPortal ? 'admin' : 'public');
+    if (targetRoute !== route) setRouteRaw(targetRoute);
     setAuthModalOpen(false);
     await hydrateAuthenticatedData(principal);
   };
@@ -1314,13 +1410,22 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
-      if (extractPasswordRecoveryFromWindow()) { await refreshLiveWorkspace(false); return; }
-      const sessionGeneration = getSessionGeneration();
-      const restored = await restoreSession();
-      if (!active || sessionGeneration !== getSessionGeneration()) return;
-      const principal = restored.data?.data?.principal;
-      if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
-      else await refreshLiveWorkspace(false);
+      try {
+        if (extractPasswordRecoveryFromWindow()) {
+          await refreshLiveWorkspace(false);
+          return;
+        }
+        const sessionGeneration = getSessionGeneration();
+        const restored = await restoreSession();
+        if (!active || sessionGeneration !== getSessionGeneration()) return;
+        const principal = restored.data?.data?.principal;
+        if (restored.ok && principal) await applyAuthenticatedPrincipal(principal, true);
+        else await refreshLiveWorkspace(false);
+      } catch {
+        if (active) setInventoryLoading(false);
+      } finally {
+        if (active) setAuthHydrating(false);
+      }
     };
     void bootstrap();
     return () => { active = false; };
@@ -1373,16 +1478,100 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       password: payload.passwordOrPin,
       company: payload.company,
       reraNumber: payload.reraNumber,
+      deferredOnboarding: payload.deferredOnboarding,
     });
     if (!res.ok) {
       return { ok: false, message: res.message || 'Unable to create account.' };
     }
     const principal = res.data?.data?.principal;
-    if (principal && res.data?.data?.accessToken) {
+    const hasSession = Boolean(principal && res.data?.data?.accessToken);
+    if (hasSession && principal) {
       await applyAuthenticatedPrincipal(principal, true);
     }
     notify(res.message || 'Account registered.', 'success');
-    return { ok: true, message: res.message || 'Account registered.' };
+    return {
+      ok: true,
+      message: res.message || 'Account registered.',
+      needsEmailVerification: !hasSession,
+    };
+  };
+
+  const resendVerificationEmail: TlcContextValue['resendVerificationEmail'] = async (email) => {
+    const res = await tlcApi.resendVerification(email);
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: res.message || 'Could not resend verification email.',
+        retryAfterSeconds: res.data?.retryAfterSeconds,
+      };
+    }
+    return {
+      ok: true,
+      message: res.message || 'If an unverified account exists for that email, a verification link has been sent.',
+    };
+  };
+
+  const completeOnboarding: TlcContextValue['completeOnboarding'] = async (payload) => {
+    const res = await tlcApi.completeOnboarding(payload);
+    const updated = res.data?.data?.principal;
+    if (!res.ok || !updated) {
+      return { ok: false, message: res.message || 'Could not save your profile.' };
+    }
+    const nextAcc = principalToUserAccount({ ...updated, needsOnboarding: false });
+    setState((s) => ({
+      ...s,
+      activeAccountId: nextAcc.id,
+      accounts: [nextAcc],
+    }));
+    const pendingTarget = pendingRouteRef.current;
+    pendingRouteRef.current = null;
+    const targetRoute =
+      pendingTarget && canAccessRoute(nextAcc.role, pendingTarget)
+        ? pendingTarget
+        : getDefaultRouteForRole(nextAcc.role);
+    setPortalViewRaw(isInternalStaffRole(nextAcc.role) ? 'admin' : 'public');
+    setRouteRaw(targetRoute);
+    setAuthModalOpen(false);
+    notify(res.message || 'Profile setup complete.', 'success');
+    await hydrateAuthenticatedData({ ...updated, needsOnboarding: false });
+    return { ok: true, message: res.message || 'Profile setup complete.' };
+  };
+
+  const updateOwnProfile: TlcContextValue['updateOwnProfile'] = async (patch) => {
+    const res = await tlcApi.updateMyProfile(patch);
+    if (!res.ok) {
+      return { ok: false, message: res.message || 'Could not update profile.' };
+    }
+    const profile = (res.data?.profile || {}) as {
+      name?: string;
+      phone?: string;
+      company?: string;
+      reraNumber?: string;
+    };
+    setState((s) => ({
+      ...s,
+      accounts: s.accounts.map((a) =>
+        a.id === s.activeAccountId
+          ? {
+              ...a,
+              name: typeof profile.name === 'string' && profile.name ? profile.name : a.name,
+              phone: typeof profile.phone === 'string' ? profile.phone : a.phone,
+              company:
+                typeof profile.company === 'string'
+                  ? profile.company || undefined
+                  : patch.company !== undefined
+                    ? patch.company.trim() || undefined
+                    : a.company,
+              reraNumber:
+                typeof profile.reraNumber === 'string'
+                  ? profile.reraNumber || undefined
+                  : a.reraNumber,
+            }
+          : a
+      ),
+    }));
+    notify('Profile updated.', 'success');
+    return { ok: true, message: 'Profile updated.' };
   };
 
   const resetPassword = async (identifier: string): Promise<{ ok: boolean; message: string }> => {
@@ -1490,6 +1679,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDuplicateExclusions([]);
     setIncompleteResolvedCount(0);
     setIncompleteSyncedAt(null);
+    pendingRouteRef.current = null;
     setState((s) => ({
       ...s,
       activeAccountId: 'GUEST',
@@ -1602,6 +1792,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const startUploadProperty = (prefill: PropertyItem | null = null) => {
     if (!canAccessRoute(activeAccount.role, 'upload')) {
+      pendingRouteRef.current = 'upload';
       notify('Please sign in or register as an Owner, Broker, Developer, or Staff to upload.', 'warning');
       openAuthModal('register');
       return;
@@ -1632,8 +1823,8 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (s.compareIds.includes(id)) {
         return { ...s, compareIds: s.compareIds.filter((x) => x !== id) };
       }
-      if (s.compareIds.length >= 4) {
-        notify('Comparison supports up to 4 properties at once.', 'warning');
+      if (s.compareIds.length >= COMPARISON_LIMIT) {
+        notify(`Comparison supports up to ${COMPARISON_LIMIT} properties at once.`, 'warning');
         return s;
       }
       return { ...s, compareIds: [...s.compareIds, id] };
@@ -1682,11 +1873,17 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const publish = item.approvalStatus === 'Approved' && item.verificationStatus === VerificationStatus.VERIFIED;
+    const enforceNonDraftGates = item.approvalStatus !== 'Draft' && !isClosedOrArchived(item);
     const res = exists
-      ? await tlcApi.updateProperty(item.id, item, publish)
+      ? await tlcApi.updateProperty(item.id, item, publish, {
+          confirmDistinctUnit: adminConfirmedDistinct,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
+        })
       : await tlcApi.createProperty(item, publish, {
           confirmDistinctUnit: adminConfirmedDistinct,
-          enforceDuplicateCheck: true,
+          enforceDuplicateCheck: enforceNonDraftGates,
+          enforceCompleteness: enforceNonDraftGates,
         });
     if (!listingSessionCurrent()) return null;
     const persisted = res.data?.item;
@@ -2596,38 +2793,76 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (target.claimedByAccountId && target.claimedByAccountId !== activeAccount.id) {
       return { ok: false, message: 'This profile is already claimed by another verified broker.' };
     }
-    if (!claim.otpVerified) {
-      return { ok: false, message: 'Complete mobile OTP verification before submitting claim.' };
+    const isAdminActor = canManageBrokerNetwork(activeAccount.role);
+    if (isAdminActor) {
+      const res = await tlcApi.claimBroker(brokerId, {
+        company: claim.company,
+        phone: claim.requesterPhone,
+        reraNumber: claim.reraNumber,
+        gstNumber: claim.gstNumber,
+        email: claim.requesterEmail,
+        contactSharingEnabled: claim.contactSharingEnabled,
+        note: claim.note,
+        verificationEvidence: claim.verificationEvidence,
+      });
+      if (!res.ok || !res.data?.profile) {
+        const msg = res.message || 'Unable to submit broker claim.';
+        notify(msg, 'warning');
+        return { ok: false, message: msg };
+      }
+      const saved = res.data.profile;
+      setState((s) => ({
+        ...s,
+        brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
+      }));
+      notify(`Claim submitted for ${target.name} — awaiting TLC Admin verification`, 'success');
+      return { ok: true, message: 'Claim request submitted for TLC verification.' };
     }
-    const res = await tlcApi.claimBroker(brokerId, {
-      company: claim.company,
+
+    const res = await tlcApi.claimSelfBroker({
       phone: claim.requesterPhone,
+      company: claim.company,
       reraNumber: claim.reraNumber,
+      gstNumber: claim.gstNumber,
       email: claim.requesterEmail,
+      contactSharingEnabled: claim.contactSharingEnabled,
       note: claim.note,
+      verificationEvidence: claim.verificationEvidence,
     });
     if (!res.ok || !res.data?.profile) {
-      const msg = res.message || 'Unable to submit broker claim.';
+      const msg = res.message || 'Unable to submit broker self-claim.';
       notify(msg, 'warning');
       return { ok: false, message: msg };
     }
-    const saved = res.data.profile;
+    const claimedStatus = res.data.profile;
     setState((s) => ({
       ...s,
-      brokerProfiles: s.brokerProfiles.map((b) => (b.id === brokerId ? saved : b)),
+      brokerProfiles: s.brokerProfiles.map((b) =>
+        b.id === claimedStatus.id
+          ? {
+              ...b,
+              claimStatus: claimedStatus.claimStatus as BrokerProfile['claimStatus'],
+              verificationStatus: claimedStatus.verificationStatus as BrokerProfile['verificationStatus'],
+            }
+          : b
+      ),
     }));
     notify(`Claim submitted for ${target.name} — awaiting TLC Admin verification`, 'success');
     return { ok: true, message: 'Claim request submitted for TLC verification.' };
   };
 
-  const reviewBrokerClaim: TlcContextValue['reviewBrokerClaim'] = async (brokerId, decision) => {
+  const reviewBrokerClaim: TlcContextValue['reviewBrokerClaim'] = async (
+    brokerId,
+    decision,
+    reason,
+  ) => {
     if (!canManageBrokerNetwork(activeAccount.role)) {
       notify('Only authorized TLC Admins can review broker claims.', 'warning');
       return { ok: false, message: 'Admin permission required.' };
     }
     const target = state.brokerProfiles.find((b) => b.id === brokerId);
     if (!target) return { ok: false, message: 'Broker profile not found.' };
-    const res = await tlcApi.reviewBrokerClaim(brokerId, decision);
+    const res = await tlcApi.reviewBrokerClaim(brokerId, decision, reason);
     if (!res.ok || !res.data?.profile) {
       const msg = res.message || 'Unable to update broker claim review.';
       notify(msg, 'warning');
@@ -3061,6 +3296,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetFilter,
         properties: commercialProperties,
         ownListingSummaries: ownListingData?.accountId===activeAccount.id && isAuthenticated ? ownListingData.items : [],
+        ownListingQuota: ownListingData?.accountId===activeAccount.id && isAuthenticated ? (ownListingData.quota ?? null) : null,
         ownListingSummaryStatus: ownListingData?.accountId===activeAccount.id ? ownListingData.status : 'loading',
         refreshOwnListingSummaries,
         submitOwnListingEdit,
@@ -3139,10 +3375,14 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearPasswordRecoverySession,
         inventoryLoading,
         inventoryLoadError,
+        authHydrating,
         signInWithEmail,
         sendMobileOtp,
         verifyMobileOtp,
         registerAccount,
+        resendVerificationEmail,
+        completeOnboarding,
+        updateOwnProfile,
         resetPassword,
         confirmPasswordReset,
         switchAccount,

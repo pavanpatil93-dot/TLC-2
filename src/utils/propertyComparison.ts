@@ -6,7 +6,7 @@ import { uniqueShortlistInventory } from './publicShortlist.js';
 
 export const MISSING = 'Not provided';
 export const NOT_APPLICABLE = 'Not applicable';
-export const COMPARISON_LIMIT = 4;
+export const COMPARISON_LIMIT = 3;
 export interface ComparisonCell { text: string; status: 'recorded'|'missing'|'unverified'|'na'; }
 export interface ComparisonRow { label: string; cells: ComparisonCell[]; }
 type Transaction = 'Lease'|'Sale'|'Pre-Leased'|'Unclear';

@@ -1,4 +1,5 @@
 import type { DirectoryProject } from '../../src/types/tlc.js';
+import { CANONICAL_PUNE_LOCATIONS } from '../../src/utils/matching.js';
 import { projectDraftDuplicate } from '../projectDraft.js';
 import { invokeGeminiStructuredJson, type GeminiInteractionsClient } from './client.js';
 import { AI_LIMITS, type GeminiRuntimeConfig } from './config.js';
@@ -138,12 +139,22 @@ function deterministicExtractBrochure(pages: string[]): {
     }
 
     if (!locality) {
-      const locMatch = text.match(
-        /\b(Kharadi|Baner|Viman Nagar|Kalyani Nagar|Koregaon Park|Hinjewadi|Wakad|Balewadi|Magarpatta|Hadapsar|Yerawada|Shivajinagar|Bundgarden|Mundhwa|Camp|Aundh|PCMC|Chakan|Bhosari)\b/i
-      );
-      if (locMatch?.[1]) {
-        locality = locMatch[1];
-        addPage('locality', pageNum);
+      const candidates: Array<[string, string]> = ([
+        ...CANONICAL_PUNE_LOCATIONS.map((loc): [string, string] => [loc, loc]),
+        ['Chakan MIDC', 'Chakan MIDC'],
+        ['Bhosari MIDC', 'Bhosari MIDC'],
+        ['Talegaon MIDC', 'Talegaon MIDC'],
+        ['Ranjangaon MIDC', 'Ranjangaon MIDC'],
+        ['Chakan', 'Chakan MIDC'],
+        ['Bhosari', 'Bhosari MIDC'],
+      ] as Array<[string, string]>).sort(([a], [b]) => b.length - a.length);
+      for (const [token, canonical] of candidates) {
+        const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+        if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(text)) {
+          locality = canonical;
+          addPage('locality', pageNum);
+          break;
+        }
       }
     }
 

@@ -14,6 +14,7 @@ export interface AuthenticatedPrincipal {
   reraNumber?: string;
   division: 'All Businesses' | 'Commercial' | 'Residential' | 'External Portal';
   authProvider: 'email' | 'otp' | 'google' | 'staff';
+  needsOnboarding?: boolean;
   tokenVerified: true;
 }
 
@@ -155,4 +156,93 @@ export function getRoleCategory(role: UserRole): ServerRoleCategory {
   if (role === UserRole.OWNER || role === UserRole.DEVELOPER) return 'owner';
   if (role === UserRole.CLIENT) return 'client';
   return 'guest';
+}
+
+const RESIDENTIAL_EXCHANGE_STAFF_ROLES = new Set<UserRole>([
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.RESIDENTIAL_MANAGER,
+]);
+
+export interface ResidentialProfileVerification {
+  verificationStatus?: string;
+  accessStatus?: string;
+}
+
+export const RESIDENTIAL_EXCHANGE_ROBOTS_HEADER = 'noindex, nofollow, noarchive';
+
+/**
+ * TLC-CONNECT-MASTER-V1.1 R-01 (Rules 35-37):
+ * Private Residential Exchange is strictly restricted to active, token-verified
+ * authorized staff (Super Admin, Admin, Residential Manager) or verified active
+ * Brokers / Developers. Zero public, guest, client, owner, or SEO exposure.
+ */
+export function canAccessResidentialExchange(
+  principal: Pick<AuthenticatedPrincipal, 'id' | 'role' | 'status' | 'tokenVerified'> | null | undefined,
+  verifiedProfile?: ResidentialProfileVerification | null,
+): boolean {
+  if (!principal || principal.tokenVerified !== true) return false;
+  if (principal.status !== 'Active' || !principal.id?.trim()) return false;
+  if (RESIDENTIAL_EXCHANGE_STAFF_ROLES.has(principal.role)) return true;
+  if (principal.role === UserRole.BROKER || principal.role === UserRole.DEVELOPER) {
+    return (
+      verifiedProfile?.verificationStatus === 'Verified' &&
+      verifiedProfile?.accessStatus === 'Active'
+    );
+  }
+  return false;
+}
+
+export interface ResidentialExchangeRequestLike {
+  principal?: AuthenticatedPrincipal | null;
+}
+
+export interface ResidentialExchangeResponseLike {
+  setHeader(name: string, value: string): unknown;
+  status(code: number): { json(payload: unknown): unknown };
+}
+
+/**
+ * Reusable Express-compatible RBAC guard for Private Residential Exchange endpoints.
+ * Sets X-Robots-Tag: noindex, nofollow, noarchive and fails closed (401/403) before any data access.
+ */
+export function createResidentialExchangeMiddleware(
+  resolveProfile: (
+    principal: AuthenticatedPrincipal,
+  ) => Promise<ResidentialProfileVerification | null>,
+) {
+  return async (
+    req: ResidentialExchangeRequestLike,
+    res: ResidentialExchangeResponseLike,
+    next: () => void,
+  ): Promise<void> => {
+    res.setHeader('X-Robots-Tag', RESIDENTIAL_EXCHANGE_ROBOTS_HEADER);
+    const principal = req.principal ?? null;
+    if (!principal || principal.tokenVerified !== true) {
+      res.status(401).json({
+        ok: false,
+        code: 'RESIDENTIAL_AUTH_REQUIRED',
+        message: 'Verified authentication is required to access Private Residential Exchange.',
+      });
+      return;
+    }
+    if (RESIDENTIAL_EXCHANGE_STAFF_ROLES.has(principal.role) && principal.status === 'Active') {
+      next();
+      return;
+    }
+    const profile =
+      principal.role === UserRole.BROKER || principal.role === UserRole.DEVELOPER
+        ? await resolveProfile(principal)
+        : null;
+    if (!canAccessResidentialExchange(principal, profile)) {
+      res.status(403).json({
+        ok: false,
+        code: 'RESIDENTIAL_EXCHANGE_FORBIDDEN',
+        message:
+          'Private Residential Exchange is restricted to verified active Brokers, Developers, and authorized TLC staff.',
+      });
+      return;
+    }
+    next();
+  };
 }

@@ -13,6 +13,7 @@ import {
 } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
 import { advisorEligibleInventory, hasAdvisorCriteria } from '../utils/advisorInventory';
+import { isPricePrivate } from '../utils/publicPrice';
 
 interface ClientMatcherScreenProps {
   onOpenProperty: (p: PropertyItem) => void;
@@ -23,7 +24,7 @@ const SAMPLE_PROMPTS = [
   'Need furnished office for rent, 1300 sq ft carpet in Kharadi under ₹2 Lac/mo',
   'Looking to buy office, 1500 sq ft carpet in Kharadi under ₹2.8 Cr',
   'Need showroom for rent, 1000 sq ft carpet in Viman Nagar under ₹1.5 Lac/mo',
-  'Commercial office for sale in Viman Nagar or NIBM under ₹2 Cr',
+  'Pre-leased commercial office in Magarpatta under ₹5 Cr',
 ];
 
 export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
@@ -167,6 +168,10 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
           </span>
           <span aria-hidden="true">·</span>
           <span>
+            Asset Type: <strong className="text-[#202629] dark:text-[#F5F5F2]">{parsed.assetClass ?? 'Any commercial'}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
             Transaction: <strong className="text-[#202629] dark:text-[#F5F5F2]">{parsed.transaction}</strong>
           </span>
           <span aria-hidden="true">·</span>
@@ -237,7 +242,8 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {displayedMatches.map(({ property: p, score, reasons, mismatchNotes, locationMatch }) => {
             const isRental = isRentalTab(p.tab);
-            const amt = primaryAmountForProperty(p);
+            const pricePrivate = isPricePrivate(p);
+            const amt = pricePrivate ? 0 : primaryAmountForProperty(p);
             const isShortlisted = shortlistIds.includes(p.id);
             return (
               <div
@@ -258,7 +264,7 @@ export const ClientMatcherScreen: React.FC<ClientMatcherScreenProps> = ({
                     onClick={() => onOpenProperty(p)}
                     className="mt-1 text-left font-semibold text-[15px] hover:text-[#B84514] dark:hover:text-[#F48A5D]"
                   >
-                    {p.projectName} {p.unitNumber ? `(${p.unitNumber})` : ''}
+                    {p.projectName} {isStaffSession && portalView === 'admin' && p.unitNumber ? `(${p.unitNumber})` : ''}
                   </button>
 
                   <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2 text-xs">
