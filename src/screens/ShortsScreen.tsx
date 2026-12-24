@@ -43,6 +43,7 @@ const RIGHTS_BASES = [
 const VIDEO_CATEGORIES = [
   { value: 'property-tour', label: 'Property Tour' },
   { value: 'project-tour', label: 'Project Tour' },
+  { value: 'coworking-tour', label: 'Coworking & Flex' },
   { value: 'broker-showcase', label: 'Broker Showcase' },
   { value: 'developer-launch', label: 'Developer Launch' },
   { value: 'market-update', label: 'Market Update' },

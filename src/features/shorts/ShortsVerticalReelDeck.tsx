@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Archive,
+  Bookmark,
   Building2,
   Calendar,
   ChevronDown,
   ChevronUp,
   ExternalLink,
   Film,
+  Flag,
   Pause,
   Play,
   RefreshCw,
@@ -39,6 +41,20 @@ import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 
 const FOCUS_RING =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]';
+const SAVED_REELS_STORAGE_KEY = 'tlc.shorts.savedReelIds';
+
+function loadSavedReelIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_REELS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string').slice(0, 200)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 const REEL_CATEGORY_FILTERS: ReadonlyArray<{
   value: ShortsReelCategory | null;
@@ -94,6 +110,10 @@ export const ShortsVerticalReelDeck: React.FC<{
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [totalPublished, setTotalPublished] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [savedReelIds, setSavedReelIds] = useState<string[]>(() =>
+    typeof window !== 'undefined' ? loadSavedReelIds() : []
+  );
+  const [savedOnly, setSavedOnly] = useState(false);
 
   // Playback state
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -146,6 +166,17 @@ export const ShortsVerticalReelDeck: React.FC<{
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [enquiryReel]);
+
+  useEffect(() => {
+    if (!uploadOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setUploadOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [uploadOpen]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -240,22 +271,43 @@ export const ShortsVerticalReelDeck: React.FC<{
     return () => obs.disconnect();
   }, []);
 
-  const activeReel = reels[activeIndex] ?? null;
+  const displayedReels = savedOnly
+    ? reels.filter((r) => savedReelIds.includes(r.id))
+    : reels;
+  const boundedActiveIndex =
+    displayedReels.length === 0 ? 0 : Math.min(activeIndex, displayedReels.length - 1);
+  const activeReel = displayedReels[boundedActiveIndex] ?? null;
+
+  const toggleSaveReel = (reelId: string) => {
+    setSavedReelIds((prev) => {
+      const exists = prev.includes(reelId);
+      const next = exists
+        ? prev.filter((id) => id !== reelId)
+        : [reelId, ...prev].slice(0, 200);
+      try {
+        window.localStorage.setItem(SAVED_REELS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Storage unavailable
+      }
+      setFeedbackMsg(exists ? 'Removed reel from saved list.' : 'Saved reel for this browser.');
+      return next;
+    });
+  };
 
   const goToReel = useCallback(
     (nextIdx: number) => {
-      if (nextIdx < 0 || nextIdx >= reels.length) return;
+      if (nextIdx < 0 || nextIdx >= displayedReels.length) return;
       if (videoRef.current) {
         videoRef.current.pause();
       }
       setIsPlaying(false);
       setActiveIndex(nextIdx);
       // Prefetch next page automatically when approaching end of loaded window (supports 200+ reels)
-      if (nextIdx >= reels.length - 2 && nextCursor && !loadingMore) {
+      if (!savedOnly && nextIdx >= reels.length - 2 && nextCursor && !loadingMore) {
         void loadReelsPage(false, category, nextCursor);
       }
     },
-    [reels.length, nextCursor, loadingMore, loadReelsPage, category]
+    [displayedReels.length, savedOnly, reels.length, nextCursor, loadingMore, loadReelsPage, category]
   );
 
   const togglePlayPause = async () => {
@@ -293,10 +345,10 @@ export const ShortsVerticalReelDeck: React.FC<{
     const endY = e.changedTouches[0]?.clientY ?? touchStartY.current;
     const deltaY = touchStartY.current - endY;
     touchStartY.current = null;
-    if (deltaY > 45 && activeIndex < reels.length - 1) {
-      goToReel(activeIndex + 1);
-    } else if (deltaY < -45 && activeIndex > 0) {
-      goToReel(activeIndex - 1);
+    if (deltaY > 45 && boundedActiveIndex < displayedReels.length - 1) {
+      goToReel(boundedActiveIndex + 1);
+    } else if (deltaY < -45 && boundedActiveIndex > 0) {
+      goToReel(boundedActiveIndex - 1);
     }
   };
 
@@ -649,11 +701,32 @@ export const ShortsVerticalReelDeck: React.FC<{
               <input
                 required
                 type="text"
+                list={uploadTargetType === 'project' ? 'tlc-deck-shorts-projects' : 'tlc-deck-shorts-properties'}
                 value={uploadTargetId}
                 onChange={(e) => setUploadTargetId(e.target.value)}
                 placeholder={uploadTargetType === 'project' ? 'prj-cp-0071' : 'CLI-0001'}
                 className={`mt-1 min-h-10 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-3 ${FOCUS_RING}`}
               />
+              <datalist id="tlc-deck-shorts-projects">
+                {projects
+                  .filter((p) => p.division === 'Commercial')
+                  .slice(0, 100)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.officialName} ({p.locality})
+                    </option>
+                  ))}
+              </datalist>
+              <datalist id="tlc-deck-shorts-properties">
+                {properties
+                  .filter((p) => p.portfolio === 'Commercial')
+                  .slice(0, 100)
+                  .map((p) => (
+                    <option key={p.id} value={p.propertyCode || p.id}>
+                      {p.projectName} · {p.location}
+                    </option>
+                  ))}
+              </datalist>
             </label>
             <label className="block font-medium">
               Short Caption
@@ -708,10 +781,13 @@ export const ShortsVerticalReelDeck: React.FC<{
           <button
             key={cat.value ?? 'all-reels'}
             type="button"
-            aria-pressed={category === cat.value}
-            onClick={() => setCategory(cat.value)}
-            className={`min-h-10 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${FOCUS_RING} ${
-              category === cat.value
+            aria-pressed={category === cat.value && !savedOnly}
+            onClick={() => {
+              setSavedOnly(false);
+              setCategory(cat.value);
+            }}
+            className={`min-h-11 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${FOCUS_RING} ${
+              category === cat.value && !savedOnly
                 ? 'bg-[#E96932] border-[#E96932] text-[#121619]'
                 : 'bg-white dark:bg-[#121619] border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4]'
             }`}
@@ -719,6 +795,23 @@ export const ShortsVerticalReelDeck: React.FC<{
             {cat.label}
           </button>
         ))}
+        <button
+          type="button"
+          aria-pressed={savedOnly}
+          onClick={() => {
+            setSavedOnly((v) => !v);
+            setActiveIndex(0);
+            setIsPlaying(false);
+          }}
+          className={`min-h-11 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${FOCUS_RING} ${
+            savedOnly
+              ? 'bg-[#202629] dark:bg-[#F5F5F2] border-[#202629] dark:border-[#F5F5F2] text-white dark:text-[#121619]'
+              : 'bg-white dark:bg-[#121619] border-[#DCD8D0] dark:border-[#2F373D] text-[#525A5F] dark:text-[#A5AEB4]'
+          }`}
+        >
+          <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Saved ({savedReelIds.length})</span>
+        </button>
       </div>
 
       {/* Loading / Failure / Empty / Active Vertical Player States */}
@@ -745,13 +838,16 @@ export const ShortsVerticalReelDeck: React.FC<{
       ) : !activeReel ? (
         <div className="rounded-xl border border-[#ECE9E3] dark:border-[#252C32] bg-[#F8F7F4] dark:bg-[#121619] p-6 text-center space-y-2.5 text-xs">
           <p className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
-            No playable reels in this category yet.
+            {savedOnly ? 'No saved reels in this category yet.' : 'No playable reels in this category yet.'}
           </p>
-          {category !== null && (
+          {(category !== null || savedOnly) && (
             <button
               type="button"
-              onClick={() => setCategory(null)}
-              className={`min-h-10 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold ${FOCUS_RING}`}
+              onClick={() => {
+                setSavedOnly(false);
+                setCategory(null);
+              }}
+              className={`min-h-11 px-4 rounded-lg bg-[#E96932] text-[#121619] font-semibold ${FOCUS_RING}`}
             >
               Show All Reels
             </button>
@@ -766,18 +862,18 @@ export const ShortsVerticalReelDeck: React.FC<{
               onTouchStart={handleTouchStart}
               onTouchEnd={handleTouchEnd}
               onKeyDown={(e) => {
-                if (e.key === 'ArrowDown' && activeIndex < reels.length - 1) {
+                if (e.key === 'ArrowDown' && boundedActiveIndex < displayedReels.length - 1) {
                   e.preventDefault();
-                  goToReel(activeIndex + 1);
-                } else if (e.key === 'ArrowUp' && activeIndex > 0) {
+                  goToReel(boundedActiveIndex + 1);
+                } else if (e.key === 'ArrowUp' && boundedActiveIndex > 0) {
                   e.preventDefault();
-                  goToReel(activeIndex - 1);
+                  goToReel(boundedActiveIndex - 1);
                 } else if (e.key === ' ') {
                   e.preventDefault();
                   void togglePlayPause();
                 }
               }}
-              aria-label={`Vertical reel ${activeIndex + 1} of ${reels.length}: ${activeReel.title}`}
+              aria-label={`Vertical reel ${boundedActiveIndex + 1} of ${displayedReels.length}: ${activeReel.title}`}
               className={`relative w-full max-w-[340px] aspect-[9/16] rounded-2xl overflow-hidden bg-[#0E1215] border border-[#272E34] shadow-lg select-none ${FOCUS_RING}`}
             >
               {activeReel.playableInFeed ? (
@@ -826,7 +922,7 @@ export const ShortsVerticalReelDeck: React.FC<{
               {/* Top Overlay Controls: Play/Pause & Mute/Unmute */}
               <div className="absolute top-3 inset-x-3 flex items-center justify-between gap-2 pointer-events-none">
                 <span className="rounded-full bg-black/65 backdrop-blur px-2.5 py-1 text-[11px] font-semibold text-white">
-                  {activeIndex + 1} / {reels.length} · {activeReel.rightsBasis}
+                  {boundedActiveIndex + 1} / {displayedReels.length} · {activeReel.rightsBasis}
                 </span>
                 {activeReel.playableInFeed && (
                   <div className="flex items-center gap-1.5 pointer-events-auto">
@@ -855,8 +951,8 @@ export const ShortsVerticalReelDeck: React.FC<{
                 <button
                   type="button"
                   aria-label="Previous reel"
-                  disabled={activeIndex === 0}
-                  onClick={() => goToReel(activeIndex - 1)}
+                  disabled={boundedActiveIndex === 0}
+                  onClick={() => goToReel(boundedActiveIndex - 1)}
                   className={`min-h-11 min-w-11 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center disabled:opacity-35 ${FOCUS_RING}`}
                 >
                   <ChevronUp className="w-4 h-4" />
@@ -864,11 +960,24 @@ export const ShortsVerticalReelDeck: React.FC<{
                 <button
                   type="button"
                   aria-label="Next reel"
-                  disabled={activeIndex >= reels.length - 1}
-                  onClick={() => goToReel(activeIndex + 1)}
+                  disabled={boundedActiveIndex >= displayedReels.length - 1}
+                  onClick={() => goToReel(boundedActiveIndex + 1)}
                   className={`min-h-11 min-w-11 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center disabled:opacity-35 ${FOCUS_RING}`}
                 >
                   <ChevronDown className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={savedReelIds.includes(activeReel.id) ? 'Remove saved reel' : 'Save reel'}
+                  aria-pressed={savedReelIds.includes(activeReel.id)}
+                  onClick={() => toggleSaveReel(activeReel.id)}
+                  className={`min-h-11 min-w-11 rounded-full backdrop-blur grid place-items-center ${FOCUS_RING} ${
+                    savedReelIds.includes(activeReel.id)
+                      ? 'bg-[#E96932] text-[#121619]'
+                      : 'bg-black/65 text-white'
+                  }`}
+                >
+                  <Bookmark className="w-4 h-4" fill={savedReelIds.includes(activeReel.id) ? 'currentColor' : 'none'} />
                 </button>
                 <button
                   type="button"
@@ -923,31 +1032,44 @@ export const ShortsVerticalReelDeck: React.FC<{
 
           {/* Right Column: Cover Thumbnail Grid & Lazy Cursor Pagination (200+ Reels Ready) */}
           <div className="lg:col-span-7 space-y-3">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-[#202629] dark:text-[#F5F5F2]">
-                Approved Reel Queue ({reels.length} loaded of {totalPublished})
+                Approved Reel Queue ({displayedReels.length} shown · {totalPublished} published)
               </span>
-              <a
-                href={`https://wa.me/919766880099?text=${encodeURIComponent(
-                  `Hi TLC, I watched "${activeReel.title}" (${activeReel.projectName || activeReel.locality}) on TLC Reels and would like details.`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`min-h-9 inline-flex items-center gap-1.5 rounded-lg border border-[#166534] px-3 font-semibold text-[#166534] dark:text-[#86EFAC] ${FOCUS_RING}`}
-              >
-                <WhatsAppIcon className="w-3.5 h-3.5" />
-                <span>WhatsApp About This Reel</span>
-              </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={`https://wa.me/919766880099?text=${encodeURIComponent(
+                    `Hi TLC, I watched "${activeReel.title}" (${activeReel.projectName || activeReel.locality}) on TLC Reels and would like details.`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-[#166534] px-3 font-semibold text-[#166534] dark:text-[#86EFAC] ${FOCUS_RING}`}
+                >
+                  <WhatsAppIcon className="w-3.5 h-3.5" />
+                  <span>WhatsApp About This Reel</span>
+                </a>
+                <a
+                  href={`https://wa.me/919766880099?text=${encodeURIComponent(
+                    `Hi TLC Moderation Desk, I want to report an issue or rights concern on reel ${activeReel.id} ("${activeReel.title}").`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`min-h-11 inline-flex items-center gap-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 font-semibold text-[#525A5F] dark:text-[#A5AEB4] hover:border-[#E96932] ${FOCUS_RING}`}
+                >
+                  <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Report Issue</span>
+                </a>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
-              {reels.map((r, idx) => (
+              {displayedReels.map((r, idx) => (
                 <button
                   key={r.id}
                   type="button"
                   onClick={() => goToReel(idx)}
                   className={`text-left rounded-xl border overflow-hidden transition-all ${FOCUS_RING} ${
-                    idx === activeIndex
+                    idx === boundedActiveIndex
                       ? 'border-[#E96932] ring-2 ring-[#E96932]/40 bg-[#FFF1EB]/50 dark:bg-[#2B201B]'
                       : 'border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619]'
                   }`}

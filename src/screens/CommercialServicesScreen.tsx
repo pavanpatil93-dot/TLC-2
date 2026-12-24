@@ -733,9 +733,21 @@ export const CommercialServicesScreen: React.FC = () => {
               request is tracked in TLC CRM with transparent deliverables.
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 text-xs font-medium text-[#525A5F] dark:text-[#A5AEB4] bg-[#F8F7F4] dark:bg-[#121619] px-4 py-2.5 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] self-start lg:self-auto">
-            <ShieldCheck className="w-4 h-4 text-[#E96932] shrink-0" />
-            <span>TLC Vetted Partner Desk · Zero online fees in beta</span>
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#525A5F] dark:text-[#A5AEB4] bg-[#F8F7F4] dark:bg-[#121619] px-4 py-2.5 rounded-xl border border-[#E6E3DD] dark:border-[#272E34]">
+              <ShieldCheck className="w-4 h-4 text-[#E96932] shrink-0" />
+              <span>TLC Vetted Partner Desk · Zero online fees in beta</span>
+            </div>
+            <a
+              href={`https://wa.me/919766880099?text=${encodeURIComponent(
+                'Hi TLC Support Desk, I would like to report a service issue or request assistance regarding a Commercial Services partner.'
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] px-3.5 text-xs font-semibold text-[#525A5F] dark:text-[#A5AEB4] hover:border-[#E96932] ${FOCUS_RING}`}
+            >
+              <span>Report Service Issue</span>
+            </a>
           </div>
         </div>
 
