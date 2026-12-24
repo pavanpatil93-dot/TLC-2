@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, ShieldCheck, Upload, Video } from 'lucide-react';
 import { ShortsFeed } from '../features/shorts/ShortsFeed';
+import { ShortsVerticalReelDeck } from '../features/shorts/ShortsVerticalReelDeck';
+import { Dev05OperationalDeskPanel } from '../components/Dev05OperationalDeskPanel';
 import { createShortsHttpLoader } from '../features/shorts/shortsHttpLoader';
 import { createShortsActionLoader } from '../features/shorts/shortsActionLoader';
 import type { AssociationResult } from '../features/shorts/shortsActionController.mjs';
@@ -367,6 +369,12 @@ export const ShortsScreen: React.FC = () => {
             </button>
           </div>
         </form>
+      )}
+
+      <Dev05OperationalDeskPanel moduleScope="shorts" refreshToken={feedKey} />
+
+      {available === true && (
+        <ShortsVerticalReelDeck onOperationalChange={() => setFeedKey((k) => k + 1)} />
       )}
 
       {available === true ? (
