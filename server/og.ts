@@ -594,12 +594,16 @@ export async function buildOgMetadataForRoutePath(
   const dirRoute = parseCommercialSeoRoute(normalizedPath);
   if (dirRoute.valid) {
     try {
-      const [properties, projects] = db.isConfigured()
+      const [properties, rawProjects] = db.isConfigured()
         ? await Promise.all([
             typeof db.listProperties === 'function' ? db.listProperties().catch(() => []) : Promise.resolve([]),
             typeof db.listProjects === 'function' ? db.listProjects().catch(() => []) : Promise.resolve([]),
           ])
         : [[], []];
+      const projects =
+        db.isConfigured() && typeof (db as Partial<TlcDataRepository>).applyProjectEdits === 'function'
+          ? await db.applyProjectEdits(rawProjects).catch(() => rawProjects)
+          : rawProjects;
       const data = buildLocalSeoPageData(dirRoute, properties, projects);
       return {
         title: data.title,
@@ -617,6 +621,8 @@ export async function buildOgMetadataForRoutePath(
         description: 'Explore verified offices, showrooms, retail shops, and pre-leased properties across Pune.',
         imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
         canonicalUrl: `${origin}${dirRoute.canonicalPath}`,
+        noIndex: true,
+        robots: 'noindex, follow',
         type: 'website',
       };
     }
