@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Download, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
+import { Bell, CheckCircle2, Download, FileQuestion, LogOut, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
 import { AccountStatus, UserRole } from '../types/tlc';
 import { AdminManagedUserRecord, apiRequest, tlcApi } from '../lib/apiClient';
 import { AdminDeveloperSalesApprovalsPanel } from '../components/AdminDeveloperSalesApprovalsPanel';

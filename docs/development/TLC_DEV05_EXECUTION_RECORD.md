@@ -6,6 +6,73 @@
 
 ---
 
+## Run `TLC-DEV05-INT-20261224T1040Z` — 2026-12-24 16:10 IST
+
+- **Run ID:** `TLC-DEV05-INT-20261224T1040Z`
+- **Active Execution Check:** Verified all remote `refs/tlc-locks/*` on `origin` (`agent-dev01` through `agent-dev06`, `dev05-shared-routes`, `dev06`, `health-check`) in `released` state, `TLC_CONTROL_LOCK.json` (`origin/dev06/control-ledger` @ `61da5b5`) in `idle` state, zero in-progress `dev5` runs, and zero active local `node`/`git`/`vite`/`tsx` build processes. Preserved primary workspace (`C:\Users\Prime\OneDrive\Desktop\TLC\TLC-2`) untouched and executed integration in isolated worktree `C:\Users\Prime\.gemini\antigravity\brain\7f0bca39-85db-4b70-95e2-323d699cfe58\scratch\tlc-int`.
+- **Observed `origin/main` & Live Production Advancement:**
+  - Prior Integration Baseline: `f0ba71c` -> `PR #308` (`402f529`, merging `dev5/master-integration-20261224-r1` + `26646bf` `TLC-SEO-URL-FIX-P001`) -> `PR #310` (`3e16a2e`, `TLC-DEVELOPER-CRITICAL-FIX-P001` + migration `#17`) -> `11d2046` (`release/tlc-broker-developer-final-p001`, `TLC-BROKER-DEVELOPER-FINAL-P001`, `CRM Android Build Check` & `TLC V2 Production Build & TypeCheck` green on `main`).
+  - Live Render Production (`https://www.theleasingcompany.in`): Advanced from `85ac8f9` to **`402f52937f83048fd6335e5bdfd0110e3adc400d`** (`PR #308`); `11d2046` (and `PR #310` `3e16a2e`) await Render auto-deploy/promotion.
+- **Consolidated Integration Branch:** `dev5/master-integration-20261224-r2` (branched cleanly from `origin/main` @ `11d2046`, integrating verified PRs `#316`, `#315`, `#318`, and `#317`).
+- **Live Production Baseline (Read-Only Verified on `https://www.theleasingcompany.in` @ `402f529`):**
+  - `GET /api/health` -> `200 OK` (`databaseConnected: true`, `databaseSelect1Ok: true`, `databaseLatencyMs: 469`, `supabaseProjectRef: cphnghmxnylcmpusmnvl`, `masterSheetAuthorized: true`, `masterApprovalWritesEnabled: false`, `releaseCommit: 402f52937f83048fd6335e5bdfd0110e3adc400d`)
+  - `GET /api/properties/public` -> `200 OK` (`133` public commercial properties)
+  - `GET /api/projects` -> `200 OK` (`453` commercial projects)
+  - `GET /api/public/properties/cli-0068` (anonymous) -> `401` (fail-closed privacy verified)
+  - `GET /api/ai/assistant/status` (anonymous) -> `401` (auth-gated)
+  - `GET /sitemap.xml` -> `200 OK` (`60,522` B) & `GET /robots.txt` -> `200 OK` (`400` B)
+  - `GET /explore`, `/commercial/office-for-lease-in-kharadi-pune`, `/flex`, `/services`, `/shorts`, `/api/public/shorts/status`, `/calculators`, `/intelligence` -> all `200 OK`
+- **Rollback Readiness:** Current `origin/main` rollback baseline is `11d2046` (prior `3e16a2e`, live production SHA `402f529`). Zero force pushes, zero direct pushes to `main`, and zero destructive DDL executed.
+
+### 1. Inspected DEV1–4 Pull Requests & Disposition (Against `main` @ `11d2046`)
+
+| Stream | PR / Branch | Head SHA | CI Status (Pre-`11d2046`) | Disposition | Security, DB & Blueprint Review |
+|---|---|---|---|---|---|
+| **DEV1** | `PR #316` (`dev01/tlc-dev01-p013-20261224`, reconciles `#309`) | `d320724` | **11/11 PASS** (`CONFLICTING` post-`11d2046`) | **Integrated & reconciled onto `dev5/master-integration-20261224-r2`** | Hardens `tokenVerified === true` across `/api/admin/*` and `/api/admin/brokers/*`, guards reverification candidates/duplicates (`409`), applies `applyProjectEdits` & `mergedIntoProjectId` / `Archived` locks across project transitions, edits, developer claims (`developerPortalRoute.ts`), bulk lifecycle (`projectManagementRoute.ts`), and developer/sourcing approvals (`server/app.ts`). Zero new migrations. |
+| **DEV1 (Superseded / Pending)** | `PR #309` (`dev01-p012`), `PR #313` (`final-ux-p001`), `PR #320` (`dev01-p014` @ `1721811`) | `a795114` / `5f035c1` / `1721811` | `#309` `CONFLICTING`; `#313` `Vercel:FAILURE`; `#320` `Vercel:PENDING` (0 CI complete) | **Held / Superseded** | `#309` is superseded by `#316`; `#313` is divergent pre-`#310` `CONFLICTING` UX branch; `#320` awaits GitHub Actions CI completion & `11d2046` rebase. |
+| **DEV2** | `PR #318` (`dev02/tlc-dev02-p013-20261224`) | `48cf3e2` | **14/14 PASS** (`CONFLICTING` post-`11d2046` `package.json`) | **Integrated cleanly onto `dev5/master-integration-20261224-r2`** | Preserves `Pre-Leased` active chip & `popstate` SEO sync in `ExploreScreen.tsx`, adds validated `https://` video walkthrough link in `PropertyDetailPage.tsx` (no third-party auto-embed), Shorts save/filter/report/Escape/`datalist`/coworking category, Flex pricing cadence filter, Services issue report link, and `GeographicDiscovery.tsx` evidence density/PSF (`isPricePrivate` guarded) + Pune Metro/hub context. Zero new migrations. |
+| **DEV2 (Failing)** | `PR #312` (`dev02/tlc-dev02-final-ux-p001`) | `1123dd8` | **FAIL** (`p0`, `Inventory Publication Regression` on `402f529`) | **Held** | Branched pre-`PR #310` (`3e16a2e` `db.isConfigured` fix); fails `tests/inventory-publication.test.ts` on head `1123dd8`. Needs rebase onto `11d2046` & green CI before integration. |
+| **DEV3** | `PR #317` (`dev03/tlc-dev03-p010-20261224`) | `f6630ed` | **15/15 PASS** (`CONFLICTING` post-`11d2046`) | **Integrated & reconciled onto `dev5/master-integration-20261224-r2`** | Validates `PATCH /api/auth/profile` (min 2-char name, `^[6-9]\d{9}$` Indian mobile, `ACCOUNT_PROFILE_UPDATED` audit), adds non-destructive `POST /api/auth/deletion-request` (`SUPER_ADMIN` blocked `400`, logged to `tlc_audit_logs`), adds strict broker-only read-only `GET /api/crm/deals/mine` (`auditHistory: []`, `externalReferralInr: 0`, `tlcNetAfterReferralInr: 0`, `private, no-store`), makes `DealPipelineScreen.tsx` read-only for brokers, and opens `SettingsScreen.tsx` profile + deletion request to authenticated external accounts. Zero new migrations. |
+| **DEV4** | `PR #315` (`dev04/tlc-dev04-p012-20261224`) | `b750d0b` | **12/12 PASS** (`CONFLICTING` post-`11d2046` `package.json`) | **Integrated cleanly onto `dev5/master-integration-20261224-r2`** | Applies `db.applyProjectEdits` governance overlays on `/commercial/*` SEO SSR & OG metadata (`server/app.ts`, `server/og.ts`) + `noindex, follow` on fallback OG, `buildSingleProjectSeoSlug` fallback in `localSeoPages.ts`, tightens `Commercial Land` extractor/matcher precedence + Marathi/Hindi POR & deposit-vs-rent guards, adds `scrubMarketingCopy` (preserving `+91 9766880099`) & EN/HI/MR broker templates in `TlcMarketingGeneratorPanel.tsx`, and adds Equity Multiple + Annualized GST in `CommercialCalculatorsPanel.tsx`. Zero new migrations. |
+| **DEV4 / DEV5 Divergent** | `PR #311` (`dev04-seo-ai-final-p001`) & `PR #314` (`dev5/final-integration-p001-r2`) | `9a1faa7` | `Vercel:FAILURE`, `CONFLICTING` | **Held / Superseded** | Pre-`#308`/`#310`/`11d2046` snapshot missing CI checks and superseded by merged `26646bf`, `3e16a2e`, `11d2046`, and `#315`–`#318`. |
+| **DEV6 / Control / Legacy** | `PR #319` (`dev06/ci-push-main-triggers-20261224`), `PR #232` (`control-ledger`), `#282`, `#223`, `#221`, `#219`, `#217`, `#216`, `#214`, `#5–#136` | `819badf` / — | `#319` **14/14 PASS**, `MERGEABLE` | **`#319` awaiting founder approval; `#232` DO NOT MERGE; others held/superseded** | `#319` touches `.github/workflows/*` (task `#268` awaiting founder merge approval on `#269`). |
+
+### 2. Conflict Resolutions & Integration Fixes (`dev5/master-integration-20261224-r2`)
+
+1. **`package.json`:** Merged `test:projects` (`tests/dev01-p012.test.ts`, `tests/dev01-p013.test.ts`), `test:ai` (`tests/dev04-p012.test.ts`), and `test:dev-handoff` (`tests/dev02-p013.test.ts`, `tests/dev03-p010-profile-broker-ledger.test.ts`, `tests/tlc-broker-developer-final-p001.test.ts`) so all DEV1–4 + `11d2046` suites run on `npm run build`.
+2. **`server/app.ts`:**
+   - Reconciled `PR #316` inside `11d2046`'s `loadAllEffectiveCommercialProjectsForPortals()`-backed `developerPortalStore` (`listProjects` & `getProjectById` forward `mergedIntoProjectId`; `associateProjectWithDeveloper` enforces `409` on merged/archived projects; `createDeveloperProjectDraft` preserved intact).
+   - Deduplicated `PATCH /api/auth/profile`: removed the weaker duplicate handler added by `11d2046` at line 950 (which masked PR `#317`'s handler at line 1626) and unified `{ ok: true, user: userOut, profile: outProfile }` with PR `#317`'s strict `INVALID_NAME`/`INVALID_PHONE` validation and `ACCOUNT_PROFILE_UPDATED` audit log.
+3. **`src/utils/permissions.ts`, `src/components/AppShell.tsx`, `src/screens/SettingsScreen.tsx`:**
+   - Deduplicated `route === 'pipeline'` while preserving `route === 'project-admin'` and `route === 'settings'` in `permissions.ts`.
+   - Unified `AppShell.tsx` Broker workspace labels (`My Deals & Brokerage` matching both `Deals & Brokerage` and `My Deals & Brokerage`, plus `Profile & Settings`) without duplicate sidebar entries.
+   - Combined `11d2046`'s `!isStaff` `Account Settings` + `Notifications` + `Open My Projects` view with PR `#317`'s `updateOwnProfile`, `Account Deletion Request` form, and `showStaffControls` gates in `SettingsScreen.tsx`.
+4. **`tests/dev03-p010-profile-broker-ledger.test.ts` & `tests/dev3-server-brokerage-ledger.test.ts`:**
+   - Aligned both ledger tests with `11d2046`'s intentional broker-scoped `GET /api/crm/deals` contract (brokers see strictly own/co-brokered deals with `tlcNetAfterReferralInr: 0`, non-broker external roles still get `403`, and brokers get `403` on staff `/reconcile`).
+
+### 3. Verification Results (Local on `dev5/master-integration-20261224-r2`)
+
+- `npm.cmd run build`: **PASS (exit 0)** — `test:auth` **39/39**, `test:projects` **97/97**, `test:ai` **62/62**, `test:dev-handoff` **78/78** (**276/276 PASS**), `tsc --noEmit` **PASS**, `vite build` **PASS** (`2m 56s`).
+- `npx.cmd --no-install tsx scripts/test-public-discovery-privacy.mts`: **67/67 assertions PASS**.
+- Extended P0, GIA, Inventory Publication, Project Cleanup, RBAC, PWA, Accessibility, Shorts & DEV3/4/5 suite (`19` files): **257/257 PASS (0 failed, 0 skipped)**.
+- **Total locally verified on consolidated branch:** **533/533 tests + 67/67 discovery privacy assertions PASS**, `tsc --noEmit` + `vite build` PASS.
+- **Not runnable locally:** PostgreSQL-backed parity CI suites (`TEST_DATABASE_URL` unset locally) and Playwright Python suites (Windows sandbox lacks Playwright binary) — require GitHub Actions CI run on the pushed consolidated branch.
+
+### 4. Segment-Wise Status (`main` @ `11d2046` / live @ `402f529`, Blueprint §10 Scale)
+
+- **Overall `main` + Live Progress (22-Segment Tier Average):** **86.4% -> 87.5% (+1.1 pp)**:
+  - `100%` (11 segments): `01`, `02`, `03`, `04`, `05` (+25 pp — `/explore` & `/commercial/office-for-lease-in-kharadi-pune` verified live `200 OK` on `402f529`), `08`, `10`, `11`, `13`, `19`, `20`.
+  - `75%` (11 segments): `06`, `07`, `09`, `12`, `14`, `15`, `16`, `17`, `18`, `21`, `22` — integrated on `main` (`11d2046`) and enhanced on `dev5/master-integration-20261224-r2`, pending GitHub Actions CI, Render deploy of `11d2046`+, live authenticated acceptance, and live Supabase migration #17 confirmation.
+
+### 5. Exact Blockers & Next Action
+
+1. **GitHub Actions CI & Merge Gate:** Push `dev5/master-integration-20261224-r2` and open a PR against `main` (`11d2046`) so full GitHub Actions CI (`tlc-p0-consolidated`, `DEV1 Segment05 Detail Acceptance`, `Inventory Publication Regression`, `Public lookup PostgreSQL parity`, `GIA Backend Regression`, `TLC V2 Production Build & TypeCheck`, `CRM Android Build Check`, and Playwright mobile acceptance) executes on the exact consolidated head before merge.
+2. **Render Deploy Lag (`402f529` vs `11d2046`):** Promote `main` on Render after consolidated PR merges, then verify `/api/health` `releaseCommit` and authenticated smoke checks.
+3. **Held / Superseded PRs:** Rebase `#312` onto `main` before reconsideration; monitor `#320` CI; close superseded `#309`, `#311`, `#313`, `#314`, `#302`, `#282`, `#214`, `#216`, `#217`, `#223` once verified successors land; founder merge decision pending on `#319`; keep `#232` unmerged.
+4. **Live Supabase Migration Confirmation (`cphnghmxnylcmpusmnvl`):** Confirm all 17 additive migrations (including `#17` `20261224130000_project_claim_requests_workflow.sql`) on live Supabase under authorized operator supervision (`GET /api/admin/schema-status`).
+
+---
+
 ## Run `TLC-DEV05-INT-20261224T0730Z` — 2026-12-24 13:05 IST
 
 - **Run ID:** `TLC-DEV05-INT-20261224T0730Z`

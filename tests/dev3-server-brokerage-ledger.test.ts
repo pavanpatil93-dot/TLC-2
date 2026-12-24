@@ -45,7 +45,7 @@ test('unauthenticated and non-staff roles are denied access to brokerage ledger'
     await anon.close();
   }
 
-  for (const role of [UserRole.GUEST, UserRole.CLIENT, UserRole.OWNER, UserRole.BROKER, UserRole.DEVELOPER, UserRole.RESIDENTIAL_MANAGER]) {
+  for (const role of [UserRole.GUEST, UserRole.CLIENT, UserRole.OWNER, UserRole.DEVELOPER, UserRole.RESIDENTIAL_MANAGER]) {
     const srv = await startTestServer({ userId: 'u1', role, status: 'Active', tokenVerified: true });
     try {
       const res = await fetch(`${srv.url}/api/crm/deals`);
@@ -53,6 +53,24 @@ test('unauthenticated and non-staff roles are denied access to brokerage ledger'
     } finally {
       await srv.close();
     }
+  }
+
+  // Active verified Brokers only receive own/co-brokered deals on GET /api/crm/deals and cannot access staff reconcile
+  const brokerSrv = await startTestServer({ userId: 'broker-1', role: UserRole.BROKER, status: 'Active', tokenVerified: true });
+  try {
+    const dealsRes = await fetch(`${brokerSrv.url}/api/crm/deals`);
+    assert.equal(dealsRes.status, 200);
+    const body = (await dealsRes.json()) as { deals: unknown[] };
+    assert.equal(body.deals.length, 0);
+
+    const reconcileRes = await fetch(`${brokerSrv.url}/api/crm/deals/deal_1/reconcile`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ note: 'Unauthorized' }),
+    });
+    assert.equal(reconcileRes.status, 403);
+  } finally {
+    await brokerSrv.close();
   }
 });
 
