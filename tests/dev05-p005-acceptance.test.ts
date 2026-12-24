@@ -202,7 +202,7 @@ test('TLC-DEV05-P005: RLS-protected tlc_audit_logs durable snapshot persistence 
   const migrationFiles = fs
     .readdirSync(path.resolve('supabase/migrations'))
     .filter((f) => f.endsWith('.sql'));
-  assert.equal(migrationFiles.length, 15, 'Canonical DEV01 15-migration manifest parity preserved');
+  assert.equal(migrationFiles.length, 16, 'Canonical 16-migration manifest parity preserved (incl. 20261224010000_developer_partner_hub.sql)');
 
   const baseSchema = fs.readFileSync(
     path.resolve('docs/SUPABASE_SCHEMA_REFERENCE.sql'),
