@@ -426,3 +426,54 @@ None of the 3 mobile dashboard failures are present on `main@7620873`. All 3 occ
 2. **Owner Dashboard (`51250880204` on `recovery/tlc-ultra-cycle-001` @ `830ff190`, `51250962014` on `dev02/tlc-dev02-p002-20261223` @ `a1e92277`, `51253118762` on `dev03/tlc-dev03-p003-20261223` @ `b53e1189`):** Unmocked `GET /api/developers` returned `401`, blocking dashboard hydration (`My Posted Listings 1` / `Verified & Live 0`). Fixed in `3c04dcc` and merged via PR `#231` (`7dfed58`); subsequent CI runs (`51502278551`, `51494775588`, `51484661643`) are green.
 3. **Broker Dashboard (`51256209640` on `dev03/tlc-dev03-p003-20261223` @ `2d637ec6`, `51459724261` on `dev03/tlc-dev03-p007-20261224` @ `e40c2a11`):** Caused by (a) unmocked `/api/intake/` & `/api/beta/feedback` paths (`401` leaving dialog/session prompt open, fixed in `4489fa0`) and (b) PR branch UI regressions in `src/screens/RoleDashboardScreen.tsx` (duplicate `"Post Property"` button, `"My Listings (n)"` label change, removed `"Lead management"` button), which were fixed on the UI side in `3e32a17`, `d2608b3`, and `7596049` (merged via PR `#231` `7dfed58`). Subsequent CI runs (`51494775569`, `51479325541`, `51477784763`) are green.
 
+---
+
+## Run `TLC-DEV02-P011` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV02-P011-20261224`
+- **Base `main` SHA:** `29ee4d3` (`Merge pull request #296 from pavanpatil93-dot/dev06/integrate-dev02-p005-842bfef`, including `PR #292` `2756203`, `PR #293` `6493e74`, `PR #290` `08a5d2a`, and `PR #284` `e28afcc`)
+- **Branch:** `dev02/tlc-dev02-p011-20261224`
+- **Status:** Implemented 12-category `publicSearchUrl` round-trip parity, `ExploreScreen` Requirement Matcher empty-state fallback & min/max budget badge parity, Homepage Corporate/Investment/Partner Solutions section (`DashboardScreen`), `ProjectDetailPage` & `CompareScreen` branded print brochures, `SavedScreen` Compare/Clear Shortlist actions, `PropertyDetailPage` calculator link, `FlexCoworkingScreen` live count/reset & IST future-date validation, `CommercialServicesScreen` live track count/reset, and `GeographicDiscovery` evidence-based asset layer mix; all `439/439` local build, pagination, PWA, and regression checks pass.
+
+### Completed Work
+1. **12-Category Public Search URL Parity & Explore Empty-State Fallback (`src/utils/publicSearchUrl.ts`, `src/screens/ExploreScreen.tsx`):**
+   - Added `Industrial`, `Hospitality`, `Food & Beverage`, `Healthcare`, and `Education` to `TYPES` in `src/utils/publicSearchUrl.ts` so all 12 Blueprint Q021/Q025 commercial categories serialize and parse cleanly in shared filter links (`#tlc-search=1`).
+   - Updated `ExploreScreen.tsx` `advancedPublicFiltersCount` and active budget chip visibility to honor both `filter.minBudget` and `filter.maxBudget`, and added a `Match Requirement` button (`setViewMode('requirements')`) to both the split-map and standard zero-results states (`Q025`).
+2. **Homepage Corporate, Investment & Partner Solutions (`src/screens/DashboardScreen.tsx`):**
+   - Added the `Corporate, investment & partner solutions` section (`aria-label="Corporate and investment solutions"`) covering `Corporate & Managed Offices` (`flex` + `services`), `Pre-Leased & Yield Investments` (`Pre-Leased` Explore shortcut + `brokerage-calc`), and `Broker & Developer Partner Desk` (`Partner Sign In` + `List Free`) with zero fabricated metrics or testimonials (`§2`).
+3. **Project Brochure Print, Compare Print, Saved Actions & Property Calculator Link (`src/screens/ProjectDetailPage.tsx`, `src/screens/CompareScreen.tsx`, `src/screens/SavedScreen.tsx`, `src/screens/PropertyDetailPage.tsx`):**
+   - Added `Print / Brochure` (`window.print()`), a `hidden print:flex` branded brochure masthead, and `print:hidden` classes on interactive/sticky bars in `ProjectDetailPage.tsx` (`Q024`).
+   - Added `Print Comparison` (`window.print()`) + `hidden print:flex` branded comparison masthead in `CompareScreen.tsx` (`Q023`).
+   - Added `Compare (N/3)` jump and `Clear Shortlist` actions in `SavedScreen.tsx`, and `Yield & Cost Calculators` shortcut in `PropertyDetailPage.tsx` (`Q023`).
+4. **Flex, Services & Geographic Discovery UX Polish (`src/screens/FlexCoworkingScreen.tsx`, `src/screens/CommercialServicesScreen.tsx`, `src/components/GeographicDiscovery.tsx`):**
+   - Added persistent live match counter (`Showing N verified flex workspaces`), `Reset Flex Filters` bar when filters are active, and `Asia/Kolkata` future-date validation on `bookingDate` in `FlexCoworkingScreen.tsx`.
+   - Added live vetted service track counter (`Showing N of 15 vetted service tracks`) and persistent `Clear Filters` control in `CommercialServicesScreen.tsx`.
+   - Added `Recorded asset mix:` evidence-based category counts (`Office Suites`, `Retail & Showrooms`, `Flex & Managed`, `Industrial & Plots`) derived strictly from active filtered `GeographicDiscovery` groups (`Q025`).
+5. **Regression Coverage (`tests/dev02-p011.test.ts`, `package.json`):**
+   - Added `tests/dev02-p011.test.ts` (`5` tests) and wired it into `npm run test:dev-handoff`.
+
+### Local Verification Results (Post-Final Code Edit)
+- `npm.cmd run build` (`test:auth` 34/34, `test:projects` 88/88, `test:ai` 41/41, `test:dev-handoff` 58/58, `tsc --noEmit`, `vite build` 1746 modules in 20.68s): **221/221 passed**, `0` failures.
+- `npx.cmd tsx scripts/test-public-pagination.mts`: **63/63 assertions passed** (`0` failures).
+- Extended suites (`tests/pwa-foundation.test.mjs`, `tests/home-search-cascade.test.ts`, `tests/dev2-cycle4.test.ts`, `tests/dev2-beta-recovery.test.ts`, `tests/segment01-form-accessibility.test.mjs`, `tests/dev2-shorts-brand.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/gia-backend.test.ts`, `tests/p0-recovery.test.mjs`, `tests/release-http-gate.test.mjs`): **155/155 passed**, `0` failures.
+- Production `GET https://www.theleasingcompany.in/api/health`: HTTP `200`, `releaseCommit: 3eba86e1ab19e9b55e5102578e071bfaa170d231`, `databaseConnected: true`, `databaseSelect1Ok: true` (Render auto-deploy still sits behind `main@2756203` / `P008..P011`).
+- Playwright Python browser tests (`tests/mobile-*-browser.test.py`): `python.exe` inaccessible in WindowsApps sandbox locally; queued for GitHub Actions CI on the `TLC-DEV02-P011` PR.
+
+### Segment-Wise Status (`TLC-DEV02-P011`)
+| Segment / Area | Baseline (`P010` merged) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 01 Core UI/UX & Homepage | 75% | 75% | +0% tier (Corporate/Investment/Partner Solutions section) | `P008`–`P010` merged on `main` (`e28afcc`); `P011` adds Blueprint §2 Corporate/Investment/Partner Solutions & Saved/Compare UX; awaiting PR merge & Render live smoke (`100%`) |
+| 05 Search, Filters & Discovery | 75% | 75% | +0% tier (12-cat URL round-trip + Requirement Matcher fallback) | All 12 Q021 categories round-trip in `publicSearchUrl`; `Match Requirement` zero-results fallback & min/max budget badge parity; awaiting PR merge & live smoke (`100%`) |
+| 03/04 Property & Project Pages (UI) | 75% | 75% | +0% tier (Project/Compare print brochure + calculator link) | `ProjectDetailPage` & `CompareScreen` branded print brochures + `PropertyDetailPage` calculator link; awaiting PR merge & live smoke (`100%`) |
+| 12 Mobile Responsiveness & PWA | 75% | 75% | +0% tier (PWA + #267 baseline merged in `#293`) | PWA 72/72 & mobile dashboard baseline verified on `main`; awaiting P011 mobile CI checks & physical-device install verification |
+| 13 Shorts & Reels | 50% | 50% | +0% tier | Unchanged; live activation blocked on rights-cleared commercial video seed (`Q033`) + Render deploy |
+| 14 Flex Coworking | 75% | 75% | +0% tier (live count, reset & IST date validation) | Live count/reset & IST future-date validation verified locally; awaiting PR merge & live smoke (`100%`) |
+| 19 Map Intelligence / Geo Discovery | 75% | 75% | +0% tier (evidence-based asset mix layers) | `P008`–`P010` split map & corridor summary merged (`e28afcc`); `P011` adds recorded asset mix layers; P3 transit/heatmap layers pending; awaiting live smoke (`100%`) |
+| 20 Services Marketplace | 75% | 75% | +0% tier (live track count & clear filters) | `15` CRM tracks merged (`e28afcc`); `P011` adds live count/clear filters; awaiting PR merge & live smoke (`100%`) |
+
+### Pending Work, Blockers & Next Action
+1. **Merge `TLC-DEV02-P011` PR & Reconcile Open PRs (DEV06/DEV5):** Confirm all GitHub Actions checks (including mobile Playwright suites) pass on `dev02/tlc-dev02-p011-20261224`, merge cleanly into `main`, and close superseded PR `#217` (`dev2/auto-cycle`).
+2. **Render Production Deploy & Live Smoke (`www.theleasingcompany.in`):** Live site is still serving `3eba86e`; once operator promotes `main` (`2756203` + `P011`) on Render, run live acceptance checks across Homepage, `/properties`, `/projects`, `/developers`, `/flex`, `/services`, `/compare`, `/saved`, and PWA installability to promote `75% -> 100%`.
+3. **Shorts Content Blocker (`Segment 13`):** Live Shorts feed awaits founder-approved migration execution & rights-cleared commercial video seed (`Q033`).
+4. **Post-P0 Marketplace Enhancements (`Q025`, `Q031`, `Q032`):** Evidence-based transit/heatmap map layers, coworking operator self-serve availability calendar, and vendor quotation/order workflow.
+

@@ -739,14 +739,23 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                   Request scoped proposals from TLC&apos;s vetted commercial services marketplace.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setRoute('services')}
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold shrink-0 hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
-              >
-                <Briefcase className="w-3.5 h-3.5" />
-                <span>Explore Commercial Services</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setRoute('brokerage-calc')}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold hover:border-[#E96932]"
+                >
+                  <span>Yield &amp; Cost Calculators</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoute('services')}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  <span>Explore Commercial Services</span>
+                </button>
+              </div>
             </section>
           )}
 

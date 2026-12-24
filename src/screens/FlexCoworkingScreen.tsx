@@ -444,6 +444,16 @@ export const FlexCoworkingScreen: React.FC = () => {
       setModalError('Please confirm contact consent before submitting your request.');
       return;
     }
+    const todayIst = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    if (bookingDate && bookingDate < todayIst) {
+      setModalError('Please choose today or a future preferred date.');
+      return;
+    }
     setSubmitting(true);
     try {
       if (bookingWorkspace && bookingWorkspace.sourceKind === 'flex_workspace') {
@@ -1268,6 +1278,25 @@ export const FlexCoworkingScreen: React.FC = () => {
               {type}
             </button>
           ))}
+        </div>
+        <div className="mt-3 pt-3 border-t border-[#ECE9E3] dark:border-[#252C32] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span role="status" aria-live="polite" className="text-[#525A5F] dark:text-[#A5AEB4]">
+            Showing <strong className="font-mono-num text-[#202629] dark:text-[#F5F5F2]">{liveFlexSpaces.length}</strong> verified flex workspace{liveFlexSpaces.length === 1 ? '' : 's'}
+          </span>
+          {(typeFilter !== 'All' || locationFilter !== 'All' || searchQuery.trim() !== '' || seatsNeeded > 1) && (
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter('All');
+                setLocationFilter('All');
+                setSearchQuery('');
+                setSeatsNeeded(1);
+              }}
+              className={`min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] font-semibold text-[#B84514] dark:text-[#F48A5D] hover:border-[#E96932] ${FOCUS_RING}`}
+            >
+              Reset Flex Filters
+            </button>
+          )}
         </div>
       </section>
 
