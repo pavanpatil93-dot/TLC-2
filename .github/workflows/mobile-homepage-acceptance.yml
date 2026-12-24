@@ -1,5 +1,7 @@
 name: TLC mobile homepage acceptance
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'src/screens/DashboardScreen.tsx'
