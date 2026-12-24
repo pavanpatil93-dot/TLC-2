@@ -137,7 +137,7 @@ class UploadAcceptance(unittest.TestCase):
         # New browser process and context, with no browser storage carried over.
         browser,page=self.open_browser()
         try:
-            page.get_by_role('button',name='Review & Photo Audit',exact=False).click()
+            page.get_by_role('button',name='Review & Audit',exact=False).click()
             page.get_by_text('DEV03 Disposable Building',exact=True).wait_for()
             page.get_by_role('button',name='Resume draft',exact=True).click()
             self.assertEqual(page.get_by_label('Search or enter project name').input_value(),'DEV03 Disposable Building')
