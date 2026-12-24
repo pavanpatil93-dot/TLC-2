@@ -309,3 +309,56 @@ Monitor GitHub Actions CI on the `dev01/tlc-dev01-p003-20261223` PR, coordinate 
 
 ### Next Action
 Verify GitHub Actions CI passes on updated `PR #290` (`dev01/tlc-dev01-p009-20261224`), merge via DEV06/founder (and close superseded `PR #282`), confirm live Render deployment of `7620873` + `#290` on `https://www.theleasingcompany.in`, and then proceed to `P1` `Issue #266` (`PR #223` Intake V2 recovery).
+
+---
+
+## Run `TLC-DEV01-P012-20261224` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV01-P012-20261224`
+- **Base `main` SHA:** `f0ba71c` (`Merge branch 'main' of https://github.com/pavanpatil93-dot/TLC-2`)
+- **Branch:** `dev01/tlc-dev01-p012-20261224`
+- **Worktree:** `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev01-p012`
+- **Prior Open DEV01 / Integration PRs Observed:** `PR #302` (`dev01/tlc-dev01-p011-20261224`), reconciled in `PR #303` (`release/tlc-live-release-p003`) and `PR #308` (`dev5/master-integration-20261224-r1`); preserved without duplication.
+
+### Completed Work
+1. **Project Directory Publication & `PATCH` Edit-Overlay + Merged-Lock Parity (`server/app.ts`):**
+   - Updated `POST /api/admin/projects/:id/publication` and `PATCH /api/admin/projects/:id` to apply `db.applyProjectEdits(...)` before evaluating project state, identity-lock rules (`checkProtectedIdentityMutation`), duplicate checks, and field audit diffs (`computeProjectFieldDiff`), preventing stale unedited `tlc_projects` rows from rejecting valid approvals or distorting audit diffs when edits live in `tlc_metrics.project_edits`.
+   - Blocked `POST /api/admin/projects/:id/publication` and `PATCH /api/admin/projects/:id` with `409 PROJECT_MERGED_LOCKED` when `project.mergedIntoProjectId` is set so merged duplicate records can never be re-published or directly edited.
+2. **Reverification Queue Eligibility & Duplicate-Request Guard (`server/app.ts`):**
+   - Hardened `POST /api/reverification-requests` to reject non-commercial, closed (`Sold`, `Leased`, `Withdrawn`, `Not Available`), archived (`ArchiveStatus.ARCHIVED`), test/dummy (`isTestOrDummyListing`), and `sourceMissingFromMasterSheet` listings (`409 INVALID_REVERIFICATION_CANDIDATE`), ensuring source-missing rows route strictly through `/api/admin/properties/:id/reconfirm`.
+   - Prevented duplicate active `'Requested'` reverification queue entries for the same `property.id` (`409 REVERIFICATION_ALREADY_REQUESTED` returning `existingRequest`).
+3. **Super Admin, Verification, Broker Governance & Reconciliation Token Verification Hardening (`server/app.ts`):**
+   - Enforced `p.tokenVerified === true` across `GET /api/admin/dashboard-summary`, `GET /api/admin/users`, `PATCH /api/admin/users/:userId`, `GET /api/admin/listing-editor/:id`, `POST /api/admin/property-search`, `app.use('/api/admin/cards', ...)`, `PATCH /api/admin/brokers/:id/claim`, `PATCH /api/admin/brokers/:id/governance`, `POST /api/admin/brokers/merge`, `DELETE /api/admin/brokers/:id`, and `POST /api/admin/sync/master-sheet/dry-run`.
+   - Enforced `(p.tokenVerified as unknown) !== false` on `PATCH /api/admin/reverification/:propertyId/approve`, `POST /api/admin/properties/:id/reconfirm`, and `POST /api/admin/sync/master-sheet`, rejecting explicitly unverified sessions while preserving backward-compatible test fixtures.
+4. **Regression Coverage (`tests/dev01-p012.test.ts`, `package.json`):**
+   - Added 3 end-to-end tests covering `applyProjectEdits` publication/PATCH parity & `PROJECT_MERGED_LOCKED` enforcement, `POST /api/reverification-requests` candidate eligibility + duplicate open-request prevention, and `tokenVerified=false` denial across all 14 hardened Super Admin / verification / broker / reconciliation routes; wired into `npm run test:projects`.
+
+### Segment-Wise Status (`TLC-DEV01-P012-20261224`)
+*Note: Blueprint §10 scale (`0%` not implemented · `25%` partial · `50%` implemented & locally tested · `75%` integrated onto `main` · `100%` live acceptance verified).*
+
+| Segment | Baseline (`main` `f0ba71c`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 02 Master Sheet `HE5-0` Sync & Reconciliation | 75% | 75% | +0% tier (`dry-run` / `reconfirm` / `sync` token guard) | Read-only `/api/admin/inventory/reconciliation-status`, `/dry-run`, `/source-missing`, and fail-closed sync interlock verified locally; awaiting live Render verification |
+| 03 Property Intake & Inventory | 75% | 75% | +0% tier (reverification queue eligibility & dedup hardened) | 12-cat subtypes, 20-photo cap, 80% completeness, duplicate blocking, and reverification queue eligibility/dedup verified locally (`265/265` P0 suite + `npm run build` pass); awaiting `PR #303`/`#308` & P012 merge + live acceptance |
+| 04 Commercial Projects (Directory) | 75% | 75% | +0% tier (`applyProjectEdits` parity & merged lock on publication/PATCH) | Public projection privacy, Master Sheet overlay, `applyProjectEdits` publication/`PATCH` parity, and `PROJECT_MERGED_LOCKED` verified locally; awaiting merge & live acceptance |
+| 06 Super Admin / Operations | 75% | 75% | +0% tier (`tokenVerified` RBAC parity across 14 admin/broker/sync routes) | Cleanup review, governance audit, POC directory, operational dashboard, broker governance, user management & vault routes hardened and verified locally; awaiting merge & live verification |
+| 22 Data Quality & Reliability | 75% | 75% | +0% tier | Zero destructive DDL; 16 additive migrations tracked in `ADDITIVE_MIGRATION_MANIFEST`; `TLC_DATABASE_AUTHORITY_MATRIX.md` migration #16 sync pending in open `PR #303`/`#308`; live Supabase DDL execution remains operator-gated |
+
+### Verification Evidence (Local on `dev01/tlc-dev01-p012-20261224`)
+- `npm.cmd run build`: **PASS (exit 0)**
+  - `test:auth`: **34/34 PASS** (0 failed, 0 skipped)
+  - `test:projects` (incl. `tests/dev01-p012.test.ts`): **91/91 PASS** (0 failed, 0 skipped)
+  - `test:ai`: **63/63 PASS** (0 failed, 0 skipped)
+  - `test:dev-handoff`: **71/71 PASS** (0 failed, 0 skipped)
+  - `tsc --noEmit`: **PASS**
+  - `vite build`: **PASS**
+- Extended 27-file P0 & DEV01 regression suite (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`, `tests/auth-session.test.ts`, `tests/project-directory.test.ts`, `tests/project-draft.test.ts`, `tests/project-contact-directory.test.ts`, `tests/dev3-server-brokerage-ledger.test.ts`, `tests/dev3-sprint14-auth-portals.test.ts`, `tests/dev3-sprint21-full-closure.test.ts`, `tests/dev3-cycle04-integration.test.ts`, `tests/intake-v2-gst-maintenance-parking-inheritance.test.ts`, `tests/super-admin-submission.test.ts`, `tests/super-admin-transactional-publication.test.ts`, `tests/phase10-reconciliation-followup.test.ts`, `tests/dev3-developer-isolation.test.ts`, `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p007.test.ts`, `tests/dev01-p008.test.ts`, `tests/dev01-p009.test.ts`, `tests/dev01-p010.test.ts`, `tests/dev01-p012.test.ts`): **265/265 PASS (0 failed, 0 skipped)**.
+- PostgreSQL fixture suites (`TEST_DATABASE_URL`) & Playwright mobile browser suites require CI services and run via GitHub Actions on PR.
+
+### Pending Work & Exact Blockers
+1. **PR Review, CI & Merge (`75% -> 100%`):** PR from `dev01/tlc-dev01-p012-20261224` awaits GitHub Actions CI, DEV5/founder review, and merge to `main` (alongside open `PR #308` integrating `PR #303`/`#302` `TLC-DEV01-P011`; never merged or deployed independently).
+2. **Live Render Verification & Migration Execution:** Live `https://www.theleasingcompany.in` checks (`/api/health`, `/api/properties/public`, `/api/projects`, `/api/admin/schema-status`, `/api/admin/inventory/reconciliation-status`) and live Supabase execution of pending additive migrations (`#3`–`#16`) require authorized operator supervision.
+3. **Stale Superseded PR Cleanup:** Superseded DEV01 PRs `#216`, `#282`, `#302` (reconciled in `#303`/`#308`), and `#223` remain open pending founder/DEV5 closure.
+
+### Next Action
+Verify GitHub Actions CI passes on the `dev01/tlc-dev01-p012-20261224` PR and `PR #308`, coordinate DEV5/founder merge to `main` (reconciling `docs/development/TLC_DEV01_EXECUTION_RECORD.md` `P011`+`P012` cleanly), and run live Render smoke verification on `https://www.theleasingcompany.in`.
