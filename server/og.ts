@@ -1,12 +1,18 @@
 import fs from 'node:fs';
-import {isPrivateProjectDraft} from './projectDraft.js';
+import { isPrivateProjectDraft } from './projectDraft.js';
 import path from 'node:path';
 import { Request } from 'express';
 import { DirectoryProject, PropertyItem, PropertyMediaItem } from '../src/types/tlc.js';
 import { formatIndianCurrency, formatNumber, isRentalTab, primaryAmountForProperty } from '../src/utils/calculations.js';
 import { isPricePrivate } from '../src/utils/publicPrice.js';
 import { sanitizePublicDeveloperName } from '../src/utils/projectDirectoryClassifier.js';
-import { matchProjectForProperty, resolvePropertyMedia } from '../src/utils/projectMedia.js';
+import { resolvePropertyMedia } from '../src/utils/projectMedia.js';
+import {
+  buildPropertySeoSlug,
+  extractPropertyCodeCandidates,
+  findPropertyInListBySlugOrCode,
+  slugifySeoToken,
+} from '../src/utils/seoUrls.js';
 import { ServerRuntimeConfig } from './config.js';
 import { TlcDataRepository } from './db.js';
 import { MasterSheetService } from './masterSheet.js';
@@ -14,6 +20,8 @@ import { isVerifiedPublicAvailable, isApprovedPropertyMedia, projectPublicProper
 import { databaseProjectAuthorityEnabled } from './databasePublication.js';
 import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { isProjectSeoEligible, resolveProjectBySlugOrId, scrubPublicPlaceholder } from './seo/projectSlugs.js';
+import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
+import { buildLocalSeoPageData } from './seo/localSeoPages.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -27,11 +35,50 @@ export interface OgPageMetadata {
 }
 
 export function slugifyText(input: string): string {
-  return String(input || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 96);
+  return slugifySeoToken(input, 96);
+}
+
+/**
+ * Resolves a property record from `db` given either:
+ * - A descriptive SEO slug (`gera-imperium-alpha-office-for-lease-kharadi-tlc123`)
+ * - A legacy propertyCode (`tlc123`, `CLI-0068`, `TLC-KH-01`)
+ * - An internal property ID
+ */
+export async function resolvePropertyBySlugOrId(
+  db: Pick<TlcDataRepository, 'isConfigured' | 'getPropertyByIdOrCode'> & Partial<Pick<TlcDataRepository, 'listProperties'>>,
+  rawSlugOrId: string
+): Promise<PropertyItem | null> {
+  if (typeof db.isConfigured === 'function' && !db.isConfigured()) return null;
+  const decoded = decodeURIComponent(String(rawSlugOrId || '')).trim();
+  if (!decoded) return null;
+  const lower = decoded.toLowerCase();
+  const fullSlug = slugifySeoToken(lower, 180);
+
+  if (typeof db.getPropertyByIdOrCode === 'function') {
+    const candidates = extractPropertyCodeCandidates(decoded);
+    for (const candidate of candidates) {
+      const found = await db.getPropertyByIdOrCode(candidate).catch(() => null);
+      if (!found) continue;
+      const foundCodeSlug = slugifySeoToken(found.propertyCode || found.id, 64);
+      const foundIdLower = String(found.id || '').trim().toLowerCase();
+      const foundCodeLower = String(found.propertyCode || '').trim().toLowerCase();
+      if (
+        candidate === lower ||
+        foundIdLower === lower ||
+        foundCodeLower === lower ||
+        (foundCodeSlug && (fullSlug === foundCodeSlug || fullSlug.endsWith(`-${foundCodeSlug}`)))
+      ) {
+        return found;
+      }
+    }
+  }
+
+  if (typeof db.listProperties === 'function') {
+    const all = await db.listProperties().catch(() => [] as PropertyItem[]);
+    return findPropertyInListBySlugOrCode(all, decoded);
+  }
+
+  return null;
 }
 
 export function isSafePublicImageUrl(rawUrl: string): boolean {
@@ -127,29 +174,23 @@ export function findProjectBySlugOrId(
   projects: DirectoryProject[],
   identifier: string
 ): DirectoryProject | null {
-  projects = projects.filter((p) => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+  const visible = projects.filter(
+    (p) => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any)
+  );
+  const resolved = resolveProjectBySlugOrId(visible, identifier);
+  if (resolved) return resolved.project;
+
   const clean = decodeURIComponent(String(identifier || '')).trim().toLowerCase();
   if (!clean) return null;
 
-  const byId = projects.find((p) => p.id.toLowerCase() === clean);
-  if (byId) return byId;
-
-  const byStoredCanonicalSlug = projects.find(
-    (p) => typeof p.canonicalSlug === 'string' && p.canonicalSlug.trim().toLowerCase() === clean
-  );
-  if (byStoredCanonicalSlug) return byStoredCanonicalSlug;
-
-  const byExactSlug = projects.find(
+  const byExactSlug = visible.find(
     (p) => `${slugifyText(p.officialName)}-${slugifyText(p.locality)}` === clean
   );
   if (byExactSlug) return byExactSlug;
 
-  const byNameSlug = projects.find((p) => slugifyText(p.officialName) === clean);
-  if (byNameSlug) return byNameSlug;
-
   const strippedPrj = clean.replace(/^prj-/, '');
   return (
-    projects.find(
+    visible.find(
       (p) =>
         p.id.toLowerCase().replace(/^prj-/, '') === strippedPrj ||
         slugifyText(p.officialName) === strippedPrj
@@ -281,23 +322,32 @@ export async function resolveBinaryCoverImage(
     let chosenUrl: string | undefined;
 
     if (kind === 'property') {
-      const prop = await db.getPropertyByIdOrCode(decodeURIComponent(identifier));
+      const prop = await resolvePropertyBySlugOrId(db, identifier);
       if (prop && isVerifiedPublicAvailable(prop)) {
-        const resolved = resolvePropertyMedia({...prop,images:[],mediaItems:(prop.mediaItems??[]).filter(m=>isApprovedPropertyMedia(prop,m))}, approvedCentral, projects, false);
+        const resolved = resolvePropertyMedia(
+          {
+            ...prop,
+            images: [],
+            mediaItems: (prop.mediaItems ?? []).filter((m) => isApprovedPropertyMedia(prop, m)),
+          },
+          approvedCentral,
+          projects,
+          false
+        );
         chosenUrl = resolved.whatsappThumbnail?.url || resolved.coverPhoto?.url;
       }
     } else {
       const prj = findProjectBySlugOrId(projects, identifier);
       if (prj) {
-        const projectMatches = approvedCentral.filter(m =>
-          m.scope==='PROJECT' && m.projectId===prj.id && !m.propertyId && !m.propertyCode);
+        const projectMatches = approvedCentral.filter(
+          (m) => m.scope === 'PROJECT' && m.projectId === prj.id && !m.propertyId && !m.propertyCode
+        );
         const coverFirst = [...projectMatches].sort((a, b) => {
           if (a.isProjectCover && !b.isProjectCover) return -1;
           if (!a.isProjectCover && b.isProjectCover) return 1;
           return (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
         });
         chosenUrl = coverFirst[0]?.url;
-
       }
     }
 
@@ -346,41 +396,61 @@ export async function resolveBinaryCoverImage(
 
 export async function buildOgMetadataForRoutePath(
   pathname: string,
-  req: Request,
-  config: ServerRuntimeConfig,
+  _req: Request,
+  _config: ServerRuntimeConfig,
   db: TlcDataRepository,
   masterSheet: MasterSheetService
 ): Promise<OgPageMetadata | null> {
   const origin = 'https://www.theleasingcompany.in';
-  const propMatch = pathname.match(/^\/properties\/([^/?#]+)\/?$/i);
+  const propMatch = pathname.match(/^\/propert(?:y|ies)\/([^/?#]+)\/?$/i);
   if (propMatch && propMatch[1]) {
-    const codeOrId = decodeURIComponent(propMatch[1]).trim();
-    const canonicalUrl = `${origin}/properties/${encodeURIComponent(codeOrId)}`;
-    const imageUrl = `${origin}/api/og/image/property/${encodeURIComponent(codeOrId)}`;
+    const rawSlug = decodeURIComponent(propMatch[1]).trim();
+    const fallbackSlug = slugifySeoToken(rawSlug, 180) || rawSlug.toLowerCase();
+    const fallbackCanonicalUrl = `${origin}/property/${encodeURIComponent(fallbackSlug)}`;
+    const fallbackImageUrl = `${origin}/api/og/image/property/${encodeURIComponent(fallbackSlug)}`;
 
     try {
-      const prop: PropertyItem | null = db.isConfigured()
-        ? await db.getPropertyByIdOrCode(codeOrId).catch(() => null)
-        : null;
+      const prop: PropertyItem | null = await resolvePropertyBySlugOrId(db, rawSlug);
       if (prop && isVerifiedPublicAvailable(prop)) {
-        const pricePrivate = isPricePrivate(prop);
-        const isRental = isRentalTab(prop.tab);
-        const amount = primaryAmountForProperty(projectPublicProperty(prop));
+        const safeProp = projectPublicProperty(prop);
+        const pricePrivate = isPricePrivate(safeProp);
+        const isRental = isRentalTab(safeProp.tab);
+        const amount = primaryAmountForProperty(safeProp);
         const priceLabel = !pricePrivate && amount > 0 ? formatIndianCurrency(amount, isRental) : 'Price on Request';
-        const areaText = prop.carpetAreaSqFt > 0 ? `${formatNumber(prop.carpetAreaSqFt)} sq.ft Carpet` : '';
-        const title = scrubPublicSeoText(`${prop.projectName} · ${prop.propertyType || prop.tab} (${prop.propertyCode}) | The Leasing Company`);
-        const desc = scrubPublicSeoText([
-          `${prop.location}, Pune`,
-          prop.transactionType,
-          areaText,
-          prop.furnishing,
-          priceLabel,
-          prop.verificationStatus === 'Verified' ? 'TLC Verified Listing' : 'Availability subject to confirmation',
-        ]
-          .filter(Boolean)
-          .join(' · '));
-        const publicCode = encodeURIComponent((prop.propertyCode || prop.id).trim().toLowerCase());
-        const canonicalPropUrl = `${origin}/properties/${publicCode}`;
+        const builtUpText =
+          safeProp.builtUpAreaSqFt != null && safeProp.builtUpAreaSqFt > 0
+            ? `${formatNumber(safeProp.builtUpAreaSqFt)} sq.ft Built-up`
+            : '';
+        const carpetText = safeProp.carpetAreaSqFt > 0 ? `${formatNumber(safeProp.carpetAreaSqFt)} sq.ft Carpet` : '';
+        const areaText = builtUpText || carpetText;
+
+        const cleanProject = scrubPublicPlaceholder(safeProp.projectName);
+        const cleanType = scrubPublicPlaceholder(safeProp.propertyType || safeProp.tab) || 'Commercial Space';
+        const cleanTx = scrubPublicPlaceholder(safeProp.transactionType) || (isRental ? 'Lease' : 'Sale');
+        const cleanLoc = scrubPublicPlaceholder(safeProp.location) || 'Pune';
+        const isPreLeased = safeProp.tab === 'Pre - Leased' || /pre[\s-]*leased/i.test(cleanTx);
+        const txHeading = isPreLeased ? `Pre-Leased ${cleanType}` : `${cleanType} for ${cleanTx}`;
+        const leadName = cleanProject ? `${cleanProject} — ${txHeading}` : txHeading;
+
+        const title = scrubPublicSeoText(
+          `${leadName} in ${cleanLoc}, Pune (${safeProp.propertyCode}) | The Leasing Company`
+        );
+        const desc = scrubPublicSeoText(
+          [
+            cleanProject,
+            txHeading,
+            `${cleanLoc}, Pune`,
+            areaText,
+            scrubPublicPlaceholder(safeProp.furnishing),
+            priceLabel,
+            safeProp.verificationStatus === 'Verified' ? 'TLC Verified Listing' : 'Availability subject to confirmation',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        );
+        const canonicalSlug = buildPropertySeoSlug(safeProp);
+        const publicCode = encodeURIComponent((safeProp.propertyCode || safeProp.id).trim().toLowerCase());
+        const canonicalPropUrl = `${origin}/property/${encodeURIComponent(canonicalSlug)}`;
         const propImageUrl = `${origin}/api/og/image/property/${publicCode}`;
         return {
           title,
@@ -397,7 +467,7 @@ export async function buildOgMetadataForRoutePath(
             image: propImageUrl,
             address: {
               '@type': 'PostalAddress',
-              addressLocality: scrubPublicSeoText(prop.location),
+              addressLocality: scrubPublicSeoText(cleanLoc),
               addressRegion: 'Maharashtra',
               addressCountry: 'IN',
             },
@@ -419,10 +489,10 @@ export async function buildOgMetadataForRoutePath(
     }
 
     return {
-      title: `Property (${codeOrId.toUpperCase()}) | The Leasing Company Pune`,
+      title: `Commercial Property | The Leasing Company Pune`,
       description: 'Explore verified commercial properties in Pune by The Leasing Company (TLC).',
-      imageUrl,
-      canonicalUrl,
+      imageUrl: fallbackImageUrl,
+      canonicalUrl: fallbackCanonicalUrl,
       noIndex: true,
       type: 'website',
     };
@@ -431,8 +501,9 @@ export async function buildOgMetadataForRoutePath(
   const projMatch = pathname.match(/^\/projects\/([^/?#]+)\/?$/i);
   if (projMatch && projMatch[1]) {
     const slugOrId = decodeURIComponent(projMatch[1]).trim();
-    const canonicalUrl = `${origin}/projects/${encodeURIComponent(slugOrId)}`;
-    const imageUrl = `${origin}/api/og/image/project/${encodeURIComponent(slugOrId)}`;
+    const fallbackSlug = slugifySeoToken(slugOrId, 96) || slugOrId.toLowerCase();
+    const canonicalUrl = `${origin}/projects/${encodeURIComponent(fallbackSlug)}`;
+    const imageUrl = `${origin}/api/og/image/project/${encodeURIComponent(fallbackSlug)}`;
 
     try {
       let projects = db.isConfigured() ? await db.listProjects().catch(() => []) : [];
@@ -440,14 +511,17 @@ export async function buildOgMetadataForRoutePath(
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) projects = live.projects;
       }
+      if (db.isConfigured() && typeof (db as Partial<TlcDataRepository>).applyProjectEdits === 'function') {
+        projects = await db.applyProjectEdits(projects).catch(() => projects);
+      }
       const publicProjects = projects.filter(
         (p) => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as Parameters<typeof isProjectPubliclyVisible>[0]),
       );
       const resolved = resolveProjectBySlugOrId(publicProjects, slugOrId);
       if (resolved) {
         const prj = resolved.project;
-        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
-        const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
+        const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(resolved.canonicalSlug)}`;
+        const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(resolved.canonicalSlug)}`;
         const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
         const cleanName = scrubPublicPlaceholder(prj.officialName);
         const cleanLoc = scrubPublicPlaceholder(prj.locality);
@@ -455,8 +529,16 @@ export async function buildOgMetadataForRoutePath(
         const cleanArea = scrubPublicPlaceholder(prj.areaRange);
         const cleanPrice = scrubPublicPlaceholder(prj.priceRange);
         const eligible = isProjectSeoEligible(prj);
-        const projTitle = scrubPublicSeoText(`${cleanName} (${cleanLoc}, Pune) | The Leasing Company`);
-        const projDesc = scrubPublicSeoText([cleanName, publicDeveloper, cleanLoc, 'Pune', cleanStatus, cleanArea, cleanPrice].filter(Boolean).join(' · '));
+        const projTitle = scrubPublicSeoText(
+          cleanLoc
+            ? `${cleanName} — Commercial Properties in ${cleanLoc}, Pune | The Leasing Company`
+            : `${cleanName} | The Leasing Company Pune`
+        );
+        const projDesc = scrubPublicSeoText(
+          [cleanName, publicDeveloper, cleanLoc, 'Pune', cleanStatus, cleanArea, cleanPrice]
+            .filter(Boolean)
+            .join(' · ')
+        );
         return {
           title: projTitle,
           description: projDesc,
@@ -507,6 +589,39 @@ export async function buildOgMetadataForRoutePath(
   }
 
   const normalizedPath = String(pathname || '/').split('?')[0].split('#')[0];
+
+  // Directory SEO routes (e.g. /office-for-lease/kharadi, /pre-leased-properties/pune)
+  const dirRoute = parseCommercialSeoRoute(normalizedPath);
+  if (dirRoute.valid) {
+    try {
+      const [properties, projects] = db.isConfigured()
+        ? await Promise.all([
+            typeof db.listProperties === 'function' ? db.listProperties().catch(() => []) : Promise.resolve([]),
+            typeof db.listProjects === 'function' ? db.listProjects().catch(() => []) : Promise.resolve([]),
+          ])
+        : [[], []];
+      const data = buildLocalSeoPageData(dirRoute, properties, projects);
+      return {
+        title: data.title,
+        description: data.description,
+        imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
+        canonicalUrl: data.canonicalUrl,
+        type: 'website',
+        noIndex: !data.indexable,
+        robots: data.robots,
+        structuredData: data.structuredData,
+      };
+    } catch {
+      return {
+        title: 'Commercial Properties in Pune | The Leasing Company',
+        description: 'Explore verified offices, showrooms, retail shops, and pre-leased properties across Pune.',
+        imageUrl: `${origin}/assets/aistudio/6959.png_f92cc478.png`,
+        canonicalUrl: `${origin}${dirRoute.canonicalPath}`,
+        type: 'website',
+      };
+    }
+  }
+
   const isIndexablePublicShell = /^\/(?:properties|projects|shorts)?\/?$/i.test(normalizedPath);
   if (isIndexablePublicShell) {
     return null;

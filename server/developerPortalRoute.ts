@@ -41,16 +41,61 @@ export interface DeveloperProjectContactsRecord {
 }
 
 export type DeveloperClaimType = 'Claim' | 'Correction';
-export type DeveloperClaimStatus = 'Submitted' | 'Under Review' | 'Approved' | 'Needs Correction';
+export type DeveloperClaimStatus =
+  | 'Submitted'
+  | 'Under Review'
+  | 'Documents Requested'
+  | 'Needs Correction'
+  | 'Approved'
+  | 'Rejected';
+
+export interface DeveloperClaimVerificationDocument {
+  label: string;
+  url?: string;
+  ref?: string;
+  type?: string;
+  uploadedAt?: string;
+}
+
+export type DeveloperClaimAuditAction =
+  | 'submitted'
+  | 'under_review'
+  | 'documents_requested'
+  | 'approved'
+  | 'project_associated'
+  | 'rejected';
+
+export interface DeveloperClaimAuditEntry {
+  id: string;
+  action: DeveloperClaimAuditAction;
+  actorId: string;
+  actorName?: string;
+  actorRole: string;
+  fromStatus?: DeveloperClaimStatus;
+  toStatus: DeveloperClaimStatus;
+  note?: string;
+  at: string;
+}
 
 export interface DeveloperProjectClaim {
   id: string;
   projectId: string;
   projectName: string;
   developerId: string;
+  developerName?: string;
+  developerCompany?: string;
+  developerEmail?: string;
+  developerPhone?: string;
+  developerRera?: string;
   type: DeveloperClaimType;
   status: DeveloperClaimStatus;
   note: string;
+  verificationDocuments?: DeveloperClaimVerificationDocument[];
+  adminNote?: string;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  auditHistory?: DeveloperClaimAuditEntry[];
   createdAt: string;
   updatedAt: string;
 }
@@ -82,7 +127,10 @@ export interface DeveloperPortalStore {
     | { ok: false; code: 'CONFLICT' | 'SOLD_OUT_TLC_ROUTING'; message: string }
   >;
   listClaims(developerId: string): Promise<DeveloperProjectClaim[]>;
+  listAllClaims?: () => Promise<DeveloperProjectClaim[]>;
+  getClaimById?: (claimId: string) => Promise<DeveloperProjectClaim | null>;
   createClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim>;
+  updateClaim?: (claim: DeveloperProjectClaim) => Promise<DeveloperProjectClaim>;
   listReconfirmations?: () => Promise<DeveloperProjectReconfirmation[]>;
   saveReconfirmation?: (record: DeveloperProjectReconfirmation) => Promise<DeveloperProjectReconfirmation>;
   listCpOffers?: () => Promise<DeveloperCpBrokerageOffer[]>;
@@ -183,9 +231,29 @@ export function createInMemoryDeveloperPortalStore(): DeveloperPortalStore {
       return structuredClone(claimsList.filter((c) => c.developerId === developerId));
     },
 
+    async listAllClaims(): Promise<DeveloperProjectClaim[]> {
+      return structuredClone([...claimsList].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    },
+
+    async getClaimById(claimId: string): Promise<DeveloperProjectClaim | null> {
+      const found = claimsList.find((c) => c.id === claimId);
+      return found ? structuredClone(found) : null;
+    },
+
     async createClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim> {
       const copy = structuredClone(claim);
       claimsList.unshift(copy);
+      return structuredClone(copy);
+    },
+
+    async updateClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim> {
+      const idx = claimsList.findIndex((c) => c.id === claim.id);
+      const copy = structuredClone(claim);
+      if (idx >= 0) {
+        claimsList[idx] = copy;
+      } else {
+        claimsList.unshift(copy);
+      }
       return structuredClone(copy);
     },
 
@@ -260,6 +328,37 @@ export interface VerifiedBrokerContext {
   reraNumber?: string;
 }
 
+function sanitizeVerificationDocuments(raw: unknown): DeveloperClaimVerificationDocument[] {
+  if (!Array.isArray(raw)) return [];
+  const result: DeveloperClaimVerificationDocument[] = [];
+  for (let i = 0; i < Math.min(raw.length, 10); i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const label = typeof rec.label === 'string' ? rec.label.trim().slice(0, 140) : '';
+    const ref = typeof rec.ref === 'string' ? rec.ref.trim().slice(0, 180) : '';
+    const type = typeof rec.type === 'string' ? rec.type.trim().slice(0, 80) : '';
+    const rawUrl = typeof rec.url === 'string' ? rec.url.trim().slice(0, 500) : '';
+    const safeUrl =
+      rawUrl && (rawUrl.startsWith('https://') || rawUrl.startsWith('http://') || rawUrl.startsWith('/'))
+        ? rawUrl
+        : undefined;
+    if (!label && !safeUrl && !ref) continue;
+    result.push({
+      label: label || ref || 'Verification Document',
+      ...(safeUrl ? { url: safeUrl } : {}),
+      ...(ref ? { ref } : {}),
+      ...(type ? { type } : {}),
+      uploadedAt: typeof rec.uploadedAt === 'string' ? rec.uploadedAt : new Date().toISOString(),
+    });
+  }
+  return result;
+}
+
+export function isPendingClaimStatus(status: DeveloperClaimStatus): boolean {
+  return status === 'Submitted' || status === 'Under Review';
+}
+
 export function createDeveloperPortalRouter(deps: {
   store: DeveloperPortalStore;
   getPrincipal: (req: Request) => DeveloperPortalPrincipal | null;
@@ -269,8 +368,42 @@ export function createDeveloperPortalRouter(deps: {
   getDeveloperProfileSnapshot?: (
     userId: string,
   ) => Promise<{ name?: string; company?: string; phone?: string; email?: string; reraNumber?: string } | null>;
+  associateProjectWithDeveloper?: (args: {
+    projectId: string;
+    developerAccountId: string;
+    claimId: string;
+    actor: DeveloperPortalPrincipal;
+    note?: string;
+  }) => Promise<{ ok: true; authorizedAccountIds?: string[]; developerId?: string } | { ok: false; status: number; message: string }>;
+  createDeveloperProjectDraft?: (args: {
+    actor: DeveloperPortalPrincipal;
+    body: Record<string, unknown>;
+  }) => Promise<{ ok: true; project: Record<string, unknown> } | { ok: false; status: number; message: string }>;
+  recordAuditLog?: (entry: {
+    actorId: string;
+    actorEmail: string;
+    actorRole: string;
+    action: string;
+    resourceType: string;
+    resourceId: string;
+    metadata?: Record<string, unknown>;
+  }) => Promise<void>;
 }) {
   const router = Router();
+
+  function requireSuperAdmin(req: Request): DeveloperPortalPrincipal | { errorStatus: number; message: string } {
+    const p = deps.getPrincipal(req);
+    if (!p || !p.tokenVerified) {
+      return { errorStatus: 401, message: 'Authentication required.' };
+    }
+    if (p.status !== 'Active' || !p.userId?.trim()) {
+      return { errorStatus: 403, message: 'Active account required.' };
+    }
+    if (p.role !== UserRole.SUPER_ADMIN) {
+      return { errorStatus: 403, message: 'Only active Super Administrators can review project claim requests.' };
+    }
+    return p;
+  }
 
   function requireDeveloper(req: Request): DeveloperPortalPrincipal | { errorStatus: number; message: string } {
     const p = deps.getPrincipal(req);
@@ -394,6 +527,96 @@ export function createDeveloperPortalRouter(deps: {
     }
   });
 
+  // Developer: Add a new commercial project draft (assigned to developer, requires Super Admin approval to publish)
+  router.post('/projects', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireDeveloper(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    if (!deps.createDeveloperProjectDraft) {
+      res.status(503).json({ ok: false, message: 'Project creation is not configured right now.' });
+      return;
+    }
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const result = await deps.createDeveloperProjectDraft({ actor: auth, body });
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, message: result.message });
+        return;
+      }
+      const createdProject = result.project;
+      const projectId = String(createdProject.id || '').trim();
+      const projectName = String(createdProject.officialName || projectId).trim();
+      const now = new Date().toISOString();
+      const snapshot = deps.getDeveloperProfileSnapshot
+        ? await deps.getDeveloperProfileSnapshot(auth.userId).catch(() => null)
+        : null;
+      const developerName = snapshot?.name || auth.name;
+      const developerCompany = snapshot?.company || auth.company;
+      const developerEmail = snapshot?.email || auth.email;
+      const developerPhone = snapshot?.phone || auth.phone;
+      const developerRera = snapshot?.reraNumber || auth.reraNumber;
+      const claimId = `claim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const claimNote =
+        typeof body.note === 'string' && body.note.trim()
+          ? body.note.trim().slice(0, 500)
+          : `New commercial project draft submitted by ${developerName || auth.userId} for Super Admin verification and association.`;
+      const claim = await deps.store
+        .createClaim({
+          id: claimId,
+          projectId,
+          projectName,
+          developerId: auth.userId,
+          ...(developerName ? { developerName } : {}),
+          ...(developerCompany ? { developerCompany } : {}),
+          ...(developerEmail ? { developerEmail } : {}),
+          ...(developerPhone ? { developerPhone } : {}),
+          ...(developerRera ? { developerRera } : {}),
+          type: 'Claim',
+          status: 'Submitted',
+          note: claimNote,
+          verificationDocuments: sanitizeVerificationDocuments(body.verificationDocuments),
+          auditHistory: [
+            {
+              id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              action: 'submitted',
+              actorId: auth.userId,
+              ...(developerName ? { actorName: developerName } : {}),
+              actorRole: auth.role,
+              toStatus: 'Submitted',
+              note: claimNote,
+              at: now,
+            },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        })
+        .catch(() => null);
+
+      await deps.recordAuditLog?.({
+        actorId: auth.userId,
+        actorEmail: developerEmail || '',
+        actorRole: auth.role,
+        action: 'DEVELOPER_PROJECT_DRAFT_CREATED',
+        resourceType: 'project',
+        resourceId: projectId,
+        metadata: { projectName, claimId: claim?.id },
+      }).catch(() => {});
+
+      res.status(201).json({
+        ok: true,
+        data: {
+          project: createdProject,
+          ...(claim ? { claim } : {}),
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Could not submit new project draft.' });
+    }
+  });
+
   router.get('/claims', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const auth = requireDeveloper(req);
@@ -417,11 +640,18 @@ export function createDeveloperPortalRouter(deps: {
       return;
     }
     try {
-      const body = (req.body ?? {}) as { projectId?: unknown; projectName?: unknown; type?: unknown; note?: unknown };
+      const body = (req.body ?? {}) as {
+        projectId?: unknown;
+        projectName?: unknown;
+        type?: unknown;
+        note?: unknown;
+        verificationDocuments?: unknown;
+      };
       const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
       const projectName = typeof body.projectName === 'string' ? body.projectName.trim() : '';
       const type = body.type === 'Correction' ? 'Correction' : 'Claim';
       const note = typeof body.note === 'string' ? body.note.trim() : '';
+      const verificationDocuments = sanitizeVerificationDocuments(body.verificationDocuments);
 
       if (!projectId || !note) {
         res.status(400).json({ ok: false, message: 'Project ID and claim/correction details are required.' });
@@ -443,21 +673,321 @@ export function createDeveloperPortalRouter(deps: {
         });
         return;
       }
+      const snapshot = deps.getDeveloperProfileSnapshot
+        ? await deps.getDeveloperProfileSnapshot(auth.userId).catch(() => null)
+        : null;
       const now = new Date().toISOString();
+      const claimId = `claim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const developerName = snapshot?.name || auth.name;
+      const developerCompany = snapshot?.company || auth.company;
+      const developerEmail = snapshot?.email || auth.email;
+      const developerPhone = snapshot?.phone || auth.phone;
+      const developerRera = snapshot?.reraNumber || auth.reraNumber;
       const created = await deps.store.createClaim({
-        id: `claim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        id: claimId,
         projectId,
         projectName: projectName || project.officialName,
         developerId: auth.userId,
+        ...(developerName ? { developerName } : {}),
+        ...(developerCompany ? { developerCompany } : {}),
+        ...(developerEmail ? { developerEmail } : {}),
+        ...(developerPhone ? { developerPhone } : {}),
+        ...(developerRera ? { developerRera } : {}),
         type,
         status: 'Submitted',
         note,
+        verificationDocuments,
+        auditHistory: [
+          {
+            id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            action: 'submitted',
+            actorId: auth.userId,
+            ...(developerName ? { actorName: developerName } : {}),
+            actorRole: auth.role,
+            toStatus: 'Submitted',
+            note,
+            at: now,
+          },
+        ],
         createdAt: now,
         updatedAt: now,
       });
+      await deps.recordAuditLog?.({
+        actorId: auth.userId,
+        actorEmail: developerEmail || '',
+        actorRole: auth.role,
+        action: 'DEVELOPER_PROJECT_CLAIM_SUBMITTED',
+        resourceType: 'developer_project_claim',
+        resourceId: claimId,
+        metadata: {
+          projectId,
+          projectName: created.projectName,
+          claimType: type,
+          documentCount: verificationDocuments.length,
+        },
+      }).catch(() => {});
       res.status(201).json({ ok: true, data: { claim: created } });
     } catch {
       res.status(503).json({ ok: false, message: 'Could not submit developer claim.' });
+    }
+  });
+
+  // Super Admin: List all developer project claim requests with pending count and enriched developer details
+  router.get('/admin/claims', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireSuperAdmin(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const rawClaims = deps.store.listAllClaims ? await deps.store.listAllClaims() : [];
+      const snapshotCache = new Map<string, { name?: string; company?: string; phone?: string; email?: string; reraNumber?: string } | null>();
+      const claims = await Promise.all(
+        rawClaims.map(async (claim) => {
+          let snapshot: { name?: string; company?: string; phone?: string; email?: string; reraNumber?: string } | null = null;
+          if (
+            (!claim.developerName || !claim.developerEmail || !claim.developerPhone || !claim.developerCompany) &&
+            deps.getDeveloperProfileSnapshot
+          ) {
+            if (!snapshotCache.has(claim.developerId)) {
+              snapshotCache.set(
+                claim.developerId,
+                await deps.getDeveloperProfileSnapshot(claim.developerId).catch(() => null),
+              );
+            }
+            snapshot = snapshotCache.get(claim.developerId) ?? null;
+          }
+          const project = !claim.projectName ? await deps.getProjectById(claim.projectId).catch(() => null) : null;
+          return {
+            ...claim,
+            projectName: claim.projectName || project?.officialName || claim.projectId,
+            developerName: claim.developerName || snapshot?.name,
+            developerCompany: claim.developerCompany || snapshot?.company,
+            developerEmail: claim.developerEmail || snapshot?.email,
+            developerPhone: claim.developerPhone || snapshot?.phone,
+            developerRera: claim.developerRera || snapshot?.reraNumber,
+            verificationDocuments: Array.isArray(claim.verificationDocuments) ? claim.verificationDocuments : [],
+            auditHistory: Array.isArray(claim.auditHistory) && claim.auditHistory.length > 0
+              ? claim.auditHistory
+              : [
+                  {
+                    id: `audit_initial_${claim.id}`,
+                    action: 'submitted' as const,
+                    actorId: claim.developerId,
+                    actorName: claim.developerName || snapshot?.name,
+                    actorRole: UserRole.DEVELOPER,
+                    toStatus: 'Submitted' as const,
+                    note: claim.note,
+                    at: claim.createdAt,
+                  },
+                ],
+          };
+        }),
+      );
+
+      const pendingCount = claims.filter((c) => isPendingClaimStatus(c.status)).length;
+      const documentsRequestedCount = claims.filter(
+        (c) => c.status === 'Documents Requested' || c.status === 'Needs Correction',
+      ).length;
+      const approvedCount = claims.filter((c) => c.status === 'Approved').length;
+      const rejectedCount = claims.filter((c) => c.status === 'Rejected').length;
+
+      res.json({
+        ok: true,
+        data: {
+          claims,
+          pendingCount,
+          counts: {
+            all: claims.length,
+            pending: pendingCount,
+            documentsRequested: documentsRequestedCount,
+            approved: approvedCount,
+            rejected: rejectedCount,
+          },
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Project claim requests unavailable.' });
+    }
+  });
+
+  // Super Admin: Review a project claim request (approve, reject, or request documents)
+  router.post('/admin/claims/:id/review', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = requireSuperAdmin(req);
+    if ('errorStatus' in auth) {
+      res.status(auth.errorStatus).json({ ok: false, message: auth.message });
+      return;
+    }
+    try {
+      const claimId = String(req.params.id || '').trim();
+      const body = (req.body ?? {}) as { action?: unknown; note?: unknown };
+      const action = typeof body.action === 'string' ? body.action.trim() : '';
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
+
+      if (!['approve', 'reject', 'request_documents'].includes(action)) {
+        res.status(400).json({ ok: false, message: 'Invalid action. Use approve, reject, or request_documents.' });
+        return;
+      }
+      if ((action === 'reject' || action === 'request_documents') && note.length < 3) {
+        res.status(400).json({
+          ok: false,
+          message:
+            action === 'reject'
+              ? 'Please provide a rejection reason (at least 3 characters).'
+              : 'Please specify which verification documents are required (at least 3 characters).',
+        });
+        return;
+      }
+
+      if (!deps.store.getClaimById || !deps.store.updateClaim) {
+        res.status(503).json({ ok: false, message: 'Claim review store is not configured.' });
+        return;
+      }
+
+      const existing = await deps.store.getClaimById(claimId);
+      if (!existing) {
+        res.status(404).json({ ok: false, message: 'Project claim request not found.' });
+        return;
+      }
+      if (existing.status === 'Approved' || existing.status === 'Rejected') {
+        res.status(409).json({
+          ok: false,
+          code: 'CLAIM_ALREADY_DECIDED',
+          message: `This claim has already been ${existing.status.toLowerCase()}.`,
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const baseHistory: DeveloperClaimAuditEntry[] =
+        Array.isArray(existing.auditHistory) && existing.auditHistory.length > 0
+          ? [...existing.auditHistory]
+          : [
+              {
+                id: `audit_initial_${existing.id}`,
+                action: 'submitted',
+                actorId: existing.developerId,
+                ...(existing.developerName ? { actorName: existing.developerName } : {}),
+                actorRole: UserRole.DEVELOPER,
+                toStatus: 'Submitted',
+                note: existing.note,
+                at: existing.createdAt,
+              },
+            ];
+
+      let nextStatus: DeveloperClaimStatus;
+      let associatedAccountIds: string[] | undefined;
+      let auditActionName: string;
+
+      if (action === 'approve') {
+        if (deps.associateProjectWithDeveloper) {
+          const assoc = await deps.associateProjectWithDeveloper({
+            projectId: existing.projectId,
+            developerAccountId: existing.developerId,
+            claimId: existing.id,
+            actor: auth,
+            note,
+          });
+          if (!assoc.ok) {
+            res.status(assoc.status).json({ ok: false, message: assoc.message });
+            return;
+          }
+          associatedAccountIds = assoc.authorizedAccountIds;
+        }
+        nextStatus = 'Approved';
+        auditActionName = 'DEVELOPER_PROJECT_CLAIM_APPROVED';
+        baseHistory.push({
+          id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          action: 'approved',
+          actorId: auth.userId,
+          ...(auth.name ? { actorName: auth.name } : {}),
+          actorRole: auth.role,
+          fromStatus: existing.status,
+          toStatus: 'Approved',
+          ...(note ? { note } : {}),
+          at: now,
+        });
+        baseHistory.push({
+          id: `audit_${Date.now()}_assoc_${Math.random().toString(36).slice(2, 5)}`,
+          action: 'project_associated',
+          actorId: auth.userId,
+          ...(auth.name ? { actorName: auth.name } : {}),
+          actorRole: auth.role,
+          fromStatus: 'Approved',
+          toStatus: 'Approved',
+          note: `Associated project ${existing.projectName} with developer account ${existing.developerId}.`,
+          at: now,
+        });
+      } else if (action === 'reject') {
+        nextStatus = 'Rejected';
+        auditActionName = 'DEVELOPER_PROJECT_CLAIM_REJECTED';
+        baseHistory.push({
+          id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          action: 'rejected',
+          actorId: auth.userId,
+          ...(auth.name ? { actorName: auth.name } : {}),
+          actorRole: auth.role,
+          fromStatus: existing.status,
+          toStatus: 'Rejected',
+          note,
+          at: now,
+        });
+      } else {
+        nextStatus = 'Documents Requested';
+        auditActionName = 'DEVELOPER_PROJECT_CLAIM_DOCUMENTS_REQUESTED';
+        baseHistory.push({
+          id: `audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          action: 'documents_requested',
+          actorId: auth.userId,
+          ...(auth.name ? { actorName: auth.name } : {}),
+          actorRole: auth.role,
+          fromStatus: existing.status,
+          toStatus: 'Documents Requested',
+          note,
+          at: now,
+        });
+      }
+
+      const updated = await deps.store.updateClaim({
+        ...existing,
+        status: nextStatus,
+        ...(note ? { adminNote: note } : {}),
+        reviewedBy: auth.userId,
+        ...(auth.name ? { reviewedByName: auth.name } : {}),
+        reviewedAt: now,
+        auditHistory: baseHistory,
+        updatedAt: now,
+      });
+
+      await deps.recordAuditLog?.({
+        actorId: auth.userId,
+        actorEmail: auth.email || '',
+        actorRole: auth.role,
+        action: auditActionName,
+        resourceType: 'developer_project_claim',
+        resourceId: existing.id,
+        metadata: {
+          projectId: existing.projectId,
+          projectName: existing.projectName,
+          developerAccountId: existing.developerId,
+          fromStatus: existing.status,
+          toStatus: nextStatus,
+          ...(note ? { note } : {}),
+          ...(associatedAccountIds ? { authorizedAccountIds: associatedAccountIds } : {}),
+        },
+      }).catch(() => {});
+
+      res.json({
+        ok: true,
+        data: {
+          claim: updated,
+          ...(action === 'approve' ? { associatedProjectId: existing.projectId, authorizedAccountIds: associatedAccountIds } : {}),
+        },
+      });
+    } catch {
+      res.status(503).json({ ok: false, message: 'Could not update project claim request.' });
     }
   });
 

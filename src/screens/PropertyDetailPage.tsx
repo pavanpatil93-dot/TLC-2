@@ -18,6 +18,7 @@ import {
   Printer,
   ShieldAlert,
   ShieldCheck,
+  Video,
 } from 'lucide-react';
 import {
   AreaRateBasis,
@@ -43,6 +44,12 @@ import {
   sanitizePublicReraNumber,
 } from '../utils/projectDirectoryClassifier';
 import { getCanonicalPropertyUrl } from '../utils/whatsapp';
+import {
+  buildPropertySeoPath,
+  findPropertyInListBySlugOrCode,
+  resolvePrimaryPropertyCodeFromSlug,
+  scrubSeoText,
+} from '../utils/seoUrls';
 import { selectPublicDetailResponse, selectRelatedPublicProperties, publicDetailMap } from '../utils/publicDetailDiscovery';
 import { useTlcStore } from '../store/useTlcStore';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
@@ -53,6 +60,17 @@ import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail
 interface PropertyDetailPageProps {
   onShareWhatsApp: (property: PropertyItem) => void;
   onEditProperty?: (property: PropertyItem) => void;
+}
+
+function safeHttpsVideoUrl(raw?: string | null): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
@@ -118,20 +136,23 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
     const load = async () => {
       setLoading(true);
-      const res = await tlcApi.getPublicPropertyDetail(slug);
+      const lookupCode = resolvePrimaryPropertyCodeFromSlug(slug, properties);
+      const res = await tlcApi.getPublicPropertyDetail(lookupCode);
       if (!active) return;
-      const accepted=res.ok&&res.data?.property?(isStaff?res.data.property:selectPublicDetailResponse(res.data.property,slug)):null;
+      const accepted =
+        res.ok && res.data?.property
+          ? isStaff
+            ? res.data.property
+            : selectPublicDetailResponse(res.data.property, lookupCode) ??
+              selectPublicDetailResponse(res.data.property, res.data.property.propertyCode)
+          : null;
       if (accepted && res.data) {
         setFetchedProperty(accepted);
         setFetchedProject(res.data.project);
         setFetchedCentralMedia(res.data.centralMediaLibrary || []);
         setNotFoundError(null);
       } else {
-        const localMatch = properties.find(
-          (p) =>
-            p.propertyCode.toLowerCase() === slug.toLowerCase() ||
-            p.id.toLowerCase() === slug.toLowerCase()
-        );
+        const localMatch = findPropertyInListBySlugOrCode(properties, slug);
         if (localMatch && isStaff) {
           setFetchedProperty(localMatch);
           setFetchedProject(matchProjectForProperty(localMatch, projects));
@@ -152,15 +173,91 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
   }, [selectedPropertySlug, isStaff]);
 
   const property = useMemo(() => {
-    if (fetchedProperty) return isStaff?fetchedProperty:selectPublicDetailResponse(fetchedProperty,selectedPropertySlug);
+    if (fetchedProperty) {
+      if (isStaff) return fetchedProperty;
+      const lookupCode = resolvePrimaryPropertyCodeFromSlug(selectedPropertySlug || '', properties);
+      return (
+        selectPublicDetailResponse(fetchedProperty, lookupCode) ??
+        selectPublicDetailResponse(fetchedProperty, fetchedProperty.propertyCode)
+      );
+    }
     if (!selectedPropertySlug) return null;
-    const needle = selectedPropertySlug.toLowerCase();
-    const local = properties.find(
-      (p) => p.propertyCode.toLowerCase() === needle || p.id.toLowerCase() === needle
-    );
+    const local = findPropertyInListBySlugOrCode(properties, selectedPropertySlug);
     return isStaff ? local ?? null : null;
   }, [fetchedProperty, selectedPropertySlug, properties, isStaff]);
   useTraffic(property ? "property-detail" : "",isStaffSession,property?.id);
+
+  // Upgrade legacy /properties/:code or short /property/:code URL in browser bar to full descriptive SEO URL & sync client SEO metadata
+  useEffect(() => {
+    if (!property || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const canonicalPath = buildPropertySeoPath(property);
+    if (window.location.pathname !== canonicalPath) {
+      try {
+        window.history.replaceState(
+          window.history.state,
+          '',
+          `${canonicalPath}${window.location.search}${window.location.hash}`
+        );
+      } catch {
+        // Ignore restricted history contexts
+      }
+    }
+
+    const prevTitle = document.title;
+    const metaDesc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+    const ogDesc = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
+    const prevDesc = metaDesc?.getAttribute('content') || '';
+    const prevOgTitle = ogTitle?.getAttribute('content') || '';
+    const prevOgDesc = ogDesc?.getAttribute('content') || '';
+
+    const isLeaseTx = isRentalTab(property.tab);
+    const pricePrivate = isPricePrivate(property);
+    const amt = !pricePrivate ? primaryAmountForProperty(property) : 0;
+    const priceText = amt > 0 ? formatIndianCurrency(amt, isLeaseTx) : 'Price on Request';
+    const cleanProj = scrubSeoText(property.projectName);
+    const cleanType = scrubSeoText(property.propertyType || property.tab) || 'Commercial Space';
+    const cleanLoc = scrubSeoText(property.location) || 'Pune';
+    const isPreLeased = property.tab === 'Pre - Leased' || /pre[\s-]*leased/i.test(property.transactionType || '');
+    const txHeading = isPreLeased ? `Pre-Leased ${cleanType}` : `${cleanType} for ${isLeaseTx ? 'Lease' : 'Sale'}`;
+    const pageTitle = `${cleanProj ? `${cleanProj} — ${txHeading}` : txHeading} in ${cleanLoc}, Pune (${property.propertyCode}) | The Leasing Company`;
+    const areaText =
+      property.builtUpAreaSqFt != null && property.builtUpAreaSqFt > 0
+        ? `${formatNumber(property.builtUpAreaSqFt)} sq.ft Built-up`
+        : property.carpetAreaSqFt > 0
+          ? `${formatNumber(property.carpetAreaSqFt)} sq.ft Carpet`
+          : '';
+    const pageDesc = [cleanProj, txHeading, `${cleanLoc}, Pune`, areaText, scrubSeoText(property.furnishing), priceText]
+      .filter(Boolean)
+      .join(' · ');
+
+    document.title = pageTitle;
+    if (metaDesc) metaDesc.setAttribute('content', pageDesc);
+    if (ogTitle) ogTitle.setAttribute('content', pageTitle);
+    if (ogDesc) ogDesc.setAttribute('content', pageDesc);
+
+    const canonicalHref = getCanonicalPropertyUrl(property);
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    const createdCanonical = !canonicalLink;
+    const prevCanonicalHref = canonicalLink?.getAttribute('href') || '';
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.rel = 'canonical';
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.href = canonicalHref;
+
+    return () => {
+      document.title = prevTitle;
+      if (metaDesc) metaDesc.setAttribute('content', prevDesc);
+      if (ogTitle) ogTitle.setAttribute('content', prevOgTitle);
+      if (ogDesc) ogDesc.setAttribute('content', prevOgDesc);
+      if (canonicalLink) {
+        if (createdCanonical) canonicalLink.remove();
+        else if (prevCanonicalHref) canonicalLink.href = prevCanonicalHref;
+      }
+    };
+  }, [property?.id, property?.propertyCode, property?.projectName, property?.location, property?.propertyType, property?.tab]);
 
   useEffect(() => {
     let active = true;
@@ -266,6 +363,7 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
 
   const shareRefToken = myReferralToken || activeReferral?.refToken || undefined;
   const canonicalUrl = getCanonicalPropertyUrl(property, shareRefToken);
+  const videoWalkthroughUrl = safeHttpsVideoUrl(property.videoUrl);
 
   const similarProperties = isStaff?[]:selectRelatedPublicProperties(property,properties,inventoryLoadError);
   const deskLink = `https://wa.me/919766880099?text=${encodeURIComponent(`Hi TLC, I am interested in ${property.propertyCode} - ${property.projectName || property.propertyType}.\n${canonicalUrl}`)}`;
@@ -624,6 +722,36 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
             projectBuildingPhotos={resolvedMedia.projectBuildingPhotos}
             aspectClassName="aspect-[4/3] sm:aspect-[16/9]"
           />
+
+          {videoWalkthroughUrl && (
+            <section
+              aria-label="Property video walkthrough"
+              className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 print:hidden"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-lg bg-[#FFF1EB] dark:bg-[#2B201B] text-[#E96932] flex items-center justify-center shrink-0">
+                  <Video className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#202629] dark:text-[#F5F5F2]">
+                    Recorded Property Video Walkthrough
+                  </div>
+                  <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                    Opens external video reference in a new tab without auto-loading third-party embeds.
+                  </div>
+                </div>
+              </div>
+              <a
+                href={videoWalkthroughUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg border border-[#E96932] text-[#B84514] dark:text-[#F48A5D] text-xs font-semibold hover:bg-[#FFF1EB] dark:hover:bg-[#2B201B]"
+              >
+                <span>Watch Video</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+            </section>
+          )}
 
           {/* Interactive Pricing, Rate Per Sq.Ft. & Yield Breakdown */}
           <FinancialYieldBreakdown

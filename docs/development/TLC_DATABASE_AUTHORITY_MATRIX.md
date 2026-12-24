@@ -13,7 +13,7 @@ Duplicate migration reconciliation performed in `TLC-DEV01-P003-20261223`:
 - **Removed:** `supabase/migrations/20261219100000_crm_brokerage_ledger.sql` (collided on timestamp prefix `20261219100000` with `20261219100000_tlc_shorts_persistence.sql` and duplicated `20261219093000_crm_brokerage_ledger.sql`).
 - **Retained:** `supabase/migrations/20261219093000_crm_brokerage_ledger.sql` (superset DDL including `idx_tlc_crm_deal_audit_deal` and rollback notes).
 
-All 16 additive migrations now have unique timestamp prefixes and are audited read-only by `evaluateAdditiveMigrationAudit` in `GET /api/admin/schema-status`:
+All 17 additive migrations now have unique timestamp prefixes and are audited read-only by `evaluateAdditiveMigrationAudit` in `GET /api/admin/schema-status`:
 
 | Order | Migration File | Target Objects | RLS & Privileges | Notes |
 |---|---|---|---|---|
@@ -34,6 +34,7 @@ All 16 additive migrations now have unique timestamp prefixes and are audited re
 | 14 | `20261223150000_broker_collaboration_and_disputes.sql` | `public.broker_collaborations`, `public.referral_disputes` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Broker Connect collaboration & referral disputes (PR #231) |
 | 15 | `20261223201000_residential_exchange_aggregates.sql` | `public.tlc_residential_exchange_aggregates` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Residential Rental/Resale aggregate exchange (PR #278; unapplied) |
 | 16 | `20261224010000_developer_partner_hub.sql` | `public.tlc_developer_reconfirmations`, `public.tlc_developer_cp_offers`, `public.tlc_developer_cp_empanelments`, `public.tlc_developer_registration_terms` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Developer 30-day reconfirmations, CP offers, empanelments & client registration terms (PR #295) |
+| 17 | `20261224130000_project_claim_requests_workflow.sql` | `public.tlc_developer_project_claims` (extended metadata, verification docs, admin review notes & audit history) | Inherits RLS & `REVOKE ALL` from migration #10 | Super Admin Project Claim & Developer Association review workflow (PR #310) |
 
 ---
 

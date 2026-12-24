@@ -53,7 +53,10 @@ with sync_playwright() as p:
             else:
                 route.abort()
         page.route('**/*', intercept)
-        for kind, slug, title in [('properties',property_slug,'Executive WhatsApp Share'),('projects','prj-cp-0197','Executive Project WhatsApp Share')]:
+        for kind, slug, expected_share_url, title in [
+            ('properties', property_slug, r'https://www\.theleasingcompany\.in/property/gera-imperium-alpha-office-for-lease-kharadi-' + property_slug, 'Executive WhatsApp Share'),
+            ('projects', 'prj-cp-0197', r'https://www\.theleasingcompany\.in/projects/gera-imperium-alpha-kharadi', 'Executive Project WhatsApp Share'),
+        ]:
             page.goto(LOCAL+'/'+kind+'/'+slug, wait_until='domcontentloaded')
             if kind == 'properties':
                 expect(page.get_by_role('heading', name='Sign in to view property details')).to_be_visible(timeout=20000)
@@ -75,7 +78,7 @@ with sync_playwright() as p:
             modal = page.get_by_role('dialog', name=title)
             expect(modal).to_be_visible()
             msg = modal.get_by_label('Preview message')
-            expect(msg).to_have_value(__import__('re').compile('https://www.theleasingcompany.in/'+kind+'/'+slug))
+            expect(msg).to_have_value(__import__('re').compile(expected_share_url))
             send = modal.get_by_role('link', name='Send via WhatsApp')
             expect(send).to_have_attribute('href', __import__('re').compile(r'^https://wa\.me/\?text='))
             recipient = modal.get_by_label('Optional client WhatsApp number')

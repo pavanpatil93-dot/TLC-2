@@ -91,7 +91,7 @@
       ]
     },
     {
-      "source": "/((?!(?:properties|projects)(?:/[^/]+)?/?$|(?:assets|pwa|project-media)/|robots\\.txt$|sitemap\\.xml$|favicon\\.ico$|manifest\\.webmanifest$|sw\\.js$).+)",
+      "source": "/((?!(?:property|properties|projects)(?:/[^/]+)?/?$|(?:office-for-lease|office-for-sale|showroom-for-lease|showroom-for-sale|retail-shop-for-lease|retail-shop-for-sale|pre-leased-properties)/[^/]+/?$|(?:shorts|flex|services|calculators|intelligence)/?$|(?:assets|pwa|project-media)/|robots\\.txt$|sitemap\\.xml$|favicon\\.ico$|manifest\\.webmanifest$|sw\\.js$).+)",
       "headers": [
         {
           "key": "X-Robots-Tag",
@@ -118,6 +118,10 @@
       "destination": "/api/index.ts?__api_path=og/page/projects"
     },
     {
+      "source": "/property/:slug",
+      "destination": "/api/index.ts?__api_path=og/page/property/:slug"
+    },
+    {
       "source": "/properties/:slug",
       "destination": "/api/index.ts?__api_path=og/page/properties/:slug"
     },
@@ -133,7 +137,12 @@
   "redirects": [
     {
       "source": "/projects/gera-imperium-alpha",
-      "destination": "/projects/prj-cp-0197",
+      "destination": "/projects/gera-imperium-alpha-kharadi",
+      "permanent": true
+    },
+    {
+      "source": "/projects/prj-cp-0197",
+      "destination": "/projects/gera-imperium-alpha-kharadi",
       "permanent": true
     }
   ]

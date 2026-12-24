@@ -3,6 +3,7 @@ import { InventoryTab, VerificationStatus, AvailabilityStatus, type PropertyItem
 import { calculateGrossYield, formatIndianCurrencyFull, formatNumber, formatRateValue, primaryAmountForProperty } from './calculations.js';
 import { isPublicDiscoveryRow } from './publicPropertySearch.js';
 import { uniqueShortlistInventory } from './publicShortlist.js';
+import { buildPropertySeoPath } from './seoUrls.js';
 
 export const MISSING = 'Not provided';
 export const NOT_APPLICABLE = 'Not applicable';
@@ -126,7 +127,7 @@ export function comparisonShareMessage(items:readonly PropertyItem[],verifiedRef
     if(e.transaction==='Unclear')return null;
     const amount=e.transaction==='Lease'?e.askingRent:e.askingSale;
     const psf=e.transaction==='Lease'?e.leasePsf:e.salePsf;
-    const url='https://www.theleasingcompany.in/properties/'+encodeURIComponent(code)+(verifiedReferralToken?'?ref='+encodeURIComponent(verifiedReferralToken):'');
+    const url='https://www.theleasingcompany.in'+buildPropertySeoPath(p)+(verifiedReferralToken?'?ref='+encodeURIComponent(verifiedReferralToken):'');
     lines.push('',e.transaction+' | '+code.toUpperCase());
     if(positive(amount))lines.push((e.transaction==='Lease'?'Asking monthly rent: ':'Asking sale price: ')+formatIndianCurrencyFull(amount));
     if(positive(p.builtUpAreaSqFt))lines.push('Built-up area: '+formatNumber(p.builtUpAreaSqFt)+' sq.ft.');
