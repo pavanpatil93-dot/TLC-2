@@ -226,6 +226,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'compare', label: 'Compare Properties', icon: GitCompare },
               { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
               { id: 'pune-intel', label: 'Market Intelligence', icon: LineChart },
+              { id: 'settings', label: 'Profile & Settings', icon: Settings },
             ],
           },
         ];
@@ -251,6 +252,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 badge: myListings.length || undefined,
               },
               { id: 'tlc-connect', label: 'TLC Connect', icon: Users },
+              { id: 'pipeline', label: 'My Deals & Brokerage', icon: Handshake },
               {
                 id: 'enquiries',
                 label: 'Enquiries',
@@ -271,6 +273,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
               { id: 'pune-intel', label: 'Market Intelligence & Copy', icon: BarChart3 },
               { id: 'matcher', label: 'Requirement Matcher', icon: Sparkles },
+              { id: 'settings', label: 'Profile & Settings', icon: Settings },
             ],
           },
         ];
@@ -319,6 +322,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 icon: MessageSquare,
                 badge: roleEnquiryCount || undefined,
               },
+              { id: 'settings', label: 'Profile & Settings', icon: Settings },
             ],
           },
         ];
@@ -385,6 +389,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               { id: 'compare', label: 'Compare Properties', icon: GitCompare },
               { id: 'brokerage-calc', label: 'Commercial Calculators', icon: Calculator },
               { id: 'pune-intel', label: 'Market Intelligence', icon: LineChart },
+              { id: 'settings', label: 'Profile & Settings', icon: Settings },
             ],
           },
         ];
@@ -447,7 +452,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
     'pune-intel': 'Pune Micro-Markets',
     'brokerage-calc': 'Brokerage Calculator',
     'daily-ops': 'Daily Operations',
-    settings: activeAccount.role === UserRole.DEVELOPER ? 'Settings' : 'Users & Access Management',
+    settings: isAdminView
+      ? 'Users & Access Management'
+      : activeAccount.role === UserRole.DEVELOPER
+        ? 'Settings'
+        : 'Profile & Settings',
   };
 
   const quickHeaderLinks: [AppRoute, string][] = useMemo(() => {

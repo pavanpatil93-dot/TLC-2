@@ -91,8 +91,12 @@ export function canAccessRoute(role: UserRole, route: AppRoute): boolean {
     return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.DEVELOPER;
   }
 
+  if (route === 'pipeline') {
+    return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.BROKER;
+  }
+
   if (route === 'settings') {
-    return INTERNAL_STAFF_ROLES.has(role) || role === UserRole.DEVELOPER;
+    return category !== 'guest';
   }
 
   return INTERNAL_STAFF_ROLES.has(role);
