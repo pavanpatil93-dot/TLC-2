@@ -576,6 +576,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </button>
           </div>
         )}
+        <section aria-label="Client quick actions" className="grid grid-cols-2 sm:grid-cols-4 gap-2">{([{label:"My requirements",route:"matcher",Icon:Compass},{label:"Saved properties",route:"saved",Icon:Bookmark},{label:"Compare properties",route:"compare",Icon:Building2},{label:"Enquiries & visits",route:"enquiries",Icon:Calendar}] as const).map(({label,route,Icon})=><button key={route} type="button" onClick={()=>setRoute(route)} className="flex min-h-11 items-center gap-2 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2.5 py-2 text-left text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]"><Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-[#E96932]"/>{label}</button>)}</section>
         {/* Recorded activity */}
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
           {[

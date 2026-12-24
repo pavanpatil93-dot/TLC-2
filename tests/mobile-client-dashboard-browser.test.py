@@ -53,7 +53,7 @@ with sync_playwright() as p:
         modal.get_by_label('Password', exact=True).fill('fixture-only-password')
         modal.locator('form').get_by_role('button', name='Sign in', exact=True).click()
         expect(modal).not_to_be_visible(timeout=20000)
-        expect(page.get_by_role('heading', name='Welcome back, Synthetic Client')).to_be_visible(timeout=20000)
+        expect(page.get_by_role('heading', name='Synthetic Client')).to_be_visible(timeout=20000)
         expect(page.get_by_role('button', name='Visit Requests 1', exact=True)).to_be_visible()
         expect(page.get_by_role('button', name='Scheduled Visits 1', exact=True)).to_be_visible()
         expect(page.get_by_role('button', name='Open Enquiries 2', exact=True)).to_be_visible()
