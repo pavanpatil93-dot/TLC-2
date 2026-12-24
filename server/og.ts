@@ -13,6 +13,7 @@ import { MasterSheetService } from './masterSheet.js';
 import { isVerifiedPublicAvailable, isApprovedPropertyMedia, projectPublicProperty } from './projections.js';
 import { databaseProjectAuthorityEnabled } from './databasePublication.js';
 import { isProjectPubliclyVisible } from './projectCleanup.js';
+import { isProjectSeoEligible, resolveProjectBySlugOrId, scrubPublicPlaceholder } from './seo/projectSlugs.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -21,7 +22,8 @@ export interface OgPageMetadata {
   canonicalUrl: string;
   type: 'website' | 'article';
   noIndex?: boolean;
-  structuredData?: Record<string, unknown>;
+  robots?: string;
+  structuredData?: Record<string, unknown> | Record<string, unknown>[];
 }
 
 export function slugifyText(input: string): string {
@@ -190,8 +192,9 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
       ? `<script type="application/ld+json">${JSON.stringify(meta.structuredData).replace(/</g, '\\u003c')}</script>`
       : '';
 
+  const robotsContent = meta.robots || (meta.noIndex ? 'noindex' : '');
   const extraTags = [
-    meta.noIndex ? '<meta name="robots" content="noindex" />' : '',
+    robotsContent ? `<meta name="robots" content="${escapeHtmlAttr(robotsContent)}" />` : '',
     `<title>${safeTitle}</title>`,
     `<meta name="description" content="${safeDesc}" />`,
     `<meta property="og:title" content="${safeTitle}" />`,
@@ -431,33 +434,56 @@ export async function buildOgMetadataForRoutePath(
         const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
         if (live) projects = live.projects;
       }
-      const prj = findProjectBySlugOrId(projects, slugOrId);
-      if (prj) {
+      const publicProjects = projects.filter(
+        (p) => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as Parameters<typeof isProjectPubliclyVisible>[0]),
+      );
+      const resolved = resolveProjectBySlugOrId(publicProjects, slugOrId);
+      if (resolved) {
+        const prj = resolved.project;
         const canonicalProjUrl = `${origin}/projects/${encodeURIComponent(prj.id)}`;
         const projImageUrl = `${origin}/api/og/image/project/${encodeURIComponent(prj.id)}`;
         const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
-        const projTitle = scrubPublicSeoText(`${prj.officialName} (${prj.locality}, Pune) | The Leasing Company`);
-        const projDesc = scrubPublicSeoText([prj.officialName, publicDeveloper, prj.locality, 'Pune', prj.constructionStatus, prj.areaRange, prj.priceRange].filter(Boolean).join(' · '));
+        const cleanName = scrubPublicPlaceholder(prj.officialName);
+        const cleanLoc = scrubPublicPlaceholder(prj.locality);
+        const cleanStatus = scrubPublicPlaceholder(prj.constructionStatus);
+        const cleanArea = scrubPublicPlaceholder(prj.areaRange);
+        const cleanPrice = scrubPublicPlaceholder(prj.priceRange);
+        const eligible = isProjectSeoEligible(prj);
+        const projTitle = scrubPublicSeoText(`${cleanName} (${cleanLoc}, Pune) | The Leasing Company`);
+        const projDesc = scrubPublicSeoText([cleanName, publicDeveloper, cleanLoc, 'Pune', cleanStatus, cleanArea, cleanPrice].filter(Boolean).join(' · '));
         return {
           title: projTitle,
           description: projDesc,
           imageUrl: projImageUrl,
           canonicalUrl: canonicalProjUrl,
+          noIndex: !eligible,
+          robots: eligible ? 'index, follow' : 'noindex, follow',
           type: 'website',
-          structuredData: {
-            '@context': 'https://schema.org',
-            '@type': 'Place',
-            name: scrubPublicSeoText(prj.officialName),
-            description: projDesc,
-            url: canonicalProjUrl,
-            image: projImageUrl,
-            address: {
-              '@type': 'PostalAddress',
-              addressLocality: scrubPublicSeoText(prj.locality),
-              addressRegion: 'Maharashtra',
-              addressCountry: 'IN',
+          structuredData: [
+            {
+              '@context': 'https://schema.org',
+              '@type': 'Place',
+              name: scrubPublicSeoText(cleanName),
+              description: projDesc,
+              url: canonicalProjUrl,
+              image: projImageUrl,
+              address: {
+                '@type': 'PostalAddress',
+                addressLocality: scrubPublicSeoText(cleanLoc),
+                addressRegion: 'Maharashtra',
+                addressCountry: 'IN',
+              },
             },
-          },
+            {
+              '@context': 'https://schema.org',
+              '@type': 'BreadcrumbList',
+              itemListElement: [
+                { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+                { '@type': 'ListItem', position: 2, name: 'Projects', item: `${origin}/projects` },
+                { '@type': 'ListItem', position: 3, name: scrubPublicSeoText(cleanName), item: canonicalProjUrl },
+              ],
+            },
+          ],
         };
       }
     } catch {
