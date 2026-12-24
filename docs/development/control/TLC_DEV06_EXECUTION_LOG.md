@@ -170,3 +170,15 @@ No merges, deploys, workflow dispatches, PR edits, branch updates of others' bra
   - Re-checked & squash-merged **PR #287** (`DEV01 P008 @ 3326611`, 12/12 checks green, `MERGEABLE` after `#284` → `7620873`).
   - Gate-commented `SUPERSEDED` on `#282` (by `#287`) and `#286` (by `#289`); `HOLD (NEEDS REBASE on 7620873)` on `#285`, `#288`, `#289`, `#290`.
 * **Issues & Scoring:** Closed `#256` and `#262` as `status:done`; updated `#269`. Updated 21-segment score `75.0% → 85.7%` (`+10.7 pp` this cycle, `+27.4 pp` vs `58.3%` master baseline; 9 segments @ 100% live-verified, 12 @ 75% merged); Residential `25.0%`.
+
+---
+
+## DEV06-20261224T0331Z-P006 — Property Form V2 Consolidation & Completion (PR #292)
+
+* **Prompt:** `TLC-PROPERTY-FORM-FINAL-P006` (P0 — Beta Launch Blocker) · **Branch:** `dev06/tlc-property-form-final-p006-20261224` (`a50c965`) · **PR:** **#292** (`https://github.com/pavanpatil93-dot/TLC-2/pull/292`)
+* **Scope:** Consolidated `PR #223` (`tlc/intake-v2-compact-ui`) onto `main@7620873` and completed the 16-point Property Form V2 requirements:
+  - **3 Posting Methods:** Quick Post, AI Smart Post (paste text → auto-fill + canonical project match), Detailed Listing (`src/screens/PropertyUploadScreen.tsx`).
+  - **Approved Loading & PSF Auto-Calc:** `DEFAULT_COMMERCIAL_LOADING_PERCENT=35`, `APPROVED_LOADING_PRESETS=[25,30,35,40,45]`, `calculateBuiltUpFromCarpet`, `calculateCarpetFromBuiltUp`, `calculateTotalFromPsf`, `calculatePsfFromTotal` (`src/utils/calculations.ts`).
+  - **Photo Footer & Sticky Bar:** Per-photo `Replace` button in individual photo footer; sticky bottom `Save Draft` / `Save Changes` (`Submit Review`) / `Publish` bar; `Governance & Audit History` + `Archive/Restore Listing` controls when editing; `isIdentityGovernanceLocked` on published listings.
+  - **Backend & Privacy:** `src/utils/propertyIntakeTerms.ts` (`validateIntakeTerms`, `activeUnitConflict`), PostgreSQL exact-unit conflict guard (`server/db.ts`), `server/app.ts`, `server/projections.ts`, `server/superAdminPublicationPolicy.ts`, `server/superAdminSubmissionPolicy.ts`, `src/utils/projectMedia.ts`.
+* **Local Verification:** `npm run lint` (`tsc --noEmit`) PASS, `npm run build` (`vite build`, `7.80s`) PASS, `53/53` intake/governance/release-gate tests PASS, `124/124` P0 CI tests PASS. (Mounted browser `dev03-upload-browser.test.py` requires disposable Postgres + test fixture bundle in CI).
