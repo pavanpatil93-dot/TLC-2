@@ -1,27 +1,66 @@
-import {isPrivateProjectDraft} from './projectDraft.js';
-import { isProjectPubliclyVisible } from './projectCleanup.js';
 import type { TlcDataRepository } from './db.js';
 import { isVerifiedPublicAvailable } from './projections.js';
 import { escapeHtmlAttr } from './og.js';
+import { listAllValidCommercialSeoRoutes } from './seo/localitySeoContent.js';
+import { buildLocalSeoPageData } from './seo/localSeoPages.js';
+import { buildProjectSlugMap, isProjectSeoEligible, scrubPublicPlaceholder } from './seo/projectSlugs.js';
 
 export const site = 'https://www.theleasingcompany.in';
+
+function formatLastMod(raw?: string | null): string | null {
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString().slice(0, 10);
+}
 
 export async function directoryLinks(db: TlcDataRepository, kind: 'properties' | 'projects') {
   if (kind === 'properties') {
     return (await db.listProperties()).filter(isVerifiedPublicAvailable).map(p => ({
       path: '/properties/' + encodeURIComponent((p.propertyCode || p.id).trim().toLowerCase()),
-      label: [p.projectName, p.location, p.propertyType, p.transactionType, p.propertyCode].filter(Boolean).join(' · ')
+      label: scrubPublicPlaceholder([p.projectName, p.location, p.propertyType, p.transactionType, p.propertyCode].filter(Boolean).join(' · ')),
+      lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
     }));
   }
-  return (await db.listProjects()).filter(p => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any)).map(p => ({
-    path: '/projects/' + encodeURIComponent(p.id),
-    label: [p.officialName, p.locality].filter(Boolean).join(' · ')
+  const allProjects = await db.listProjects();
+  const slugMap = buildProjectSlugMap(allProjects);
+  return allProjects.filter(isProjectSeoEligible).map(p => ({
+    path: '/projects/' + encodeURIComponent(slugMap.get(p.id) || p.id),
+    label: scrubPublicPlaceholder([p.officialName, p.locality].filter(Boolean).join(' · ')),
+    lastmod: formatLastMod(p.updatedAt),
   }));
 }
 
 export async function sitemap(db: TlcDataRepository) {
-  const [properties, projects] = await Promise.all([directoryLinks(db,'properties'), directoryLinks(db,'projects')]);
-  const paths = new Set(['/', '/properties', '/projects', '/shorts', '/flex', '/services', '/calculators', '/intelligence', ...properties.map(x => x.path), ...projects.map(x => x.path)]);
+  const [allProperties, allProjects] = await Promise.all([db.listProperties(), db.listProjects()]);
+  const eligibleProperties = allProperties.filter(isVerifiedPublicAvailable).map(p => ({
+    path: '/properties/' + encodeURIComponent((p.propertyCode || p.id).trim().toLowerCase()),
+    lastmod: formatLastMod(p.lastUpdated || p.lastVerifiedDate),
+  }));
+
+  const slugMap = buildProjectSlugMap(allProjects);
+  const eligibleProjects = allProjects.filter(isProjectSeoEligible).map(p => ({
+    path: '/projects/' + encodeURIComponent(slugMap.get(p.id) || p.id),
+    lastmod: formatLastMod(p.updatedAt),
+  }));
+
+  const eligibleLocalities: Array<{ path: string; lastmod: string | null }> = [];
+  for (const route of listAllValidCommercialSeoRoutes()) {
+    const data = buildLocalSeoPageData(route, allProperties, allProjects);
+    if (data.indexable) {
+      eligibleLocalities.push({ path: route.canonicalPath, lastmod: null });
+    }
+  }
+
+  const staticPaths = ['/', '/properties', '/projects', '/shorts', '/flex', '/services', '/calculators', '/intelligence'];
+  const urlMap = new Map<string, string | null>();
+  for (const p of staticPaths) urlMap.set(p, null);
+  for (const l of eligibleLocalities) urlMap.set(l.path, l.lastmod);
+  for (const prj of eligibleProjects) urlMap.set(prj.path, prj.lastmod);
+  for (const prop of eligibleProperties) urlMap.set(prop.path, prop.lastmod);
+
   return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-    Array.from(paths, path => '<url><loc>' + escapeHtmlAttr(site + path) + '</loc></url>').join('\n') + '\n</urlset>';
+    Array.from(urlMap.entries(), ([path, lastmod]) =>
+      `<url><loc>${escapeHtmlAttr(site + path)}</loc>${lastmod ? `<lastmod>${escapeHtmlAttr(lastmod)}</lastmod>` : ''}</url>`
+    ).join('\n') + '\n</urlset>';
 }

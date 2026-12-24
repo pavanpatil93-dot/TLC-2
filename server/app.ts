@@ -90,6 +90,9 @@ import {
 import { AuthService, AuthServiceResult, SessionPayload, createAuthMiddlewares } from './auth.js';
 import { DatabaseUnavailableError, TlcDataRepository, UserProfileRecord } from './db.js';
 import { sitemap, directoryLinks, site } from './searchPages.js';
+import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
+import { buildLocalSeoPageData, getBoundedPublicSeoData, renderLocalSeoHtml } from './seo/localSeoPages.js';
+import { resolveProjectBySlugOrId } from './seo/projectSlugs.js';
 import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
@@ -3169,6 +3172,61 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     } catch {
       res.status(404).end();
     }
+  });
+
+  app.get('/commercial/{*splat}', async (req, res) => {
+    const parsed = parseCommercialSeoRoute(req.path);
+    if (!parsed.valid) {
+      res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
+        '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Page Not Found</h1><p>The requested commercial property route is not valid.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
+      );
+      return;
+    }
+    try {
+      const { properties, projects } = await getBoundedPublicSeoData(
+        () => publicDb.listProperties(),
+        () => publicDb.listProjects(),
+      );
+      const data = buildLocalSeoPageData(parsed, properties, projects);
+      const candidateHtmlPaths = [
+        path.resolve(process.cwd(), 'dist/index.html'),
+        path.resolve(process.cwd(), 'index.html'),
+      ];
+      let html = '';
+      for (const candidate of candidateHtmlPaths) {
+        if (fs.existsSync(candidate)) {
+          html = fs.readFileSync(candidate, 'utf8');
+          break;
+        }
+      }
+      if (!html) {
+        html = '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company</title></head><body><div id="root"></div></body></html>';
+      }
+      const rendered = renderLocalSeoHtml(html, data);
+      res.status(200).set({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'public, max-age=60',
+        'X-Robots-Tag': data.robots,
+      }).send(rendered);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.get('/projects/:slug', async (req, res, next) => {
+    try {
+      const projects = publicDb.isConfigured() ? await publicDb.listProjects().catch(() => []) : [];
+      const resolved = resolveProjectBySlugOrId(projects, req.params.slug);
+      if (resolved && resolved.isLegacySlugRedirect) {
+        const qIdx = req.originalUrl.indexOf('?');
+        const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+        res.redirect(308, `/projects/${encodeURIComponent(resolved.canonicalSlug)}${query}`);
+        return;
+      }
+    } catch {
+      // Fall through cleanly
+    }
+    next();
   });
 
   app.get(['/sitemap.xml', '/api/sitemap.xml'], async (_req, res) => {

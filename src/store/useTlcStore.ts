@@ -159,7 +159,7 @@ function parseBrowserLocationState(): {
 
   const page = pathname.replace(/\/$/, '').toLowerCase();
   const route =
-    page === '/properties'
+    page === '/properties' || page.startsWith('/commercial/')
       ? 'explore'
       : page === '/projects' || page === '/developers'
         ? 'projects'
