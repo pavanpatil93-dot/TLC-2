@@ -869,3 +869,92 @@ export type AppRoute =
   | 'brokerage-calc'
   | 'daily-ops'
   | 'settings';
+
+export type CpCommissionType = 'SALE_PERCENT' | 'LEASE_MONTHS' | 'HYBRID';
+export type CpOfferStatus = 'Active' | 'Paused' | 'Archived';
+export type CpEmpanelmentStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended';
+export type ClientRegistrationPhoneMode = 'MASKED_LAST4' | 'FULL_ON_VISIT_CONFIRM';
+
+export interface DeveloperReadinessSummary {
+  profileCompletenessPct: number;
+  projectCompletenessPct: number;
+  overallCompletenessPct: number;
+  thresholdPct: number;
+  unlimitedEligibleDiscovery: boolean;
+  contactAccessTier: 'UNLIMITED_ELIGIBLE' | 'PROGRESSIVE_GATED';
+  paidServicesEnabled: false;
+  missingProfileFields: string[];
+  projectChecks: Array<{
+    projectId: string;
+    projectName: string;
+    completenessPct: number;
+    missingFields: string[];
+    hasPoc: boolean;
+  }>;
+  reconfirmations: Array<{
+    projectId: string;
+    projectName: string;
+    stockStatus: string;
+    lastReconfirmedAt: string | null;
+    nextDueAt: string | null;
+    daysSinceReconfirmation: number | null;
+    reconfirmationDue: boolean;
+  }>;
+  reconfirmationCycleDays: number;
+  dueReconfirmationCount: number;
+}
+
+export interface DeveloperClientRegistrationTerms {
+  projectId: string;
+  projectName: string;
+  revision: number;
+  protectionWindowDays: number;
+  registrationLeadNoticeHours: number;
+  requireJointSiteVisit: boolean;
+  clientPhoneMode: ClientRegistrationPhoneMode;
+  termsSummary: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface DeveloperCpBrokerageOffer {
+  id: string;
+  projectId: string;
+  projectName: string;
+  developerId: string;
+  commissionType: CpCommissionType;
+  commissionValue: number;
+  paymentTerms: string;
+  notes: string;
+  status: CpOfferStatus;
+  createdAt: string;
+  updatedAt: string;
+  registrationTerms?: DeveloperClientRegistrationTerms | null;
+}
+
+export interface DeveloperCpEmpanelment {
+  id: string;
+  projectId: string;
+  projectName: string;
+  brokerUserId: string;
+  brokerProfileId?: string;
+  brokerName: string;
+  brokerCompany: string;
+  brokerRera: string;
+  proposedTeamSize?: number;
+  note: string;
+  status: CpEmpanelmentStatus;
+  decisionReason?: string;
+  decidedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SourcingManagerDiscoveryItem {
+  projectId: string;
+  projectName: string;
+  locality: string;
+  soldOutTlcRouting: boolean;
+  routedTo: string | null;
+  sourcingManagers: Array<{ id: string; name: string; role: string; phone: string; email?: string }>;
+}

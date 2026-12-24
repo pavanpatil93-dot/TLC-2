@@ -5,6 +5,7 @@ import { ResponsiveDataList } from '../components/ResponsiveDataList';
 import { SuperAdminReconciliationCard } from '../components/SuperAdminReconciliationCard';
 import { OperationalDashboard } from '../components/OperationalDashboard';
 import { BetaIntakeAndFeedbackPanel } from '../components/BetaIntakeAndFeedbackPanel';
+import { DeveloperPartnerPortalPanel } from '../components/DeveloperPartnerPortalPanel';
 import { operationalSessionProvider, tlcApi } from '../lib/apiClient';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -1744,6 +1745,11 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
               <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">No claim or correction requests submitted yet.</p>
             ) : null}
           </div>
+
+          <DeveloperPartnerPortalPanel
+            associatedProjects={devAssociatedProjects}
+            selectedProjectId={selectedDevProjectId}
+          />
         </section>
       )}
 
