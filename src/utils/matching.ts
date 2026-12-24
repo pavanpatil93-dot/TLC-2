@@ -75,6 +75,26 @@ const LOCATION_ALIASES: Record<string, string> = {
   'bund garden': 'Bundgarden',
   wakadewadi: 'Wakadewadi',
   nibm: 'NIBM',
+  chakan: 'Chakan MIDC',
+  'chakan midc': 'Chakan MIDC',
+  bhosari: 'Bhosari MIDC',
+  'bhosari midc': 'Bhosari MIDC',
+  talegaon: 'Talegaon MIDC',
+  'talegaon midc': 'Talegaon MIDC',
+  ranjangaon: 'Ranjangaon MIDC',
+  'ranjangaon midc': 'Ranjangaon MIDC',
+  pirangut: 'Pirangut',
+  bavdhan: 'Bavdhan',
+  pashan: 'Pashan',
+  swargate: 'Swargate',
+  'fc road': 'Shivajinagar',
+  'jm road': 'Shivajinagar',
+  'sb road': 'Shivajinagar',
+  'senapati bapat': 'Shivajinagar',
+  'dp road': 'Aundh',
+  'balewadi high street': 'Balewadi',
+  'solapur road': 'Hadapsar',
+  'nagar road': 'Viman Nagar',
 };
 
 const ADJACENCY_MAP: Record<string, string[]> = {
@@ -88,21 +108,29 @@ const ADJACENCY_MAP: Record<string, string[]> = {
   Magarpatta: ['Hadapsar', 'Amanora', 'Mundhwa', 'Kharadi', 'Keshav Nagar'],
   Hadapsar: ['Magarpatta', 'Amanora', 'Keshav Nagar', 'NIBM'],
   Amanora: ['Magarpatta', 'Hadapsar', 'Kharadi'],
-  Wagholi: ['Kharadi', 'Viman Nagar', 'Wadgaon Sheri'],
+  Wagholi: ['Kharadi', 'Viman Nagar', 'Wadgaon Sheri', 'Ranjangaon MIDC'],
   Yerawada: ['Kalyani Nagar', 'Viman Nagar', 'Bundgarden', 'Camp'],
   'Wadgaon Sheri': ['Kharadi', 'Viman Nagar', 'Kalyani Nagar', 'Wagholi'],
-  Baner: ['Balewadi', 'Aundh', 'Wakad'],
+  Baner: ['Balewadi', 'Aundh', 'Wakad', 'Pashan', 'Bavdhan'],
   Balewadi: ['Baner', 'Wakad', 'Hinjewadi'],
   Wakad: ['Balewadi', 'Hinjewadi', 'Baner', 'PCMC'],
-  Hinjewadi: ['Wakad', 'Balewadi', 'Baner'],
-  Aundh: ['Baner', 'Shivajinagar', 'Wakadewadi'],
-  Shivajinagar: ['Aundh', 'Wakadewadi', 'Camp', 'Kothrud', 'Bundgarden'],
-  Kothrud: ['Shivajinagar', 'Aundh', 'Baner'],
-  Camp: ['Koregaon Park', 'Bundgarden', 'Shivajinagar', 'Yerawada'],
+  Hinjewadi: ['Wakad', 'Balewadi', 'Baner', 'Pirangut'],
+  Aundh: ['Baner', 'Shivajinagar', 'Wakadewadi', 'Pashan'],
+  Shivajinagar: ['Aundh', 'Wakadewadi', 'Camp', 'Kothrud', 'Bundgarden', 'Swargate'],
+  Kothrud: ['Shivajinagar', 'Aundh', 'Baner', 'Bavdhan', 'Swargate'],
+  Camp: ['Koregaon Park', 'Bundgarden', 'Shivajinagar', 'Yerawada', 'Swargate'],
   Bundgarden: ['Koregaon Park', 'Camp', 'Yerawada', 'Shivajinagar'],
   Wakadewadi: ['Shivajinagar', 'Aundh', 'PCMC'],
-  PCMC: ['Wakad', 'Hinjewadi', 'Wakadewadi'],
-  NIBM: ['Hadapsar', 'Camp', 'Magarpatta'],
+  PCMC: ['Wakad', 'Hinjewadi', 'Wakadewadi', 'Bhosari MIDC', 'Chakan MIDC', 'Talegaon MIDC'],
+  NIBM: ['Hadapsar', 'Camp', 'Magarpatta', 'Swargate'],
+  'Chakan MIDC': ['Bhosari MIDC', 'Talegaon MIDC', 'PCMC'],
+  'Bhosari MIDC': ['PCMC', 'Chakan MIDC'],
+  'Talegaon MIDC': ['Chakan MIDC', 'PCMC'],
+  'Ranjangaon MIDC': ['Wagholi', 'Kharadi'],
+  Pirangut: ['Hinjewadi', 'Bavdhan'],
+  Bavdhan: ['Kothrud', 'Baner', 'Pashan', 'Pirangut'],
+  Pashan: ['Baner', 'Aundh', 'Bavdhan'],
+  Swargate: ['Shivajinagar', 'Camp', 'Kothrud', 'NIBM'],
 };
 
 const SORTED_LOCATION_ALIASES = Object.entries(LOCATION_ALIASES).sort(
@@ -235,6 +263,14 @@ const DEVANAGARI_LOCATION_PATTERNS: Array<[RegExp, string]> = [
   [/वाकड/, 'Wakad'],
   [/बालेवाडी/, 'Balewadi'],
   [/औंध/, 'Aundh'],
+  [/चाकण/, 'Chakan MIDC'],
+  [/भोसरी/, 'Bhosari MIDC'],
+  [/तळेगाव/, 'Talegaon MIDC'],
+  [/रांजणगाव/, 'Ranjangaon MIDC'],
+  [/पिरंगुट/, 'Pirangut'],
+  [/बावधन/, 'Bavdhan'],
+  [/पाषाण/, 'Pashan'],
+  [/स्वारगेट/, 'Swargate'],
 ];
 
 function normalizeDevanagariDigitsLocal(input: string): string {
@@ -297,7 +333,7 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
 
   // Extract budget (₹1.5 Lac, 1.5L, 2 Cr, 80k, 100000, ₹75,000, लाख, करोड़, कोटी)
   let targetBudget: number | null = null;
-  const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)(?=$|[^a-z0-9\u0900-\u097F])/);
+  const budgetMatch = lower.match(/(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(crores?|cr\.?|lakhs?|lacs?|l|k|लाख|करोड़|कोटी)(?=$|[^a-z0-9\u0900-\u097F])(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b)))/);
   if (budgetMatch) {
     const unit = budgetMatch[2]
       .replace(/लाख/, 'lac')
@@ -305,8 +341,8 @@ export function parseClientRequirementText(text: string): ParsedRequirement {
     targetBudget = parseCurrencyInput(`${budgetMatch[1]} ${unit}`);
   } else {
     const rawNumMatch =
-      lower.match(/(?:budget|under|upto|up to|max|rent|rental|price)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]{3,11})\b/) ??
-      lower.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]{3,11})(?!\s*(?:sq\.?\s*ft|sqft|sft))/);
+      lower.match(/(?:budget|under|upto|up to|max|rent|rental|price)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]{3,11})(?!\d)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?))/) ??
+      lower.match(/(?:rs\.?|inr|₹)\s*(\d[\d,]{3,11})(?!\d)(?!\s*(?:\/?\s*(?:per\s*)?(?:sq\.?\s*ft|sqft|sft|sf\b|ft\b)|years?|yrs?|months?|mths?|days?|seats?|ws\b|cabins?))/);
     if (rawNumMatch) {
       const parsedRaw = Number(rawNumMatch[1].replace(/,/g, ''));
       if (Number.isFinite(parsedRaw) && parsedRaw >= 5000) {
