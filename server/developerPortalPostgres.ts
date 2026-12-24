@@ -6,6 +6,7 @@ import type {
   DeveloperProjectContactsRecord,
 } from './developerPortalRoute.js';
 import type {
+  DeveloperBrokerExportRequest,
   DeveloperClientRegistrationTerms,
   DeveloperCpBrokerageOffer,
   DeveloperCpEmpanelment,
@@ -470,6 +471,35 @@ export function createPostgresDeveloperPortalStore(pool: Pool): DeveloperPortalS
         ],
       );
       return structuredClone(terms);
+    },
+
+    async listBrokerExportRequests(): Promise<DeveloperBrokerExportRequest[]> {
+      const res = await pool.query(
+        `SELECT DISTINCT ON (resource_id) metadata
+         FROM public.tlc_audit_logs
+         WHERE action = 'DEVELOPER_BROKER_EXPORT_REQUEST' AND resource_type = 'developer_broker_export'
+         ORDER BY resource_id, id DESC`,
+      );
+      return res.rows
+        .map((r) => r.metadata as DeveloperBrokerExportRequest)
+        .filter((item) => Boolean(item && item.id))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+
+    async saveBrokerExportRequest(request: DeveloperBrokerExportRequest): Promise<DeveloperBrokerExportRequest> {
+      await pool.query(
+        `INSERT INTO public.tlc_audit_logs
+          (actor_id, actor_email, actor_role, action, resource_type, resource_id, metadata)
+         VALUES ($1, $2, $3, 'DEVELOPER_BROKER_EXPORT_REQUEST', 'developer_broker_export', $4, $5::jsonb)`,
+        [
+          request.decidedBy || request.developerUserId,
+          '',
+          request.decidedBy ? 'Admin' : 'Developer',
+          request.id,
+          JSON.stringify(request),
+        ],
+      );
+      return structuredClone(request);
     },
   };
 }

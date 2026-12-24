@@ -1,6 +1,6 @@
 # TLC Database Authority & Migration Matrix (DEV01 Audit)
 
-**Run ID:** `TLC-DEV01-P007-20261224` (Updated from `TLC-DEV01-P003-20261223`)  
+**Run ID:** `TLC-DEV01-P011-20261224` (Updated from `TLC-DEV01-P007-20261224`)  
 **Audit Mode:** Read-only code & schema inspection (zero live DDL or production mutations executed).  
 **Authoritative Store Architecture:** Single PostgreSQL database configured via `TLC_DATABASE_URL` / `TLC_DATABASE_POOLER_URL` (Supabase PostgreSQL project `cphnghmxnylcmpusmnvl`, session-pooler port `5432`, accessed directly via `pg` Pool in `server/db.ts` and `server/*Postgres*.ts` — never via PostgREST `anon`/`authenticated` roles).  
 **Authoritative Commercial Sheet (Read-Only Reconciliation):** Master Sheet `1GPHd1AB89yxf6CqvmGKvR68kVUxZ26Eh5xSWD4HE5-0` (`HE5-0`).
@@ -13,7 +13,7 @@ Duplicate migration reconciliation performed in `TLC-DEV01-P003-20261223`:
 - **Removed:** `supabase/migrations/20261219100000_crm_brokerage_ledger.sql` (collided on timestamp prefix `20261219100000` with `20261219100000_tlc_shorts_persistence.sql` and duplicated `20261219093000_crm_brokerage_ledger.sql`).
 - **Retained:** `supabase/migrations/20261219093000_crm_brokerage_ledger.sql` (superset DDL including `idx_tlc_crm_deal_audit_deal` and rollback notes).
 
-All 15 additive migrations now have unique timestamp prefixes and are audited read-only by `evaluateAdditiveMigrationAudit` in `GET /api/admin/schema-status`:
+All 16 additive migrations now have unique timestamp prefixes and are audited read-only by `evaluateAdditiveMigrationAudit` in `GET /api/admin/schema-status`:
 
 | Order | Migration File | Target Objects | RLS & Privileges | Notes |
 |---|---|---|---|---|
@@ -33,6 +33,7 @@ All 15 additive migrations now have unique timestamp prefixes and are audited re
 | 13 | `20261221140000_project_directory_v3_developers_and_recovery.sql` | `public.tlc_developers`, `public.tlc_projects` (V3 structured specs/compliance cols) | RLS enabled on `tlc_developers`; `PUBLIC, anon, authenticated` revoked | Developer registry & V3 specs |
 | 14 | `20261223150000_broker_collaboration_and_disputes.sql` | `public.broker_collaborations`, `public.referral_disputes` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Broker Connect collaboration & referral disputes (PR #231) |
 | 15 | `20261223201000_residential_exchange_aggregates.sql` | `public.tlc_residential_exchange_aggregates` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Residential Rental/Resale aggregate exchange (PR #278; unapplied) |
+| 16 | `20261224010000_developer_partner_hub.sql` | `public.tlc_developer_reconfirmations`, `public.tlc_developer_cp_offers`, `public.tlc_developer_cp_empanelments`, `public.tlc_developer_registration_terms` | RLS enabled; `PUBLIC, anon, authenticated` revoked | Developer 30-day reconfirmations, CP offers, empanelments & client registration terms (PR #295) |
 
 ---
 
@@ -51,12 +52,13 @@ All 15 additive migrations now have unique timestamp prefixes and are audited re
 | **CRM Communications** | `public.tlc_crm_communications` | PostgreSQL | `server/whatsappCommPostgres.ts` |
 | **TLC Shorts** | `public.tlc_shorts_p1_video`, `tlc_shorts_p1_evidence`, `tlc_shorts_p1_audit`, `tlc_shorts_p3_visit`, `tlc_shorts_p3_visit_audit`, `tlc_shorts_p5_library` | PostgreSQL (`TLC_SHORTS_PG_ENABLED`) | `server/tlcShortsPostgresService.ts`, `server/tlcShortsPostgresAdapter.mjs` |
 | **Beta Feedback, Sourcing Intake & Developer Portal** | `tlc_beta_feedback`, `tlc_intake_invitations`, `tlc_sourcing_intake_submissions`, `tlc_developer_project_contacts`, `tlc_developer_project_claims` | PostgreSQL | `server/betaFeedbackPostgres.ts`, `server/sourcingIntakePostgres.ts`, `server/developerPortalPostgres.ts` |
+| **Developer Partner Hub** | `public.tlc_developer_reconfirmations`, `public.tlc_developer_cp_offers`, `public.tlc_developer_cp_empanelments`, `public.tlc_developer_registration_terms` | PostgreSQL | `server/developerPartnerHub.ts`, `server/developerRoute.ts` |
 | **Account Selections (Strict PG)** | `public.tlc_account_selections`, `public.tlc_selection_session_authority` | PostgreSQL (strict schema attestation) | `server/accountSelectionPostgres.ts`, `server/accountSelectionSchemaAttestation.ts` |
 
 ---
 
 ## 3. Operator Pre-Migration Checklist (Live Supabase `cphnghmxnylcmpusmnvl`)
 1. Confirm `GET /api/admin/schema-status` with active Super Admin session to inspect `existingPublicTables` and `missingRequiredTables` on live `cphnghmxnylcmpusmnvl`.
-2. Back up database snapshot before executing any additive migration (`#3`–`#15`).
-3. Execute unapplied additive migrations in exact timestamp order (`20261218220500` -> `20261223201000`) under authorized operator supervision — zero `DELETE`/`TRUNCATE`/destructive DDL.
+2. Back up database snapshot before executing any additive migration (`#3`–`#16`).
+3. Execute unapplied additive migrations in exact timestamp order (`20261218220500` -> `20261224010000`) under authorized operator supervision — zero `DELETE`/`TRUNCATE`/destructive DDL.
 4. Keep Master Sheet `HE5-0` strictly read-only for confirmation and reconciliation (`POST /api/admin/sync/master-sheet` remains fail-closed `503` until full-population transactional reconciliation is approved).

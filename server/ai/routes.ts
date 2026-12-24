@@ -252,6 +252,8 @@ export function createAiRouter(deps: CreateAiRouterDeps = {}): Router {
         tolerancePercent:
           typeof body.tolerancePercent === 'number' ? body.tolerancePercent : undefined,
         includeNearby: typeof body.includeNearby === 'boolean' ? body.includeNearby : undefined,
+        includeLandOrPlot:
+          typeof body.includeLandOrPlot === 'boolean' ? body.includeLandOrPlot : undefined,
         limit: typeof body.limit === 'number' ? body.limit : undefined,
         config: resolveConfig(),
         clientOverride: deps.clientOverride,

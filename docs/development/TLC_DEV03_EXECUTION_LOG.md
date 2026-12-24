@@ -1,5 +1,51 @@
 # TLC DEV03 Execution Log
 
+## Run: `DEV03-20261224T0650Z` (`TLC-DEV03-P009`) — 2026-12-24 12:20–12:35 IST
+
+- **Baseline `origin/main` SHA:** `85ac8f9` (`Merge pull request #301 from pavanpatil93-dot/release/tlc-live-release-p002`)
+- **Dedicated DEV03 Branch & Worktree:** `dev03/tlc-dev03-p009-20261224` at `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev03-p009`
+- **Active Execution Check:** Confirmed `refs/tlc-locks/agent-dev03` in `released` state (`2026-12-24T04:16:23Z`), `TLC_CONTROL_LOCK.json` (`origin/dev06/control-ledger`) in `idle` state, and zero active DEV03 processes.
+
+### Completed Work (Implemented on Branch)
+1. **Fixed Approved Broker Membership Listing Quota Enforcement (`P1-01`, Rule 6) (`server/brokerQuota.ts`, `server/app.ts`):**
+   - Added `resolveBrokerAccountListingLimit()` honoring Admin-approved `Basic` (`100`) and `Pro` (`250`) active listing limits strictly when the broker's claimed profile is `Verified` and `Active` (failing closed to `50` otherwise).
+   - Wired `resolveBrokerAccountListingLimit()` (with safe `typeof db.listBrokerProfiles === 'function'` guard) into `GET /api/properties/mine`, `POST /api/properties`, and `PATCH /api/properties/:id`.
+2. **Implemented `P1-05` Part A — Broker / Contributor Own-Only Property CSV Export (`Rule 40`) (`server/propertyExport.ts`, `server/app.ts`, `src/lib/apiClient.ts`, `src/screens/MyListingsScreen.tsx`):**
+   - Added `selectOwnExportableProperties()`, `sanitizeCsvCell()` (neutralizing `=`, `+`, `-`, `@`, `\t`, `\r` formula-injection prefixes), and `buildOwnPropertiesCsv()`.
+   - Registered `GET /api/properties/mine/export` (`401`/`403` fail-closed, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow, noarchive`, `ACCOUNT_OWN_PROPERTIES_EXPORTED` audit log, supports CSV download and `?format=json` envelope).
+   - Wired `tlcApi.exportMyPropertiesCsv()` and `"Export My Listings (CSV)"` button in `src/screens/MyListingsScreen.tsx`.
+3. **Implemented `P1-05` Part B — Paid Authorized Developer Broker-Database Export Infrastructure (Disabled Pricing During Beta, `Rule 28`) (`server/developerPartnerHub.ts`, `server/developerPortalRoute.ts`, `server/developerPortalPostgres.ts`, `src/types/tlc.ts`, `src/lib/apiClient.ts`, `src/components/DeveloperPartnerPortalPanel.tsx`):**
+   - Added `DEVELOPER_BROKER_EXPORT_PACKAGES`, `validateDeveloperBrokerExportInput()`, and store persistence backed by `public.tlc_audit_logs` (`resource_type = 'developer_broker_export'`, zero new SQL migrations).
+   - Added `GET /api/developer/broker-export/status`, `POST /api/developer/broker-export/requests` (enforces `>90%` developer readiness), `POST /api/developer/broker-export/download` (fail-closed `403 PAID_EXPORT_DISABLED`), and `PATCH /api/developer/broker-export/requests/:id` (`SUPER_ADMIN` / `ADMIN` review only).
+   - Wired `"Broker Database Export (Beta Gated)"` section in `src/components/DeveloperPartnerPortalPanel.tsx`.
+4. **Implemented `R-05` — Residential Requirements & Automatic Project/Broker Matching (`Rule 46`) (`server/residentialExchangeRoute.ts`, `tests/dev03-p005-residential-and-auth-e2e.test.ts`):**
+   - Added deterministic `matchResidentialRequirement()` matching segment (`Lease` -> Rental Exchange, `Sale` -> Resale Exchange), location, configuration, and budget band against `tlc_residential_exchange_aggregates` (`isHistoricalObservation: true`, `confirmedAvailable: false`) and peer verified requirements (zero phone/email leakage).
+   - Added `matchPreview` on `POST /api/residential-exchange/requirements`, `GET /api/residential-exchange/requirements/:id/matches`, and owner/staff-scoped `PATCH /api/residential-exchange/requirements/:id`.
+5. **Regression Tests (`tests/dev03-p009-quota-export-residential.test.ts`, `tests/dev03-p005-residential-and-auth-e2e.test.ts`, `package.json`):**
+   - Added unit, HTTP RBAC/isolation, formula-injection, and UI contract tests for `P1-01`, `P1-05`, and `R-05`.
+
+### Verification Results
+- **Baseline (`origin/main` @ `85ac8f9`):** `npm.cmd run build` **PASS** (`test:auth` 34/34, `test:projects` 88/88, `test:ai` 63/63, `test:dev-handoff` 71/71 — **256/256 PASS**, `tsc --noEmit` **PASS**, `vite build` **PASS**).
+- **Pre-Final-Edit Run (`task-175`, before `server/propertyExport.ts` field-name fix):** `test:auth` **34/34**, `test:projects` **88/88**, `test:ai` **63/63**, `test:dev-handoff` **75/75** (**260/260 PASS**, including new `dev03-p009-quota-export-residential.test.ts` & `R-05` tests); `tsc --noEmit` reported 2 `PropertyItem` field-name errors in `server/propertyExport.ts` (`commercialCategory` -> `subType`, `updatedAt` -> `dateAdded`), which were then fixed.
+- **Post-Final-Edit Run:** **Blocked / Not Executed** — unsandboxed test/build command was denied by host permission check (`user denied permission to run command`). `npm.cmd run build` (`tsc --noEmit`, `vite build`, and regression tests) MUST be re-run after the `server/propertyExport.ts` fix before PR merge.
+
+### Segment-Wise Status (Blueprint §10 / V1.1: `0/25/50/75/100` Evidence Scale)
+- `SEG-01` Core Platform, Auth & RBAC: `75%` -> `75%` (`+0 pp` on `main`; `P1-01`, `P1-05`, `R-05` RBAC gates on `dev03/tlc-dev03-p009-20261224`)
+- `SEG-06` Broker & Owner Portals (+ Developer): `75%` -> `75%` (`+0 pp` on `main`; `P1-01` tier quota enforcement & `P1-05` own-property export + beta-gated developer export implemented on branch)
+- `SEG-08` Mandatory Login & Privacy Projection: `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-09` WhatsApp Sharing (`+91 9766880099`): `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-14` CRM Enquiries & Follow-ups: `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-15` CRM Site Visits: `75%` -> `75%` (`+0 pp` on `main`)
+- `SEG-16` CRM Brokerage Ledger & Deals: `75%` -> `75%` (`+0 pp` on `main`)
+- `P0-R` Residential Workstream: `50%` -> `50%` (`+0 pp` on `main`; `R-05` requirement matching implemented on branch)
+
+### Exact Blockers & Next Action
+- **Blocker 1 (Post-Final-Edit Verification):** Unsandboxed `npm.cmd run build` / `tsc --noEmit` was denied by host permission check after fixing `server/propertyExport.ts`. Run `npm.cmd run build` and extended DEV03 suites cleanly before pushing/merging.
+- **Blocker 2 (Render Production Deploy Lag & Live Migrations):** `https://www.theleasingcompany.in` awaits Render deployment of `origin/main` (`85ac8f9`) and operator execution of additive Supabase migrations (`#3`–`#16`) for `75% -> 100%` live acceptance.
+- **Blocker 3 (Merge Authority):** DEV03 never merges or deploys independently; once post-edit tests pass, push `dev03/tlc-dev03-p009-20261224` and open PR for DEV06/founder integration.
+
+---
+
 ## Run: `TLC-DEV03-P005` (`TLC-PARALLEL-BETA-P005`) — 2026-12-24 IST
 
 - **Baseline `origin/main` SHA:** `7620873` (`PR #287`)

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Archive,
   Building2,
@@ -34,6 +34,7 @@ import {
   submitReelEnquiry,
 } from '../../lib/dev05Api';
 import { normalizeIndianMobileDigits } from '../../utils/flexServiceEnquiry';
+import { accessibleField } from '../../utils/formAccessibility';
 import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 
 const FOCUS_RING =
@@ -129,6 +130,22 @@ export const ShortsVerticalReelDeck: React.FC<{
   // Admin moderation state
   const [adminReels, setAdminReels] = useState<ShortsPlayableReel[]>([]);
   const [modBusyId, setModBusyId] = useState<string | null>(null);
+
+  const modalScope = useId();
+  const enqNameField = accessibleField(modalScope, 'reel-enq-name', { required: true });
+  const enqPhoneField = accessibleField(modalScope, 'reel-enq-phone', { required: true });
+  const enqDateField = accessibleField(modalScope, 'reel-enq-date');
+
+  useEffect(() => {
+    if (!enquiryReel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setEnquiryReel(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enquiryReel]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -423,6 +440,16 @@ export const ShortsVerticalReelDeck: React.FC<{
       setEnqError('Confirm contact consent to route your enquiry.');
       return;
     }
+    const todayIst = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    if (enqDate && enqDate < todayIst) {
+      setEnqError('Please choose today or a future site visit date.');
+      return;
+    }
     setEnqBusy(true);
     try {
       const res = await submitReelEnquiry(enquiryReel.id, {
@@ -496,7 +523,7 @@ export const ShortsVerticalReelDeck: React.FC<{
             type="button"
             aria-label="Dismiss reel notification"
             onClick={() => setFeedbackMsg(null)}
-            className={`min-h-8 min-w-8 grid place-items-center rounded ${FOCUS_RING}`}
+            className={`min-h-11 min-w-11 grid place-items-center rounded ${FOCUS_RING}`}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -807,7 +834,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                       type="button"
                       aria-label={isPlaying ? 'Pause reel' : 'Play reel'}
                       onClick={() => void togglePlayPause()}
-                      className={`min-h-10 min-w-10 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center ${FOCUS_RING}`}
+                      className={`min-h-11 min-w-11 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center ${FOCUS_RING}`}
                     >
                       {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                     </button>
@@ -815,7 +842,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                       type="button"
                       aria-label={muted ? 'Unmute reel' : 'Mute reel'}
                       onClick={toggleMute}
-                      className={`min-h-10 min-w-10 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center ${FOCUS_RING}`}
+                      className={`min-h-11 min-w-11 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center ${FOCUS_RING}`}
                     >
                       {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                     </button>
@@ -830,7 +857,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                   aria-label="Previous reel"
                   disabled={activeIndex === 0}
                   onClick={() => goToReel(activeIndex - 1)}
-                  className={`min-h-10 min-w-10 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center disabled:opacity-35 ${FOCUS_RING}`}
+                  className={`min-h-11 min-w-11 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center disabled:opacity-35 ${FOCUS_RING}`}
                 >
                   <ChevronUp className="w-4 h-4" />
                 </button>
@@ -839,7 +866,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                   aria-label="Next reel"
                   disabled={activeIndex >= reels.length - 1}
                   onClick={() => goToReel(activeIndex + 1)}
-                  className={`min-h-10 min-w-10 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center disabled:opacity-35 ${FOCUS_RING}`}
+                  className={`min-h-11 min-w-11 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center disabled:opacity-35 ${FOCUS_RING}`}
                 >
                   <ChevronDown className="w-4 h-4" />
                 </button>
@@ -847,7 +874,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                   type="button"
                   aria-label="Share reel"
                   onClick={() => void handleShareReel(activeReel)}
-                  className={`min-h-10 min-w-10 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center ${FOCUS_RING}`}
+                  className={`min-h-11 min-w-11 rounded-full bg-black/65 backdrop-blur text-white grid place-items-center ${FOCUS_RING}`}
                 >
                   <Share2 className="w-4 h-4" />
                 </button>
@@ -869,7 +896,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                     <button
                       type="button"
                       onClick={() => handleOpenAssociation(activeReel)}
-                      className={`min-h-10 flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur px-2.5 text-xs font-semibold text-white ${FOCUS_RING}`}
+                      className={`min-h-11 flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur px-2.5 text-xs font-semibold text-white ${FOCUS_RING}`}
                     >
                       <Building2 className="w-3.5 h-3.5" />
                       <span className="truncate">
@@ -884,7 +911,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                       setEnqConsent(false);
                       setEnquiryReel(activeReel);
                     }}
-                    className={`min-h-10 flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[#E96932] hover:bg-[#D85A24] px-3 text-xs font-bold text-[#121619] ${FOCUS_RING}`}
+                    className={`min-h-11 flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[#E96932] hover:bg-[#D85A24] px-3 text-xs font-bold text-[#121619] ${FOCUS_RING}`}
                   >
                     <Calendar className="w-3.5 h-3.5" />
                     <span>Enquire / Visit</span>
@@ -1068,7 +1095,7 @@ export const ShortsVerticalReelDeck: React.FC<{
                 type="button"
                 aria-label="Close reel enquiry modal"
                 onClick={() => setEnquiryReel(null)}
-                className={`min-h-10 min-w-10 grid place-items-center rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] ${FOCUS_RING}`}
+                className={`min-h-11 min-w-11 grid place-items-center rounded-lg bg-[#F4F2EE] dark:bg-[#20272C] ${FOCUS_RING}`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1079,19 +1106,25 @@ export const ShortsVerticalReelDeck: React.FC<{
               </div>
             )}
             <form onSubmit={handleEnquirySubmit} className="space-y-3">
-              <label className="block font-semibold">
-                Full Name *
+              <div>
+                <label {...enqNameField.labelProps} className="block font-semibold">
+                  Full Name *
+                </label>
                 <input
+                  {...enqNameField.controlProps}
                   required
                   type="text"
                   value={enqName}
                   onChange={(e) => setEnqName(e.target.value)}
                   className={`mt-1 min-h-11 w-full rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm ${FOCUS_RING}`}
                 />
-              </label>
-              <label className="block font-semibold">
-                Mobile / WhatsApp *
+              </div>
+              <div>
+                <label {...enqPhoneField.labelProps} className="block font-semibold">
+                  Mobile / WhatsApp *
+                </label>
                 <input
+                  {...enqPhoneField.controlProps}
                   required
                   type="tel"
                   value={enqPhone}
@@ -1099,16 +1132,19 @@ export const ShortsVerticalReelDeck: React.FC<{
                   placeholder="+91 98200 00000"
                   className={`mt-1 min-h-11 w-full rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm ${FOCUS_RING}`}
                 />
-              </label>
-              <label className="block font-semibold">
-                Preferred Site Visit Date (optional)
+              </div>
+              <div>
+                <label {...enqDateField.labelProps} className="block font-semibold">
+                  Preferred Site Visit Date (optional)
+                </label>
                 <input
+                  {...enqDateField.controlProps}
                   type="date"
                   value={enqDate}
                   onChange={(e) => setEnqDate(e.target.value)}
                   className={`mt-1 min-h-11 w-full rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-3 text-sm ${FOCUS_RING}`}
                 />
-              </label>
+              </div>
               <label className="flex items-start gap-2 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] p-2.5 cursor-pointer">
                 <input
                   type="checkbox"

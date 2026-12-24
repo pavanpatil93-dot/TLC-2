@@ -195,10 +195,21 @@ export const CommercialCalculatorsPanel: React.FC = () => {
         };
       }
       case 'built-up-psf': {
-        const res = builtUpPsf(num(monthlyRent), num(builtUpArea));
-        return res.valid
-          ? { ok: true, primary: `${formatIndianCurrencyFull(Math.round(res.value))} / sq.ft`, detail: 'Computed on verified built-up area.' }
-          : { ok: false, error: res.reason };
+        const areaVal = num(builtUpArea);
+        const res = builtUpPsf(num(monthlyRent), areaVal);
+        if (!res.valid) return { ok: false, error: res.reason };
+        const salePsf = builtUpPsf(num(acquisitionCost), areaVal);
+        return {
+          ok: true,
+          primary: `${formatIndianCurrencyFull(Math.round(res.value))} / sq.ft`,
+          detail: 'Computed on verified built-up area.',
+          breakdown: [
+            { label: 'Lease PSF (Monthly Rent / Built-Up)', value: `${formatIndianCurrencyFull(Math.round(res.value))} / sq.ft/mo`, tone: 'accent' },
+            ...(salePsf.valid
+              ? [{ label: 'Sale PSF (Acquisition Value / Built-Up)', value: `${formatIndianCurrencyFull(Math.round(salePsf.value))} / sq.ft`, tone: 'positive' as const }]
+              : []),
+          ],
+        };
       }
       case 'loading': {
         const res = carpetToBuiltUpLoading(num(carpetArea), num(builtUpArea));
@@ -593,11 +604,12 @@ export const CommercialCalculatorsPanel: React.FC = () => {
       <span className="text-[11px] font-medium text-[#646D72] dark:text-[#9CA3AF]">{label}</span>
       <input
         type="number"
+        inputMode="decimal"
         min="0"
         step="any"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] px-3 py-2 text-xs font-mono-num text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-[#E96932]"
+        className="w-full min-h-11 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] px-3 py-2 text-base sm:text-sm font-mono-num text-[#202629] dark:text-[#F5F5F2] focus-visible:outline-2 focus-visible:outline-[#E96932]"
       />
     </label>
   );

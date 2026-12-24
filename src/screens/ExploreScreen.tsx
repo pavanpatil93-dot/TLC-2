@@ -1,5 +1,5 @@
 import { apiRequest } from '../lib/apiClient';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Filter,
   Building2,
@@ -42,8 +42,9 @@ import {
   classifyLocationMatch,
   canonicalizeLocation,
 } from '../utils/matching';
-import { buildPublicSearchIndex, discoveryRows, scorePublicSearchIndex, publicSearchSuggestions } from '../utils/publicPropertySearch';
+import { buildPublicSearchIndex, discoveryRows, isPublicDiscoveryRowForView, scorePublicSearchIndex, publicSearchSuggestions } from '../utils/publicPropertySearch';
 import { normalizeProjectKey } from '../utils/projectMedia';
+import { parseCommercialSeoPath } from '../utils/publicSearchUrl';
 import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
 import {
   buildDirectorySeoPath,
@@ -136,11 +137,18 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     () => (typeof window !== 'undefined' ? parseDirectorySeoPath(window.location.pathname) : null),
     []
   );
+  const seoPreset = useMemo(
+    () => (typeof window !== 'undefined' ? parseCommercialSeoPath(window.location.pathname) : null),
+    []
+  );
+
   const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const [publicType, setPublicType] = useState<string>(() => initialDirectory?.propertyTypeFilter || 'All');
+  const [publicType, setPublicType] = useState<string>(
+    () => initialDirectory?.propertyTypeFilter ?? seoPreset?.propertyType ?? 'All'
+  );
   const [staffType, setStaffType] = useState('All');
   const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>(
-    () => initialDirectory?.transactionFilter || 'All'
+    () => initialDirectory?.transactionFilter ?? seoPreset?.transaction ?? 'All'
   );
   const [selectedProject, setSelectedProject] = useState('All');
   const [maxBuiltUpPsf, setMaxBuiltUpPsf] = useState<number | null>(null);
@@ -157,6 +165,18 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   );
 
   const isStaff = isStaffSession && portalView === 'admin';
+  const includeLandOrPlot = !isStaff && publicType === 'Land / Plot';
+  const hydratedSeoRef = useRef(false);
+  useEffect(() => {
+    if (isStaff || !seoPreset || hydratedSeoRef.current) return;
+    hydratedSeoRef.current = true;
+    setFilter((f) => ({
+      ...f,
+      portfolio: 'Commercial',
+      tab: seoPreset.transaction === 'Pre-Leased' ? InventoryTab.PRE_LEASED : 'All',
+      locations: [seoPreset.location],
+    }));
+  }, [isStaff, seoPreset, setFilter]);
   const selectedType = isStaff ? staffType : publicType;
 
   useEffect(() => {
@@ -208,7 +228,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     try{await navigator.clipboard.writeText(shareSearchUrl);setSearchLinkStatus('Filter link copied.');}
     catch{setSearchLinkStatus('Select and copy the filter link below.');}
   };
-  const scopedProperties = useMemo(() => {const rows=discoveryRows(properties, isStaff);if(isStaff)return rows;const publicRows=new Set(rows);return uniqueShortlistInventory(properties).filter(p=>publicRows.has(p));}, [properties, isStaff]);
+  const scopedProperties = useMemo(() => {
+    const rows = discoveryRows(properties, isStaff);
+    if (isStaff) return rows;
+    const publicRows = new Set(
+      includeLandOrPlot
+        ? properties.filter((p) => isPublicDiscoveryRowForView(p, { includeLandOrPlot }))
+        : rows
+    );
+    return uniqueShortlistInventory(properties).filter((p) => publicRows.has(p));
+  }, [properties, isStaff, includeLandOrPlot]);
   const projectFilterOptions = useMemo(() => {
     const set = new Set<string>();
     for (const p of scopedProperties) {
@@ -238,10 +267,10 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     }, 800);
     return () => window.clearTimeout(timer);
   }, [filter.query, isStaff]);
-  const publicSearchIndex = useMemo(() => isStaff ? [] : buildPublicSearchIndex(scopedProperties, canonicalizeLocation, normalizeProjectKey), [scopedProperties, isStaff]);
+  const publicSearchIndex = useMemo(() => isStaff ? [] : buildPublicSearchIndex(scopedProperties, canonicalizeLocation, normalizeProjectKey, { includeLandOrPlot }), [scopedProperties, isStaff, includeLandOrPlot]);
   const publicScores = useMemo(() => scorePublicSearchIndex(filter.query, publicSearchIndex), [publicSearchIndex, filter.query]);
   const [dismissedSuggestionQuery, setDismissedSuggestionQuery] = useState<string | null>(null);
-  const suggestions = useMemo(() => isStaff || dismissedSuggestionQuery === filter.query ? [] : publicSearchSuggestions(filter.query, publicSearchIndex, canonicalizeLocation), [isStaff, dismissedSuggestionQuery, filter.query, publicSearchIndex]);
+  const suggestions = useMemo(() => isStaff || dismissedSuggestionQuery === filter.query ? [] : publicSearchSuggestions(filter.query, publicSearchIndex, canonicalizeLocation, { includeLandOrPlot }), [isStaff, dismissedSuggestionQuery, filter.query, publicSearchIndex, includeLandOrPlot]);
   type ExploreView = 'grid' | 'table' | 'geography' | 'requirements';
   const viewPreferenceKey = isStaff ? 'tlc.explore.admin.view' : 'tlc.explore.public.view';
   const [viewPreferences, setViewPreferences] = useState<Record<string, ExploreView>>(() => {

@@ -920,7 +920,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
       <section aria-label="Property assistance" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E3DD] dark:border-[#343D44] bg-[#FFF5EF] dark:bg-[#28201C] px-3 py-3">
         <div className="min-w-0"><h2 className="text-sm font-bold">Need help finding or listing a property?</h2><p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">Send your current search criteria to TLC or submit a listing for review.</p></div>
-        <div className="flex flex-wrap items-center gap-2"><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>List Property Free</button></div>
+        <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => setRoute('matcher')} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#343D44] bg-white dark:bg-[#171C20] px-3 text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:border-[#E96932]"><Sparkles className="w-4 h-4 text-[#E96932]" aria-hidden="true"/>AI Requirement Match</button><a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#157A3D] px-3 text-white text-xs font-semibold"><WhatsAppIcon className="w-4 h-4"/>Send requirement</a><button type="button" onClick={() => startUploadProperty(null)} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[#E96932] px-3 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D]"><Upload className="w-4 h-4"/>List Property Free</button></div>
       </section>
       <section aria-label="Commercial projects" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">
@@ -1112,6 +1112,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button type="button" onClick={() => setRoute('compare')} className="block min-h-11 text-left text-sm hover:underline">Compare properties</button>
             <button type="button" onClick={() => setRoute('brokerage-calc')} className="block min-h-11 text-left text-sm hover:underline">Calculators</button>
             <button type="button" onClick={() => setRoute('pune-intel')} className="block min-h-11 text-left text-sm hover:underline">Market intelligence</button>
+            <button type="button" onClick={() => setRoute('matcher')} className="block min-h-11 text-left text-sm hover:underline">AI requirement matcher</button>
             <button type="button" onClick={() => startUploadProperty(null)} className="block min-h-11 text-left text-sm hover:underline">List property free</button>
             <a href={requirementUrl} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-sm hover:underline">Send requirement</a>
           </div>
