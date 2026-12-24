@@ -14,6 +14,23 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
   const [plotSelection,setPlotSelection]=useState<{scope:string;keys:string[]}|null>(null);
   const selected=data.markets.some(m=>m.market===market)?market:'All';
   const groups=useMemo(()=>data.groups.filter(g=>selected==='All'||g.market===selected),[data,selected]);
+  const assetMix=useMemo(()=>{
+    const matching=groups.flatMap(g=>g.items);
+    let office=0,retail=0,flex=0,industrial=0;
+    for(const item of matching){
+      const text=`${item.propertyType||''} ${item.subType||''} ${item.furnishing||''}`.toLowerCase();
+      if(/cowork|co.?work|managed|flex/.test(text))flex++;
+      else if(/shop|showroom|retail|food|beverage|f&b/.test(text))retail++;
+      else if(/warehouse|industrial|logistics|land|plot/.test(text))industrial++;
+      else office++;
+    }
+    return [
+      {label:'Office Suites',count:office},
+      {label:'Retail & Showrooms',count:retail},
+      {label:'Flex & Managed',count:flex},
+      {label:'Industrial & Plots',count:industrial},
+    ].filter(x=>x.count>0);
+  },[groups]);
   const plot=useMemo(()=>buildRecordedPlot(groups),[groups]);
   const plotScope=JSON.stringify([scope,selected]);
   const picked=plotSelection?.scope===plotScope?plotSelection.keys:[];
@@ -69,6 +86,16 @@ export const GeographicDiscovery:React.FC<Props>=({scope,filtered,inventory,proj
               </button>
             ))}
           </div>
+          {assetMix.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]" aria-label="Evidence-based asset layer summary">
+              <span className="font-semibold text-[#646D72] dark:text-[#9AA3A8]">Recorded asset mix:</span>
+              {assetMix.map((layer) => (
+                <span key={layer.label} className="rounded-md border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] px-2 py-0.5 font-medium text-[#202629] dark:text-[#F5F5F2]">
+                  {layer.label}: <strong className="font-mono-num">{layer.count}</strong>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {data.markets.length > 0 && (

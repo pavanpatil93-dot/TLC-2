@@ -486,7 +486,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const primaryLocationValue = filter.locations.length === 1 ? filter.locations[0] : '';
   const advancedPublicFiltersCount =
-    (filter.maxBudget !== null ? 1 : 0) +
+    (filter.minBudget !== null || filter.maxBudget !== null ? 1 : 0) +
     (filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null ? 1 : 0) +
     (selectedProject !== 'All' ? 1 : 0) +
     (maxBuiltUpPsf !== null ? 1 : 0) +
@@ -582,7 +582,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
               {CANONICAL_PUNE_LOCATIONS.slice(0,14).map(loc=><button key={loc} type="button" aria-pressed={filter.locations.includes(loc)} className={chip(filter.locations.includes(loc))+' shrink-0 whitespace-nowrap'} onClick={()=>toggleLocation(loc)}>{loc}</button>)}
             </div>
           </div>
-          {(filter.query.trim() !== '' || txMode !== 'All' || publicType !== 'All' || filter.furnishing !== 'All' || filter.locations.length > 0 || (filter.locations.length > 0 && filter.includeNearby) || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || selectedProject !== 'All' || maxBuiltUpPsf !== null || buildingGradeFilter !== 'All' || minWorkstations !== null || minYieldPercent !== null || availabilityMode !== 'All' || minFrontageFt !== null || minCeilingHeightFt !== null || minPowerLoadKw !== null || parkingOnly) && (
+          {(filter.query.trim() !== '' || txMode !== 'All' || publicType !== 'All' || filter.furnishing !== 'All' || filter.locations.length > 0 || (filter.locations.length > 0 && filter.includeNearby) || filter.minBudget !== null || filter.maxBudget !== null || filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null || selectedProject !== 'All' || maxBuiltUpPsf !== null || buildingGradeFilter !== 'All' || minWorkstations !== null || minYieldPercent !== null || availabilityMode !== 'All' || minFrontageFt !== null || minCeilingHeightFt !== null || minPowerLoadKw !== null || parkingOnly) && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[#ECE9E3] dark:border-[#2F373D] pt-2" aria-label="Active filters">
               <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mr-1">Active:</span>
               {filter.query.trim() !== '' && (
@@ -615,9 +615,9 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                   Nearby belts <span aria-hidden="true">×</span>
                 </button>
               )}
-              {filter.maxBudget !== null && (
+              {(filter.minBudget !== null || filter.maxBudget !== null) && (
                 <button type="button" aria-label="Remove budget cap filter" onClick={() => setFilter(f => ({ ...f, minBudget: null, maxBudget: null }))} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[#E96932] bg-[#FFF1EB] dark:bg-[#2B201B] px-3 py-1 text-xs font-medium text-[#B84514] dark:text-[#F48A5D]">
-                  Budget cap <span aria-hidden="true">×</span>
+                  Budget range <span aria-hidden="true">×</span>
                 </button>
               )}
               {(filter.minAreaSqFt !== null || filter.maxAreaSqFt !== null) && (
@@ -1219,9 +1219,14 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 <p className="text-xs text-[#646D72] dark:text-[#9AA3A8] max-w-md mx-auto">
                   Try clearing active filters or enabling nearby location belts to view properties alongside the map.
                 </p>
-                <button type="button" onClick={resetAllPublicFilters} className="min-h-11 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold">
-                  Reset All Filters
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button type="button" onClick={resetAllPublicFilters} className="min-h-11 px-4 py-2 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-semibold">
+                    Reset All Filters
+                  </button>
+                  <button type="button" onClick={() => setViewMode('requirements')} className="min-h-11 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold hover:border-[#E96932]">
+                    Match Requirement
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -1269,14 +1274,23 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
                 Reset All Filters
               </button>
               {!isStaff && (
-                <a
-                  href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, please help me find a commercial property in Pune.\nTransaction: \nLocation: \nArea: \nBudget: ')}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#166534] hover:bg-[#14532D] text-white text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
-                >
-                  <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
-                </a>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('requirements')}
+                    className="min-h-11 px-4 py-2 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#121619] text-xs font-semibold hover:border-[#E96932] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+                  >
+                    Match Requirement
+                  </button>
+                  <a
+                    href={`https://wa.me/919766880099?text=${encodeURIComponent('Hi TLC, please help me find a commercial property in Pune.\nTransaction: \nLocation: \nArea: \nBudget: ')}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#166534] hover:bg-[#14532D] text-white text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E96932]"
+                  >
+                    <WhatsAppIcon className="w-4 h-4" /> Send Your Requirement
+                  </a>
+                </>
               )}
             </div>
           </div>
