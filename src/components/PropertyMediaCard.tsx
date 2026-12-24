@@ -125,28 +125,33 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
           className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-1.5 text-xs text-[#202629] dark:text-[#F5F5F2]"
         />
 
-        <div className="grid grid-cols-2 gap-1.5">
-          <div>
-            <label className="block text-[10px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mb-0.5">
-              Photo Type
-            </label>
-            <select
-              value={media.category}
-              aria-label={`Photo type for photo ${index + 1}`}
-              onChange={(e) => onUpdate(media.id, { category: e.target.value as MediaCategory })}
-              className="w-full min-h-9 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 text-[11px] font-medium"
-            >
+        <div className="space-y-2">
+          <details className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2.5 py-1.5">
+            <summary className="cursor-pointer min-h-8 flex items-center justify-between text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2]">
+              <span>Photo Type: {media.category} · {scope}</span>
+            </summary>
+            <div role="group" aria-label={`Photo type for photo ${index + 1}`} className="mt-2 flex flex-wrap gap-1">
               {categories.map((cat) => (
-                <option key={cat} value={cat}>
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={media.category === cat}
+                  onClick={() => onUpdate(media.id, { category: cat as MediaCategory })}
+                  className={`min-h-8 rounded-md border px-2 text-[10px] font-semibold transition-colors ${
+                    media.category === cat
+                      ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#C5CCD0]'
+                  }`}
+                >
                   {cat}
-                </option>
+                </button>
               ))}
-            </select>
-          </div>
+            </div>
+          </details>
           <div>
-            <label className="block text-[10px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mb-0.5">
+            <p className="text-[10px] font-semibold text-[#646D72] dark:text-[#9AA3A8] mb-1">
               Scope
-            </label>
+            </p>
             <div role="group" aria-label={`Scope for photo ${index + 1}`} className="grid grid-cols-3 gap-1">
               {(['UNIT', 'TOWER', 'PROJECT'] as const).map((sc) => (
                 <button
@@ -157,7 +162,7 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
                   className={`min-h-9 rounded-md border text-[10px] font-semibold ${
                     scope === sc
                       ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F]'
+                      : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F] dark:text-[#C5CCD0]'
                   }`}
                 >
                   {sc === 'UNIT' ? 'Unit' : sc === 'TOWER' ? 'Tower' : 'Proj'}
@@ -166,29 +171,6 @@ export const PropertyMediaCard: React.FC<PropertyMediaCardProps> = ({
             </div>
           </div>
         </div>
-
-        <details className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] px-2 py-1.5">
-          <summary className="cursor-pointer text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2]">
-            {media.category} · {scope}
-          </summary>
-          <div className="mt-2 flex flex-wrap gap-1">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                aria-pressed={media.category === cat}
-                onClick={() => onUpdate(media.id, { category: cat as MediaCategory })}
-                className={`min-h-8 rounded-md border px-2 text-[10px] font-medium ${
-                  media.category === cat
-                    ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                    : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-[#525A5F]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-        </details>
 
         <div className="flex items-center justify-between gap-1.5 text-[11px]">
           <span className="text-[#646D72] dark:text-[#9AA3A8] truncate">

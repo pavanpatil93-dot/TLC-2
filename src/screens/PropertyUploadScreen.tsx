@@ -1652,14 +1652,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 )}
               </div>
 
-              {!editingId && <div className="space-y-3">
+              <div className="space-y-3">
                 <strong>Transaction type</strong>
-                <Choices label="Transaction type" options={['Lease','Sale','Pre-Leased']} value={picked?transaction:''}
+                <Choices label="Transaction type" options={['Lease','Sale','Pre-Leased']} value={editingId || picked ? transaction : ''}
                   choose={tx=>{selectKind(tx,propertyType);setPicked(true)}}/>
-                {picked && <><strong>Property type</strong>
-                  <Choices label="Property type" options={COMMERCIAL_ASSET_CATEGORIES} value={kindPicked?propertyType:''}
+                {(editingId || picked) && <><strong>Property type</strong>
+                  <Choices label="Property type" options={COMMERCIAL_ASSET_CATEGORIES} value={editingId || kindPicked ? propertyType : ''}
                     choose={kind=>{selectKind(transaction,kind);setKindPicked(true)}}/></>}
-              </div>}
+              </div>
 
               {/* Duplicate Warning Banner */}
               {duplicateMatches.length > 0 && (
@@ -1769,7 +1769,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     />
                   </div>
                   {projectSuggestions.length > 0 && !selectedProjectId && (
-                    <div className="mt-1 rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                    <div className="mt-1 max-h-[42vh] overflow-y-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
                       {projectSuggestions.map((pr) => (
                         <button
                           key={pr.id}
@@ -2033,15 +2033,23 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       onChange={(e) => handlePsfChange(e.target.value, psfBasis)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm font-mono-num"
                     />
-                    <select
-                      aria-label="PSF area basis"
-                      value={psfBasis}
-                      onChange={(e) => handlePsfChange(psfInput, e.target.value as 'carpet' | 'builtup')}
-                      className="rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-2 text-xs font-medium"
-                    >
-                      <option value="builtup">Built-up</option>
-                      <option value="carpet">Carpet</option>
-                    </select>
+                    <div role="group" aria-label="PSF area basis" className="flex shrink-0 gap-1">
+                      {(['builtup', 'carpet'] as const).map((basis) => (
+                        <button
+                          key={basis}
+                          type="button"
+                          aria-pressed={psfBasis === basis}
+                          onClick={() => handlePsfChange(psfInput, basis)}
+                          className={`min-h-11 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                            psfBasis === basis
+                              ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                              : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-[#525A5F] dark:text-[#C5CCD0]'
+                          }`}
+                        >
+                          {basis === 'builtup' ? 'Built-up' : 'Carpet'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -2067,6 +2075,23 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
                 <div>
                   <label className="block font-medium mb-1">Parking</label>
+                  <div className="flex flex-wrap gap-1 mb-1.5">
+                    {['1 Covered', '2 Covered', '3+ Covered', 'Open', 'None'].map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        aria-pressed={parking === opt}
+                        onClick={() => setParking(opt)}
+                        className={`min-h-8 rounded-md border px-2 text-[11px] font-medium ${
+                          parking === opt
+                            ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                            : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     type="text"
                     placeholder="e.g. 2 Covered Car Parks"
@@ -2099,11 +2124,29 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       onChange={(e) => setDepositText(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {['3 Months', '6 Months', '12 Months'].map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setDepositText(opt)}
+                          className={`min-h-7 rounded border px-1.5 text-[10px] font-medium ${
+                            depositText === opt
+                              ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                              : 'border-[#DCD8D0] dark:border-[#2F373D]'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Tenure (Months)</label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      min="0"
                       value={leaseTenureMonths}
                       onChange={(e) => setLeaseTenureMonths(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2113,6 +2156,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Lock-in (Months)</label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      min="0"
                       value={lockInMonths}
                       onChange={(e) => setLockInMonths(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2122,6 +2167,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Rent-Free (Days)</label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      min="0"
                       value={rentFreeDays}
                       onChange={(e) => setRentFreeDays(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2132,9 +2179,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
               {isRental && <label className="block font-medium">Rent escalation terms<input type="text" value={escalationText} onChange={e=>setEscalationText(e.target.value)} placeholder="e.g. 5% annually" className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm"/></label>}
               {!isResi && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 border-t border-[#ECE9E3] dark:border-[#232A30] pt-3">
-                <label className="block font-medium">Washrooms<input type="number" min="0" value={bathrooms} onChange={e=>setBathrooms(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
-                {!isShop && <><label className="block font-medium">Ceiling height (ft)<input type="number" min="0" step="any" value={ceilingHeightFt} onChange={e=>setCeilingHeightFt(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label>
-                <label className="block font-medium">Power load (kW)<input type="number" min="0" step="any" value={powerLoadKw} onChange={e=>setPowerLoadKw(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm"/></label></>}
+                <label className="block font-medium">Washrooms<input type="number" inputMode="numeric" min="0" value={bathrooms} onChange={e=>setBathrooms(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm font-mono-num"/></label>
+                {!isShop && <><label className="block font-medium">Ceiling height (ft)<input type="number" inputMode="decimal" min="0" step="any" value={ceilingHeightFt} onChange={e=>setCeilingHeightFt(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm font-mono-num"/></label>
+                <label className="block font-medium">Power load (kW)<input type="number" inputMode="decimal" min="0" step="any" value={powerLoadKw} onChange={e=>setPowerLoadKw(e.target.value)} className="mt-1 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-sm font-mono-num"/></label></>}
               </div>}
 
               {!isResi && (
@@ -2168,6 +2215,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Workstations</label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      min="0"
                       value={workstations}
                       onChange={(e) => setWorkstations(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2177,6 +2226,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Cabins</label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      min="0"
                       value={cabins}
                       onChange={(e) => setCabins(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2186,6 +2237,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Conference Rooms</label>
                     <input
                       type="number"
+                      inputMode="numeric"
+                      min="0"
                       value={conferenceRooms}
                       onChange={(e) => setConferenceRooms(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2202,6 +2255,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Frontage Width (Ft)</label>
                     <input
                       type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
                       value={frontageFt}
                       onChange={(e) => setFrontageFt(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2211,6 +2267,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Road Width (Ft)</label>
                     <input
                       type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
                       value={roadWidthFt}
                       onChange={(e) => setRoadWidthFt(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2220,6 +2279,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Ceiling Height (Ft)</label>
                     <input
                       type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
                       value={ceilingHeightFt}
                       onChange={(e) => setCeilingHeightFt(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2229,6 +2291,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     <label className="block font-medium mb-1">Power Load (kW)</label>
                     <input
                       type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
                       value={powerLoadKw}
                       onChange={(e) => setPowerLoadKw(e.target.value)}
                       className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
@@ -2242,12 +2307,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-medium mb-1">Actual Monthly Rent (₹)</label>
-                    <input type="number" min="0" value={preLeasedRent} onChange={(e) => setPreLeasedRent(e.target.value)} placeholder="As per current lease" className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num" />
+                    <input type="number" inputMode="numeric" min="0" value={preLeasedRent} onChange={(e) => setPreLeasedRent(e.target.value)} placeholder="As per current lease" className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num" />
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Gross Rental Yield %</label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       value={Number(preLeasedRent) > 0 && amountNum > 0 ? (autoYield ?? 0).toFixed(2) : roiStr}
                       readOnly={Number(preLeasedRent) > 0 && amountNum > 0}
@@ -2279,59 +2345,67 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
               {/* Dynamic Residential Specs */}
               {isResi && (
-                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  <div>
-                    <label className="block font-medium mb-1">BHK</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 3 BHK"
-                      value={bhk}
-                      onChange={(e) => setBhk(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    />
+                <div className="pt-3 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className="block font-medium mb-1">BHK</label>
+                      <div className="flex flex-wrap gap-1 mb-1.5">
+                        {['1 BHK', '2 BHK', '3 BHK', '4 BHK', '4+ BHK'].map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            aria-pressed={bhk === opt}
+                            onClick={() => setBhk(opt)}
+                            className={`min-h-8 rounded-md border px-2 text-[11px] font-medium ${
+                              bhk === opt
+                                ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="e.g. 3 BHK"
+                        value={bhk}
+                        onChange={(e) => setBhk(e.target.value)}
+                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">Bathrooms</label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        value={bathrooms}
+                        onChange={(e) => setBathrooms(e.target.value)}
+                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">Balconies</label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        value={balconies}
+                        onChange={(e) => setBalconies(e.target.value)}
+                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block font-medium mb-1">Bathrooms</label>
-                    <input
-                      type="number"
-                      value={bathrooms}
-                      onChange={(e) => setBathrooms(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Balconies</label>
-                    <input
-                      type="number"
-                      value={balconies}
-                      onChange={(e) => setBalconies(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932] font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Facing</label>
-                    <select
-                      value={facing}
-                      onChange={(e) => setFacing(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    >
-                      <option>East</option>
-                      <option>North</option>
-                      <option>West</option>
-                      <option>South</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Preference</label>
-                    <select
-                      value={familyOrBachelor}
-                      onChange={(e) => setFamilyOrBachelor(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    >
-                      <option>Family</option>
-                      <option>Family / Bachelor</option>
-                      <option>Company Guest House</option>
-                    </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <p className="font-medium mb-1">Facing</p>
+                      <Choices label="Facing" options={['East', 'North', 'West', 'South']} value={facing} choose={setFacing} />
+                    </div>
+                    <div>
+                      <p className="font-medium mb-1">Preference</p>
+                      <Choices label="Preference" options={['Family', 'Family / Bachelor', 'Company Guest House']} value={familyOrBachelor} choose={setFamilyOrBachelor} />
+                    </div>
                   </div>
                 </div>
               )}
@@ -2345,10 +2419,12 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         <label className="block font-medium mb-1">Est. Stamp Duty %</label>
                         <input
                           type="number"
+                          inputMode="decimal"
+                          min="0"
                           step="0.5"
                           value={stampDutyPct}
                           onChange={(e) => setStampDutyPct(e.target.value)}
-                          className="w-28 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-1.5 font-mono-num"
+                          className="w-28 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-1.5 text-base sm:text-sm font-mono-num"
                         />
                       </div>
                     )}
@@ -3516,10 +3592,18 @@ function DocumentReader({busy,onRead}:{busy:boolean;onRead:(text:string)=>void})
     <input aria-label="Listing document" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy||running}
       className="block min-h-11 w-full" onChange={e=>{setFile(e.currentTarget.files?.[0]||null);setMessage('');setPage('1');}}/>
     {file&&<fieldset disabled={busy||running} className="space-y-2">
-      {(/\.pdf$/i.test(file.name)||file.type==='application/pdf')&&<label className="block">PDF page <input type="number" min="1" className="w-20 rounded border bg-transparent p-2 text-base" value={page} onChange={e=>setPage(e.target.value)}/></label>}
-      <label className="block">Image language <select className="min-h-11 rounded border bg-transparent px-2" value={language} onChange={e=>setLanguage(e.target.value)}>
-        <option value="eng">English</option><option value="hin">Hindi + English</option><option value="mar">Marathi + English</option>
-      </select></label>
+      {(/\.pdf$/i.test(file.name)||file.type==='application/pdf')&&<label className="block">PDF page <input type="number" inputMode="numeric" min="1" className="w-20 rounded border bg-transparent p-2 text-base font-mono-num" value={page} onChange={e=>setPage(e.target.value)}/></label>}
+      <div>
+        <p className="mb-1 font-medium">Image language</p>
+        <div role="group" aria-label="Image language" className="flex flex-wrap gap-1.5">
+          {([['eng','English'],['hin','Hindi + English'],['mar','Marathi + English']] as const).map(([code,label])=>(
+            <button key={code} type="button" aria-pressed={language===code} onClick={()=>setLanguage(code)}
+              className={`min-h-10 rounded-lg border px-2.5 text-xs font-semibold ${language===code?'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]':'border-[#DCD8D0] dark:border-[#2F373D]'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <button type="button" className="min-h-11 rounded-lg border px-3 font-semibold" onClick={()=>void read()}>Read into review</button>
     </fieldset>}
     {running&&<button type="button" className="min-h-11 underline" onClick={()=>{current.current?.abort();setRunning(false);setMessage('Cancelled');}}>Cancel reading</button>}
