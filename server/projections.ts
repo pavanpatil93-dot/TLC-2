@@ -96,7 +96,7 @@ const publicPropertyFields = [
   'floor','propertyType','subType','carpetAreaSqFt','builtUpAreaSqFt','saleableAreaSqFt',
   'priceOrRent','askingPriceUnit','priceSale','rent','deposit','depositText','roiPercent','possession',
   'furnishing','availabilityStatus','verificationStatus','archiveStatus','lastVerifiedDate',
-  'parking','workstations','cabins','conferenceRooms','lockInMonths','escalationText','maintenanceText',
+  'parking','carParkingCount','twoWheelerParkingCount','parkingCharges','workstations','cabins','conferenceRooms','lockInMonths','escalationText','maintenanceText','maintenanceBasis','maintenanceAmount',
   'googleMapsUrl','brochureName','videoUrl','projectId','developerName','buildingGrade',
   'frontageFt','roadWidthFt','powerLoadKw','ceilingHeightFt','leaseTenureMonths','noticePeriodMonths',
   'rentFreeDays','agreementValue','stampDutyPercent','gstApplicable','gstIncluded','bathrooms','balconies','facing',
@@ -141,7 +141,7 @@ export function projectPublicProperty(item: PropertyItem): PropertyItem {
   if (hidden) Object.assign(fields, {
       priceMode:'on-request',priceOrRent:null,rent:null,priceSale:null,
       deposit:null,depositText:undefined,roiPercent:null,agreementValue:null,
-      escalationText:undefined,maintenanceText:undefined,stampDutyPercent:null,
+      escalationText:undefined,maintenanceText:undefined,maintenanceBasis:undefined,maintenanceAmount:undefined,stampDutyPercent:null,
       gstIncluded:undefined,askingPriceUnit:undefined,brochureName:undefined
   });
   return {

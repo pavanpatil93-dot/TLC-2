@@ -1,3 +1,4 @@
+import { activeUnitConflict, isActiveIntakeUnit } from '../src/utils/propertyIntakeTerms.js';
 import { databasePublicationEnabled } from './databasePublication.js';
 import { historicalRecoveryPublicationRowsSql, type RecoveryPublicationRow } from './historicalRecoveryPublication.js';
 import { canManageFollowUps, parseFollowUp, followUpHistory, appendFollowUp, type FollowUp, type FollowUpInput } from './enquiryOperations.js';
@@ -1120,6 +1121,18 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
       const client=await requirePool().connect();
       try {
         await client.query('BEGIN');
+        if (['projectId','projectName','location','towerName','unitNumber','floor','transactionType'].some(key =>
+            expected[key as keyof PropertyItem] !== item[key as keyof PropertyItem]) || (!isActiveIntakeUnit(expected) && isActiveIntakeUnit(item))) {
+          await client.query('LOCK TABLE tlc_properties IN SHARE ROW EXCLUSIVE MODE');
+          const candidates = await client.query<{payload: PropertyItem}>(
+            `SELECT payload FROM tlc_properties WHERE id<>$1 AND regexp_replace(lower(trim(payload->>'unitNumber')), '[[:space:]]+', ' ', 'g')=regexp_replace(lower(trim($2)), '[[:space:]]+', ' ', 'g')`,
+            [item.id, item.unitNumber ?? '']
+          );
+          if (candidates.rows.some(row => activeUnitConflict(item, row.payload))) {
+            await client.query('ROLLBACK');
+            return null;
+          }
+        }
         const result=await client.query<{payload: PropertyItem}>(
           `UPDATE tlc_properties SET verification_status=$3, availability_status=$4, payload=$5::jsonb, updated_at=NOW()
            WHERE id=$1 AND property_code=$2 AND payload=$6::jsonb RETURNING payload`,
@@ -1165,6 +1178,10 @@ export function createPostgresRepository(config: ServerRuntimeConfig): TlcDataRe
         for(const {item,audit} of entries){
           const duplicate=await client.query('SELECT id FROM tlc_properties WHERE id=$1 OR lower(trim(property_code))=lower(trim($2))',[item.id,item.propertyCode]);
           if(duplicate.rowCount){await client.query('ROLLBACK');return null;}
+          if(item.unitNumber?.trim()){
+            const candidates=await client.query<{payload:PropertyItem}>(`SELECT payload FROM tlc_properties WHERE regexp_replace(lower(trim(payload->>'unitNumber')), '[[:space:]]+', ' ', 'g')=regexp_replace(lower(trim($1)), '[[:space:]]+', ' ', 'g')`,[item.unitNumber]);
+            if(candidates.rows.some(row=>activeUnitConflict(item,row.payload))){await client.query('ROLLBACK');return null;}
+          }
           const saved=await client.query<{payload:PropertyItem}>(
             'INSERT INTO tlc_properties(id,property_code,verification_status,availability_status,payload,updated_at) VALUES ($1,$2,$3,$4,$5::jsonb,NOW()) RETURNING payload',
             [item.id,item.propertyCode,item.verificationStatus,item.availabilityStatus,JSON.stringify(item)]);
