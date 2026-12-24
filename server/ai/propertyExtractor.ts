@@ -370,6 +370,16 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     }
   }
 
+  if (!transactionType && !priceOnRequest) {
+    if (rent !== null && priceSale !== null && /current\s*rent|passing\s*rent|roi|yield|tenant|pre[\s-]*leas/i.test(text)) {
+      transactionType = 'Pre-Leased Sale';
+    } else if (rent !== null && priceSale === null) {
+      transactionType = 'Lease';
+    } else if (priceSale !== null && rent === null) {
+      transactionType = 'Sale';
+    }
+  }
+
   const priceOrRent =
     transactionType === 'Lease'
       ? rent
@@ -418,14 +428,28 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
   const floorMatch = text.match(/(\d+(?:st|nd|rd|th)?\s*floor|ground\s*floor|gf\b|mezzanine)/i);
   const projectMatch = text.match(/(?:project|building|park|tower|बिल्डिंग|प्रकल्प)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,45})/i);
   const rawProjectCandidate = projectMatch?.[1]?.trim() || null;
+  const candidateLocLower = rawProjectCandidate?.toLowerCase() ?? '';
+  const isBareLocality =
+    Boolean(candidateLocLower) &&
+    (candidateLocLower === 'pune' ||
+      CANONICAL_PUNE_LOCATIONS.some((loc) => loc.toLowerCase() === candidateLocLower) ||
+      Object.keys(EXTRA_PUNE_INDUSTRIAL_HINTS).includes(candidateLocLower) ||
+      Object.values(EXTRA_PUNE_INDUSTRIAL_HINTS).some((loc) => loc.toLowerCase() === candidateLocLower));
   const extractedProjectName =
     rawProjectCandidate &&
-    !/^(?:for\s+(?:rent|lease|sale)|in\s+|at\s+|on\s+|available\b|with\b)/i.test(rawProjectCandidate) &&
+    !isBareLocality &&
+    !/^(?:for\s+(?:rent|lease|sale)|in\s+|at\s+|on\s+|near\s+|available\b|with\b)/i.test(rawProjectCandidate) &&
     !/^(?:office|shop|showroom|space|unit|premises|floor|godown|warehouse|gala|plot|land|hotel|clinic|restaurant|cafe)\b/i.test(rawProjectCandidate) &&
     !/^\d[\d,.]*\s*(?:sq\.?\s*ft|sqft|sft|ft|acre|guntha)\b/i.test(rawProjectCandidate)
       ? rawProjectCandidate
       : null;
-  const tenantMatch = text.match(/(?:tenant|leased\s*to|rented\s*to)[ \t]*[:=-]?[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,40})/i);
+  const tenantMatch = text.match(/(?:(?:leased\s*to|rented\s*to)[ \t]*[:=-]?|tenant[ \t]*[:=-])[ \t]*([A-Za-z0-9][A-Za-z0-9 \t&'.-]{2,40})/i);
+  const rawTenantCandidate = tenantMatch?.[1]?.trim() || null;
+  const extractedTenantName =
+    rawTenantCandidate &&
+    !/^(?:in\s+|at\s+|on\s+|for\s+|with\s+|from\s+|available\b|since\b|lock\b)/i.test(rawTenantCandidate)
+      ? rawTenantCandidate
+      : null;
 
   let possession: string | null = null;
   if (/immediate|ready\s*to\s*move|ready\s*possession|तात्काळ\s*ताबा|तुरंत/i.test(text)) {
@@ -513,7 +537,7 @@ function deterministicExtractProperty(rawWorkingText: string): ExtractedProperty
     rentFreeDays,
     escalationText: text.match(/(\d+%\s*(?:annual\s*)?escalation[^\n,;]*)/i)?.[1]?.trim() || null,
     maintenanceText: maintenanceMatch?.[1]?.trim() || null,
-    tenantName: tenantMatch?.[1]?.trim() || null,
+    tenantName: extractedTenantName,
     zoningType: /commercial\s*zone|i-?zone|industrial\s*zone|yellow\s*zone/i.test(text)
       ? text.match(/(commercial\s*zone|i-?zone|industrial\s*zone|yellow\s*zone)/i)?.[1] ?? null
       : null,

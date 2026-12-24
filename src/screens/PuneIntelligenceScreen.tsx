@@ -229,11 +229,12 @@ export const PuneIntelligenceScreen: React.FC = () => {
                 <input
                   id="pune-intel-roi-price"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   value={purchasePrice}
                   onChange={(e) => setPurchasePrice(e.target.value)}
-                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-base sm:text-sm font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
                 <div className="mt-1 text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
                   {purchasePrice.trim() && priceNum > 0 ? formatIndianCurrency(priceNum) : 'Enter price'}
@@ -244,11 +245,12 @@ export const PuneIntelligenceScreen: React.FC = () => {
                 <input
                   id="pune-intel-roi-rent"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   value={monthlyRent}
                   onChange={(e) => setMonthlyRent(e.target.value)}
-                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-base sm:text-sm font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
                 <div className="mt-1 text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
                   {monthlyRent.trim() && rentNum > 0 ? formatIndianCurrency(rentNum, true) : 'Enter rent'}
@@ -259,11 +261,12 @@ export const PuneIntelligenceScreen: React.FC = () => {
                 <input
                   id="pune-intel-roi-maint"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   value={monthlyMaint}
                   onChange={(e) => setMonthlyMaint(e.target.value)}
-                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-base sm:text-sm font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
               </div>
               <div>
@@ -271,11 +274,12 @@ export const PuneIntelligenceScreen: React.FC = () => {
                 <input
                   id="pune-intel-roi-esc"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   value={escalationPct}
                   onChange={(e) => setEscalationPct(e.target.value)}
-                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                  className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 py-2 text-base sm:text-sm font-mono-num focus-visible:outline-2 focus-visible:outline-[#E96932]"
                 />
               </div>
             </div>
