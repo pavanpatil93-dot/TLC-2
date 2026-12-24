@@ -55,7 +55,7 @@ export function createDeveloperRouter(deps: DeveloperRouterDeps): {
 
   function requireStaff(req: express.Request, res: express.Response, writable = false) {
     const p = req.principal;
-    if (!p) {
+    if (!p || p.tokenVerified !== true) {
       res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', message: 'Authentication required.' });
       return null;
     }

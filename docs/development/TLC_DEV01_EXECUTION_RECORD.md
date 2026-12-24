@@ -143,3 +143,63 @@ Commit the verified working tree in `C:\Users\Prime\.gemini\antigravity\scratch\
 
 ### Next Action
 Monitor GitHub Actions CI on the `dev01/tlc-dev01-p003-20261223` PR, coordinate DEV5/founder merge to `main` (unblocking `T-001` across all PRs), confirm live Render endpoints (`/api/health`, `/api/properties/public`, `/api/projects`, `/api/admin/schema-status`), and then rebase `T-005` (`PR #223` Intake V2) onto updated `main`.
+
+---
+
+## Run `TLC-DEV01-P006-20261223` (Merged via `PR #275` / `PR #276`) — 2026-12-23 IST
+
+- **Run ID:** `TLC-DEV01-P006-20261223` (Detailed record: `docs/development/TLC_DEV01_P006_EXECUTION_RECORD.md`)
+- **Disposition:** `PR #273` (`dev01/tlc-dev01-p003-20261223` @ `fb72524`) merged to `main` as `16f2f8e`; `PR #276` (`dev01/tlc-dev01-p006-p0-intake-gates-20261223` @ `6226930`) integrated in `PR #275` and merged to `main` as `f59b578`.
+- **Open Prior PR Preserved Untouched:** `PR #287` (`dev01/tlc-dev01-p008-20261224` @ `3326611`, `TLC-DEV01-P008-20261224`, 12/12 CI green, `MERGEABLE` onto `main` `3eba86e`).
+
+---
+
+## Run `TLC-DEV01-P009-20261224` — 2026-12-24 IST
+
+- **Run ID:** `TLC-DEV01-P009-20261224`
+- **Base `main` SHA:** `3eba86e` (`Merge pull request #283 from pavanpatil93-dot/dev06/tlc-p002-release-20261224`)
+- **Branch:** `dev01/tlc-dev01-p009-20261224`
+- **Worktree:** `C:\Users\Prime\.gemini\antigravity\scratch\tlc-dev01-p009`
+
+### Completed Work
+1. **CORS Preflight Parity for Property Posting Gate Headers (`server/app.ts`):**
+   - Added `X-TLC-Enforce-Duplicate-Check`, `X-TLC-Confirm-Distinct-Unit`, and `X-TLC-Enforce-Completeness` to the `/api` CORS `allowedHeaders` allowlist so cross-origin `POST /api/properties` and `PATCH /api/properties/:id` preflight requests from `src/lib/apiClient.ts` succeed without preflight rejection.
+2. **Governance Overlay Parity in Public Property Detail & Property Project Linking (`server/app.ts`):**
+   - Extracted `listEffectiveCommercialProjects()` in `server/app.ts` (applying `db.applyProjectEdits` over `db.listProjects()`) and wired it into `POST /api/properties`, `PATCH /api/properties/:id`, `POST /api/admin/central-media`, and `GET /api/public/properties/:codeOrId`.
+   - Updated `GET /api/public/properties/:codeOrId` to resolve canonical `prop.projectId` links via `doesPropertyLinkToProject` before name/locality fallback so projects archived or merged in `tlc_metrics.project_edits` are never exposed on public property detail responses and cannot be newly linked during intake.
+3. **Project-Scoped & Central Media Governance Hardening (`server/projectManagementRoute.ts`, `server/app.ts`):**
+   - Closed a cross-project media approval hijack in `POST /api/admin/projects/:id/media/:mediaId/approval` by requiring project-name ownership matching when `mediaItem.projectId` is absent, and blocked public media approval (`409 PROJECT_MEDIA_LOCKED`) for `Archived` or merged (`mergedIntoProjectId`) projects.
+   - Hardened `POST /api/admin/central-media` so `isApprover` requires `isApprovalRole(principal.role) && principal.status === 'Active' && principal.tokenVerified === true`, rejected public approval on unpublished `TLC-PRJ-DRAFT-*` (`409 DRAFT_PROJECT_MEDIA_LOCKED`) or `Archived`/merged (`409 PROJECT_MEDIA_LOCKED`) projects, and ensured `isProjectCover` / `setProjectCoverMedia` only trigger when `approveNow === true`.
+4. **Staff Session Verification Parity (`server/projectManagementRoute.ts`, `server/developerRoute.ts`):**
+   - Required `tokenVerified === true` in `getActivePrincipal` and `requireActiveStaff` (`server/projectManagementRoute.ts`) and `requireStaff` (`server/developerRoute.ts`), aligning staff project-search, project-detail, and developer-directory routes with `requireApprovalStaff` and `requireVerifiedSuperAdmin`.
+5. **Regression Coverage (`tests/dev01-p009.test.ts`, `package.json`):**
+   - Added 5 end-to-end regression tests covering CORS `X-TLC-*` preflight headers, `applyProjectEdits` governance parity across public property detail and property project linking, cross-project media hijack + archived project lock, `POST /api/admin/central-media` cover/project-lock gating, and `tokenVerified` enforcement; wired into `npm run test:projects`.
+
+### Segment-Wise Status (`TLC-DEV01-P009-20261224`)
+*Note: Blueprint §10 scale (`0%` not implemented · `25%` partial · `50%` implemented & locally tested · `75%` integrated onto `main` · `100%` live acceptance verified).*
+
+| Segment | Baseline (`main` `3eba86e`) | Post-Cycle | Gained | Notes & Remaining Gate |
+|---|---|---|---|---|
+| 03 Property Intake & Inventory | 75% | 75% | +0% tier (CORS gate headers & `applyProjectEdits` linking fixed on branch) | `X-TLC-*` CORS preflight & `applyProjectEdits` project linking verified locally; `PR #287` (`P008` closing/archiving bypass) green & mergeable; awaiting PR merges & Render deploy |
+| 04 Commercial Projects | 75% | 75% | +0% tier (public property-to-project edit parity & media hijack fixed) | `GET /api/public/properties/:codeOrId` edit/merge parity, project media ownership check, and `tokenVerified` staff search guard verified locally; awaiting PR merge & Render deploy |
+| 06 Super Admin / Operations | 75% | 75% | +0% tier (central media & developer staff RBAC hardened) | `POST /api/admin/central-media` verified-approver/cover/archived-lock gates & `requireStaff` `tokenVerified` guard verified locally; awaiting PR merge & Render deploy |
+| 22 Data Quality & Reliability | 75% | 75% | +0% tier | Zero destructive DDL; `PR #287` (`ADDITIVE_MIGRATION_MANIFEST` 15-migration audit) green & ready for merge; awaiting Render deploy & live acceptance |
+
+### Verification Evidence (Local on `dev01/tlc-dev01-p009-20261224`)
+- `npm.cmd run build`: **PASS (exit 0)**
+  - `test:auth`: **34/34 PASS** (0 failed, 0 skipped)
+  - `test:projects` (incl. `tests/dev01-p009.test.ts`): **79/79 PASS** (0 failed, 0 skipped)
+  - `test:ai`: **41/41 PASS** (0 failed, 0 skipped)
+  - `test:dev-handoff`: **42/42 PASS** (0 failed, 0 skipped)
+  - `tsc --noEmit`: **PASS**
+  - `vite build`: **PASS** (`7.18s`)
+- Extended 23-file P0 & DEV01 regression suite (`tests/p0-recovery.test.mjs`, `tests/tlc-shorts-runtime.test.ts`, `tests/release-http-gate.test.mjs`, `tests/project-cleanup-backend.test.ts`, `tests/super-admin-project-cleanup.test.ts`, `tests/personal-staff-access.test.ts`, `tests/inventory-publication.test.ts`, `tests/auth-session.test.ts`, `tests/project-directory.test.ts`, `tests/project-draft.test.ts`, `tests/project-contact-directory.test.ts`, `tests/dev3-server-brokerage-ledger.test.ts`, `tests/dev3-sprint14-auth-portals.test.ts`, `tests/dev3-sprint21-full-closure.test.ts`, `tests/dev3-cycle04-integration.test.ts`, `tests/intake-v2-gst-maintenance-parking-inheritance.test.ts`, `tests/super-admin-submission.test.ts`, `tests/super-admin-transactional-publication.test.ts`, `tests/phase10-reconciliation-followup.test.ts`, `tests/dev3-developer-isolation.test.ts`, `tests/dev01-p003.test.ts`, `tests/dev01-p006.test.ts`, `tests/dev01-p009.test.ts`): **253/253 PASS (0 failed, 0 skipped)**.
+- PostgreSQL fixture suites (`TEST_DATABASE_URL`) & Playwright mobile browser tests require CI services and run via GitHub Actions on PR.
+
+### Pending Work & Exact Blockers
+1. **PR Review, CI & Merge (`75% -> 100%`):** Open PR `#287` (`TLC-DEV01-P008`, 12/12 CI green, `MERGEABLE`) and this `TLC-DEV01-P009` PR await DEV5/DEV6/founder review and merge to `main` (never merged or deployed independently); superseded conflicting `PR #282` awaits closure.
+2. **Render Production Promotion:** Live `https://www.theleasingcompany.in` still serves `5d3f7d2` pending Manual Deploy of `3eba86e` (and subsequently `#287` / `#P009` once merged).
+3. **Verification Queue & Conflicting `PR #223`:** `171` active verification-queue properties remain held pending field verification; `PR #223` (`tlc/intake-v2-compact-ui`) remains `CONFLICTING` pending founder priority decision.
+
+### Next Action
+Merge green `PR #287` (`TLC-DEV01-P008`) and this `TLC-DEV01-P009` PR via DEV5/DEV6/founder (closing superseded `PR #282`), promote Render `tlc-pune` to latest `main`, and verify live `/api/health`, `/api/properties/public`, `/api/projects`, and `/api/admin/schema-status` on `https://www.theleasingcompany.in`.

@@ -257,6 +257,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       ? databasePublicRowsWithHistoricalRecovery(await db.listDatabasePublicationRows())
       : databasePublicRows(await db.listProperties());
   }
+  async function listEffectiveCommercialProjects(): Promise<DirectoryProject[]> {
+    if (!db.isConfigured() || typeof db.listProjects !== 'function') return [];
+    const commercial = (await db.listProjects()).filter((p) => p.division === 'Commercial');
+    if (typeof db.applyProjectEdits === 'function') {
+      return await db.applyProjectEdits(commercial).catch(() => commercial);
+    }
+    return commercial;
+  }
   const publicDb: TlcDataRepository = {
     ...db,
     async listProperties() {
@@ -309,7 +317,16 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       },
       credentials: false,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-TLC-Publish', 'Idempotency-Key'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Requested-With',
+        'X-TLC-Publish',
+        'X-TLC-Enforce-Duplicate-Check',
+        'X-TLC-Confirm-Distinct-Unit',
+        'X-TLC-Enforce-Completeness',
+        'Idempotency-Key',
+      ],
     })
   );
 
@@ -1482,8 +1499,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         // identity. Never infer a canonical ID from a fuzzy name or accept a foreign ID.
         if (databaseAuthority && requestedProjectId !== undefined && requestedProjectId !== '') {
           if (typeof requestedProjectId !== 'string') {res.status(400).json({ok:false,code:'INVALID_PROJECT_ID'});return;}
-          const matches = (await db.listProjects()).filter(p => p.id === requestedProjectId &&
-            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const matches = (await listEffectiveCommercialProjects()).filter(p => p.id === requestedProjectId &&
+            !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
           const project = matches.length === 1 ? matches[0] : null;
           const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
           if (!project || norm(project.officialName) !== norm(payload.projectName) ||
@@ -1493,8 +1510,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           payload = applyServerProjectInheritance(payload, project);
           payload.projectId = project.id;
         } else if (!databaseAuthority && typeof requestedProjectId === 'string' && requestedProjectId.trim() && typeof db.listProjects === 'function') {
-          const matches = (await db.listProjects()).filter(p => p.id === requestedProjectId.trim() &&
-            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const matches = (await listEffectiveCommercialProjects()).filter(p => p.id === requestedProjectId.trim() &&
+            !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
           const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
           if (matches.length === 1 && norm(matches[0].officialName) === norm(payload.projectName) &&
               norm(matches[0].locality) === norm(payload.location)) {
@@ -1714,8 +1731,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
           const candidateName = patch.projectName ?? existing.projectName;
           const candidateLoc = patch.location ?? existing.location;
-          const matches = (await db.listProjects()).filter(p => p.id === firstDraftProjectId &&
-            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const matches = (await listEffectiveCommercialProjects()).filter(p => p.id === firstDraftProjectId &&
+            !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
           const project = matches.length === 1 ? matches[0] : null;
           if (!project || norm(project.officialName) !== norm(candidateName) ||
               !norm(project.locality) || norm(project.locality) !== norm(candidateLoc)) {
@@ -1833,8 +1850,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
         if (databaseAuthority && existing.projectId &&
             (updated.projectName !== existing.projectName || updated.location !== existing.location)) {
-          const matches = (await db.listProjects()).filter(p => p.id === existing.projectId &&
-            p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
+          const matches = (await listEffectiveCommercialProjects()).filter(p => p.id === existing.projectId &&
+            !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any));
           const norm = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
           if (matches.length !== 1 || norm(matches[0].officialName) !== norm(updated.projectName) ||
               norm(matches[0].locality) !== norm(updated.location)) {
@@ -2759,7 +2776,10 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
-        const isApprover = isApprovalRole(principal.role);
+        const isApprover =
+          isApprovalRole(principal.role) &&
+          principal.status === 'Active' &&
+          principal.tokenVerified === true;
         const category = (body.category || 'Building Elevation') as MediaCategory;
         const scope = (body.scope || suggestScopeForCategory(category)) as MediaScope;
         if (scope === 'UNIT' && !isApprover) {
@@ -2770,8 +2790,41 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return;
         }
 
+        const cleanProjectId = body.projectId?.trim() || undefined;
+        const requestedApproval = Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
+        let projectLockedReason: { code: string; message: string } | null = null;
+        if (cleanProjectId) {
+          const projects = await listEffectiveCommercialProjects().catch(() => []);
+          const targetProject = projects.find((p) => p.id === cleanProjectId);
+          if (cleanProjectId.startsWith('TLC-PRJ-DRAFT-')) {
+            if (!targetProject || resolveProjectPublicationState(targetProject) !== 'Published') {
+              projectLockedReason = {
+                code: 'DRAFT_PROJECT_MEDIA_LOCKED',
+                message: 'Media cannot be approved for public display while linked to an unpublished private project draft.',
+              };
+            }
+          } else if (
+            targetProject &&
+            (resolveProjectPublicationState(targetProject) === 'Archived' ||
+              (typeof targetProject.mergedIntoProjectId === 'string' && targetProject.mergedIntoProjectId.trim().length > 0))
+          ) {
+            projectLockedReason = {
+              code: 'PROJECT_MEDIA_LOCKED',
+              message: 'Media cannot be approved for public display for an archived or merged project.',
+            };
+          }
+        }
+        if (isApprover && requestedApproval && projectLockedReason) {
+          res.status(409).json({
+            ok: false,
+            code: projectLockedReason.code,
+            message: projectLockedReason.message,
+          });
+          return;
+        }
+
         const today = new Date().toISOString().slice(0, 10);
-        const approveNow = isApprover && !String(body.projectId||'').startsWith('TLC-PRJ-DRAFT-') && Boolean(body.approvedForPublic || body.approvalStatus === 'Approved');
+        const approveNow = isApprover && !projectLockedReason && requestedApproval;
 
         const record: PropertyMediaItem = {
           id: body.id?.trim() || `cm-${crypto.randomUUID().slice(0, 12)}`,
@@ -2780,13 +2833,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           caption: body.caption?.trim() || undefined,
           displayOrder: typeof body.displayOrder === 'number' ? body.displayOrder : 999,
           scope,
-          projectId: body.projectId?.trim() || undefined,
+          projectId: cleanProjectId,
           projectName: body.projectName?.trim() || undefined,
           towerName: body.towerName?.trim() || undefined,
           propertyId: body.propertyId?.trim() || undefined,
           propertyCode: body.propertyCode?.trim() || undefined,
           isCover: Boolean(body.isCover),
-          isProjectCover: isApprover ? Boolean(body.isProjectCover) : false,
+          isProjectCover: approveNow ? Boolean(body.isProjectCover) : false,
           approvedForPublic: approveNow,
           approvalStatus: approveNow ? 'Approved' : 'Pending Review',
           watermarked: body.watermarked ?? true,
@@ -2803,7 +2856,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         };
 
         const saved = await db.upsertCentralMedia(record);
-        if (saved.isProjectCover && isApprover) {
+        if (saved.isProjectCover && approveNow) {
           await db.setProjectCoverMedia(saved.id, saved.projectId || '', saved.projectName || '');
         }
         await db.recordAuditLog({
@@ -2988,11 +3041,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
         return;
       }
 
-      const [projectsDb, mediaAll] = await Promise.all([
-        db.listProjects().catch(() => [] as DirectoryProject[]),
+      const [commercialProjects, mediaAll] = await Promise.all([
+        listEffectiveCommercialProjects().catch(() => [] as DirectoryProject[]),
         db.listCentralMedia().catch(() => [] as PropertyMediaItem[]),
       ]);
-      const matchedProject = matchProjectForProperty(prop, projectsDb.filter(p => p.division === 'Commercial'));
+      const matchedProject =
+        (prop.projectId
+          ? commercialProjects.find((p) => doesPropertyLinkToProject(prop, p, commercialProjects)) ?? null
+          : null) ?? matchProjectForProperty(prop, commercialProjects);
       const approvedCentral = mediaAll.filter(m => {
         if (!m.approvedForPublic || m.approvalStatus !== 'Approved') return false;
         if (m.scope === 'UNIT') return m.propertyId === prop.id && isApprovedPropertyMedia(prop,m);
