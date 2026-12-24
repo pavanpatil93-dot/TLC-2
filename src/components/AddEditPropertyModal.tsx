@@ -5,6 +5,8 @@ import {
   AvailabilityStatus,
   FurnishingType,
   InventoryTab,
+  MediaCategory as TlcMediaCategory,
+  MediaScope as TlcMediaScope,
   PropertyItem,
   VerificationStatus,
 } from '../types/tlc';
@@ -15,6 +17,7 @@ import {
 } from '../utils/calculations';
 import { CANONICAL_PUNE_LOCATIONS } from '../utils/matching';
 import { useTlcStore } from '../store/useTlcStore';
+import { tlcApi } from '../lib/apiClient';
 import { FullScreenEditorShell } from './ui/FullScreenEditorShell';
 import { SegmentedButtons } from './ui/MobileFormControls';
 import {
@@ -24,6 +27,8 @@ import {
 import {
   SharedMediaManager,
   type ManagedMediaItem,
+  type MediaCategory,
+  type MediaScope,
 } from './ui/SharedMediaManager';
 
 interface AddEditPropertyModalProps {
@@ -37,7 +42,7 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
   editing,
   onClose,
 }) => {
-  const { properties, upsertProperty, currentEmployee } = useTlcStore();
+  const { properties, centralMediaLibrary = [], upsertProperty, currentEmployee } = useTlcStore();
 
   const [tab, setTab] = useState<InventoryTab>(InventoryTab.OFFICE_LEASE);
   const [propertyCode, setPropertyCode] = useState('');
@@ -93,17 +98,50 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       setSource(editing.source || 'Direct Owner');
       setParking(editing.parking || '');
       setRemarks(editing.remarks || '');
-      setMediaItems(
-        (editing.images ?? []).map((url, idx) => ({
-          id: `existing-${idx}`,
-          url,
-          category: 'Unit Interior',
-          scope: 'Unit',
-          isCover: idx === 0,
-          verificationStatus:
-            editing.verificationStatus === VerificationStatus.VERIFIED ? 'Verified' : 'Pending',
-        }))
-      );
+      const linkedMedia = centralMediaLibrary
+        .filter(
+          (m) =>
+            (m.propertyId && m.propertyId === editing.id) ||
+            (m.propertyCode &&
+              m.propertyCode.toLowerCase() === editing.propertyCode.toLowerCase())
+        )
+        .sort((a, b) => (a.displayOrder ?? 999) - (b.displayOrder ?? 999));
+
+      if (linkedMedia.length > 0) {
+        setMediaItems(
+          linkedMedia.map((m, idx) => ({
+            id: m.id,
+            url: m.url,
+            category: (m.category as MediaCategory) || 'Unit Interior',
+            scope:
+              m.scope === 'PROJECT'
+                ? 'Project'
+                : m.scope === 'TOWER'
+                  ? 'Tower'
+                  : ('Unit' as MediaScope),
+            caption: m.caption || '',
+            isCover: Boolean(m.isCover || m.isProjectCover || idx === 0),
+            verificationStatus:
+              m.approvalStatus === 'Approved'
+                ? 'Verified'
+                : m.approvalStatus === 'Rejected'
+                  ? 'Rejected'
+                  : 'Pending',
+          }))
+        );
+      } else {
+        setMediaItems(
+          (editing.images ?? []).map((url, idx) => ({
+            id: `existing-${idx}`,
+            url,
+            category: 'Unit Interior',
+            scope: 'Unit',
+            isCover: idx === 0,
+            verificationStatus:
+              editing.verificationStatus === VerificationStatus.VERIFIED ? 'Verified' : 'Pending',
+          }))
+        );
+      }
     } else {
       const defaultTab = InventoryTab.OFFICE_LEASE;
       setTab(defaultTab);
@@ -214,7 +252,32 @@ export const AddEditPropertyModal: React.FC<AddEditPropertyModalProps> = ({
       isFavorite: editing?.isFavorite ?? false,
     };
 
-    if (await upsertProperty(nextItem, !!editing)) onClose();
+    const saved = await upsertProperty(nextItem, !!editing);
+    if (saved) {
+      const ordered = [...mediaItems].sort((a, b) =>
+        a.isCover ? -1 : b.isCover ? 1 : 0
+      );
+      const persistedItems = ordered.filter(
+        (m) => !m.id.startsWith('local-') && !m.id.startsWith('existing-')
+      );
+      await Promise.allSettled(
+        persistedItems.map((m, idx) =>
+          tlcApi.patchCentralMedia(m.id, {
+            category: m.category as unknown as TlcMediaCategory,
+            scope: (m.scope ? m.scope.toUpperCase() : 'UNIT') as unknown as TlcMediaScope,
+            caption: m.caption ?? '',
+            isCover: Boolean(m.isCover || idx === 0),
+            displayOrder: idx,
+          })
+        )
+      );
+      if (persistedItems.length > 1) {
+        await tlcApi
+          .reorderCentralMedia(persistedItems.map((m) => m.id))
+          .catch(() => {});
+      }
+      onClose();
+    }
   };
 
   const carpetNum = Number(carpetArea) || 0;
