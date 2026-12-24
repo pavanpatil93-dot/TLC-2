@@ -45,6 +45,14 @@ import {
 import { buildPublicSearchIndex, discoveryRows, scorePublicSearchIndex, publicSearchSuggestions } from '../utils/publicPropertySearch';
 import { normalizeProjectKey } from '../utils/projectMedia';
 import { usePublicSearchUrl } from '../utils/usePublicSearchUrl';
+import {
+  buildDirectorySeoPath,
+  DIRECTORY_LOCATION_LABELS,
+  normalizeLocationSeoSlug,
+  parseDirectorySeoPath,
+  SEO_CANONICAL_ORIGIN,
+  type DirectoryCategorySlug,
+} from '../utils/seoUrls';
 import { selectPublicShortlist } from '../utils/publicShortlist';
 import { GeographicDiscovery } from '../components/GeographicDiscovery';
 import { PublicRequirementRecommendations } from '../components/PublicRequirementRecommendations';
@@ -124,10 +132,16 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   } = useTlcStore();
 
 
+  const initialDirectory = useMemo(
+    () => (typeof window !== 'undefined' ? parseDirectorySeoPath(window.location.pathname) : null),
+    []
+  );
   const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const [publicType, setPublicType] = useState('All');
+  const [publicType, setPublicType] = useState<string>(() => initialDirectory?.propertyTypeFilter || 'All');
   const [staffType, setStaffType] = useState('All');
-  const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>('All');
+  const [txMode, setTxMode] = useState<'All' | 'Lease' | 'Sale' | 'Pre-Leased'>(
+    () => initialDirectory?.transactionFilter || 'All'
+  );
   const [selectedProject, setSelectedProject] = useState('All');
   const [maxBuiltUpPsf, setMaxBuiltUpPsf] = useState<number | null>(null);
   const [buildingGradeFilter, setBuildingGradeFilter] = useState('All');
@@ -144,7 +158,49 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const isStaff = isStaffSession && portalView === 'admin';
   const selectedType = isStaff ? staffType : publicType;
-  const shareSearchUrl = usePublicSearchUrl({isStaff,filter,propertyType:publicType,transaction:txMode,setFilter,setPropertyType:setPublicType,setTransaction:setTxMode});
+
+  useEffect(() => {
+    if (isStaff || typeof window === 'undefined') return;
+    const syncDirectoryFromPath = () => {
+      const dir = parseDirectorySeoPath(window.location.pathname);
+      if (!dir) return;
+      setPublicType(dir.propertyTypeFilter);
+      setTxMode(dir.transactionFilter);
+    };
+    window.addEventListener('popstate', syncDirectoryFromPath);
+    return () => window.removeEventListener('popstate', syncDirectoryFromPath);
+  }, [isStaff]);
+
+  const rawShareSearchUrl = usePublicSearchUrl({isStaff,filter,propertyType:publicType,transaction:txMode,setFilter,setPropertyType:setPublicType,setTransaction:setTxMode});
+  const shareSearchUrl = useMemo(() => {
+    if (isStaff) return '';
+    const hasAdvancedBounds =
+      filter.minAreaSqFt !== null ||
+      filter.maxAreaSqFt !== null ||
+      filter.minBudget !== null ||
+      filter.maxBudget !== null ||
+      filter.furnishing !== 'All' ||
+      filter.locations.length > 1;
+    if (!hasAdvancedBounds) {
+      const locSlug = filter.locations.length === 1 ? normalizeLocationSeoSlug(filter.locations[0], 'pune') : 'pune';
+      if (DIRECTORY_LOCATION_LABELS[locSlug]) {
+        const isPreLeased = txMode === 'Pre-Leased' || filter.tab === InventoryTab.PRE_LEASED;
+        let cat: DirectoryCategorySlug | null = null;
+        if (isPreLeased && publicType === 'All') {
+          cat = 'pre-leased-properties';
+        } else if (!isPreLeased && (txMode === 'Lease' || txMode === 'Sale')) {
+          const suffix = txMode === 'Lease' ? 'for-lease' : 'for-sale';
+          if (publicType === 'Office') cat = `office-${suffix}`;
+          else if (publicType === 'Showroom') cat = `showroom-${suffix}`;
+          else if (publicType === 'Shop') cat = `retail-shop-${suffix}`;
+        }
+        if (cat) {
+          return `${SEO_CANONICAL_ORIGIN}${buildDirectorySeoPath(cat, locSlug)}`;
+        }
+      }
+    }
+    return rawShareSearchUrl;
+  }, [isStaff, filter, publicType, txMode, rawShareSearchUrl]);
   const [showSearchLink,setShowSearchLink]=useState(false);
   const [searchLinkStatus,setSearchLinkStatus]=useState('');
   const copySearchLink=async()=>{

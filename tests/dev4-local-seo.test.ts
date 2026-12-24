@@ -107,14 +107,33 @@ const sampleProperties: PropertyItem[] = [
   prop('TLC-KH-RESI', { portfolio: 'Residential' }),
 ];
 
-test('route validation accepts 70 valid Pune SEO combinations and rejects pre-leased-for-lease', () => {
+test('route validation accepts valid Pune directory SEO combinations and rejects pre-leased-for-lease', () => {
   const all = listAllValidCommercialSeoRoutes();
-  assert.equal(all.length, 70);
-  const valid = parseCommercialSeoRoute('/commercial/office-for-lease-in-kharadi-pune');
+  assert.ok(all.length >= 70);
+  const valid = parseCommercialSeoRoute('/office-for-lease/kharadi');
   assert.equal(valid.valid, true);
+  if (valid.valid) {
+    assert.equal(valid.canonicalPath, '/office-for-lease/kharadi');
+    assert.equal(valid.isLegacyRedirect, false);
+  }
+  const legacyValid = parseCommercialSeoRoute('/commercial/office-for-lease-in-kharadi-pune');
+  assert.equal(legacyValid.valid, true);
+  if (legacyValid.valid) {
+    assert.equal(legacyValid.canonicalPath, '/office-for-lease/kharadi');
+    assert.equal(legacyValid.isLegacyRedirect, true);
+  }
+  assert.equal(parseCommercialSeoRoute('/showroom-for-lease/pune').valid, true);
+  assert.equal(parseCommercialSeoRoute('/pre-leased-properties/pune').valid, true);
   assert.equal(parseCommercialSeoRoute('/commercial/pre-leased-office-for-lease-in-kharadi-pune').valid, false);
-  assert.equal(parseCommercialSeoRoute('/commercial/pre-leased-office-for-sale-in-kharadi-pune').valid, true);
+  assert.equal(parseCommercialSeoRoute('/pre-leased-office-for-lease/kharadi').valid, false);
+  const legacyPreLeased = parseCommercialSeoRoute('/commercial/pre-leased-office-for-sale-in-kharadi-pune');
+  assert.equal(legacyPreLeased.valid, true);
+  if (legacyPreLeased.valid) {
+    assert.equal(legacyPreLeased.canonicalPath, '/pre-leased-properties/kharadi');
+    assert.equal(legacyPreLeased.isLegacyRedirect, true);
+  }
   assert.equal(parseCommercialSeoRoute('/commercial/office-for-lease-in-unknowncity-pune').valid, false);
+  assert.equal(parseCommercialSeoRoute('/office-for-lease/unknowncity').valid, false);
 });
 
 test('canonical project slugs resolve Gera, WTC, EON, IDs, legacy redirects, and scrub placeholders', () => {
@@ -126,12 +145,13 @@ test('canonical project slugs resolve Gera, WTC, EON, IDs, legacy redirects, and
   const byId = resolveProjectBySlugOrId(sampleProjects, 'prj-cp-0197');
   assert.ok(byId);
   assert.equal(byId.isIdRoute, true);
-  assert.equal(byId.isLegacySlugRedirect, false);
+  assert.equal(byId.needsCanonicalRedirect, true);
   assert.equal(byId.canonicalSlug, 'gera-imperium-alpha-kharadi');
 
   const byLegacy = resolveProjectBySlugOrId(sampleProjects, 'gera-imperium-alpha');
   assert.ok(byLegacy);
   assert.equal(byLegacy.isLegacySlugRedirect, true);
+  assert.equal(byLegacy.needsCanonicalRedirect, true);
   assert.equal(byLegacy.canonicalSlug, 'gera-imperium-alpha-kharadi');
 
   assert.equal(scrubPublicPlaceholder('Photograph pending · 0-0 sq.ft · Undefined · Null'), '');
@@ -140,8 +160,8 @@ test('canonical project slugs resolve Gera, WTC, EON, IDs, legacy redirects, and
   assert.equal(isProjectSeoEligible(sampleProjects[4]), false);
 });
 
-test('raw SSR HTML for /commercial/office-for-lease-in-kharadi-pune has H1, canonical, JSON-LD, and zero confidential leaks', () => {
-  const parsed = parseCommercialSeoRoute('/commercial/office-for-lease-in-kharadi-pune');
+test('raw SSR HTML for /office-for-lease/kharadi has H1, canonical, JSON-LD, and zero confidential leaks', () => {
+  const parsed = parseCommercialSeoRoute('/office-for-lease/kharadi');
   assert.equal(parsed.valid, true);
   if (!parsed.valid) return;
 
@@ -156,7 +176,8 @@ test('raw SSR HTML for /commercial/office-for-lease-in-kharadi-pune has H1, cano
   const baseHtml = '<!doctype html><html><head><title>Base</title></head><body><div id="root"></div></body></html>';
   const html = renderLocalSeoHtml(baseHtml, data);
   assert.ok(html.includes('<h1>Commercial Office Spaces for Lease in Kharadi, Pune</h1>'));
-  assert.ok(html.includes('<link rel="canonical" href="https://www.theleasingcompany.in/commercial/office-for-lease-in-kharadi-pune" />'));
+  assert.ok(html.includes('<link rel="canonical" href="https://www.theleasingcompany.in/office-for-lease/kharadi" />'));
+  assert.ok(html.includes('/property/eon-free-zone-office-for-lease-kharadi-tlc-kh-01'));
   assert.ok(html.includes('application/ld+json'));
   assert.ok(!html.includes('UNIT-CONFIDENTIAL-707'));
   assert.ok(!html.includes('CONFIDENTIAL_OWNER_NAME'));
@@ -166,7 +187,7 @@ test('raw SSR HTML for /commercial/office-for-lease-in-kharadi-pune has H1, cano
 });
 
 test('empty valid locality page returns noindex, follow and is excluded from sitemap', async () => {
-  const parsed = parseCommercialSeoRoute('/commercial/showroom-for-sale-in-mundhwa-pune');
+  const parsed = parseCommercialSeoRoute('/showroom-for-sale/mundhwa');
   assert.equal(parsed.valid, true);
   if (!parsed.valid) return;
 
@@ -180,21 +201,40 @@ test('empty valid locality page returns noindex, follow and is excluded from sit
   } as unknown as TlcDataRepository;
 
   const xml = await sitemap(mockDb);
-  assert.ok(xml.includes('/commercial/office-for-lease-in-kharadi-pune'));
-  assert.ok(!xml.includes('/commercial/showroom-for-sale-in-mundhwa-pune'));
-  assert.ok(xml.includes('/projects/prj-cp-0197'));
+  assert.ok(xml.includes('/office-for-lease/kharadi'));
+  assert.ok(xml.includes('/office-for-lease/pune'));
+  assert.ok(!xml.includes('/showroom-for-sale/mundhwa'));
+  assert.ok(xml.includes('/projects/gera-imperium-alpha-kharadi'));
+  assert.ok(xml.includes('/property/eon-free-zone-office-for-lease-kharadi-tlc-kh-01'));
+  assert.ok(!xml.includes('/projects/prj-cp-0197'));
   assert.ok(!xml.includes('prj-thin-01'));
   assert.ok(!xml.includes('prj-resi-01'));
   assert.ok(!xml.includes('tlc-kh-arch'));
   assert.ok(!xml.includes('tlc-kh-resi'));
 });
 
-test('raw HTTP server test verifies 200 SSR, 404 invalid route, and 308 legacy redirect without loop', async () => {
+test('raw HTTP server test verifies 200 SSR, 404 invalid route, and 301 legacy redirect without loop', async () => {
   const app = express();
   app.get('/commercial/{*splat}', (req, res) => {
     const parsed = parseCommercialSeoRoute(req.path);
     if (!parsed.valid) {
       res.status(404).send('Not Found');
+      return;
+    }
+    res.redirect(301, parsed.canonicalPath);
+  });
+  app.get('/:category/:locality', (req, res, next) => {
+    if (req.params.category === 'projects') {
+      next();
+      return;
+    }
+    const parsed = parseCommercialSeoRoute(req.path);
+    if (!parsed.valid) {
+      res.status(404).send('Not Found');
+      return;
+    }
+    if (parsed.isLegacyRedirect) {
+      res.redirect(301, parsed.canonicalPath);
       return;
     }
     const data = buildLocalSeoPageData(parsed, sampleProperties, sampleProjects);
@@ -203,8 +243,8 @@ test('raw HTTP server test verifies 200 SSR, 404 invalid route, and 308 legacy r
   });
   app.get('/projects/:slug', async (req, res) => {
     const resolved = resolveProjectBySlugOrId(sampleProjects, req.params.slug);
-    if (resolved?.isLegacySlugRedirect) {
-      res.redirect(308, `/projects/${resolved.canonicalSlug}`);
+    if (resolved?.needsCanonicalRedirect) {
+      res.redirect(301, `/projects/${resolved.canonicalSlug}`);
       return;
     }
     const mockDb = { isConfigured: () => true, listProjects: async () => sampleProjects } as unknown as TlcDataRepository;
@@ -218,11 +258,15 @@ test('raw HTTP server test verifies 200 SSR, 404 invalid route, and 308 legacy r
     const addr = server.address();
     const port = typeof addr === 'object' && addr ? addr.port : 0;
 
-    const r200 = await fetch(`http://127.0.0.1:${port}/commercial/office-for-lease-in-kharadi-pune`);
+    const r200 = await fetch(`http://127.0.0.1:${port}/office-for-lease/kharadi`);
     assert.equal(r200.status, 200);
     assert.equal(r200.headers.get('x-robots-tag'), 'index, follow');
 
-    const rEmpty = await fetch(`http://127.0.0.1:${port}/commercial/showroom-for-sale-in-mundhwa-pune`);
+    const rLegacyDir = await fetch(`http://127.0.0.1:${port}/commercial/office-for-lease-in-kharadi-pune`, { redirect: 'manual' });
+    assert.equal(rLegacyDir.status, 301);
+    assert.equal(rLegacyDir.headers.get('location'), '/office-for-lease/kharadi');
+
+    const rEmpty = await fetch(`http://127.0.0.1:${port}/showroom-for-sale/mundhwa`);
     assert.equal(rEmpty.status, 200);
     assert.equal(rEmpty.headers.get('x-robots-tag'), 'noindex, follow');
 
@@ -230,16 +274,17 @@ test('raw HTTP server test verifies 200 SSR, 404 invalid route, and 308 legacy r
     assert.equal(r404.status, 404);
 
     const rRedir = await fetch(`http://127.0.0.1:${port}/projects/gera-imperium-alpha`, { redirect: 'manual' });
-    assert.equal(rRedir.status, 308);
+    assert.equal(rRedir.status, 301);
     assert.equal(rRedir.headers.get('location'), '/projects/gera-imperium-alpha-kharadi');
+
+    const rId = await fetch(`http://127.0.0.1:${port}/projects/prj-cp-0197`, { redirect: 'manual' });
+    assert.equal(rId.status, 301);
+    assert.equal(rId.headers.get('location'), '/projects/gera-imperium-alpha-kharadi');
 
     const rCanonical = await fetch(`http://127.0.0.1:${port}/projects/gera-imperium-alpha-kharadi`, { redirect: 'manual' });
     assert.equal(rCanonical.status, 200);
-
-    const rId = await fetch(`http://127.0.0.1:${port}/projects/prj-cp-0197`, { redirect: 'manual' });
-    assert.equal(rId.status, 200);
-    const idBody = await rId.text();
-    assert.ok(idBody.includes('https://www.theleasingcompany.in/projects/prj-cp-0197'));
+    const canonicalBody = await rCanonical.text();
+    assert.ok(canonicalBody.includes('https://www.theleasingcompany.in/projects/gera-imperium-alpha-kharadi'));
   } finally {
     server.close();
   }

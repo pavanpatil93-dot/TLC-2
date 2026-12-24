@@ -6,6 +6,7 @@ import {
   MapPin,
 } from 'lucide-react';
 import { DirectoryProject } from '../types/tlc';
+import { buildProjectSeoPath } from '../utils/seoUrls';
 import type {
   ProjectPublicTelemetry,
   ResolvedPublicProjectCardMedia,
@@ -172,6 +173,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   return (
     <article
       data-card-kind="project"
+      data-canonical-url={buildProjectSeoPath(project)}
       className={`group min-w-0 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] overflow-hidden transition-colors duration-200 hover:border-[#C8C2B8] dark:hover:border-[#3A444C] ${
         isList ? 'flex flex-col md:flex-row md:items-stretch' : 'flex h-full flex-col justify-between'
       }`}

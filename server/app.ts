@@ -107,6 +107,7 @@ import { sitemap, directoryLinks, site } from './searchPages.js';
 import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData, getBoundedPublicSeoData, renderLocalSeoHtml } from './seo/localSeoPages.js';
 import { resolveProjectBySlugOrId } from './seo/projectSlugs.js';
+import { buildPropertySeoSlug, slugifySeoToken } from '../src/utils/seoUrls.js';
 import { MasterSheetService } from './masterSheet.js';
 import { validateCommercialAskingPrice, type CommercialPriceKind } from './inventoryPricingPolicy.js';
 import { confirmPropertyPublication } from './superAdminPublicationPolicy.js';
@@ -123,6 +124,7 @@ import {
   escapeHtmlAttr,
   isSafePublicImageUrl,
   resolveBinaryCoverImage,
+  resolvePropertyBySlugOrId,
   resolveRequestOrigin,
   decodeDataImageUrl,
 } from './og.js';
@@ -3104,7 +3106,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   ), async (req, res) => {
     try {
       const codeOrId = decodeURIComponent(String(req.params.codeOrId || '')).trim();
-      const prop = await publicDb.getPropertyByIdOrCode(codeOrId);
+      const prop = await resolvePropertyBySlugOrId(publicDb, codeOrId);
       if (!prop) {
         res.status(404).json({ ok: false, message: 'Property listing not found.' });
         return;
@@ -3270,7 +3272,39 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }
   });
 
-  app.get('/commercial/{*splat}', async (req, res) => {
+  const renderDirectorySeoResponse = async (
+    parsed: Extract<ReturnType<typeof parseCommercialSeoRoute>, { valid: true }>,
+    res: express.Response
+  ) => {
+    const { properties, projects } = await getBoundedPublicSeoData(
+      () => publicDb.listProperties(),
+      () => publicDb.listProjects(),
+    );
+    const data = buildLocalSeoPageData(parsed, properties, projects);
+    const candidateHtmlPaths = [
+      path.resolve(process.cwd(), 'dist/index.html'),
+      path.resolve(process.cwd(), 'index.html'),
+    ];
+    let html = '';
+    for (const candidate of candidateHtmlPaths) {
+      if (fs.existsSync(candidate)) {
+        html = fs.readFileSync(candidate, 'utf8');
+        break;
+      }
+    }
+    if (!html) {
+      html = '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company</title></head><body><div id="root"></div></body></html>';
+    }
+    const rendered = renderLocalSeoHtml(html, data);
+    res.status(200).set({
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=60',
+      'X-Robots-Tag': data.robots,
+    }).send(rendered);
+  };
+
+  // Legacy /commercial/* directory URLs -> permanent 301 redirect to new /{category}/{locality} URLs
+  app.get('/commercial/{*splat}', (req, res) => {
     const parsed = parseCommercialSeoRoute(req.path);
     if (!parsed.valid) {
       res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
@@ -3278,51 +3312,109 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       );
       return;
     }
-    try {
-      const { properties, projects } = await getBoundedPublicSeoData(
-        () => publicDb.listProperties(),
-        () => publicDb.listProjects(),
-      );
-      const data = buildLocalSeoPageData(parsed, properties, projects);
-      const candidateHtmlPaths = [
-        path.resolve(process.cwd(), 'dist/index.html'),
-        path.resolve(process.cwd(), 'index.html'),
-      ];
-      let html = '';
-      for (const candidate of candidateHtmlPaths) {
-        if (fs.existsSync(candidate)) {
-          html = fs.readFileSync(candidate, 'utf8');
-          break;
-        }
-      }
-      if (!html) {
-        html = '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>The Leasing Company</title></head><body><div id="root"></div></body></html>';
-      }
-      const rendered = renderLocalSeoHtml(html, data);
-      res.status(200).set({
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=60',
-        'X-Robots-Tag': data.robots,
-      }).send(rendered);
-    } catch (err) {
-      handleRouteError(res, err);
-    }
+    const qIdx = req.originalUrl.indexOf('?');
+    const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+    res.redirect(301, `${parsed.canonicalPath}${query}`);
   });
 
+  // Legacy /properties/:slug -> permanent 301 redirect to /property/{descriptive-seo-slug}
+  app.get('/properties/:slug', async (req, res) => {
+    const qIdx = req.originalUrl.indexOf('?');
+    const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+    try {
+      const prop = await resolvePropertyBySlugOrId(publicDb, req.params.slug);
+      if (prop && isVerifiedPublicAvailable(prop)) {
+        const canonicalSlug = buildPropertySeoSlug(projectPublicProperty(prop));
+        res.redirect(301, `/property/${encodeURIComponent(canonicalSlug)}${query}`);
+        return;
+      }
+    } catch {
+      // Fall through to safe lowercase code redirect
+    }
+    const rawDecoded = decodeURIComponent(String(req.params.slug || '')).trim();
+    const fallbackSlug = slugifySeoToken(rawDecoded, 180) || rawDecoded.toLowerCase();
+    res.redirect(301, `/property/${encodeURIComponent(fallbackSlug)}${query}`);
+  });
+
+  // Canonical /property/:slug -> 301 redirect if non-canonical/short code slug, else fall through to SPA+OG
+  app.get('/property/:slug', async (req, res, next) => {
+    const qIdx = req.originalUrl.indexOf('?');
+    const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+    const requestedSlug = decodeURIComponent(String(req.params.slug || '')).trim();
+    try {
+      const prop = await resolvePropertyBySlugOrId(publicDb, requestedSlug);
+      if (prop && isVerifiedPublicAvailable(prop)) {
+        const canonicalSlug = buildPropertySeoSlug(projectPublicProperty(prop));
+        if (requestedSlug !== canonicalSlug || /\/+$/.test(req.path)) {
+          res.redirect(301, `/property/${encodeURIComponent(canonicalSlug)}${query}`);
+          return;
+        }
+        next();
+        return;
+      }
+    } catch {
+      // Fall through cleanly
+    }
+    const normalizedRequested = slugifySeoToken(requestedSlug, 180) || requestedSlug.toLowerCase();
+    if (normalizedRequested && requestedSlug !== normalizedRequested) {
+      res.redirect(301, `/property/${encodeURIComponent(normalizedRequested)}${query}`);
+      return;
+    }
+    next();
+  });
+
+  // Canonical /projects/:slug -> 301 redirect from legacy project IDs (/projects/prj-cp-0197) or name-only slugs (/projects/gera-imperium-alpha)
   app.get('/projects/:slug', async (req, res, next) => {
     try {
-      const projects = publicDb.isConfigured() ? await publicDb.listProjects().catch(() => []) : [];
-      const resolved = resolveProjectBySlugOrId(projects, req.params.slug);
-      if (resolved && resolved.isLegacySlugRedirect) {
+      const dbStored = publicDb.isConfigured() ? await publicDb.listProjects().catch(() => []) : [];
+      let projects = dbStored;
+      if (!databaseProjectAuthority && projects.length === 0 && masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()) {
+        const live = await masterSheet.fetchActiveProjects(false).catch(() => null);
+        if (live) projects = live.projects;
+      }
+      const edited = await db.applyProjectEdits(projects).catch(() => projects);
+      const publicProjects = edited.filter(
+        (p) => p.division === 'Commercial' && !isPrivateProjectDraft(p) && isProjectPubliclyVisible(p as any)
+      );
+      const resolved = resolveProjectBySlugOrId(publicProjects, req.params.slug);
+      if (resolved && (resolved.needsCanonicalRedirect || /\/+$/.test(req.path))) {
         const qIdx = req.originalUrl.indexOf('?');
         const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
-        res.redirect(308, `/projects/${encodeURIComponent(resolved.canonicalSlug)}${query}`);
+        res.redirect(301, `/projects/${encodeURIComponent(resolved.canonicalSlug)}${query}`);
         return;
       }
     } catch {
       // Fall through cleanly
     }
     next();
+  });
+
+  // Canonical directory SEO routes (e.g. /office-for-lease/kharadi, /office-for-sale/viman-nagar, /showroom-for-lease/pune, /pre-leased-properties/pune)
+  const DIRECTORY_ROUTE_PREFIX_RX = /^(?:office|offices|showroom|showrooms|shop|shops|retail-shop|pre-leased-(?:office|offices|properties))(?:-for-[a-z0-9-]+)?$/i;
+  app.get('/:categorySlug/:localitySlug', async (req, res, next) => {
+    const cat = String(req.params.categorySlug || '');
+    if (!DIRECTORY_ROUTE_PREFIX_RX.test(cat)) {
+      next();
+      return;
+    }
+    const parsed = parseCommercialSeoRoute(req.path);
+    if (!parsed.valid) {
+      res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
+        '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Page Not Found</h1><p>The requested commercial directory route is not valid.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
+      );
+      return;
+    }
+    if (parsed.isLegacyRedirect) {
+      const qIdx = req.originalUrl.indexOf('?');
+      const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+      res.redirect(301, `${parsed.canonicalPath}${query}`);
+      return;
+    }
+    try {
+      await renderDirectorySeoResponse(parsed, res);
+    } catch (err) {
+      handleRouteError(res, err);
+    }
   });
 
   app.get(['/sitemap.xml', '/api/sitemap.xml'], async (_req, res) => {

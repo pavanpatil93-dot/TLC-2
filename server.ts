@@ -11,12 +11,6 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const { config, app, db, masterSheet } = getServerRuntime();
 
-  app.get('/projects/gera-imperium-alpha', (req, res) => {
-    const queryStart = req.originalUrl.indexOf('?');
-    const query = queryStart < 0 ? '' : req.originalUrl.slice(queryStart);
-    res.redirect(308, '/projects/prj-cp-0197' + query);
-  });
-
   if (!config.isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -24,7 +18,7 @@ async function startServer() {
       appType: 'spa',
     });
 
-    app.get(['/properties/:slug', '/projects/:slug'], async (req, res, next) => {
+    app.get(['/property/:slug', '/properties/:slug', '/projects/:slug'], async (req, res, next) => {
       try {
         const indexPath = path.resolve(__dirname, 'index.html');
         if (!fs.existsSync(indexPath)) {
@@ -36,6 +30,9 @@ async function startServer() {
         const ogMeta = await buildOgMetadataForRoutePath(req.path, req, config, db, masterSheet);
         if (ogMeta) {
           html = injectOgMetaIntoHtml(html, ogMeta);
+          if (ogMeta.robots || ogMeta.noIndex) {
+            res.setHeader('X-Robots-Tag', ogMeta.robots || 'noindex');
+          }
         }
         res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       } catch (err) {
@@ -55,7 +52,7 @@ async function startServer() {
       })
     );
 
-    // SPA fallback with server-side Open Graph injection for shareable property/project pages
+    // SPA fallback with server-side Open Graph & SEO injection for shareable pages
     app.get('/{*splat}', async (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
@@ -69,6 +66,9 @@ async function startServer() {
         const ogMeta = await buildOgMetadataForRoutePath(req.path, req, config, db, masterSheet);
         if (ogMeta) {
           const html = injectOgMetaIntoHtml(fs.readFileSync(indexHtmlPath, 'utf8'), ogMeta);
+          if (ogMeta.robots || ogMeta.noIndex) {
+            res.setHeader('X-Robots-Tag', ogMeta.robots || 'noindex');
+          }
           res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(html);
           return;
         }
