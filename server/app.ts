@@ -1011,64 +1011,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   );
 
   // Self-profile update for authenticated users (Broker, Developer, Owner, Client, Staff) — never elevates role/status
-  app.patch('/api/auth/profile', requireAuth, async (req, res) => {
-    res.setHeader('Cache-Control', 'private, no-store');
-    try {
-      const principal = req.principal!;
-      if (!principal.tokenVerified || principal.status === 'Suspended') {
-        res.status(403).json({ ok: false, message: 'Authenticated active or pending account required.' });
-        return;
-      }
-      const existing = await db.getUserProfileById(principal.id);
-      if (!existing) {
-        res.status(404).json({ ok: false, message: 'Account profile not found.' });
-        return;
-      }
-      const body = (req.body ?? {}) as {
-        name?: unknown;
-        company?: unknown;
-        phone?: unknown;
-        reraNumber?: unknown;
-      };
-      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : existing.name;
-      const company = typeof body.company === 'string' ? body.company.trim().slice(0, 160) : existing.company;
-      const phoneRaw = typeof body.phone === 'string' ? body.phone.trim() : existing.phone;
-      const phoneDigits = phoneRaw.replace(/\D/g, '');
-      const cleanPhone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : existing.phone;
-      const reraNumber = typeof body.reraNumber === 'string' ? body.reraNumber.trim().slice(0, 64) : existing.reraNumber;
-
-      const saved = await db.upsertUserProfile({
-        ...existing,
-        name,
-        company,
-        phone: cleanPhone,
-        reraNumber: reraNumber || undefined,
-      });
-      if (!saved) {
-        res.status(503).json({ ok: false, message: 'Could not persist profile update.' });
-        return;
-      }
-      const normalizedRole = normalizeRole(saved.role);
-      const userOut = {
-        id: saved.userId,
-        name: saved.name,
-        email: saved.email,
-        phone: saved.phone,
-        role: normalizedRole,
-        status: normalizeAccountStatus(saved.status),
-        company: saved.company,
-        reraNumber: saved.reraNumber,
-        division: isStaffRole(normalizedRole) ? 'All Businesses' : 'External Portal',
-      };
-      res.json({
-        ok: true,
-        user: userOut,
-        profile: userOut,
-      });
-    } catch (err) {
-      handleRouteError(res, err);
-    }
-  });
+  // PATCH /api/auth/profile is registered once below (validated + audited, TLC-DEV03-P010).
 
   // Persistent User Notifications (Broker, Developer, Owner, Client, Super Admin)
   app.get('/api/notifications', requireAuth, async (req, res) => {
@@ -1775,7 +1718,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           })
           .catch(() => undefined);
         const updated = await db.getUserProfileById(principal.id);
-        res.json({ ok: true, profile: updated });
+        res.json({ ok: true, user: updated, profile: updated });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -7202,6 +7145,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           developerStockStatus: target.developerStockStatus,
           developerId: target.developerId || dbMatch?.developerId,
           publicationState: target.publicationState || dbMatch?.publicationState,
+          mergedIntoProjectId: target.mergedIntoProjectId ?? dbMatch?.mergedIntoProjectId,
           submittedById: target.submittedById || (dbMatch as DirectoryProject & { submittedById?: string } | undefined)?.submittedById,
           authorizedAccountIds: target.authorizedAccountIds?.length
             ? target.authorizedAccountIds
@@ -7227,6 +7171,13 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           return { ok: false, status: 404, message: 'Project not found for association.' };
         }
         const target = found as DirectoryProject & { authorizedAccountIds?: string[] };
+        if (target.mergedIntoProjectId?.trim()) {
+          return {
+            ok: false,
+            status: 409,
+            message: 'Merged duplicate projects cannot be associated with developer accounts. Associate the canonical target project instead.',
+          };
+        }
         const existingIds = Array.isArray(target.authorizedAccountIds)
           ? target.authorizedAccountIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
           : [];

@@ -23,10 +23,11 @@ export const SettingsScreen: React.FC = () => {
   const {
     settings, updateSettings, activeAccount, isAuthenticated, isStaffSession, canRevealPhones,
     updateAccountStatus, updateAccountRole, exportInventoryCsv, properties, leads,
-    inventoryLoadError, adminSummary, refreshLiveWorkspace, signOut, notify, setRoute,
+    inventoryLoadError, adminSummary, refreshLiveWorkspace, signOut, notify, setRoute, updateOwnProfile,
   } = useTlcStore();
 
   const isStaff = isInternalStaffRole(activeAccount.role);
+  const showStaffControls = isStaff && isStaffSession;
   const canManage = canChangeAccess(activeAccount.role, activeAccount.status, isAuthenticated);
   const canReadDirectory = isAuthenticated && isStaffSession && activeAccount.status === 'Active' && canApprovePublish(activeAccount.role);
   const canSetPhonePreference = isAuthenticated && activeAccount.status === 'Active' && canRevealConfidentialPhones(activeAccount.role, true);
@@ -38,6 +39,9 @@ export const SettingsScreen: React.FC = () => {
   const [profileRera, setProfileRera] = useState(activeAccount.reraNumber || '');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileStatusMsg, setProfileStatusMsg] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteFeedback, setDeleteFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Persistent user notifications
   const [notifications, setNotifications] = useState<Array<{
@@ -74,7 +78,7 @@ export const SettingsScreen: React.FC = () => {
     if (profileSaving) return;
     setProfileSaving(true);
     setProfileStatusMsg(null);
-    const res = await tlcApi.updateMyProfile({
+    const res = await updateOwnProfile({
       name: profileName.trim(),
       company: profileCompany.trim(),
       phone: profilePhone.trim(),
@@ -87,6 +91,21 @@ export const SettingsScreen: React.FC = () => {
       await refreshLiveWorkspace(false);
     } else {
       setProfileStatusMsg(res.message || 'Could not save profile.');
+    }
+  };
+
+  const handleRequestDeletion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (deleteBusy || !isAuthenticated || activeAccount.status === 'Suspended') return;
+    setDeleteBusy(true);
+    setDeleteFeedback(null);
+    const res = await tlcApi.requestAccountDeletion(deleteReason.trim() || undefined);
+    setDeleteBusy(false);
+    if (res.ok) {
+      setDeleteReason('');
+      setDeleteFeedback({ type: 'ok', text: res.message || 'Account deletion request submitted for TLC Admin review.' });
+    } else {
+      setDeleteFeedback({ type: 'err', text: res.message || 'Could not submit account deletion request.' });
     }
   };
 
@@ -200,7 +219,7 @@ export const SettingsScreen: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-[#E96932]" />
-              <h3 className="text-sm font-bold">Profile &amp; Organization</h3>
+              <h3 className="text-sm font-bold">My Profile &amp; Account</h3>
             </div>
             <span
               className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
@@ -283,6 +302,38 @@ export const SettingsScreen: React.FC = () => {
             </div>
           </form>
         </section>
+
+        {activeAccount.role !== UserRole.SUPER_ADMIN && (
+          <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-2 text-xs">
+            <h3 className="text-sm font-bold">Account Deletion Request</h3>
+            <p className="text-[#646D72] dark:text-[#9AA3A8]">
+              Submit a non-destructive account deletion request for TLC Admin review. Deal and audit records remain preserved per compliance policy.
+            </p>
+            <form onSubmit={(e) => void handleRequestDeletion(e)} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                maxLength={500}
+                placeholder="Optional reason for account deletion request"
+                disabled={deleteBusy || activeAccount.status === 'Suspended'}
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                className={inputClass}
+              />
+              <button
+                type="submit"
+                disabled={deleteBusy || activeAccount.status === 'Suspended'}
+                className={actionClass + ' whitespace-nowrap'}
+              >
+                {deleteBusy ? 'Submitting…' : 'Request Account Deletion'}
+              </button>
+            </form>
+            {deleteFeedback && (
+              <p role={deleteFeedback.type === 'err' ? 'alert' : 'status'} className={deleteFeedback.type === 'err' ? 'text-[#B84514] dark:text-[#F48A5D]' : 'text-[#15803D] dark:text-[#4ADE80]'}>
+                {deleteFeedback.text}
+              </p>
+            )}
+          </section>
+        )}
 
         {/* Notifications & Status Updates */}
         <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">

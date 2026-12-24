@@ -219,12 +219,15 @@ test('TLC-BROKER-DEVELOPER-FINAL-P001: Broker-scoped brokerage ledger isolates d
     assert.equal(created.deal.brokerId, 'broker-a');
     assert.equal(created.deal.commissionSplit?.tlcNetAfterReferralInr, 0);
 
-    // Another broker cannot see or modify Broker A's deal
+    // Staff-only /api/crm/deals rejects brokers with 403; /api/crm/deals/mine isolates Broker B from Broker A's deal
     principal = { userId: 'broker-b', role: UserRole.BROKER, status: 'Active', tokenVerified: true };
-    const listB = await fetch(`${base}/api/crm/deals`);
+    const staffListB = await fetch(`${base}/api/crm/deals`);
+    assert.equal(staffListB.status, 403);
+    const listB = await fetch(`${base}/api/crm/deals/mine`);
     assert.equal(listB.status, 200);
-    const listBJson = (await listB.json()) as { deals: unknown[] };
-    assert.equal(listBJson.deals.length, 0);
+    const listBJson = (await listB.json()) as { ok: boolean; data: { deals: unknown[] } };
+    assert.equal(listBJson.ok, true);
+    assert.equal(listBJson.data.deals.length, 0);
 
     const patchB = await fetch(`${base}/api/crm/deals/${created.deal.id}/stage`, {
       method: 'PATCH',

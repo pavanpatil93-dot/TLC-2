@@ -225,7 +225,7 @@ export function createBrokerageLedgerRouter(deps: CreateBrokerageLedgerRouterDep
   };
 
   router.get('/deals', safe(async (req: Request, res: Response) => {
-    const principal = requireLedgerAccess(req, res, true);
+    const principal = requireLedgerAccess(req, res, false);
     if (!principal) return;
     let deals = (await deps.store!.listDeals()).map(withCommissionSplit);
     if (principal.isBrokerScoped && principal.userId) {

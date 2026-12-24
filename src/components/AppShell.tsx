@@ -251,14 +251,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                 icon: MessageSquare,
                 badge: roleEnquiryCount || undefined,
               },
-              { id: 'pipeline', label: 'Deals & Brokerage', icon: Briefcase },
+              { id: 'pipeline', label: 'My Deals & Brokerage', icon: Briefcase },
               {
                 id: 'reverification',
                 label: 'Reverification Required',
                 icon: ShieldAlert,
                 badge: reverificationRequiredCount || undefined,
               },
-              { id: 'settings', label: 'Settings', icon: Settings },
+              { id: 'settings', label: 'Profile & Settings', icon: Settings },
             ],
           },
           {
@@ -298,7 +298,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
                   icon: MessageSquare,
                   badge: roleEnquiryCount || undefined,
                 },
-                { id: 'settings', label: 'Settings', icon: Settings },
+                { id: 'settings', label: 'Profile & Settings', icon: Settings },
               ],
             },
           ];

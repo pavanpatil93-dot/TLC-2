@@ -17,7 +17,7 @@ test('TLC-DEV03-P003: Developer role accesses TLC Connect without login redirect
   assert.match(connectScreen, /mode="tlc-connect"/);
 
   const devPanel = fs.readFileSync(path.join(root, 'src/components/DeveloperPartnerPortalPanel.tsx'), 'utf8');
-  assert.match(devPanel, /'cp-network'\s*\|\s*'cp-offers'\s*\|\s*'empanelment'\s*\|\s*'enquiries'/);
+  assert.match(devPanel, /'cp-network'\s*\|\s*'cp-offers'\s*\|\s*'empanelment'(?:\s*\|\s*'performance')?\s*\|\s*'enquiries'/);
 });
 
 test('TLC-DEV03-P003: AdminDeveloperSalesApprovalsPanel integrates WhatsApp invitations with approval and project permissions', () => {
