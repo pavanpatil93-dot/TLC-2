@@ -4435,8 +4435,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.get(
     '/api/broker-requirements',
     requirePermission(
-      (p) => canAccessBrokerNetworks(p.role, p.status),
-      'Broker Requirements are restricted to registered Brokers and TLC Admins.'
+      (p) => p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
+      'Broker Requirements are restricted to active registered Brokers and TLC Admins.'
     ),
     async (req, res) => {
       try {
@@ -4454,8 +4454,8 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.post(
     '/api/broker-requirements',
     requirePermission(
-      (p) => canAccessBrokerNetworks(p.role, p.status),
-      'Only registered Brokers and TLC Admins can post broker requirements.'
+      (p) => p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
+      'Only active registered Brokers and TLC Admins can post broker requirements.'
     ),
     async (req, res) => {
       try {
@@ -4506,7 +4506,7 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
   app.patch(
     '/api/broker-requirements/:id',
     requirePermission(
-      (p) => canAccessBrokerNetworks(p.role, p.status),
+      (p) => p.status === 'Active' && (p.role === UserRole.BROKER || isApprovalRole(p.role)),
       'Only the posting Broker or TLC Admins can update requirement status.'
     ),
     async (req, res) => {
@@ -5778,6 +5778,123 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
             updatedAt: target.updatedAt,
           };
         },
+        getDeveloperProfileSnapshot: async (userId: string) => {
+          const profile = await db.getUserProfileById(userId).catch(() => null);
+          if (!profile) return null;
+          return {
+            name: profile.name,
+            company: profile.company,
+            phone: profile.phone,
+            email: profile.email,
+            reraNumber: profile.reraNumber,
+          };
+        },
+        associateProjectWithDeveloper: async ({ projectId, developerAccountId }) => {
+          const stored = await db.listProjects();
+          const sheetProjects =
+            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+              ? (await masterSheet.fetchActiveProjects(false)).projects
+              : [];
+          const dbMatch = stored.find((p) => p.id === projectId) as
+            | (typeof stored[number] & { submittedById?: string; authorizedAccountIds?: string[] })
+            | undefined;
+          const sheetMatch = sheetProjects.find((p) => p.id === projectId);
+          const found = sheetMatch
+            ? mergeStoredAndSheetProject(sheetMatch, dbMatch)
+            : (dbMatch ?? null);
+          if (!found) {
+            return { ok: false, status: 404, message: 'Project not found for association.' };
+          }
+          const [effective] = await db.applyProjectEdits([found]);
+          const target = (effective || found) as typeof found & { authorizedAccountIds?: string[] };
+          const existingIds = Array.isArray(target.authorizedAccountIds)
+            ? target.authorizedAccountIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            : [];
+          const nextIds = Array.from(new Set([...existingIds, developerAccountId]));
+          const patch: Partial<typeof target> = {
+            authorizedAccountIds: nextIds,
+            ...(!target.developerId ? { developerId: developerAccountId } : {}),
+          };
+          if (typeof db.saveProjectGovernanceFields === 'function') {
+            await db.saveProjectGovernanceFields(found, patch as Record<string, unknown>);
+          } else {
+            await db.saveProjectEdit(found, patch);
+          }
+          const devProfile = await db.getUserProfileById(developerAccountId).catch(() => null);
+          if (
+            devProfile &&
+            normalizeRole(devProfile.role) === UserRole.DEVELOPER &&
+            normalizeAccountStatus(devProfile.status) === 'Pending Approval'
+          ) {
+            await db.updateUserProfileAccess(developerAccountId, { status: 'Active' }).catch(() => null);
+          }
+          return {
+            ok: true,
+            authorizedAccountIds: nextIds,
+            developerId: target.developerId || developerAccountId,
+          };
+        },
+        createDeveloperProjectDraft: async ({ actor, body }) => {
+          const mergedBody = {
+            ...body,
+            developerName:
+              typeof body.developerName === 'string' && body.developerName.trim()
+                ? body.developerName.trim()
+                : actor.company || actor.name || '',
+          };
+          const parsedDraft = parseProjectDraft(mergedBody);
+          if (!parsedDraft) {
+            return {
+              ok: false,
+              status: 400,
+              message: 'Enter project name, locality, and confirmed construction status.',
+            };
+          }
+          const draft: DirectoryProject = {
+            ...parsedDraft,
+            submittedById: actor.userId,
+            developerId: actor.userId,
+            authorizedAccountIds: [actor.userId],
+            canonicalSlug: buildCanonicalProjectSlug(parsedDraft),
+            publicationState: 'Draft',
+            provenance: 'manual',
+            updatedAt: new Date().toISOString(),
+          };
+          let sources: DirectoryProject[];
+          if (databaseProjectAuthority) {
+            if (!db.isConfigured()) {
+              return { ok: false, status: 503, message: 'Authorized directory unavailable; cannot check duplicates.' };
+            }
+            sources = await db.listProjects();
+          } else {
+            const stored = await db.listProjects();
+            const live =
+              masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+                ? (await masterSheet.fetchActiveProjects(false)).projects
+                : [];
+            sources = [...live, ...stored];
+          }
+          const effective = await db.applyProjectEdits(sources);
+          if (projectDraftDuplicate(draft, [...sources, ...effective]) || !(await db.createProjectDraft(draft))) {
+            return {
+              ok: false,
+              status: 409,
+              message: 'A matching commercial project already exists in TLC. Use Claim Project to request association instead.',
+            };
+          }
+          return { ok: true, project: draft as unknown as Record<string, unknown> };
+        },
+        recordAuditLog: async (entry) => {
+          await db.recordAuditLog({
+            actorId: entry.actorId,
+            actorEmail: entry.actorEmail,
+            actorRole: entry.actorRole as UserRole,
+            action: entry.action,
+            resourceType: entry.resourceType,
+            resourceId: entry.resourceId,
+            metadata: entry.metadata,
+          });
+        },
         isVerifiedBroker: async (userId: string) => {
           const profiles = await db.listBrokerProfiles().catch(() => []);
           const owned = profiles.find(
@@ -5806,6 +5923,422 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       });
     });
   }
+
+  // Super Admin: Unified Developer & Sales Team Approvals under Users & Access
+  // Aggregates existing user registrations, project claims (incl. Gagan Grant Bay), sourcing manager requests, and project sales POCs.
+  const requireActiveSuperAdmin = requirePermission(
+    (p) => p.tokenVerified === true && p.role === UserRole.SUPER_ADMIN && p.status === 'Active',
+    'Developer & Sales Team Approvals are restricted to active Super Administrators.'
+  );
+
+  app.get('/api/admin/developer-sales-approvals', requireActiveSuperAdmin, async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const [users, rawClaims, sourcingRequests, allContacts, reviewNotes, storedProjects] = await Promise.all([
+        db.listUserProfiles().catch(() => []),
+        developerPortalStore?.listAllClaims ? developerPortalStore.listAllClaims().catch(() => []) : Promise.resolve([]),
+        db.listAllSourcingRequests ? db.listAllSourcingRequests().catch(() => []) : Promise.resolve([]),
+        developerPortalStore?.listAllProjectContacts
+          ? developerPortalStore.listAllProjectContacts().catch(() => [])
+          : Promise.resolve([]),
+        db.listApprovalReviewNotes ? db.listApprovalReviewNotes().catch(() => []) : Promise.resolve([]),
+        db.listProjects().catch(() => []),
+      ]);
+
+      const sheetProjects =
+        masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+          ? (await masterSheet.fetchActiveProjects(false).catch(() => ({ projects: [] }))).projects
+          : [];
+      const projectNameById = new Map<string, { officialName: string; locality: string }>();
+      for (const p of [...sheetProjects, ...storedProjects]) {
+        projectNameById.set(p.id, { officialName: p.officialName, locality: p.locality });
+      }
+
+      const userById = new Map(users.map((u) => [u.userId, u]));
+      const latestNoteByResource = new Map<
+        string,
+        { action: string; note: string; createdAt: string; actorEmail: string }
+      >();
+      for (const note of reviewNotes) {
+        const key = `${note.resourceType}:${note.resourceId}`;
+        if (!latestNoteByResource.has(key)) {
+          latestNoteByResource.set(key, {
+            action: note.action,
+            note: note.note,
+            createdAt: note.createdAt,
+            actorEmail: note.actorEmail,
+          });
+        }
+      }
+
+      const developerAndSalesRoles = new Set<UserRole>([
+        UserRole.DEVELOPER,
+        UserRole.SALES_EXECUTIVE,
+      ]);
+
+      const developerRegistrations = users
+        .map((u) => {
+          const role = normalizeRole(u.role);
+          const status = normalizeAccountStatus(u.status);
+          const latestReview = latestNoteByResource.get(`user_profile:${u.userId}`);
+          const documentsRequested =
+            status === 'Pending Approval' && latestReview?.action === 'ADMIN_DEVELOPER_DOCUMENTS_REQUESTED';
+          return {
+            id: u.userId,
+            name: u.name,
+            email: u.email,
+            phone: u.phone,
+            role,
+            status,
+            approvalState: documentsRequested
+              ? ('Documents Requested' as const)
+              : status === 'Pending Approval'
+                ? ('Pending Approval' as const)
+                : status === 'Active'
+                  ? ('Approved' as const)
+                  : ('Rejected' as const),
+            company: u.company || '',
+            reraNumber: u.reraNumber || '',
+            adminNote: latestReview?.note || undefined,
+            reviewedAt: latestReview?.createdAt || undefined,
+            reviewedByEmail: latestReview?.actorEmail || undefined,
+          };
+        })
+        .filter((u) => developerAndSalesRoles.has(u.role))
+        .sort((a, b) => {
+          const rank = (s: string) =>
+            s === 'Pending Approval' ? 0 : s === 'Documents Requested' ? 1 : s === 'Approved' ? 2 : 3;
+          return rank(a.approvalState) - rank(b.approvalState) || a.name.localeCompare(b.name);
+        });
+
+      const projectClaims = rawClaims.map((claim) => {
+        const profile = userById.get(claim.developerId);
+        const projMeta = projectNameById.get(claim.projectId);
+        return {
+          ...claim,
+          projectName: claim.projectName || projMeta?.officialName || claim.projectId,
+          developerName: claim.developerName || profile?.name,
+          developerCompany: claim.developerCompany || profile?.company,
+          developerEmail: claim.developerEmail || profile?.email,
+          developerPhone: claim.developerPhone || profile?.phone,
+          developerRera: claim.developerRera || profile?.reraNumber,
+          verificationDocuments: Array.isArray(claim.verificationDocuments) ? claim.verificationDocuments : [],
+          auditHistory: Array.isArray(claim.auditHistory) ? claim.auditHistory : [],
+        };
+      });
+
+      const enrichedSourcingRequests = sourcingRequests.map((sr) => {
+        const profile = userById.get(sr.accountId);
+        const latestReview = latestNoteByResource.get(`sourcing_request:${sr.projectId}:${sr.accountId}`);
+        const docsRequested =
+          sr.state === 'Pending' && latestReview?.action === 'ADMIN_SOURCING_DOCUMENTS_REQUESTED';
+        return {
+          ...sr,
+          accountName: profile?.name || sr.accountEmail,
+          accountCompany: profile?.company || sr.affiliation,
+          accountPhone: profile?.phone || '',
+          accountRole: profile ? normalizeRole(profile.role) : UserRole.DEVELOPER,
+          approvalState: docsRequested ? ('Documents Requested' as const) : sr.state,
+          adminNote: latestReview?.note || undefined,
+        };
+      });
+
+      const projectSalesTeamContacts = allContacts.flatMap((rec) => {
+        const projMeta = projectNameById.get(rec.projectId);
+        return (rec.contacts ?? []).map((c) => ({
+          id: `${rec.projectId}:${c.id}`,
+          projectId: rec.projectId,
+          projectName: projMeta?.officialName || rec.projectId,
+          locality: projMeta?.locality || '',
+          name: c.name,
+          role: c.role,
+          phone: c.phone,
+          email: c.email || '',
+          updatedAt: rec.updatedAt,
+        }));
+      });
+
+      const pendingDeveloperRegistrations = developerRegistrations.filter(
+        (u) => u.status === 'Pending Approval'
+      ).length;
+      const pendingProjectClaims = projectClaims.filter(
+        (c) => c.status === 'Submitted' || c.status === 'Under Review'
+      ).length;
+      const docsRequestedProjectClaims = projectClaims.filter(
+        (c) => c.status === 'Documents Requested' || c.status === 'Needs Correction'
+      ).length;
+      const pendingSourcingRequests = enrichedSourcingRequests.filter((s) => s.state === 'Pending').length;
+
+      res.json({
+        ok: true,
+        data: {
+          developerRegistrations,
+          projectClaims,
+          sourcingRequests: enrichedSourcingRequests,
+          projectSalesTeamContacts,
+          counts: {
+            pendingDeveloperRegistrations,
+            pendingProjectClaims,
+            docsRequestedProjectClaims,
+            pendingSourcingRequests,
+            totalPending: pendingDeveloperRegistrations + pendingProjectClaims + pendingSourcingRequests,
+          },
+        },
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  app.post(
+    '/api/admin/developer-sales-approvals/account/:userId/review',
+    requireActiveSuperAdmin,
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const targetUserId = String(req.params.userId || '').trim();
+        const body = (req.body ?? {}) as { action?: unknown; note?: unknown; projectId?: unknown };
+        const action = typeof body.action === 'string' ? body.action.trim() : '';
+        const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
+        const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+
+        if (!targetUserId || !['approve', 'reject', 'request_documents'].includes(action)) {
+          res.status(400).json({ ok: false, message: 'Valid userId and action (approve, reject, request_documents) are required.' });
+          return;
+        }
+        if ((action === 'reject' || action === 'request_documents') && note.length < 3) {
+          res.status(400).json({
+            ok: false,
+            message:
+              action === 'reject'
+                ? 'Enter a rejection reason (at least 3 characters).'
+                : 'Specify which verification documents are needed (at least 3 characters).',
+          });
+          return;
+        }
+        if (targetUserId === principal.id) {
+          res.status(400).json({ ok: false, message: 'You cannot review your own Super Admin account.' });
+          return;
+        }
+
+        const existing = await db.getUserProfileById(targetUserId);
+        if (!existing) {
+          res.status(404).json({ ok: false, message: 'User registration not found.' });
+          return;
+        }
+
+        let updated = existing;
+        let auditAction = 'ADMIN_DEVELOPER_DOCUMENTS_REQUESTED';
+        if (action === 'approve') {
+          const saved = await db.updateUserProfileAccess(targetUserId, { status: 'Active' });
+          if (!saved) {
+            res.status(404).json({ ok: false, message: 'Could not approve account.' });
+            return;
+          }
+          updated = saved;
+          auditAction = 'ADMIN_DEVELOPER_ACCOUNT_APPROVED';
+        } else if (action === 'reject') {
+          const saved = await db.updateUserProfileAccess(targetUserId, { status: 'Suspended' });
+          if (!saved) {
+            res.status(404).json({ ok: false, message: 'Could not reject account.' });
+            return;
+          }
+          updated = saved;
+          auditAction = 'ADMIN_DEVELOPER_ACCOUNT_REJECTED';
+        }
+
+        let associatedProjectId: string | undefined;
+        if (action === 'approve' && projectId) {
+          const stored = await db.listProjects().catch(() => []);
+          const sheetProjects =
+            masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+              ? (await masterSheet.fetchActiveProjects(false).catch(() => ({ projects: [] }))).projects
+              : [];
+          const found = [...sheetProjects, ...stored].find((p) => p.id === projectId);
+          if (found) {
+            const [effective] = await db.applyProjectEdits([found]);
+            const target = (effective || found) as DirectoryProject & { authorizedAccountIds?: string[] };
+            const existingIds = Array.isArray(target.authorizedAccountIds) ? target.authorizedAccountIds : [];
+            const nextIds = Array.from(new Set([...existingIds, targetUserId]));
+            const patch: Partial<DirectoryProject> = {
+              authorizedAccountIds: nextIds,
+              ...(!target.developerId ? { developerId: targetUserId } : {}),
+            };
+            if (typeof db.saveProjectGovernanceFields === 'function') {
+              await db.saveProjectGovernanceFields(found, patch as Record<string, unknown>);
+            } else {
+              await db.saveProjectEdit(found, patch);
+            }
+            associatedProjectId = projectId;
+          }
+        }
+
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: auditAction,
+          resourceType: 'user_profile',
+          resourceId: targetUserId,
+          metadata: {
+            targetEmail: updated.email,
+            role: normalizeRole(updated.role),
+            status: normalizeAccountStatus(updated.status),
+            ...(note ? { note } : {}),
+            ...(associatedProjectId ? { associatedProjectId } : {}),
+          },
+        });
+
+        res.json({
+          ok: true,
+          data: {
+            account: {
+              id: updated.userId,
+              name: updated.name,
+              email: updated.email,
+              phone: updated.phone,
+              role: normalizeRole(updated.role),
+              status: normalizeAccountStatus(updated.status),
+              approvalState:
+                action === 'request_documents'
+                  ? 'Documents Requested'
+                  : action === 'approve'
+                    ? 'Approved'
+                    : 'Rejected',
+              company: updated.company || '',
+              reraNumber: updated.reraNumber || '',
+              adminNote: note || undefined,
+            },
+            ...(associatedProjectId ? { associatedProjectId } : {}),
+          },
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/developer-sales-approvals/sourcing/:projectId/:accountId/review',
+    requireActiveSuperAdmin,
+    async (req, res) => {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const principal = req.principal!;
+        const projectId = String(req.params.projectId || '').trim();
+        const accountId = String(req.params.accountId || '').trim();
+        const body = (req.body ?? {}) as { action?: unknown; revision?: unknown; note?: unknown };
+        const action = typeof body.action === 'string' ? body.action.trim() : '';
+        const revision = Number(body.revision ?? 1);
+        const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
+
+        if (!projectId || !accountId || !['approve', 'reject', 'request_documents'].includes(action)) {
+          res.status(400).json({ ok: false, message: 'Valid projectId, accountId, and action are required.' });
+          return;
+        }
+        if ((action === 'reject' || action === 'request_documents') && note.length < 3) {
+          res.status(400).json({
+            ok: false,
+            message:
+              action === 'reject'
+                ? 'Enter a rejection reason (at least 3 characters).'
+                : 'Specify which verification documents are required (at least 3 characters).',
+          });
+          return;
+        }
+
+        const stored = await db.listProjects().catch(() => []);
+        const sheetProjects =
+          masterSheet.isConfigured() && masterSheet.isAuthorizedSheet()
+            ? (await masterSheet.fetchActiveProjects(false).catch(() => ({ projects: [] }))).projects
+            : [];
+        const project = [...sheetProjects, ...stored].find((p) => p.id === projectId);
+        if (!project) {
+          res.status(404).json({ ok: false, message: 'Commercial project not found.' });
+          return;
+        }
+
+        let associatedAccountIds: string[] | undefined;
+        let auditAction = 'ADMIN_SOURCING_DOCUMENTS_REQUESTED';
+        if (action === 'approve' || action === 'reject') {
+          if (!db.sourcing) {
+            res.status(503).json({ ok: false, message: 'Sourcing request workflow unavailable.' });
+            return;
+          }
+          const rows = await db.sourcing(
+            project,
+            principal.id,
+            principal.email,
+            accountId,
+            action === 'approve' ? 'approve' : 'decline',
+            Number.isSafeInteger(revision) && revision >= 0 ? revision : 1,
+            note
+          );
+          if (!rows.length) {
+            res.status(409).json({ ok: false, message: 'Sourcing request changed or was already processed. Reload and retry.' });
+            return;
+          }
+          if (action === 'approve') {
+            auditAction = 'ADMIN_SOURCING_APPROVED';
+            const [effective] = await db.applyProjectEdits([project]);
+            const target = (effective || project) as DirectoryProject & { authorizedAccountIds?: string[] };
+            const prevIds = Array.isArray(target.authorizedAccountIds) ? target.authorizedAccountIds : [];
+            associatedAccountIds = Array.from(new Set([...prevIds, accountId]));
+            const patch: Partial<DirectoryProject> = {
+              authorizedAccountIds: associatedAccountIds,
+              ...(!target.developerId ? { developerId: accountId } : {}),
+            };
+            if (typeof db.saveProjectGovernanceFields === 'function') {
+              await db.saveProjectGovernanceFields(project, patch as Record<string, unknown>);
+            } else {
+              await db.saveProjectEdit(project, patch);
+            }
+            const devProfile = await db.getUserProfileById(accountId).catch(() => null);
+            if (
+              devProfile &&
+              normalizeRole(devProfile.role) === UserRole.DEVELOPER &&
+              normalizeAccountStatus(devProfile.status) === 'Pending Approval'
+            ) {
+              await db.updateUserProfileAccess(accountId, { status: 'Active' }).catch(() => null);
+            }
+          } else {
+            auditAction = 'ADMIN_SOURCING_REJECTED';
+          }
+        }
+
+        await db.recordAuditLog({
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorRole: principal.role,
+          action: auditAction,
+          resourceType: 'sourcing_request',
+          resourceId: `${projectId}:${accountId}`,
+          metadata: {
+            projectId,
+            projectName: project.officialName,
+            accountId,
+            action,
+            ...(note ? { note } : {}),
+            ...(associatedAccountIds ? { authorizedAccountIds: associatedAccountIds } : {}),
+          },
+        });
+
+        res.json({
+          ok: true,
+          data: {
+            projectId,
+            accountId,
+            state: action === 'approve' ? 'Approved' : action === 'reject' ? 'Declined' : 'Documents Requested',
+            ...(note ? { adminNote: note } : {}),
+            ...(associatedAccountIds ? { authorizedAccountIds: associatedAccountIds } : {}),
+          },
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
 
   const whatsappCommStore = crmPgPool
     ? createPostgresWhatsAppCommStore(crmPgPool)

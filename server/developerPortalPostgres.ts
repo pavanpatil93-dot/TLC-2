@@ -1,5 +1,7 @@
 import type { Pool } from 'pg';
 import type {
+  DeveloperClaimAuditEntry,
+  DeveloperClaimVerificationDocument,
   DeveloperPortalStore,
   DeveloperProjectClaim,
   DeveloperProjectContact,
@@ -26,15 +28,49 @@ CREATE TABLE IF NOT EXISTS tlc_developer_project_claims (
   project_id TEXT NOT NULL,
   project_name TEXT NOT NULL,
   developer_id TEXT NOT NULL,
+  developer_name TEXT,
+  developer_company TEXT,
+  developer_email TEXT,
+  developer_phone TEXT,
+  developer_rera TEXT,
   claim_type TEXT NOT NULL CHECK (claim_type IN ('Claim', 'Correction')),
-  status TEXT NOT NULL CHECK (status IN ('Submitted', 'Under Review', 'Approved', 'Needs Correction')),
+  status TEXT NOT NULL CHECK (status IN ('Submitted', 'Under Review', 'Documents Requested', 'Needs Correction', 'Approved', 'Rejected')),
   note TEXT NOT NULL,
+  verification_documents JSONB NOT NULL DEFAULT '[]'::jsonb,
+  admin_note TEXT,
+  reviewed_by TEXT,
+  reviewed_by_name TEXT,
+  reviewed_at TIMESTAMPTZ,
+  audit_history JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE tlc_developer_project_claims
+  DROP CONSTRAINT IF EXISTS tlc_developer_project_claims_status_check;
+
+ALTER TABLE tlc_developer_project_claims
+  ADD CONSTRAINT tlc_developer_project_claims_status_check
+  CHECK (status IN ('Submitted', 'Under Review', 'Documents Requested', 'Needs Correction', 'Approved', 'Rejected'));
+
+ALTER TABLE tlc_developer_project_claims
+  ADD COLUMN IF NOT EXISTS developer_name TEXT,
+  ADD COLUMN IF NOT EXISTS developer_company TEXT,
+  ADD COLUMN IF NOT EXISTS developer_email TEXT,
+  ADD COLUMN IF NOT EXISTS developer_phone TEXT,
+  ADD COLUMN IF NOT EXISTS developer_rera TEXT,
+  ADD COLUMN IF NOT EXISTS verification_documents JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS admin_note TEXT,
+  ADD COLUMN IF NOT EXISTS reviewed_by TEXT,
+  ADD COLUMN IF NOT EXISTS reviewed_by_name TEXT,
+  ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS audit_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+
 CREATE INDEX IF NOT EXISTS idx_tlc_dev_claims_developer
   ON tlc_developer_project_claims (developer_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_tlc_dev_claims_status
+  ON tlc_developer_project_claims (status, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS tlc_developer_reconfirmations (
   project_id TEXT PRIMARY KEY,
@@ -92,11 +128,94 @@ CREATE TABLE IF NOT EXISTS tlc_developer_registration_terms (
 );
 `;
 
+function mapClaimRow(r: Record<string, unknown>): DeveloperProjectClaim {
+  return {
+    id: String(r.id),
+    projectId: String(r.project_id),
+    projectName: String(r.project_name),
+    developerId: String(r.developer_id),
+    ...(r.developer_name ? { developerName: String(r.developer_name) } : {}),
+    ...(r.developer_company ? { developerCompany: String(r.developer_company) } : {}),
+    ...(r.developer_email ? { developerEmail: String(r.developer_email) } : {}),
+    ...(r.developer_phone ? { developerPhone: String(r.developer_phone) } : {}),
+    ...(r.developer_rera ? { developerRera: String(r.developer_rera) } : {}),
+    type: (r.claim_type === 'Correction' ? 'Correction' : 'Claim') as DeveloperProjectClaim['type'],
+    status: String(r.status) as DeveloperProjectClaim['status'],
+    note: String(r.note),
+    verificationDocuments: Array.isArray(r.verification_documents)
+      ? (r.verification_documents as DeveloperClaimVerificationDocument[])
+      : [],
+    ...(r.admin_note ? { adminNote: String(r.admin_note) } : {}),
+    ...(r.reviewed_by ? { reviewedBy: String(r.reviewed_by) } : {}),
+    ...(r.reviewed_by_name ? { reviewedByName: String(r.reviewed_by_name) } : {}),
+    ...(r.reviewed_at
+      ? { reviewedAt: r.reviewed_at instanceof Date ? r.reviewed_at.toISOString() : String(r.reviewed_at) }
+      : {}),
+    auditHistory: Array.isArray(r.audit_history)
+      ? (r.audit_history as DeveloperClaimAuditEntry[])
+      : [],
+    createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+    updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+  };
+}
+
 export async function ensureDeveloperPortalSchema(pool: Pool): Promise<void> {
   await pool.query(DEVELOPER_PORTAL_SCHEMA_SQL);
 }
 
+const CLAIM_BASE_SELECT =
+  'id, project_id, project_name, developer_id, claim_type, status, note, created_at, updated_at';
+
+const CLAIM_EXTENDED_SELECT =
+  `id, project_id, project_name, developer_id, developer_name, developer_company, developer_email, developer_phone, developer_rera,
+   claim_type, status, note, verification_documents, admin_note, reviewed_by, reviewed_by_name, reviewed_at, audit_history, created_at, updated_at`;
+
 export function createPostgresDeveloperPortalStore(pool: Pool): DeveloperPortalStore {
+  let claimsSchemaReady: Promise<boolean> | null = null;
+
+  async function hasExtendedClaimColumns(): Promise<boolean> {
+    if (!claimsSchemaReady) {
+      claimsSchemaReady = (async () => {
+        try {
+          await pool.query(`
+            ALTER TABLE tlc_developer_project_claims
+              DROP CONSTRAINT IF EXISTS tlc_developer_project_claims_status_check;
+            ALTER TABLE tlc_developer_project_claims
+              ADD CONSTRAINT tlc_developer_project_claims_status_check
+              CHECK (status IN ('Submitted', 'Under Review', 'Documents Requested', 'Needs Correction', 'Approved', 'Rejected'));
+            ALTER TABLE tlc_developer_project_claims
+              ADD COLUMN IF NOT EXISTS developer_name TEXT,
+              ADD COLUMN IF NOT EXISTS developer_company TEXT,
+              ADD COLUMN IF NOT EXISTS developer_email TEXT,
+              ADD COLUMN IF NOT EXISTS developer_phone TEXT,
+              ADD COLUMN IF NOT EXISTS developer_rera TEXT,
+              ADD COLUMN IF NOT EXISTS verification_documents JSONB NOT NULL DEFAULT '[]'::jsonb,
+              ADD COLUMN IF NOT EXISTS admin_note TEXT,
+              ADD COLUMN IF NOT EXISTS reviewed_by TEXT,
+              ADD COLUMN IF NOT EXISTS reviewed_by_name TEXT,
+              ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS audit_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+          `);
+        } catch {
+          // DB role may not have DDL privileges; fall back to probing existing columns below.
+        }
+        try {
+          const colCheck = await pool.query<{ column_name: string }>(
+            `SELECT column_name
+             FROM information_schema.columns
+             WHERE table_schema = 'public'
+               AND table_name = 'tlc_developer_project_claims'
+               AND column_name IN ('developer_name', 'verification_documents', 'admin_note', 'audit_history')`,
+          );
+          return colCheck.rows.length >= 4;
+        } catch {
+          return false;
+        }
+      })();
+    }
+    return claimsSchemaReady;
+  }
+
   return {
     async getProjectContacts(projectId: string, soldOutTlcRouting: boolean): Promise<DeveloperProjectContactsRecord> {
       const res = await pool.query(
@@ -196,43 +315,143 @@ export function createPostgresDeveloperPortalStore(pool: Pool): DeveloperPortalS
     },
 
     async listClaims(developerId: string): Promise<DeveloperProjectClaim[]> {
+      const extended = await hasExtendedClaimColumns();
       const res = await pool.query(
-        `SELECT id, project_id, project_name, developer_id, claim_type, status, note, created_at, updated_at
+        `SELECT ${extended ? CLAIM_EXTENDED_SELECT : CLAIM_BASE_SELECT}
          FROM tlc_developer_project_claims
          WHERE developer_id = $1
          ORDER BY created_at DESC`,
         [developerId],
       );
-      return res.rows.map((r) => ({
-        id: String(r.id),
-        projectId: String(r.project_id),
-        projectName: String(r.project_name),
-        developerId: String(r.developer_id),
-        type: (r.claim_type === 'Correction' ? 'Correction' : 'Claim') as DeveloperProjectClaim['type'],
-        status: String(r.status) as DeveloperProjectClaim['status'],
-        note: String(r.note),
-        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
-        updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
-      }));
+      return res.rows.map(mapClaimRow);
+    },
+
+    async listAllClaims(): Promise<DeveloperProjectClaim[]> {
+      const extended = await hasExtendedClaimColumns();
+      const res = await pool.query(
+        `SELECT ${extended ? CLAIM_EXTENDED_SELECT : CLAIM_BASE_SELECT}
+         FROM tlc_developer_project_claims
+         ORDER BY created_at DESC`,
+      );
+      return res.rows.map(mapClaimRow);
+    },
+
+    async getClaimById(claimId: string): Promise<DeveloperProjectClaim | null> {
+      const extended = await hasExtendedClaimColumns();
+      const res = await pool.query(
+        `SELECT ${extended ? CLAIM_EXTENDED_SELECT : CLAIM_BASE_SELECT}
+         FROM tlc_developer_project_claims
+         WHERE id = $1`,
+        [claimId],
+      );
+      return res.rows.length > 0 ? mapClaimRow(res.rows[0]) : null;
     },
 
     async createClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim> {
-      await pool.query(
-        `INSERT INTO tlc_developer_project_claims
-          (id, project_id, project_name, developer_id, claim_type, status, note, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          claim.id,
-          claim.projectId,
-          claim.projectName,
-          claim.developerId,
-          claim.type,
-          claim.status,
-          claim.note,
-          claim.createdAt,
-          claim.updatedAt,
-        ],
-      );
+      const extended = await hasExtendedClaimColumns();
+      if (extended) {
+        await pool.query(
+          `INSERT INTO tlc_developer_project_claims
+            (id, project_id, project_name, developer_id, developer_name, developer_company, developer_email, developer_phone, developer_rera,
+             claim_type, status, note, verification_documents, admin_note, reviewed_by, reviewed_by_name, reviewed_at, audit_history, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18::jsonb, $19, $20)`,
+          [
+            claim.id,
+            claim.projectId,
+            claim.projectName,
+            claim.developerId,
+            claim.developerName ?? null,
+            claim.developerCompany ?? null,
+            claim.developerEmail ?? null,
+            claim.developerPhone ?? null,
+            claim.developerRera ?? null,
+            claim.type,
+            claim.status,
+            claim.note,
+            JSON.stringify(claim.verificationDocuments ?? []),
+            claim.adminNote ?? null,
+            claim.reviewedBy ?? null,
+            claim.reviewedByName ?? null,
+            claim.reviewedAt ?? null,
+            JSON.stringify(claim.auditHistory ?? []),
+            claim.createdAt,
+            claim.updatedAt,
+          ],
+        );
+      } else {
+        const legacyStatus =
+          claim.status === 'Documents Requested' || claim.status === 'Rejected'
+            ? 'Needs Correction'
+            : claim.status;
+        await pool.query(
+          `INSERT INTO tlc_developer_project_claims
+            (id, project_id, project_name, developer_id, claim_type, status, note, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [
+            claim.id,
+            claim.projectId,
+            claim.projectName,
+            claim.developerId,
+            claim.type,
+            legacyStatus,
+            claim.note,
+            claim.createdAt,
+            claim.updatedAt,
+          ],
+        );
+      }
+      return structuredClone(claim);
+    },
+
+    async updateClaim(claim: DeveloperProjectClaim): Promise<DeveloperProjectClaim> {
+      const extended = await hasExtendedClaimColumns();
+      if (extended) {
+        await pool.query(
+          `UPDATE tlc_developer_project_claims
+           SET status = $2,
+               developer_name = COALESCE($3, developer_name),
+               developer_company = COALESCE($4, developer_company),
+               developer_email = COALESCE($5, developer_email),
+               developer_phone = COALESCE($6, developer_phone),
+               developer_rera = COALESCE($7, developer_rera),
+               verification_documents = $8::jsonb,
+               admin_note = $9,
+               reviewed_by = $10,
+               reviewed_by_name = $11,
+               reviewed_at = $12,
+               audit_history = $13::jsonb,
+               updated_at = $14
+           WHERE id = $1`,
+          [
+            claim.id,
+            claim.status,
+            claim.developerName ?? null,
+            claim.developerCompany ?? null,
+            claim.developerEmail ?? null,
+            claim.developerPhone ?? null,
+            claim.developerRera ?? null,
+            JSON.stringify(claim.verificationDocuments ?? []),
+            claim.adminNote ?? null,
+            claim.reviewedBy ?? null,
+            claim.reviewedByName ?? null,
+            claim.reviewedAt ?? null,
+            JSON.stringify(claim.auditHistory ?? []),
+            claim.updatedAt,
+          ],
+        );
+      } else {
+        const legacyStatus =
+          claim.status === 'Documents Requested' || claim.status === 'Rejected'
+            ? 'Needs Correction'
+            : claim.status;
+        await pool.query(
+          `UPDATE tlc_developer_project_claims
+           SET status = $2,
+               updated_at = $3
+           WHERE id = $1`,
+          [claim.id, legacyStatus, claim.updatedAt],
+        );
+      }
       return structuredClone(claim);
     },
 
