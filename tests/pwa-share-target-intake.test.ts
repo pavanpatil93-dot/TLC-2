@@ -30,7 +30,10 @@ test('PWA manifest.webmanifest and sw.js configure Android Share Target /intake/
       };
     };
   };
-  assert.equal(manifest.share_target?.action, '/intake/share');
+  assert.equal(
+    manifest.share_target?.action,
+    'https://www.theleasingcompany.in/intake/share'
+  );
   assert.equal(manifest.share_target?.method, 'POST');
   assert.equal(manifest.share_target?.enctype, 'multipart/form-data');
   assert.equal(manifest.share_target?.params?.title, 'title');
@@ -44,6 +47,7 @@ test('PWA manifest.webmanifest and sw.js configure Android Share Target /intake/
 
   const swRaw = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
   assert.ok(swRaw.includes("url.pathname === '/intake/share'"));
+  assert.ok(swRaw.includes('https://www.theleasingcompany.in/intake/share'));
   assert.ok(swRaw.includes('request.formData()'));
   assert.ok(swRaw.includes("Response.redirect('/intake/share?receiving=1', 303)"));
 });

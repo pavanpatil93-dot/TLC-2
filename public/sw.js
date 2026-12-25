@@ -125,7 +125,11 @@ async function handleShareTargetPost(request) {
 self.addEventListener('fetch', event => {
   const req = event.request;
   const url = new URL(req.url);
-  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === '/intake/share') {
+  if (
+    req.method === 'POST' &&
+    (url.href === 'https://www.theleasingcompany.in/intake/share' ||
+      (url.origin === self.location.origin && url.pathname === '/intake/share'))
+  ) {
     event.respondWith(handleShareTargetPost(req));
     return;
   }
