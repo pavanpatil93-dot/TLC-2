@@ -1303,7 +1303,8 @@ export const AdminProjectManagementWorkspace: React.FC<
                   placeholder="Search name, ID, slug, RERA, developer…"
                   value={filters.query}
                   onChange={(e) => {
-                    setFilters((f) => ({ ...f, query: e.target.value }));
+                    const nextVal = e.target.value;
+                    setFilters((f) => ({ ...f, query: nextVal }));
                     setCurrentPage(1);
                   }}
                   className="w-full min-h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 text-xs focus-visible:outline-2 focus-visible:outline-[#E96932]"

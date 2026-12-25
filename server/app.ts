@@ -82,6 +82,7 @@ import { validateProjectShortlist } from './projectShortlist.js';
 import { parseTraffic } from './traffic.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzip } from 'node:zlib';
 import crypto from 'node:crypto';
 import express, { Express, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
@@ -478,6 +479,37 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  // Zero-dependency gzip compression for JSON API payloads >= 1KB
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(acceptEncoding)) {
+      next();
+      return;
+    }
+    const originalJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent || res.getHeader('Content-Encoding')) {
+        return originalJson(body);
+      }
+      const serialized = Buffer.from(JSON.stringify(body), 'utf8');
+      if (serialized.length < 1024) {
+        return originalJson(body);
+      }
+      gzip(serialized, (err, compressed) => {
+        if (err || res.headersSent) {
+          originalJson(body);
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        res.end(compressed);
+      });
+      return res;
+    }) as typeof res.json;
+    next();
+  });
   app.use(createApiResponseSizeMonitor(telemetryCollector));
 
   // Security headers for API responses (allow public cache on OG image routes)
