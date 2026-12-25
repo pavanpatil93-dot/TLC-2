@@ -69,6 +69,62 @@ export const ALL_CANONICAL_MEDIA_CATEGORIES: {
   },
 ];
 
+const FLOOR_PLAN_HINT_RE =
+  /\b(floor[\s_-]?plan|floorplan|layout|blueprint|cad|schematic|master[\s_-]?plan|2d[\s_-]?plan|3d[\s_-]?plan|typical[\s_-]?floor)\b/i;
+
+const EXTERIOR_OR_BROCHURE_HINT_RE =
+  /\b(exterior|elevation|facade|building|tower|campus|brochure|presentation|pitch|deck|cover|front[\s_-]?view|aerial|street[\s_-]?view|night[\s_-]?view|render|lobby|entrance|wikimedia|commons)\b|\.pdf\b/i;
+
+/**
+ * Normalizes display category labels so exterior, building, and brochure-cover images
+ * are never mislabeled as "Floor Plan" or "Actual Unit Floor Plan".
+ */
+export function normalizeMediaDisplayCategory(item: {
+  category: MediaCategory;
+  scope?: MediaScope;
+  caption?: string;
+  fileName?: string;
+  url?: string;
+  id?: string;
+  isCover?: boolean;
+  isProjectCover?: boolean;
+}): MediaCategory {
+  const rawCategory = item.category;
+  const isProjectOrTower =
+    item.scope === 'PROJECT' || item.scope === 'TOWER' || item.isProjectCover === true;
+
+  if (rawCategory === 'Exterior' || rawCategory === 'Building') {
+    return item.scope === 'TOWER' ? 'Tower Exterior' : 'Building Exterior';
+  }
+  if (rawCategory === 'Cover') {
+    return isProjectOrTower ? 'Building Exterior' : 'Actual Office Interiors';
+  }
+  if (rawCategory === 'Interior') {
+    return 'Actual Office Interiors';
+  }
+  if (rawCategory === 'Amenities') {
+    return item.scope === 'TOWER' ? 'Tower-Specific Amenities' : 'Common Amenities';
+  }
+
+  if (rawCategory === 'Floor Plan' || rawCategory === 'Actual Unit Floor Plan') {
+    const hintSource = [item.caption, item.fileName, item.id, item.url?.startsWith('data:') ? '' : item.url]
+      .filter(Boolean)
+      .join(' ');
+    const hasExplicitFloorPlanHint = FLOOR_PLAN_HINT_RE.test(hintSource);
+    const hasExteriorOrBrochureHint =
+      EXTERIOR_OR_BROCHURE_HINT_RE.test(hintSource) || /-pdf$/i.test(String(item.id || ''));
+
+    if (!hasExplicitFloorPlanHint && (isProjectOrTower || hasExteriorOrBrochureHint)) {
+      return item.scope === 'TOWER' ? 'Tower Exterior' : 'Building Exterior';
+    }
+    if (isProjectOrTower && rawCategory === 'Actual Unit Floor Plan') {
+      return hasExplicitFloorPlanHint ? 'Floor Plan' : 'Building Exterior';
+    }
+  }
+
+  return rawCategory;
+}
+
 /**
  * Automatically determines the recommended MediaScope when a user picks a photo category.
  * - Building Exterior -> PROJECT
@@ -364,17 +420,20 @@ export function resolvePropertyMedia(
       if (coverDiff !== 0) return coverDiff;
       return (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
     })
-    .map((m) => ({
-      id: m.id,
-      url: m.url,
-      category: m.category,
-      caption: m.caption,
-      scope: 'UNIT',
-      isInherited: false,
-      inheritedBadgeText: null,
-      sourceLabel: `Actual Unit (${property.propertyCode})`,
-      displayOrder: m.displayOrder,
-    }));
+    .map((m) => {
+      const normalizedCategory = normalizeMediaDisplayCategory(m);
+      return {
+        id: m.id,
+        url: m.url,
+        category: normalizedCategory,
+        caption: m.caption,
+        scope: 'UNIT' as MediaScope,
+        isInherited: false,
+        inheritedBadgeText: null,
+        sourceLabel: `Actual Unit (${property.propertyCode})`,
+        displayOrder: m.displayOrder,
+      };
+    });
 
   // Gather approved Tower-level photos for this project + tower
   const towerPhotos: ResolvedDisplayPhoto[] = [];
@@ -408,10 +467,11 @@ export function resolvePropertyMedia(
         const itemTower = (m.towerName || '').trim().toLowerCase();
         if (propTower && itemTower && itemTower === propTower) {
           seenUrls.add(m.url);
+          const normalizedCategory = normalizeMediaDisplayCategory({ ...m, scope: 'TOWER' });
           towerPhotos.push({
             id: m.id,
             url: m.url,
-            category: m.category,
+            category: normalizedCategory,
             caption: m.caption,
             scope: 'TOWER',
             isInherited: true,
@@ -427,17 +487,18 @@ export function resolvePropertyMedia(
         }
       } else if (scope === 'PROJECT') {
         seenUrls.add(m.url);
+        const normalizedCategory = normalizeMediaDisplayCategory({ ...m, scope: 'PROJECT' });
         projectPhotos.push({
           id: m.id,
           url: m.url,
-          category: m.category,
+          category: normalizedCategory,
           caption: m.caption,
           scope: 'PROJECT',
           isInherited: true,
           inheritedBadgeText: m.caption?.includes("Artist's impression")
             ? "Artist's impression"
             : 'Project Photograph — Not Actual Unit',
-          sourceLabel: `${m.projectName || property.projectName} (${m.category})`,
+          sourceLabel: `${m.projectName || property.projectName} (${normalizedCategory})`,
           projectName: m.projectName || property.projectName,
           displayOrder: m.displayOrder,
           isProjectCover: m.isProjectCover,
@@ -508,12 +569,17 @@ export function resolveProjectPageMedia(
     if (seenUrls.has(m.url)) continue;
     seenUrls.add(m.url);
 
+    const normalizedItem: PropertyMediaItem = {
+      ...m,
+      category: normalizeMediaDisplayCategory({ ...m, scope }),
+    };
+
     if (scope === 'TOWER' && m.towerName) {
       const tName = m.towerName.trim();
       if (!towerGalleries[tName]) towerGalleries[tName] = [];
-      towerGalleries[tName].push(m);
+      towerGalleries[tName].push(normalizedItem);
     } else {
-      projectGallery.push(m);
+      projectGallery.push(normalizedItem);
     }
   }
 

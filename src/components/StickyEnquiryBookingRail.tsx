@@ -19,6 +19,7 @@ interface StickyEnquiryBookingRailProps {
   property?: PropertyItem;
   project?: DirectoryProject | null;
   sticky?: boolean;
+  hideMobileStickyBar?: boolean;
   onShareWhatsApp?: () => void;
   mapsUrl: string | null;
   mapsLabel?: string;
@@ -40,6 +41,7 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
   property,
   project,
   sticky = true,
+  hideMobileStickyBar = false,
   onShareWhatsApp,
   mapsUrl,
   mapsLabel,
@@ -598,29 +600,31 @@ const ScopedEnquiryRail: React.FC<StickyEnquiryBookingRailProps & { sessionGener
       </div>
 
       {/* Sticky mobile bottom bar (360px–412px thumb-friendly) */}
-      <div
-        data-sticky-mobile-lead-bar="true"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#14191D]/95 backdrop-blur px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(0,0,0,0.08)]"
-      >
-        <div className="grid grid-cols-2 gap-2 max-w-lg mx-auto">
-          <button
-            type="button"
-            onClick={() => setLeadModalIntent('whatsapp_enquiry')}
-            className="h-11 px-3 rounded-xl bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <WhatsAppIcon className="w-4 h-4 shrink-0" />
-            <span>WhatsApp Enquiry</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setLeadModalIntent('site_visit')}
-            className="h-11 px-3 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <Calendar className="w-4 h-4 shrink-0" />
-            <span>Request Site Visit</span>
-          </button>
+      {!hideMobileStickyBar && (
+        <div
+          data-sticky-mobile-lead-bar="true"
+          className="md:hidden fixed bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] inset-x-0 z-30 border-t border-[#E6E3DD] dark:border-[#272E34] bg-white/95 dark:bg-[#14191D]/95 backdrop-blur px-3 py-2 shadow-[0_-6px_20px_rgba(0,0,0,0.08)]"
+        >
+          <div className="grid grid-cols-2 gap-2 max-w-lg mx-auto">
+            <button
+              type="button"
+              onClick={() => setLeadModalIntent('whatsapp_enquiry')}
+              className="h-11 px-3 rounded-xl bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <WhatsAppIcon className="w-4 h-4 shrink-0" />
+              <span>WhatsApp Enquiry</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeadModalIntent('site_visit')}
+              className="h-11 px-3 rounded-xl bg-[#E96932] hover:bg-[#D85A24] text-[#121619] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Calendar className="w-4 h-4 shrink-0" />
+              <span>Request Site Visit</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <LeadCaptureModal
         open={leadModalIntent !== null}

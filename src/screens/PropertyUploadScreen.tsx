@@ -1969,7 +1969,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     e.target.value = '';
     if (!file || mediaUploading || photoBatchLock.current) return;
     if (file.type.startsWith('image/')) {
-      await handleProcessPhotoFiles([file], 'Floor Plan');
+      const isExteriorName =
+        /\b(exterior|elevation|facade|building|tower)\b/i.test(file.name) &&
+        !/\b(floor[\s_-]?plan|floorplan|layout|blueprint|cad)\b/i.test(file.name);
+      await handleProcessPhotoFiles([file], isExteriorName ? 'Building Exterior' : 'Floor Plan');
       return;
     }
     if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
@@ -1977,6 +1980,13 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         notify('PDF exceeds 15 MB limit.', 'warning');
         return;
       }
+      const isExplicitPlanPdf = /\b(floor[\s_-]?plan|floorplan|layout|blueprint|cad)\b/i.test(
+        file.name
+      );
+      const pdfPreviewCategory: MediaCategory = isExplicitPlanPdf
+        ? 'Actual Unit Floor Plan'
+        : 'Building Exterior';
+      const pdfPreviewScope: MediaScope = isExplicitPlanPdf ? 'UNIT' : 'PROJECT';
       setBrochureName(file.name);
       if (mediaItems.length < MAX_PROPERTY_PHOTOS) {
         try {
@@ -2007,9 +2017,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 {
                   id: `media-${Date.now()}-pdf`,
                   url: dataUrl,
-                  category: 'Floor Plan',
+                  category: pdfPreviewCategory,
                   caption: file.name,
-                  scope: 'UNIT',
+                  scope: pdfPreviewScope,
                   projectId: selectedProjectId || undefined,
                   projectName: projectName.trim() || undefined,
                   propertyId: editingId || undefined,
@@ -2028,7 +2038,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               ];
             });
           }
-          notify(`Attached PDF brochure "${file.name}" & generated Floor Plan preview`, 'success');
+          notify(
+            `Attached PDF "${file.name}" & generated ${isExplicitPlanPdf ? 'Floor Plan' : 'Brochure Cover'} preview`,
+            'success'
+          );
         } catch {
           notify(`Attached PDF brochure reference "${file.name}"`, 'success');
         } finally {

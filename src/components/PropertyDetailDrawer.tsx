@@ -540,6 +540,7 @@ export const PropertyDetailDrawer: React.FC<PropertyDetailDrawerProps> = ({
                 property={property}
                 project={matchedProject}
                 sticky={false}
+                hideMobileStickyBar
                 onShareWhatsApp={() => onShareWhatsApp(property)}
                 mapsUrl={mapsUrl}
                 mapsLabel={mapsLabel}
