@@ -61,7 +61,7 @@ export function buildDeveloperRepInviteWhatsAppMessage(params: {
       '• *Market Intelligence & Project Compare* across Pune',
       '• Curated Direct Clients routed via TLC',
     ].join('\n'),
-    'No listing fees — built exclusively for Pune commercial real estate. Looking forward to partnering with you!',
+    'No listing fees — built exclusively for Pune commercial real estate. Looking forward to partnering with you!\n— Pawan S. Thorat Patil',
   ].join('\n\n');
 }
 

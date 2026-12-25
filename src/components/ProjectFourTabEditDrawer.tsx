@@ -1825,7 +1825,15 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                                 <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
                                   {rep.name}
                                 </span>
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 text-[10px] font-bold">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    rep.status === 'Revoked'
+                                      ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                                      : rep.status === 'Pending Claim'
+                                        ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                        : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                  }`}
+                                >
                                   {rep.status || 'Active'}
                                 </span>
                               </div>

@@ -680,7 +680,7 @@ export function createDeveloperRepInviteRouter(deps: {
     });
   });
 
-  router.post('/api/public/developer-invites/:token/activate', async (req, res) => {
+  const handleDeveloperInviteClaim = async (req: Request, res: Response) => {
     res.set('Cache-Control', 'private, no-store');
     if (!deps.sourcingIntakeStore) {
       res.status(503).json({ ok: false, message: 'Invitation service unavailable.' });
@@ -744,6 +744,39 @@ export function createDeveloperRepInviteRouter(deps: {
       return;
     }
 
+    if (deps.pool) {
+      try {
+        const atomicBurn = await deps.pool.query(
+          `UPDATE public.developer_project_invites
+           SET used_at = NOW()
+           WHERE token = $1 AND used_at IS NULL AND expires_at > NOW()
+           RETURNING id`,
+          [tokenHash]
+        );
+        if ((atomicBurn.rowCount ?? 0) === 0) {
+          const checkRow = await deps.pool
+            .query<{ used_at: string | null; expires_at: string }>(
+              `SELECT used_at, expires_at FROM public.developer_project_invites WHERE token = $1 LIMIT 1`,
+              [tokenHash]
+            )
+            .catch(() => null);
+          const row = checkRow?.rows?.[0];
+          if (row) {
+            res.status(410).json({
+              ok: false,
+              code: row.used_at ? 'INVITE_ALREADY_USED' : 'INVITE_EXPIRED',
+              message: row.used_at
+                ? 'This single-use invitation link has already been used.'
+                : 'This 7-day invitation link has expired.',
+            });
+            return;
+          }
+        }
+      } catch {
+        // Graceful fallback if developer_project_invites table is absent in dev/staging
+      }
+    }
+
     // Burn single-use token immediately
     const burned = await deps.sourcingIntakeStore.revokeInvitation(inv.id, inv.createdBy, true);
     if (!burned) {
@@ -753,14 +786,6 @@ export function createDeveloperRepInviteRouter(deps: {
         message: 'Invitation has already been claimed.',
       });
       return;
-    }
-
-    if (deps.pool) {
-      await deps.pool
-        .query(`UPDATE public.developer_project_invites SET used_at = NOW() WHERE token = $1`, [
-          tokenHash,
-        ])
-        .catch(() => null);
     }
 
     // Reuse existing DEVELOPER profile by mobile if present, else create scoped active profile
@@ -871,7 +896,10 @@ export function createDeveloperRepInviteRouter(deps: {
         designation: meta.designation,
       },
     });
-  });
+  };
+
+  router.post('/api/public/developer-invites/:token/activate', handleDeveloperInviteClaim);
+  router.post('/api/developer-invites/:token/claim', handleDeveloperInviteClaim);
 
   // 5. 1-CLICK LEAD TAGGING FROM ADMIN ENQUIRIES TO ASSIGNED DEVELOPER REP (Staff-only)
   router.post('/api/admin/enquiries/:id/tag-developer', async (req, res) => {
