@@ -3,6 +3,12 @@ import { Check, Copy, ExternalLink, Loader2, X } from 'lucide-react';
 import { tlcApi } from '../lib/apiClient';
 import { buildWhatsAppUrl } from '../utils/whatsapp';
 import { WhatsAppIcon } from './WhatsAppIcon';
+import {
+  DEVELOPER_REP_DESIGNATIONS,
+  buildDeveloperRepInvitePath,
+  buildDeveloperRepInviteWhatsAppUrl,
+  type DeveloperRepDesignation,
+} from '../utils/developerRepInvite';
 
 export interface DeveloperInviteProjectRef {
   id: string;
@@ -44,6 +50,7 @@ export function buildDeveloperInviteMessage(
 export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({ project, onClose }) => {
   const [contactName, setContactName] = useState('');
   const [phone, setPhone] = useState('');
+  const [designation, setDesignation] = useState<DeveloperRepDesignation>(DEVELOPER_REP_DESIGNATIONS[0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
@@ -58,7 +65,7 @@ export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({ proj
     setError(null);
     setCopied(false);
     try {
-      const labelBase = `Developer Invite: ${project.officialName} (${project.id})`;
+      const labelBase = `Developer Rep Invite (${designation}): ${project.officialName} (${project.id})`;
       const label = contactName.trim() ? `${labelBase} - ${contactName.trim()}` : labelBase;
       const res = await tlcApi.createIntakeInvitation({
         intakeScope: 'Commercial Project',
@@ -70,12 +77,19 @@ export const DeveloperInviteModal: React.FC<DeveloperInviteModalProps> = ({ proj
         return;
       }
       const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.theleasingcompany.in';
-      const url = buildDeveloperInviteUrl(origin, res.data.inviteToken, project.id);
-      const message = buildDeveloperInviteMessage(project, url, contactName);
+      const url = `${origin.replace(/\/+$/, '')}${buildDeveloperRepInvitePath(res.data.inviteToken)}`;
       const digits = phone.replace(/\D/g, '');
       const cleanPhone = digits.length >= 10 ? digits.slice(-10) : undefined;
       setInviteUrl(url);
-      setWaUrl(buildWhatsAppUrl(message, cleanPhone));
+      setWaUrl(
+        buildDeveloperRepInviteWhatsAppUrl({
+          projectName: project.officialName,
+          inviteUrl: url,
+          designation,
+          repName: contactName.trim() || undefined,
+          phone: cleanPhone,
+        }),
+      );
     } catch {
       setError('Network error while generating invitation link. Please try again.');
     } finally {
