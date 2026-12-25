@@ -34,7 +34,8 @@ async function startServer() {
             res.setHeader('X-Robots-Tag', ogMeta.robots || 'noindex');
           }
         }
-        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+        const statusCode = ogMeta?.httpStatus ?? 200;
+        res.status(statusCode).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       } catch (err) {
         next(err);
       }
@@ -69,7 +70,8 @@ async function startServer() {
           if (ogMeta.robots || ogMeta.noIndex) {
             res.setHeader('X-Robots-Tag', ogMeta.robots || 'noindex');
           }
-          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(html);
+          const statusCode = ogMeta.httpStatus ?? 200;
+          res.status(statusCode).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(html);
           return;
         }
       } catch {

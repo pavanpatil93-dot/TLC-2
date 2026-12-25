@@ -35,6 +35,8 @@ export interface OgPageMetadata {
   type: 'website' | 'article';
   noIndex?: boolean;
   robots?: string;
+  httpStatus?: number;
+  rootHtml?: string;
   structuredData?: Record<string, unknown> | Record<string, unknown>[];
 }
 
@@ -262,7 +264,11 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     safeJsonLd,
   ].filter(Boolean).join('\n    ');
 
-  return out.replace(/<\/head>/i, () => `    ${extraTags}\n  </head>`);
+  out = out.replace(/<\/head>/i, () => `    ${extraTags}\n  </head>`);
+  if (meta.rootHtml) {
+    out = out.replace(/<div\s+id=["']root["']\s*>[\s\S]*?<\/div>/i, () => `<div id="root">${meta.rootHtml}</div>`);
+  }
+  return out;
 }
 
 export function decodeDataImageUrl(dataUrl: string): { buffer: Buffer; contentType: string } | null {
@@ -578,9 +584,20 @@ export async function buildOgMetadataForRoutePath(
         const publicDeveloper = sanitizePublicDeveloperName(prj.developerName);
         const cleanName = scrubPublicPlaceholder(prj.officialName);
         const cleanLoc = scrubPublicPlaceholder(prj.locality);
+        const cleanSublocality = scrubPublicPlaceholder(prj.sublocality);
+        const cleanZone = scrubPublicPlaceholder(prj.zone);
+        const cleanCategory = scrubPublicPlaceholder(prj.subcategory || prj.category);
         const cleanStatus = scrubPublicPlaceholder(prj.constructionStatus);
+        const cleanPossession = scrubPublicPlaceholder(prj.expectedPossession);
         const cleanArea = scrubPublicPlaceholder(prj.areaRange);
         const cleanPrice = scrubPublicPlaceholder(prj.priceRange);
+        const cleanConfigs = scrubPublicPlaceholder(prj.configurationsSummary);
+        const cleanRera = scrubPublicPlaceholder(prj.reraNumber);
+        const cleanFloorPlate = scrubPublicPlaceholder(prj.floorPlateDetails);
+        const cleanParking = scrubPublicPlaceholder(prj.parkingRatioDetails);
+        const cleanLifts = scrubPublicPlaceholder(prj.liftDetails);
+        const cleanPower = scrubPublicPlaceholder(prj.powerBackupDetails);
+        const cleanHvac = scrubPublicPlaceholder(prj.hvacDetails);
         const eligible = isProjectSeoEligible(prj);
         const projTitle = scrubPublicSeoText(
           cleanLoc
@@ -592,11 +609,55 @@ export async function buildOgMetadataForRoutePath(
             .filter(Boolean)
             .join(' · ')
         );
+        const addressText = [cleanSublocality, cleanLoc, cleanZone, 'Pune, Maharashtra']
+          .filter(Boolean)
+          .join(', ');
+        const specRows: Array<[string, string]> = [
+          ['Developer', publicDeveloper],
+          ['Micro-Market', cleanLoc ? `${cleanLoc}, Pune` : 'Pune'],
+          ['Address', addressText],
+          ['Asset Category', cleanCategory],
+          ['Construction Status', cleanStatus],
+          ['Expected Possession', cleanPossession],
+          ['Area Range', cleanArea],
+          ['Indicative Pricing', cleanPrice],
+          ['Configurations', cleanConfigs],
+          ['Total Floors', prj.totalFloors ? `${prj.totalFloors} Floors` : ''],
+          ['RERA Registration', cleanRera],
+          ['Floor Plate', cleanFloorPlate],
+          ['Parking Ratio', cleanParking],
+          ['Elevators / Lifts', cleanLifts],
+          ['Power Backup', cleanPower],
+          ['HVAC', cleanHvac],
+        ].filter((row): row is [string, string] => Boolean(row[1] && row[1].trim()));
+
+        const specsHtml = specRows
+          .map(
+            ([label, value]) =>
+              `<div><dt>${escapeHtmlAttr(label)}</dt><dd>${escapeHtmlAttr(scrubPublicSeoText(value))}</dd></div>`
+          )
+          .join('');
+        const rootHtml = [
+          '<main>',
+          `<article>`,
+          `<h1>${escapeHtmlAttr(scrubPublicSeoText(cleanName))}</h1>`,
+          `<p>${escapeHtmlAttr(scrubPublicSeoText(`${cleanName} is a commercial real estate project${publicDeveloper ? ` by ${publicDeveloper}` : ''} located at ${addressText}.`))}</p>`,
+          projDesc ? `<p>${escapeHtmlAttr(projDesc)}</p>` : '',
+          specsHtml ? `<section><h2>Key Building Specifications</h2><dl>${specsHtml}</dl></section>` : '',
+          '<nav aria-label="Commercial directory navigation"><a href="/projects">All Commercial Projects in Pune</a> · <a href="/properties">Browse Commercial Properties</a></nav>',
+          '</article>',
+          '</main>',
+        ]
+          .filter(Boolean)
+          .join('');
+
         return {
           title: projTitle,
           description: projDesc,
           imageUrl: projImageUrl,
           canonicalUrl: canonicalProjUrl,
+          httpStatus: 200,
+          rootHtml,
           noIndex: !eligible,
           robots: eligible ? 'index, follow' : 'noindex, follow',
           type: 'website',
@@ -632,11 +693,15 @@ export async function buildOgMetadataForRoutePath(
     }
 
     return {
-      title: `Pune Project Directory | The Leasing Company (TLC)`,
-      description: 'Discover active commercial projects in Pune curated by The Leasing Company.',
+      title: 'Commercial Project Not Found | The Leasing Company',
+      description: 'The requested commercial building or project could not be found in Pune.',
       imageUrl,
       canonicalUrl,
+      httpStatus: 404,
       noIndex: true,
+      robots: 'noindex, nofollow',
+      rootHtml:
+        '<main><h1>Commercial Project Not Found</h1><p>The requested commercial building or project could not be found or is no longer active.</p><nav><a href="/projects">Explore Commercial Projects</a> · <a href="/properties">Browse Commercial Properties</a></nav></main>',
       type: 'website',
     };
   }
