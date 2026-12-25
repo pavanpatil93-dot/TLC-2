@@ -280,6 +280,69 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
   const [newVaultRole, setNewVaultRole] = useState('Sales');
   const [newVaultMobile, setNewVaultMobile] = useState('');
   const [invitingKey, setInvitingKey] = useState<string | null>(null);
+  const [imageCandidates, setImageCandidates] = useState<
+    Array<{
+      id: string;
+      source_url: string;
+      source_provider: string;
+      license: string;
+      title: string;
+    }>
+  >([]);
+  const [reviewingCandidateId, setReviewingCandidateId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSuperAdmin || isDeveloperRep || isCreateMode || !project?.id) return;
+    let active = true;
+    void tlcApi.listProjectImageCandidates(project.id).then((res) => {
+      if (!active) return;
+      if (res.ok && Array.isArray(res.data?.candidates)) {
+        setImageCandidates(res.data.candidates);
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isSuperAdmin, isDeveloperRep, isCreateMode, project?.id]);
+
+  const handleReviewImageCandidate = async (
+    candidateId: string,
+    action: 'approve_cover' | 'reject'
+  ) => {
+    if (!project?.id || reviewingCandidateId) return;
+    setReviewingCandidateId(candidateId);
+    try {
+      const res = await tlcApi.reviewProjectImageCandidate(project.id, candidateId, action);
+      if (res.ok) {
+        const target = imageCandidates.find((c) => c.id === candidateId);
+        setImageCandidates((prev) => prev.filter((c) => c.id !== candidateId));
+        if (action === 'approve_cover' && target) {
+          const nowIso = new Date().toISOString();
+          setMediaList((prev) => [
+            {
+              id: `prj-wm-${candidateId}`,
+              projectId: project.id,
+              scope: 'PROJECT',
+              category: 'Building Elevation',
+              url: target.source_url,
+              caption: target.title || target.license,
+              isCover: true,
+              approvedForPublic: true,
+              watermarked: false,
+              addedAt: nowIso,
+              approvalStatus: 'Approved',
+              uploadedBy: 'Super Admin',
+            },
+            ...prev.map((m) => ({ ...m, isCover: false })),
+          ]);
+        }
+      } else {
+        setError(res.message || 'Could not review candidate.');
+      }
+    } finally {
+      setReviewingCandidateId(null);
+    }
+  };
 
   const [isPublicLive, setIsPublicLive] = useState<boolean>(() => {
     if (isCreateMode) return true;
@@ -1598,6 +1661,63 @@ export const ProjectFourTabEditDrawer: React.FC<ProjectFourTabEditDrawerProps> =
                   </div>
                 )}
               </div>
+
+              {/* Super Admin Only: Discovered Wikimedia Photo Candidates (Needs Review) */}
+              {isSuperAdmin && !isDeveloperRep && imageCandidates.length > 0 && (
+                <div className="rounded-xl border border-[#E96932]/40 bg-[#FFF8F4] dark:bg-[#221914] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-xs text-[#202629] dark:text-[#F5F5F2]">
+                      Discovered Photo Candidates ({imageCandidates.length} needs review)
+                    </span>
+                    <span className="text-[10px] font-semibold text-[#C84E1B] dark:text-[#F48A5D]">
+                      Wikimedia Commons
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {imageCandidates.map((cand) => (
+                      <div
+                        key={cand.id}
+                        className="rounded-lg border border-[#E6E3DD] dark:border-[#2F373D] bg-white dark:bg-[#121619] overflow-hidden flex flex-col"
+                      >
+                        <div className="aspect-[16/9] bg-[#F4F2EE] dark:bg-[#1C2227] overflow-hidden">
+                          <img
+                            src={cand.source_url}
+                            alt={cand.title || 'Discovered candidate'}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-2 space-y-1.5">
+                          <div className="text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
+                            {cand.title || 'Wikimedia Candidate'}
+                          </div>
+                          <div className="text-[10px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+                            License: {cand.license || 'Wikimedia Commons'}
+                          </div>
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={reviewingCandidateId === cand.id}
+                              onClick={() => void handleReviewImageCandidate(cand.id, 'approve_cover')}
+                              className="flex-1 h-8 px-2 rounded-lg bg-[#E96932] hover:bg-[#D95C25] text-[#121619] text-[11px] font-bold whitespace-nowrap disabled:opacity-50"
+                            >
+                              Approve as Cover
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reviewingCandidateId === cand.id}
+                              onClick={() => void handleReviewImageCandidate(cand.id, 'reject')}
+                              className="h-8 px-2.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-[11px] font-semibold text-[#525A5F] dark:text-[#C5CCD0] hover:bg-[#F4F2EE] dark:hover:bg-[#1E2429] disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Single-row Project Brochure & Master Floor Plan (PDF) */}
               <div className="h-12 px-3 rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#121619] flex items-center justify-between gap-2">

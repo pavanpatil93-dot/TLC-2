@@ -1443,6 +1443,59 @@ export const tlcApi = {
     }>(`/api/public/projects/${encodeURIComponent(idOrSlug)}`);
   },
 
+  async triggerProjectImageDiscovery(limit = 10) {
+    return apiRequest<{
+      ok: boolean;
+      queuedCount: number;
+      processedCount: number;
+      candidatesFound: number;
+      tableReady: boolean;
+    }>('/api/cron/project-image-discovery', {
+      method: 'POST',
+      body: JSON.stringify({ limit }),
+    });
+  },
+
+  async listProjectImageCandidates(projectId: string) {
+    return apiRequest<{
+      ok: boolean;
+      candidates: Array<{
+        id: string;
+        project_id: string;
+        source_url: string;
+        source_provider: string;
+        license: string;
+        title: string;
+        status: 'needs_review' | 'approved' | 'rejected';
+        is_cover: boolean;
+        created_at: string;
+      }>;
+    }>(`/api/admin/projects/${encodeURIComponent(projectId)}/image-candidates`);
+  },
+
+  async reviewProjectImageCandidate(
+    projectId: string,
+    candidateId: string,
+    action: 'approve_cover' | 'reject'
+  ) {
+    return apiRequest<{
+      ok: boolean;
+      candidate: {
+        id: string;
+        project_id: string;
+        source_url: string;
+        status: 'needs_review' | 'approved' | 'rejected';
+        is_cover: boolean;
+      };
+    }>(
+      `/api/admin/projects/${encodeURIComponent(projectId)}/image-candidates/${encodeURIComponent(candidateId)}/review`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      }
+    );
+  },
+
   async getMyReferralToken() {
     return apiRequest<{
       ok: boolean;

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { DirectoryProject, PropertyItem, UserRole } from '../types/tlc';
+import { tlcApi } from '../lib/apiClient';
 import { useTlcStore } from '../store/useTlcStore';
 import { ProjectCard, type ProjectCardAdminOverlay } from '../components/ProjectCard';
 import { isInternalStaffRole } from '../utils/permissions';
@@ -96,6 +97,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
     openProjectPage,
     upsertProject,
     startUploadProperty,
+    notify,
   } = useTlcStore();
 
   const isStaffAdmin = canRenderProjectsSuperAdminStrip(isAuthenticated, activeAccount?.role);
@@ -106,6 +108,27 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
   const [inviteProject, setInviteProject] = useState<DirectoryProject | null>(null);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareDrawerOpen, setCompareDrawerOpen] = useState(false);
+  const [autoFindingPhotos, setAutoFindingPhotos] = useState(false);
+
+  const handleAutoFindPhotos = async () => {
+    if (autoFindingPhotos) return;
+    setAutoFindingPhotos(true);
+    try {
+      const res = await tlcApi.triggerProjectImageDiscovery(10);
+      if (res.ok && res.data) {
+        notify(
+          `Queued ${res.data.queuedCount} projects · ${res.data.candidatesFound} candidates ready for review`,
+          'success'
+        );
+      } else {
+        notify(res.message || 'Could not queue project photo discovery.', 'warning');
+      }
+    } catch {
+      notify('Could not reach project photo discovery service.', 'warning');
+    } finally {
+      setAutoFindingPhotos(false);
+    }
+  };
 
   const toggleCompareProject = (projectId: string) => {
     setCompareIds((prev) => {
@@ -608,6 +631,18 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             )}
 
             <div className="flex items-center gap-2 shrink-0 ml-auto">
+              {!publicViewMode &&
+                adminQueueFilter === 'missing-photos' &&
+                activeAccount?.role === UserRole.SUPER_ADMIN && (
+                  <button
+                    type="button"
+                    disabled={autoFindingPhotos}
+                    onClick={() => void handleAutoFindPhotos()}
+                    className="h-9 px-3 rounded-lg border border-[#E96932]/50 bg-[#FFF3ED] dark:bg-[#2A1D17] text-[#C84E1B] dark:text-[#F48A5D] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                  >
+                    <span>{autoFindingPhotos ? 'Finding Photos…' : 'Auto-Find Photos'}</span>
+                  </button>
+                )}
               {!publicViewMode && (
                 <button
                   type="button"
