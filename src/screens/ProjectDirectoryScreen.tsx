@@ -1,18 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
   ExternalLink,
+  Eye,
+  EyeOff,
   LayoutGrid,
   List as ListIcon,
   MapPin,
+  Plus,
   Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { DirectoryProject, PropertyItem } from '../types/tlc';
+import { DirectoryProject, PropertyItem, UserRole } from '../types/tlc';
 import { useTlcStore } from '../store/useTlcStore';
-import { ProjectCard } from '../components/ProjectCard';
+import { ProjectCard, type ProjectCardAdminOverlay } from '../components/ProjectCard';
+import { isInternalStaffRole } from '../utils/permissions';
 import {
   buildPublicDirectoryEntries,
   computeVerifiedDeveloperDirectorySummaries,
@@ -23,6 +27,28 @@ import {
   type PublicDirectoryEntry,
 } from '../utils/projectDirectoryClassifier';
 import { WhatsAppIcon } from '../components/WhatsAppIcon';
+
+const LazyProjectFourTabEditDrawer = React.lazy(
+  () => import('../components/ProjectFourTabEditDrawer')
+);
+const LazyDeveloperInviteModal = React.lazy(() =>
+  import('../components/DeveloperInviteModal').then((m) => ({ default: m.DeveloperInviteModal }))
+);
+
+export type AdminProjectQueueFilter =
+  | 'all'
+  | 'drafts'
+  | 'missing-photos'
+  | 'flagged'
+  | 'needs-rep';
+
+export function canRenderProjectsSuperAdminStrip(
+  isAuthenticated: boolean,
+  role?: UserRole | null
+): boolean {
+  if (!isAuthenticated || !role) return false;
+  return isInternalStaffRole(role) && role !== UserRole.READ_ONLY;
+}
 
 interface ProjectDirectoryScreenProps {
   onOpenProperty?: (p: PropertyItem) => void;
@@ -36,14 +62,46 @@ function normalizeDevName(value?: string | null): string {
   return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+function isDraftOrHiddenProject(p: DirectoryProject): boolean {
+  const pub = p.publicationState || 'Published';
+  return (
+    pub === 'Draft' ||
+    pub === 'Unpublished' ||
+    pub === 'Pending Review' ||
+    pub === 'Returned for Correction' ||
+    pub === 'Archived'
+  );
+}
+
+function isFlaggedOrDuplicateProject(p: DirectoryProject): boolean {
+  return Boolean(
+    p.dataQualityFlagged ||
+      p.mergedIntoProjectId?.trim() ||
+      p.publicationState === 'Returned for Correction'
+  );
+}
+
 export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () => {
   const {
+    isAuthenticated,
+    activeAccount,
     projects,
     developers,
     properties,
     centralMediaLibrary,
     openProjectPage,
+    upsertProject,
+    startUploadProperty,
   } = useTlcStore();
+
+  const isStaffAdmin = canRenderProjectsSuperAdminStrip(isAuthenticated, activeAccount?.role);
+  const [publicViewMode, setPublicViewMode] = useState(false);
+  const [adminQueueFilter, setAdminQueueFilter] = useState<AdminProjectQueueFilter>('all');
+  const [editingProject, setEditingProject] = useState<DirectoryProject | null>(null);
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [inviteProject, setInviteProject] = useState<DirectoryProject | null>(null);
+
+  const showAdminControls = isStaffAdmin && !publicViewMode;
 
   const [tab, setTab] = useState<DirectoryTab>(() => {
     if (typeof window === 'undefined') return 'available';
@@ -81,8 +139,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
   const [visibleCount, setVisibleCount] = useState(48);
 
   const directoryData = useMemo(
-    () => buildPublicDirectoryEntries(projects, properties, centralMediaLibrary, false),
-    [projects, properties, centralMediaLibrary]
+    () => buildPublicDirectoryEntries(projects, properties, centralMediaLibrary, showAdminControls),
+    [projects, properties, centralMediaLibrary, showAdminControls]
   );
 
   // Filter options dynamically derived from eligible commercial buildings (never hardcoded)
@@ -147,16 +205,55 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
     );
   }, [verifiedDevelopers, search]);
 
+  const adminQueueCounts = useMemo(() => {
+    if (!showAdminControls) {
+      return { all: 0, drafts: 0, missingPhotos: 0, flagged: 0, needsRep: 0 };
+    }
+    const base = directoryData.allCommercialBuildings;
+    let drafts = 0;
+    let missingPhotos = 0;
+    let flagged = 0;
+    let needsRep = 0;
+    for (const entry of base) {
+      if (isDraftOrHiddenProject(entry.project)) drafts++;
+      if (!entry.cardMedia.media) missingPhotos++;
+      if (isFlaggedOrDuplicateProject(entry.project)) flagged++;
+      if (!entry.project.authorizedAccountIds || entry.project.authorizedAccountIds.length === 0) {
+        needsRep++;
+      }
+    }
+    return {
+      all: base.length,
+      drafts,
+      missingPhotos,
+      flagged,
+      needsRep,
+    };
+  }, [showAdminControls, directoryData.allCommercialBuildings]);
+
   const activeBaseEntries: PublicDirectoryEntry[] =
-    tab === 'available'
-      ? directoryData.availableProjects
-      : directoryData.allCommercialBuildings;
+    showAdminControls && adminQueueFilter !== 'all'
+      ? directoryData.allCommercialBuildings
+      : tab === 'available'
+        ? directoryData.availableProjects
+        : directoryData.allCommercialBuildings;
 
   const filteredEntries = useMemo(() => {
     return activeBaseEntries.filter((entry) => {
-      const { project, telemetry, safeDeveloperName } = entry;
+      const { project, telemetry, safeDeveloperName, cardMedia } = entry;
 
-      if (tab === 'available' || availableOnly) {
+      if (showAdminControls && adminQueueFilter !== 'all') {
+        if (adminQueueFilter === 'drafts' && !isDraftOrHiddenProject(project)) return false;
+        if (adminQueueFilter === 'missing-photos' && Boolean(cardMedia.media)) return false;
+        if (adminQueueFilter === 'flagged' && !isFlaggedOrDuplicateProject(project)) return false;
+        if (
+          adminQueueFilter === 'needs-rep' &&
+          Array.isArray(project.authorizedAccountIds) &&
+          project.authorizedAccountIds.length > 0
+        ) {
+          return false;
+        }
+      } else if (tab === 'available' || availableOnly) {
         if (telemetry.totalUnits <= 0) return false;
       }
       if (verifiedOnly && project.verificationStatus !== 'Developer Verified') {
@@ -188,6 +285,8 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
     });
   }, [
     activeBaseEntries,
+    showAdminControls,
+    adminQueueFilter,
     tab,
     availableOnly,
     verifiedOnly,
@@ -198,6 +297,44 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
     developerFilter,
     search,
   ]);
+
+  const handleQuickAddUnit = (proj: DirectoryProject) => {
+    try {
+      window.sessionStorage.setItem('tlc_prefill_project_id', proj.id);
+    } catch {
+      /* ignore */
+    }
+    startUploadProperty(null);
+  };
+
+  const buildCardAdminOverlay = (entry: PublicDirectoryEntry): ProjectCardAdminOverlay | null => {
+    const isAssignedDevRep =
+      isAuthenticated &&
+      activeAccount?.role === UserRole.DEVELOPER &&
+      Array.isArray(entry.project.authorizedAccountIds) &&
+      entry.project.authorizedAccountIds.includes(activeAccount.id);
+
+    if (!showAdminControls && !isAssignedDevRep) return null;
+
+    let statusBadge: string | null = null;
+    if (showAdminControls) {
+      const repCount = entry.project.authorizedAccountIds?.length || 0;
+      if (isDraftOrHiddenProject(entry.project)) statusBadge = 'Draft';
+      else if (isFlaggedOrDuplicateProject(entry.project)) statusBadge = 'Flagged';
+      else if (repCount > 0) statusBadge = `${repCount} Rep${repCount > 1 ? 's' : ''}`;
+    } else if (isAssignedDevRep) {
+      statusBadge = 'Your Project';
+    }
+
+    return {
+      onEdit: () => {
+        setCreatingProject(false);
+        setEditingProject(entry.project);
+      },
+      onAddUnit: () => handleQuickAddUnit(entry.project),
+      statusBadge,
+    };
+  };
 
   const visibleEntries = useMemo(
     () => filteredEntries.slice(0, visibleCount),
@@ -405,6 +542,84 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             )}
           </div>
         </div>
+
+        {/* Contextual Super Admin Top Strip (strictly Staff-only; hidden completely for public/brokers/dev-reps) */}
+        {isStaffAdmin && (
+          <div
+            data-superadmin-projects-strip="true"
+            className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F0EDE7] dark:border-[#232A30]"
+          >
+            {!publicViewMode ? (
+              <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5">
+                {(
+                  [
+                    ['all', `All (${adminQueueCounts.all})`],
+                    ['drafts', `Drafts / Hidden (${adminQueueCounts.drafts})`],
+                    ['missing-photos', `Missing Photos (${adminQueueCounts.missingPhotos})`],
+                    ['flagged', `Flagged / Duplicates (${adminQueueCounts.flagged})`],
+                    ['needs-rep', `Needs Rep (${adminQueueCounts.needsRep})`],
+                  ] as const
+                ).map(([qid, label]) => {
+                  const active = adminQueueFilter === qid;
+                  return (
+                    <button
+                      key={qid}
+                      type="button"
+                      onClick={() => {
+                        setAdminQueueFilter(qid);
+                        if (tab === 'developers') setTab('all-buildings');
+                      }}
+                      className={`h-9 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? 'bg-[#202629] text-white border-[#202629] dark:bg-[#F5F5F2] dark:text-[#121619]'
+                          : 'bg-[#FAF9F6] dark:bg-[#121619] text-[#4E565B] dark:text-[#C5CCD0] border-[#DCD8D0] dark:border-[#2F373D]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="text-[11px] font-semibold text-[#646D72] dark:text-[#9AA3A8]">
+                Client Meeting Mode · Internal admin badges &amp; drafts hidden
+              </span>
+            )}
+
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
+              {!publicViewMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProject(null);
+                    setCreatingProject(true);
+                  }}
+                  className="h-9 px-3 rounded-lg bg-[#E96932] hover:bg-[#D85A24] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Add Project</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={publicViewMode}
+                onClick={() => {
+                  setPublicViewMode((v) => !v);
+                  setAdminQueueFilter('all');
+                }}
+                className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  publicViewMode
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white dark:bg-[#171C20] text-[#202629] dark:text-[#F5F5F2] border-[#DCD8D0] dark:border-[#2F373D]'
+                }`}
+              >
+                {publicViewMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>Public View</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Quick Locality Filters */}
         <div
@@ -776,6 +991,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
                   safeReraNumber={entry.safeReraNumber}
                   isVerified={entry.isVerifiedBadgeVisible}
                   layout="grid"
+                  adminOverlay={buildCardAdminOverlay(entry)}
                   onViewProperties={() => openProjectToSection(entry.project, 'tlc-project-units')}
                   onRequestInventory={() => openProjectToSection(entry.project, 'tlc-project-enquiry')}
                   onOpenFullPage={() => openProjectPage(entry.project)}
@@ -794,6 +1010,7 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
                   safeReraNumber={entry.safeReraNumber}
                   isVerified={entry.isVerifiedBadgeVisible}
                   layout="list"
+                  adminOverlay={buildCardAdminOverlay(entry)}
                   onViewProperties={() => openProjectToSection(entry.project, 'tlc-project-units')}
                   onRequestInventory={() => openProjectToSection(entry.project, 'tlc-project-enquiry')}
                   onOpenFullPage={() => openProjectPage(entry.project)}
@@ -834,6 +1051,47 @@ export const ProjectDirectoryScreen: React.FC<ProjectDirectoryScreenProps> = () 
             </div>
           )}
         </div>
+      )}
+
+      {(editingProject || creatingProject) && (
+        <Suspense fallback={null}>
+          <LazyProjectFourTabEditDrawer
+            project={editingProject}
+            isCreateMode={creatingProject}
+            isStaff={isStaffAdmin}
+            isDeveloperRep={!isStaffAdmin && activeAccount?.role === UserRole.DEVELOPER}
+            allProjects={projects}
+            existingMedia={
+              editingProject
+                ? centralMediaLibrary.filter((m) => m.projectId === editingProject.id)
+                : []
+            }
+            onClose={() => {
+              setEditingProject(null);
+              setCreatingProject(false);
+            }}
+            onSaved={(saved) => {
+              upsertProject(saved);
+              setEditingProject(null);
+              setCreatingProject(false);
+            }}
+            onOpenInviteRep={(proj) => setInviteProject(proj)}
+          />
+        </Suspense>
+      )}
+
+      {inviteProject && (
+        <Suspense fallback={null}>
+          <LazyDeveloperInviteModal
+            project={{
+              id: inviteProject.id,
+              officialName: inviteProject.officialName,
+              locality: inviteProject.locality,
+              developerName: inviteProject.developerName,
+            }}
+            onClose={() => setInviteProject(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

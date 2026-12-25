@@ -24,6 +24,12 @@ export interface ProjectMarketTelemetry {
   yieldRangeText?: string | null;
 }
 
+export interface ProjectCardAdminOverlay {
+  onEdit: () => void;
+  onAddUnit: () => void;
+  statusBadge?: string | null;
+}
+
 export interface ProjectCardProps {
   project: DirectoryProject;
   cardMedia: ResolvedPublicProjectCardMedia;
@@ -32,6 +38,7 @@ export interface ProjectCardProps {
   safeReraNumber: string | null;
   isVerified: boolean;
   layout?: 'grid' | 'list';
+  adminOverlay?: ProjectCardAdminOverlay | null;
   onViewProperties: () => void;
   onRequestInventory: () => void;
   onOpenFullPage: () => void;
@@ -45,6 +52,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   safeReraNumber,
   isVerified,
   layout = 'grid',
+  adminOverlay = null,
   onViewProperties,
   onRequestInventory,
   onOpenFullPage,
@@ -167,6 +175,44 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           </div>
         )}
       </button>
+      {adminOverlay && (
+        <div
+          data-admin-card-overlay="true"
+          className="absolute top-2 left-2 right-2 z-10 flex items-center justify-between gap-1.5 pointer-events-none"
+        >
+          <div>
+            {adminOverlay.statusBadge ? (
+              <span className="pointer-events-auto inline-flex items-center px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold backdrop-blur-xs">
+                {adminOverlay.statusBadge}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1 pointer-events-auto">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                adminOverlay.onEdit();
+              }}
+              aria-label={`Edit ${project.officialName}`}
+              className="h-7 px-2.5 rounded-md bg-white/95 dark:bg-[#14191D]/95 border border-[#DCD8D0] dark:border-[#2F373D] text-[#202629] dark:text-[#F5F5F2] text-[11px] font-bold shadow-xs hover:bg-[#FFF5F0]"
+            >
+              ✏️ Edit
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                adminOverlay.onAddUnit();
+              }}
+              aria-label={`Add unit to ${project.officialName}`}
+              className="h-7 px-2.5 rounded-md bg-[#E96932] hover:bg-[#D85A24] text-white text-[11px] font-bold shadow-xs"
+            >
+              + Unit
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 

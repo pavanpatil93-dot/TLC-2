@@ -130,7 +130,7 @@ export const TlcConnectScreen: React.FC<TlcConnectScreenProps> = (props) => {
         accountStatus={activeAccount.status}
         enquiriesCount={enquiries.length}
         onOpenEnquiries={() => setRoute('enquiries')}
-        onOpenMyProjects={() => setRoute('project-admin')}
+        onOpenMyProjects={() => setRoute('projects')}
       />
     );
   }

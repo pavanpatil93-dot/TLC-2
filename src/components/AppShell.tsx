@@ -285,7 +285,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
               label: 'Developer Workspace',
               items: [
                 { id: 'role-dashboard', label: 'Dashboard', icon: LayoutDashboard },
-                { id: 'project-admin', label: 'My Projects', icon: Building2 },
+                { id: 'projects', label: 'My Projects', icon: Building2 },
                 {
                   id: 'my-listings',
                   label: 'Unit Stock',
@@ -335,7 +335,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
         const primaryAdminItems: NavItem[] = [
           { id: 'role-dashboard', label: 'Overview', icon: LayoutDashboard },
           { id: 'explore', label: 'Inventory', icon: Compass },
-          { id: 'project-admin', label: 'Projects', icon: Building2 },
+          { id: 'projects', label: 'Projects', icon: Building2 },
           {
             id: 'enquiries',
             label: 'CRM & Operations',
@@ -484,7 +484,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, onAddProperty }) =
           return [
             ['role-dashboard', 'Dashboard'],
             ['tlc-connect', 'TLC Connect'],
-            ['project-admin', 'My Projects'],
+            ['projects', 'My Projects'],
             ['enquiries', 'Enquiries'],
           ];
         }

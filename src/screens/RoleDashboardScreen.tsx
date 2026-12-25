@@ -1604,7 +1604,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
           {/* 4 Focused KPIs */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
             {[
-              { label: 'My Projects', value: devAssociatedProjects.length, sub: 'Associated buildings', action: () => setRoute('project-admin') },
+              { label: 'My Projects', value: devAssociatedProjects.length, sub: 'Associated buildings', action: () => setRoute('projects') },
               { label: 'Unit Stock', value: figuresReady ? ownerListings.length : '—', sub: liveKnown ? `${liveCount} live` : 'Syncing status', action: () => setRoute('my-listings') },
               { label: 'Enquiries', value: roleEnquiries.length, sub: `${visits} site visit(s)`, action: () => setRoute('enquiries') },
               { label: 'Free Lead Quota', value: devMonetizationLoading ? '…' : devMonetization ? devMonetization.freeLeadsRemaining.toLocaleString('en-IN') : '—', sub: devMonetization ? `of ${devMonetization.freeLeadThreshold.toLocaleString('en-IN')} free` : 'Up to 10,000 free', action: () => setRoute('enquiries') },
@@ -1676,7 +1676,7 @@ export const RoleDashboardScreen: React.FC<RoleDashboardScreenProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => setRoute('project-admin')}
+              onClick={() => setRoute('projects')}
               className="min-h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold text-[#202629] dark:text-[#F5F5F2]"
             >
               Manage My Projects →

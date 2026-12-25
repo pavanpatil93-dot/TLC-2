@@ -601,6 +601,11 @@ interface TlcContextValue {
   updateAccountStatus: (accountId: string, status: AccountStatus) => void;
   updateAccountRole: (accountId: string, role: UserRole) => void;
   signOut: () => Promise<void>;
+  claimDeveloperRepInvite: (
+    token: string,
+    name: string,
+    mobile: string
+  ) => Promise<{ ok: boolean; message: string; projectId?: string; projectSlug?: string }>;
   editingUploadProperty: PropertyItem | null;
   startUploadProperty: (prefill?: PropertyItem | null) => void;
   clearEditingUploadProperty: () => void;
@@ -1566,6 +1571,32 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await applyAuthenticatedPrincipal(principal, true);
     notify(`Signed in via SMS OTP as ${principal.name}`, 'success');
     return { ok: true, message: res.message || 'Signed in via OTP.' };
+  };
+
+  const claimDeveloperRepInvite: TlcContextValue['claimDeveloperRepInvite'] = async (
+    token,
+    name,
+    mobile
+  ) => {
+    const res = await tlcApi.activateDeveloperRepInvite(token, { name, mobile });
+    const data = res.data?.data;
+    if (!res.ok || !data?.principal) {
+      return {
+        ok: false,
+        message: res.message || 'This invite link is invalid, expired, or has already been claimed.',
+      };
+    }
+    await applyAuthenticatedPrincipal(data.principal, true);
+    if (data.projectSlug || data.projectId) {
+      openProjectPage(data.projectSlug || data.projectId);
+    }
+    notify(`Project access activated for ${data.projectName} (${data.designation})`, 'success');
+    return {
+      ok: true,
+      message: res.message || 'Access activated.',
+      projectId: data.projectId,
+      projectSlug: data.projectSlug,
+    };
   };
 
   const registerAccount: TlcContextValue['registerAccount'] = async (payload) => {
@@ -3498,6 +3529,7 @@ export const TlcProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateAccountStatus,
         updateAccountRole,
         signOut,
+        claimDeveloperRepInvite,
         editingUploadProperty,
         startUploadProperty,
         clearEditingUploadProperty,

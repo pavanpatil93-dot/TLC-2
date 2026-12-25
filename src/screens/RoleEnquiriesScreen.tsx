@@ -97,6 +97,84 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
   const [visitNotes, setVisitNotes] = useState('');
   const [visitSaving, setVisitSaving] = useState(false);
 
+  // 1-Click Official Lead Tagging to Assigned Developer Rep (Admin / Staff only)
+  const [tagModalEnq, setTagModalEnq] = useState<(typeof enquiries)[number] | null>(null);
+  const [tagDirectoryReps, setTagDirectoryReps] = useState<
+    Array<{ id: string; userId?: string; name: string; mobile: string; designation: string; matchedProjectDeveloper: boolean }>
+  >([]);
+  const [tagRepUserId, setTagRepUserId] = useState('');
+  const [tagRepName, setTagRepName] = useState('');
+  const [tagRepPhone, setTagRepPhone] = useState('');
+  const [tagDesignation, setTagDesignation] = useState('Sourcing Manager');
+  const [tagSummary, setTagSummary] = useState('');
+  const [tagBusy, setTagBusy] = useState(false);
+  const [localLeadTags, setLocalLeadTags] = useState<
+    Record<string, NonNullable<(typeof enquiries)[number]['developerLeadTag']>>
+  >({});
+
+  const openTagDeveloperModal = async (enq: (typeof enquiries)[number]) => {
+    setTagModalEnq(enq);
+    setTagRepUserId('');
+    setTagRepName('');
+    setTagRepPhone('');
+    setTagDesignation('Sourcing Manager');
+    setTagSummary(
+      [enq.kind, enq.propertyCode ? `Unit ${enq.propertyCode}` : '', enq.message]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 220)
+    );
+    const res = await tlcApi
+      .searchDeveloperRepDirectory({
+        projectId: enq.projectId,
+        q: enq.projectId ? '' : enq.projectName,
+        limit: 15,
+      })
+      .catch(() => null);
+    if (res?.ok && res.data?.items) {
+      setTagDirectoryReps(res.data.items);
+      const topMatch = res.data.items.find((r) => r.matchedProjectDeveloper) || res.data.items[0];
+      if (topMatch) {
+        setTagRepUserId(topMatch.userId || '');
+        setTagRepName(topMatch.name);
+        setTagRepPhone(topMatch.mobile);
+        setTagDesignation(topMatch.designation || 'Sourcing Manager');
+      }
+    } else {
+      setTagDirectoryReps([]);
+    }
+  };
+
+  const handleConfirmTagDeveloper = async () => {
+    if (!tagModalEnq || tagBusy) return;
+    const cleanPhone = tagRepPhone.replace(/\D/g, '').slice(-10);
+    if (cleanPhone.length !== 10) {
+      notify('Select a Developer Rep or enter a valid 10-digit WhatsApp mobile.', 'warning');
+      return;
+    }
+    setTagBusy(true);
+    const res = await tlcApi.tagEnquiryDeveloperRep(tagModalEnq.id, {
+      projectId: tagModalEnq.projectId,
+      developerRepUserId: tagRepUserId || undefined,
+      repName: tagRepName.trim() || undefined,
+      repPhone: cleanPhone,
+      designation: tagDesignation,
+      requirementSummary: tagSummary.trim() || undefined,
+    });
+    setTagBusy(false);
+    if (!res.ok || !res.data?.tag) {
+      notify(res.message || 'Could not tag lead to Developer Rep.', 'warning');
+      return;
+    }
+    setLocalLeadTags((prev) => ({ ...prev, [tagModalEnq.id]: res.data!.tag }));
+    notify(`Lead tagged (${res.data.tag.tagId}) & ready to forward on WhatsApp.`, 'success');
+    const waHref = res.data.whatsappUrl;
+    setTagModalEnq(null);
+    if (waHref && typeof window !== 'undefined') {
+      window.open(waHref, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   useEffect(() => {
     if (roleCategory !== 'broker' && roleCategory !== 'admin') return;
     let active = true;
@@ -674,6 +752,8 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                 ? properties.find((p) => p.id === enq.propertyId)
                 : undefined;
 
+              const effectiveLeadTag = localLeadTags[enq.id] || enq.developerLeadTag;
+
               return (
                 <div
                   key={enq.id}
@@ -692,6 +772,12 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                           {enq.submissionChannel || 'Channel not recorded'}
                         </span>
                       )}
+                      {effectiveLeadTag && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+                          ✓ {effectiveLeadTag.tagId}
+                          {effectiveLeadTag.repName ? ` · ${effectiveLeadTag.repName}` : ''}
+                        </span>
+                      )}
                     </div>
 
                     <div className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
@@ -699,7 +785,7 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                       {roleCategory === 'admin'
                         ? ` · ${enq.requesterName} (${enq.requesterRole})${enq.requesterPhone ? ` · ${enq.requesterPhone}` : ''}`
                         : roleCategory === 'owner'
-                          ? ` · ${enq.requesterRole}`
+                          ? ` · ${effectiveLeadTag ? enq.requesterName : enq.requesterRole}`
                           : ''}
                       {enq.preferredDate ? ` · Visit ${enq.preferredDate}` : ''}
                       {enq.preferredTime ? ` at ${enq.preferredTime}` : ''}
@@ -723,19 +809,29 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
 
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     {canOpenCoordination && (
-                      <button
-                        type="button"
-                        disabled={coordinationLoadingId === enq.id}
-                        onClick={() => void handleOpenCoordination(enq.id)}
-                        className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap disabled:opacity-60"
-                      >
-                        <Users className="w-3.5 h-3.5" />
-                        <span>
-                          {coordinationLoadingId === enq.id
-                            ? 'Loading...'
-                            : 'Visit Coordination'}
-                        </span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void openTagDeveloperModal(enq)}
+                          className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white text-xs font-semibold whitespace-nowrap"
+                        >
+                          <WhatsAppIcon className="w-3.5 h-3.5" />
+                          <span>{effectiveLeadTag ? 'Re-send Lead Tag' : 'Tag Builder Rep'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={coordinationLoadingId === enq.id}
+                          onClick={() => void handleOpenCoordination(enq.id)}
+                          className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] text-white dark:text-[#121619] text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>
+                            {coordinationLoadingId === enq.id
+                              ? 'Loading...'
+                              : 'Visit Coordination'}
+                          </span>
+                        </button>
+                      </>
                     )}
 
                     {linkedProp && (
@@ -1015,6 +1111,120 @@ export const RoleEnquiriesScreen: React.FC<RoleEnquiriesScreenProps> = ({
                 </pre>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1-Click Official Lead Tag Modal (Admin -> Assigned Developer Rep) */}
+      {tagModalEnq && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Official Lead Tag to Developer Representative"
+          onClick={() => setTagModalEnq(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] shadow-2xl p-5 space-y-3.5 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#202629] dark:text-[#F5F5F2]">
+                  Official TLC Lead Tag
+                </h3>
+                <p className="text-[#646D72] dark:text-[#9AA3A8]">
+                  {tagModalEnq.projectName} · Client: {tagModalEnq.requesterName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTagModalEnq(null)}
+                aria-label="Close lead tag modal"
+                className="h-8 w-8 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {tagDirectoryReps.length > 0 && (
+              <div className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  Select Assigned / Project Builder Rep
+                </span>
+                <div className="max-h-36 overflow-y-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34] divide-y divide-[#EFECE6] dark:divide-[#232A30]">
+                  {tagDirectoryReps.map((rep) => (
+                    <button
+                      key={rep.id}
+                      type="button"
+                      onClick={() => {
+                        setTagRepUserId(rep.userId || '');
+                        setTagRepName(rep.name);
+                        setTagRepPhone(rep.mobile);
+                        setTagDesignation(rep.designation || 'Sourcing Manager');
+                      }}
+                      className={`w-full px-3 py-2 text-left flex items-center justify-between ${
+                        tagRepPhone === rep.mobile ? 'bg-[#FFF5F0] dark:bg-[#2A1D17]' : ''
+                      }`}
+                    >
+                      <span className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
+                        {rep.name} (+91 {rep.mobile})
+                      </span>
+                      <span className="text-[10px] text-[#646D72] shrink-0">{rep.designation}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">Rep Name</span>
+                <input
+                  type="text"
+                  value={tagRepName}
+                  onChange={(e) => setTagRepName(e.target.value)}
+                  placeholder="Builder Rep Name"
+                  className="w-full h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                  10-Digit WhatsApp *
+                </span>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={tagRepPhone}
+                  onChange={(e) => setTagRepPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="98XXXXXXXX"
+                  className="w-full h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                Requirement Summary
+              </span>
+              <input
+                type="text"
+                value={tagSummary}
+                onChange={(e) => setTagSummary(e.target.value)}
+                className="w-full h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2.5 text-xs"
+              />
+            </label>
+
+            <button
+              type="button"
+              disabled={tagBusy}
+              onClick={() => void handleConfirmTagDeveloper()}
+              className="w-full h-11 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+            >
+              <WhatsAppIcon className="w-4 h-4" />
+              <span>{tagBusy ? 'Tagging Lead…' : 'Create TLC-TAG & Forward on WhatsApp'}</span>
+            </button>
           </div>
         </div>
       )}

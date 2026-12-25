@@ -72,6 +72,7 @@ import {
   parseWhatsAppPropertyText,
 } from '../utils/propertyIntake';
 import { deriveProjectInheritance } from '../utils/projectInheritance';
+import { buildProjectUnitPrefill } from '../utils/developerRepInvite';
 import {
   ALL_CANONICAL_MEDIA_CATEGORIES,
   PROJECT_MEDIA_CATEGORIES,
@@ -613,14 +614,31 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
         window.sessionStorage.removeItem('tlc_prefill_project_id');
         const found = projects.find((p) => p.id === prefillId);
         if (found) {
-          setSelectedProjectId(found.id);
-          setProjectName(found.officialName);
-          setProjectSearch(found.officialName);
-          setDeveloperName(found.developerName || '');
-          if (found.locality) {
-            setLocation(found.locality);
+          const prefill = buildProjectUnitPrefill(found);
+          setSelectedProjectId(prefill.projectId);
+          setProjectName(prefill.projectName);
+          setProjectSearch(prefill.projectName);
+          setDeveloperName(prefill.developerName);
+          if (prefill.location) {
+            setLocation(prefill.location);
             setLocalSearch(false);
           }
+          if (prefill.googleMapsUrl) {
+            setGoogleMapsUrl(prefill.googleMapsUrl);
+          }
+          if (prefill.reraNumber) {
+            setNewProjRera(prefill.reraNumber);
+          }
+          setBuildingGrade(prefill.buildingGrade);
+          if (prefill.loadingPreset !== null) {
+            setLoadingPreset(prefill.loadingPreset);
+          }
+          setUnitSpecs((prev) => ({
+            ...prev,
+            ...(prefill.ocStatus ? { occupancyCertificateStatus: prefill.ocStatus } : {}),
+            ...(prefill.fireNocStatus ? { fireNocStatus: prefill.fireNocStatus } : {}),
+            ...(prefill.powerBackupStatus ? { powerBackupStatus: prefill.powerBackupStatus } : {}),
+          }));
           setPicked(true);
           setKindPicked(true);
         }
@@ -1243,29 +1261,44 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       isRental,
       canonicalLocations: CANONICAL_PUNE_LOCATIONS,
     });
+    const prefill = buildProjectUnitPrefill(found);
     setSelectedProjectId(inherited.projectId);
     setProjectName(inherited.projectName);
     setProjectSearch(inherited.projectName);
     setDeveloperName(inherited.developerName);
-    const autoLocation = inherited.location || found.locality?.trim() || '';
+    const autoLocation = inherited.location || prefill.location;
     if (autoLocation) {
       setLocation(autoLocation);
       setLocalSearch(false);
     }
+    if (prefill.googleMapsUrl && !googleMapsUrl.trim()) {
+      setGoogleMapsUrl(prefill.googleMapsUrl);
+    }
+    if (prefill.reraNumber && !newProjRera.trim()) {
+      setNewProjRera(prefill.reraNumber);
+    }
+    setBuildingGrade(prefill.buildingGrade);
+    if (prefill.loadingPreset !== null) {
+      setLoadingPreset(prefill.loadingPreset);
+    }
     if (inherited.inheritedFields.possession) {
       setPossession(inherited.inheritedFields.possession);
     }
-    if (inherited.inheritedFields.powerBackupStatus || inherited.inheritedFields.waterSupplyStatus) {
-      setUnitSpecs((prev) => ({
-        ...prev,
-        ...(inherited.inheritedFields.powerBackupStatus && !prev.powerBackupStatus
-          ? { powerBackupStatus: inherited.inheritedFields.powerBackupStatus }
-          : {}),
-        ...(inherited.inheritedFields.waterSupplyStatus && !prev.waterSupplyStatus
-          ? { waterSupplyStatus: inherited.inheritedFields.waterSupplyStatus }
-          : {}),
-      }));
-    }
+    setUnitSpecs((prev) => ({
+      ...prev,
+      ...(prefill.ocStatus && !prev.occupancyCertificateStatus
+        ? { occupancyCertificateStatus: prefill.ocStatus }
+        : {}),
+      ...(prefill.fireNocStatus && !prev.fireNocStatus
+        ? { fireNocStatus: prefill.fireNocStatus }
+        : {}),
+      ...((inherited.inheritedFields.powerBackupStatus || prefill.powerBackupStatus) && !prev.powerBackupStatus
+        ? { powerBackupStatus: inherited.inheritedFields.powerBackupStatus || prefill.powerBackupStatus }
+        : {}),
+      ...(inherited.inheritedFields.waterSupplyStatus && !prev.waterSupplyStatus
+        ? { waterSupplyStatus: inherited.inheritedFields.waterSupplyStatus }
+        : {}),
+    }));
     const inheritedSuffix =
       inherited.inheritedFieldLabels.length > 0
         ? ` · Inherited: ${inherited.inheritedFieldLabels.join(', ')}`
