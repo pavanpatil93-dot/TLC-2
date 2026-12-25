@@ -22,6 +22,10 @@ import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { isProjectSeoEligible, resolveProjectBySlugOrId, scrubPublicPlaceholder } from './seo/projectSlugs.js';
 import { parseCommercialSeoRoute } from './seo/localitySeoContent.js';
 import { buildLocalSeoPageData } from './seo/localSeoPages.js';
+import {
+  buildCommercialSeoMeta,
+  parseCommercialPath,
+} from '../src/utils/globalCommercialSeo.js';
 
 export interface OgPageMetadata {
   title: string;
@@ -402,6 +406,55 @@ export async function buildOgMetadataForRoutePath(
   masterSheet: MasterSheetService
 ): Promise<OgPageMetadata | null> {
   const origin = 'https://www.theleasingcompany.in';
+  const commercialParsed = parseCommercialPath(pathname);
+  if (commercialParsed) {
+    try {
+      const allProps = await db.listProperties().catch(() => [] as PropertyItem[]);
+      const liveProps = allProps.filter(isVerifiedPublicAvailable);
+      if (commercialParsed.kind === 'project-hub') {
+        const meta = buildCommercialSeoMeta({
+          path: pathname,
+          isProperty: false,
+          typeLabel: 'Commercial Spaces',
+          txLabel: 'Lease & Sale',
+          projectLabel: commercialParsed.slug.replace(/-/g, ' '),
+          activeCount: liveProps.length,
+          origin,
+        });
+        return {
+          title: meta.title,
+          description: meta.description,
+          imageUrl: `${origin}/og-default.png`,
+          canonicalUrl: meta.canonicalUrl,
+          type: 'website',
+          robots: meta.robots,
+          noIndex: meta.robots.startsWith('noindex'),
+          structuredData: meta.jsonLd,
+        };
+      }
+      const meta = buildCommercialSeoMeta({
+        path: pathname,
+        isProperty: commercialParsed.hasSerial,
+        typeLabel: commercialParsed.typeSlug.replace(/-/g, ' '),
+        txLabel: commercialParsed.txSlug.replace(/-/g, ' '),
+        localityLabel: commercialParsed.rest ? commercialParsed.rest.replace(/-/g, ' ') : undefined,
+        activeCount: commercialParsed.hasSerial ? 1 : liveProps.length,
+        origin,
+      });
+      return {
+        title: meta.title,
+        description: meta.description,
+        imageUrl: `${origin}/og-default.png`,
+        canonicalUrl: meta.canonicalUrl,
+        type: 'website',
+        robots: meta.robots,
+        noIndex: meta.robots.startsWith('noindex'),
+        structuredData: meta.jsonLd,
+      };
+    } catch {
+      // fall through cleanly
+    }
+  }
   const propMatch = pathname.match(/^\/propert(?:y|ies)\/([^/?#]+)\/?$/i);
   if (propMatch && propMatch[1]) {
     const rawSlug = decodeURIComponent(propMatch[1]).trim();

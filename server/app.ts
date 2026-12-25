@@ -140,6 +140,7 @@ import { MAX_PROPERTY_PHOTOS, evaluateSubmissionCompleteness, isClosedOrArchived
 import { validateCommercialTerms } from './propertyTermsPolicy.js';
 import { detectDuplicatePropertyListing } from './propertyDuplicatePolicy.js';
 import { applyServerProjectInheritance } from '../src/utils/projectInheritance.js';
+import { parseCommercialPath } from '../src/utils/globalCommercialSeo.js';
 import {
   buildOgMetadataForRoutePath,
   findProjectBySlugOrId,
@@ -4321,8 +4322,12 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
     }).send(rendered);
   };
 
-  // Legacy /commercial/* directory URLs -> permanent 301 redirect to new /{category}/{locality} URLs
-  app.get('/commercial/{*splat}', (req, res) => {
+  // Global /commercial/* routes pass through to SSR HTML handler (HTTP 200); legacy URLs 301 redirect
+  app.get('/commercial/{*splat}', (req, res, next) => {
+    if (parseCommercialPath(req.path)) {
+      next();
+      return;
+    }
     const parsed = parseCommercialSeoRoute(req.path);
     if (!parsed.valid) {
       res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
