@@ -191,7 +191,7 @@ export function formatRateForBasis(
 }
 
 export const DEFAULT_COMMERCIAL_LOADING_PERCENT = 35;
-export const APPROVED_LOADING_PRESETS = [25, 30, 35, 40, 45] as const;
+export const APPROVED_LOADING_PRESETS = [25, 30, 35, 40, 45, 50] as const;
 
 export function calculateLoadingPercentage(
   carpetSqFt: number,

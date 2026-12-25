@@ -92,13 +92,70 @@ test('Hybrid 4-Tab Property Form supports Built-up OR Carpet area, 10-digit mobi
 
   const src = readFileSync(new URL('../src/screens/PropertyUploadScreen.tsx', import.meta.url), 'utf8');
   assert.match(src, /1\. Property/);
-  assert.match(src, /2\. Price & Specs/);
+  assert.match(src, /2\. Specs/);
   assert.match(src, /3\. Photos/);
-  assert.match(src, /4\. Contacts/);
+  assert.match(src, /4\. Contact/);
   assert.match(src, /Paste WhatsApp Forward to Auto-Fill/);
   assert.match(src, /Choose Photos \/ Drop Here/);
   assert.match(src, /Advanced Compliance (?:&|&amp;) Building Specs \(Optional\)/);
   assert.match(src, /Internal Source Contact \(Excluded from Public (?:&|&amp;) WhatsApp Shares\)/);
   assert.match(src, /approvedForPublic:\s*canApprove/);
+  assert.match(src, /\+ More Types ▾/);
+  assert.match(src, /Change ✕/);
+  assert.doesNotMatch(src, /\(\{selectedProjectId\}\)/);
+  assert.match(src, /🚗 4W:/);
+  assert.match(src, /🛵 2W:/);
+  assert.match(src, /aria-label="Pick Date"/);
+
+  const {
+    APPROVED_LOADING_PRESETS,
+    calculateBuiltUpFromCarpet,
+    calculateCarpetFromBuiltUp,
+  } = await import('../src/utils/calculations.ts');
+  assert.ok(APPROVED_LOADING_PRESETS.includes(50));
+  assert.equal(calculateBuiltUpFromCarpet(1000, 50), 1500);
+  assert.equal(calculateCarpetFromBuiltUp(1500, 50), 1000);
+
+  const {
+    FLOOR_STEP_OPTIONS,
+    normalizeFloorOption,
+    stepFloorOption,
+    parseCompactParkingState,
+    formatCompactParkingString,
+    QUICK_LOADING_CHIPS,
+  } = await import('../src/screens/PropertyUploadScreen.tsx');
+
+  assert.deepEqual(QUICK_LOADING_CHIPS, [30, 35, 40, 45, 50]);
+  assert.equal(FLOOR_STEP_OPTIONS[0], 'Basement 2');
+  assert.equal(FLOOR_STEP_OPTIONS[3], 'Ground Floor');
+  assert.equal(FLOOR_STEP_OPTIONS[5], '1st Floor');
+  assert.equal(FLOOR_STEP_OPTIONS[FLOOR_STEP_OPTIONS.length - 2], '35th Floor');
+  assert.equal(FLOOR_STEP_OPTIONS[FLOOR_STEP_OPTIONS.length - 1], 'Entire Building');
+  assert.equal(normalizeFloorOption('1st'), '1st Floor');
+  assert.equal(normalizeFloorOption('15'), '15th Floor');
+  assert.equal(normalizeFloorOption('GF'), 'Ground Floor');
+  assert.equal(stepFloorOption('Ground Floor', 1), 'Upper Ground');
+  assert.equal(stepFloorOption('Upper Ground', 1), '1st Floor');
+  assert.equal(stepFloorOption('1st Floor', -1), 'Upper Ground');
+
+  assert.deepEqual(parseCompactParkingState('2 Covered'), {
+    car: 2,
+    two: 0,
+    type: 'Covered',
+  });
+  assert.deepEqual(parseCompactParkingState('4 4W + 80 2W (Open)'), {
+    car: 4,
+    two: 80,
+    type: 'Open',
+  });
+  assert.equal(formatCompactParkingString(2, 10, 'Covered'), '2 4W + 10 2W (Covered)');
+  assert.equal(formatCompactParkingString(0, 0, 'Common / Visitor'), 'Common / Visitor');
+
+  const { validateIntakeTerms } = await import('../src/utils/propertyIntakeTerms.ts');
+  const validatedHigh2W = validateIntakeTerms({
+    parking: formatCompactParkingString(4, 85, 'Covered'),
+    carParkingCount: 4,
+  });
+  assert.equal(validatedHigh2W.ok, true);
 });
 
