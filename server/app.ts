@@ -4354,20 +4354,20 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
 
   // Global /commercial/* routes pass through to SSR HTML handler (HTTP 200); legacy URLs 301 redirect
   app.get('/commercial/{*splat}', (req, res, next) => {
+    const parsed = parseCommercialSeoRoute(req.path);
+    if (parsed.valid) {
+      const qIdx = req.originalUrl.indexOf('?');
+      const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
+      res.redirect(301, `${parsed.canonicalPath}${query}`);
+      return;
+    }
     if (parseCommercialPath(req.path)) {
       next();
       return;
     }
-    const parsed = parseCommercialSeoRoute(req.path);
-    if (!parsed.valid) {
-      res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
-        '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Page Not Found</h1><p>The requested commercial property route is not valid.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
-      );
-      return;
-    }
-    const qIdx = req.originalUrl.indexOf('?');
-    const query = qIdx < 0 ? '' : req.originalUrl.slice(qIdx);
-    res.redirect(301, `${parsed.canonicalPath}${query}`);
+    res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow' }).send(
+      '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="robots" content="noindex, nofollow" /><title>404 Not Found | The Leasing Company</title></head><body><main><h1>Commercial Page Not Found</h1><p>The requested commercial property route is not valid.</p><a href="/properties">Explore Commercial Properties</a></main></body></html>',
+    );
   });
 
   // Legacy /properties/:slug -> permanent 301 redirect to /property/{descriptive-seo-slug}
