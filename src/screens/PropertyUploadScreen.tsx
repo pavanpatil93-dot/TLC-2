@@ -80,7 +80,6 @@ import {
   normalizeProjectKey,
   suggestScopeForCategory,
 } from '../utils/projectMedia';
-import { CentralizedMediaAdminPanel } from '../components/CentralizedMediaAdminPanel';
 import { PropertyMediaCard } from '../components/PropertyMediaCard';
 import { useTlcStore } from '../store/useTlcStore';
 import {
@@ -106,7 +105,7 @@ function Choices({label,options,value,choose}:{label:string;options:readonly str
 // Launch safety: re-enable only after multilingual intake acceptance.
 const ENABLE_WHATSAPP_INTAKE = false;
 
-type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue' | 'central-media';
+type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue';
 type PostingMethod = 'quick' | 'smart' | 'detailed';
 
 interface PropertyUploadScreenProps {
@@ -1605,7 +1604,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           options={(
             [
               { value: 'single', label: 'Single Property Form' },
-              { value: 'central-media', label: 'Media Library' },
               { value: 'whatsapp', label: 'WhatsApp / Smart Intake' },
               { value: 'bulk', label: 'Bulk CSV / Excel' },
               { value: 'queue', label: 'Review & Audit', count: submissionQueue.length },
@@ -2734,15 +2732,8 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <div className="rounded-lg border border-[#16A34A]/30 bg-[#F0FDF4]/60 dark:bg-[#11241A]/50 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80]">
-                      Existing Approved Centralized Photographs for {projectName} ({reusableProjectPhotos.length} available for automatic inheritance)
+                      Existing Approved Photographs for {projectName} ({reusableProjectPhotos.length} available for automatic inheritance)
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setMode('central-media')}
-                      className="text-[11px] font-semibold text-[#E96932] hover:underline"
-                    >
-                      Open Centralized Project Library &rarr;
-                    </button>
                   </div>
                   <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {reusableProjectPhotos.map((rp) => (
@@ -3648,9 +3639,6 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       )}
 
       {/* MODE 5: CENTRALIZED PROJECT MEDIA LIBRARY & HISTORICAL EXTERIOR PHOTO RECOVERY */}
-      {mode === 'central-media' && (
-        <CentralizedMediaAdminPanel onOpenProperty={onOpenProperty} />
-      )}
     </div>
   );
 };
