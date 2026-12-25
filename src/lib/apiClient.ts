@@ -1443,6 +1443,74 @@ export const tlcApi = {
     }>(`/api/public/projects/${encodeURIComponent(idOrSlug)}`);
   },
 
+  async capturePublicLead(payload: {
+    requirementType: 'Lease' | 'Buy' | 'Pre-Leased';
+    carpetAreaBand: string;
+    fitOut: 'Bare Shell' | 'Warm Shell' | 'Furnished';
+    name: string;
+    phone: string;
+    projectId?: string | null;
+    projectName?: string;
+    microMarket?: string;
+    pageUrl?: string;
+    intent?: 'whatsapp_enquiry' | 'site_visit';
+  }) {
+    return apiRequest<{
+      ok: boolean;
+      lead: {
+        id: string;
+        tlcTag: string;
+        projectId: string | null;
+        projectName: string;
+        microMarket: string;
+        requirementType: 'Lease' | 'Buy' | 'Pre-Leased';
+        carpetAreaBand: string;
+        fitOut: 'Bare Shell' | 'Warm Shell' | 'Furnished';
+        intent: 'whatsapp_enquiry' | 'site_visit';
+        status: string;
+        createdAt: string;
+      };
+    }>('/api/leads/capture', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listCapturedLeads() {
+    return apiRequest<{
+      ok: boolean;
+      leads: Array<{
+        id: string;
+        tlcTag: string;
+        projectId: string | null;
+        projectName: string;
+        microMarket: string;
+        requirementType: 'Lease' | 'Buy' | 'Pre-Leased';
+        carpetAreaBand: string;
+        fitOut: 'Bare Shell' | 'Warm Shell' | 'Furnished';
+        intent: 'whatsapp_enquiry' | 'site_visit';
+        status: 'New' | 'Options Sent' | 'Visit Done' | 'Closed' | 'Dropped';
+        createdAt: string;
+        clientName?: string;
+        phone?: string;
+        requirementSummary: string;
+      }>;
+    }>('/api/leads');
+  },
+
+  async updateCapturedLeadStatus(
+    id: string,
+    status: 'New' | 'Options Sent' | 'Visit Done' | 'Closed' | 'Dropped'
+  ) {
+    return apiRequest<{ ok: boolean; id: string; status: string }>(
+      `/api/admin/leads/${encodeURIComponent(id)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    );
+  },
+
   async getMyReferralToken() {
     return apiRequest<{
       ok: boolean;

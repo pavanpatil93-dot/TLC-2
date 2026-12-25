@@ -119,6 +119,39 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
     };
   }, []);
 
+  const [capturedLeads, setCapturedLeads] = useState<
+    Array<{
+      id: string;
+      tlcTag: string;
+      projectId: string | null;
+      projectName: string;
+      microMarket: string;
+      requirementType: 'Lease' | 'Buy' | 'Pre-Leased';
+      carpetAreaBand: string;
+      fitOut: 'Bare Shell' | 'Warm Shell' | 'Furnished';
+      intent: 'whatsapp_enquiry' | 'site_visit';
+      status: 'New' | 'Options Sent' | 'Visit Done' | 'Closed' | 'Dropped';
+      createdAt: string;
+      clientName?: string;
+      phone?: string;
+      requirementSummary: string;
+    }>
+  >([]);
+  const [showCapturedLeads, setShowCapturedLeads] = useState(true);
+
+  useEffect(() => {
+    if (!isStaffSession) return;
+    let active = true;
+    void tlcApi.listCapturedLeads().then((res) => {
+      if (active && res.ok && Array.isArray(res.data?.leads)) {
+        setCapturedLeads(res.data.leads);
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isStaffSession]);
+
   useEffect(() => {
     if (!selectedLeadId) {
       setLeadCommLogs([]);
@@ -253,6 +286,107 @@ export const CrmWorkspaceScreen: React.FC<CrmWorkspaceScreenProps> = ({
   return (
     <div className="space-y-4">
       {crmSectionBar}
+      {isStaffSession && (
+        <section className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[#202629] dark:text-[#F5F5F2]">
+                Captured Leads (TLC-TAG) ({capturedLeads.length})
+              </h2>
+              <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                15-second public &amp; WhatsApp enquiries · Client phone visible only to Super Admin / internal desk
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCapturedLeads((v) => !v)}
+              className="h-9 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] text-xs font-semibold"
+            >
+              {showCapturedLeads ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          {showCapturedLeads && (
+            capturedLeads.length === 0 ? (
+              <p className="text-xs text-[#646D72] dark:text-[#9AA3A8]">
+                No captured TLC-TAG leads yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E6E3DD] dark:border-[#272E34] text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                      <th className="py-2 pr-3">TLC-TAG</th>
+                      <th className="py-2 pr-3">Date</th>
+                      <th className="py-2 pr-3">Project</th>
+                      <th className="py-2 pr-3">Requirement</th>
+                      <th className="py-2 pr-3">Client &amp; Phone</th>
+                      <th className="py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F0EDE7] dark:divide-[#232A30]">
+                    {capturedLeads.map((lead) => (
+                      <tr key={lead.id}>
+                        <td className="py-2 pr-3 font-mono-num font-bold text-[#E96932] whitespace-nowrap">
+                          {lead.tlcTag}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap text-[#646D72] dark:text-[#9AA3A8]">
+                          {lead.createdAt.slice(0, 10)}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {lead.projectName || 'General Commercial'}
+                          </div>
+                          {lead.microMarket && (
+                            <div className="text-[11px] text-[#646D72]">{lead.microMarket}</div>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap">{lead.requirementSummary}</td>
+                        <td className="py-2 pr-3 whitespace-nowrap">
+                          <div className="font-semibold text-[#202629] dark:text-[#F5F5F2]">
+                            {lead.clientName || 'Corporate Client'}
+                          </div>
+                          <div className="font-mono-num text-[11px] text-[#646D72]">
+                            {lead.phone || 'Masked'}
+                          </div>
+                        </td>
+                        <td className="py-2">
+                          <select
+                            aria-label={`Status for ${lead.tlcTag}`}
+                            value={lead.status}
+                            onChange={(e) => {
+                              const nextStatus = e.target.value as
+                                | 'New'
+                                | 'Options Sent'
+                                | 'Visit Done'
+                                | 'Closed'
+                                | 'Dropped';
+                              setCapturedLeads((prev) =>
+                                prev.map((row) =>
+                                  row.id === lead.id ? { ...row, status: nextStatus } : row
+                                )
+                              );
+                              void tlcApi.updateCapturedLeadStatus(lead.id, nextStatus);
+                            }}
+                            className="h-9 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-2 text-xs font-semibold"
+                          >
+                            {(['New', 'Options Sent', 'Visit Done', 'Closed', 'Dropped'] as const).map(
+                              (st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          )}
+        </section>
+      )}
       {/* Toolbar */}
       <div className="rounded-xl border border-[#E6E3DD] dark:border-[#272E34] bg-white dark:bg-[#171C20] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
