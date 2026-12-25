@@ -36,6 +36,22 @@ export default defineConfig(({ command }) => ({
           'import.meta.env.MODE': JSON.stringify('production'),
         }
       : undefined,
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('pdfjs-dist')) return 'vendor-pdf';
+          if (id.includes('tesseract')) return 'vendor-ocr';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+            return 'vendor-react';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     host: '0.0.0.0',
     port: 3000,

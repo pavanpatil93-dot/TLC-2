@@ -288,7 +288,12 @@ export function computeDetailedCompleteness(property: PropertyItem): Completenes
 
   evaluate('Project / Building', Boolean((property.projectName ?? '').trim()));
   evaluate('Location', Boolean((property.location ?? '').trim()));
-  evaluate('Carpet Area', (property.carpetAreaSqFt ?? 0) > 0);
+  evaluate(
+    'Carpet Area',
+    (property.carpetAreaSqFt ?? 0) > 0 ||
+      (property.builtUpAreaSqFt ?? 0) > 0 ||
+      (property.saleableAreaSqFt ?? 0) > 0
+  );
   if (!isPlotOrLand) {
     const unitNum = (property.unitNumber ?? '').trim();
     evaluate('Unit Number', Boolean(unitNum && unitNum !== '-'));
@@ -343,17 +348,23 @@ export function hasValidPhoneDigits(raw: string | undefined): boolean {
 
 export function minimumRequiredMissingFields(property: PropertyItem): string[] {
   const missing: string[] = [];
-  if (!property.projectName.trim()) missing.push('Project / Building');
-  if (!property.location.trim()) missing.push('Location');
-  if (!property.propertyType.trim()) missing.push('Property Type');
-  if (!property.transactionType.trim()) missing.push('Transaction Type');
+  if (!(property.projectName ?? '').trim()) missing.push('Project / Building');
+  if (!(property.location ?? '').trim()) missing.push('Location');
+  if (!(property.propertyType ?? '').trim()) missing.push('Property Type');
+  if (!(property.transactionType ?? '').trim()) missing.push('Transaction Type');
 
-  const isPlot = property.propertyType.toLowerCase().includes('plot');
-  if (!isPlot && !property.unitNumber.trim() && !property.floor.trim()) {
+  const isPlot = (property.propertyType ?? '').toLowerCase().includes('plot');
+  if (!isPlot && !(property.unitNumber ?? '').trim() && !(property.floor ?? '').trim()) {
     missing.push('Unit No. or Floor');
   }
 
-  if (property.carpetAreaSqFt <= 0) missing.push('Carpet Area');
+  if (
+    (property.carpetAreaSqFt ?? 0) <= 0 &&
+    (property.builtUpAreaSqFt ?? 0) <= 0 &&
+    (property.saleableAreaSqFt ?? 0) <= 0
+  ) {
+    missing.push('Carpet Area');
+  }
 
   const amount = primaryAmountForProperty(property);
   if (amount <= 0) {
@@ -367,10 +378,12 @@ export function minimumRequiredMissingFields(property: PropertyItem): string[] {
     missing.push('Confirmed Availability Status');
   }
 
-  if (!property.possession.trim()) missing.push('Possession');
+  if (!(property.possession ?? '').trim()) missing.push('Possession');
 
   const hasContactName = Boolean(
-    property.ownerName.trim() || property.brokerName?.trim() || property.source.trim()
+    (property.ownerName ?? '').trim() ||
+      (property.brokerName ?? '').trim() ||
+      (property.source ?? '').trim()
   );
   if (!hasContactName) missing.push('Owner / Broker / Source');
 
