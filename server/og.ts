@@ -252,7 +252,7 @@ export function injectOgMetaIntoHtml(html: string, meta: OgPageMetadata): string
     `<meta property="og:description" content="${safeDesc}" />`,
     `<link rel="canonical" href="${safeUrl}" />`,
     `<meta property="og:type" content="${meta.type}" />`,
-    `<meta property="og:site_name" content="The Leasing Company (TLC)" />`,
+    `<meta property="og:site_name" content="The Leasing Company | India's First &amp; Only Commercial Property Portal" />`,
     `<meta property="og:url" content="${safeUrl}" />`,
     `<meta property="og:image" content="${safeImg}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,

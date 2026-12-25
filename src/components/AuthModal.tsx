@@ -547,6 +547,9 @@ const AuthDialog: React.FC<{
       <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-2">
           <TlcLogo className="w-24 sm:w-32" />
+          <p className="text-[11px] font-semibold tracking-wide text-[#C84E1B] dark:text-[#F48A5D]">
+            India&apos;s First &amp; Only Commercial Property Portal
+          </p>
           <div>
             <h2
               id={titleId}

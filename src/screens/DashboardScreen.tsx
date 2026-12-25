@@ -734,6 +734,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     <div className="space-y-3 sm:space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-2 px-1 py-1 sm:py-0">
         <div className="min-w-0">
+          <span className="inline-flex items-center rounded-full border border-[#E6E3DD] dark:border-[#2F373D] bg-[#FFF8F4] dark:bg-[#1E1916] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#B84514] dark:text-[#F48A5D] mb-1.5">
+            India&apos;s First &amp; Only Commercial Property Portal
+          </span>
           <h1 className="text-2xl leading-tight sm:text-2xl font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2]">Commercial properties in Pune</h1>
           <p className="mt-0.5 text-xs sm:text-sm text-[#646D72] dark:text-[#9AA3A8]">Lease, buy, projects and coworking across Pune.</p>
         </div>
@@ -1097,8 +1100,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       <footer className="rounded-2xl bg-[#202629] text-[#F5F5F2] overflow-hidden">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 p-5 sm:p-8">
           <div className="col-span-2 lg:col-span-1 space-y-3">
-            <h2 className="text-xl font-bold tracking-tight">The Leasing Company<span className="text-[#F48A5D]">.</span></h2>
-            <p className="text-sm text-[#C8CFD3] leading-relaxed">Pune's commercial property marketplace. Discover offices, shops and showrooms for lease and sale.</p>
+            <div>
+              <h2 className="text-xl font-bold tracking-tight">The Leasing Company<span className="text-[#F48A5D]">.</span></h2>
+              <p className="mt-1 text-xs font-semibold uppercase tracking-[0.08em] text-[#F48A5D]">
+                India&apos;s First &amp; Only Commercial Property Portal
+              </p>
+            </div>
+            <p className="text-sm text-[#C8CFD3] leading-relaxed">Commercial-only marketplace — Grade-A offices, retail, showrooms &amp; pre-leased investments. Free for Developers, Channel Partners &amp; Clients.</p>
             <a href="https://wa.me/919766880099" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#166534] px-3 text-sm font-semibold text-white"><WhatsAppIcon className="w-4 h-4"/> +91 9766880099</a>
           </div>
           <div className="space-y-1"><h3 className="font-bold text-sm text-[#F48A5D]">Discover</h3>
