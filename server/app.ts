@@ -63,6 +63,7 @@ import { isProjectPubliclyVisible } from './projectCleanup.js';
 import { createProjectManagementRouter } from './projectManagementRoute.js';
 import { createDeveloperRouter } from './developerRoute.js';
 import { createDeveloperRepInviteRouter, createDeveloperRepSessionSigner } from './developerRepInviteRoute.js';
+import { createProjectImageDiscoveryRouter } from './projectImageDiscoveryRoute.js';
 import { classifyBrokerConnectSegments, inferPuneZoneFromLocality } from '../src/utils/developerRepInvite.js';
 import {
   buildCanonicalProjectSlug,
@@ -6890,6 +6891,14 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
       isStaffRole,
       loadCommercialProjects: loadAllEffectiveCommercialProjectsForPortals,
       inMemoryLeadTags,
+    }),
+  );
+  app.use(
+    createProjectImageDiscoveryRouter({
+      db,
+      pool: crmPgPool,
+      resolvePrincipal: async (req) => req.principal ?? null,
+      loadCommercialProjects: loadAllEffectiveCommercialProjectsForPortals,
     }),
   );
   app.use('/api/projects', projectManagementRoutes.publicRouter);
