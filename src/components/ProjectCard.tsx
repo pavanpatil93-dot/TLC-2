@@ -72,6 +72,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   const isSoldOut = project.developerStockStatus === 'Sold Out';
   const hasInventory = telemetry.totalUnits > 0;
   const isList = layout === 'list';
+  const projectHref = buildProjectSeoPath(project);
+  const handleProjectLinkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onOpenFullPage();
+  };
 
   const localityText = [project.sublocality?.trim(), project.locality?.trim()]
     .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
@@ -105,9 +111,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           : 'w-full'
       }`}
     >
-      <button
-        type="button"
-        onClick={onOpenFullPage}
+      <a
+        href={projectHref}
+        onClick={handleProjectLinkClick}
         aria-label={`Open ${project.officialName} project page`}
         className={`relative block w-full overflow-hidden text-left border-[#ECE9E3] dark:border-[#252C32] bg-[#F4F2EE] dark:bg-[#121619] focus-visible:outline-2 focus-visible:outline-[#E96932] ${
           isList
@@ -181,7 +187,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             </span>
           </div>
         )}
-      </button>
+      </a>
       {adminOverlay && (
         <div
           data-admin-card-overlay="true"
@@ -260,9 +266,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={onOpenFullPage}
+              <a
+                href={projectHref}
+                onClick={handleProjectLinkClick}
                 className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
               >
                 <h3 className="text-base sm:text-lg font-bold tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words">
@@ -273,7 +279,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                     {[safeDeveloperName, project.subcategory || project.category].filter(Boolean).join(' · ')}
                   </p>
                 )}
-              </button>
+              </a>
 
               {hasInventory ? (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs">
@@ -336,14 +342,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               >
                 {primaryCtaLabel}
               </button>
-              <button
-                type="button"
-                onClick={onOpenFullPage}
+              <a
+                href={projectHref}
+                onClick={handleProjectLinkClick}
                 className="flex-1 lg:flex-none inline-flex items-center justify-center gap-1 min-h-11 px-3.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] transition-colors whitespace-nowrap"
               >
                 <span>Project Details</span>
                 <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              </button>
+              </a>
               {onToggleCompare && (
                 <button
                   type="button"
@@ -397,9 +403,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               </div>
 
               {/* Official Name & Sanitized Developer */}
-              <button
-                type="button"
-                onClick={onOpenFullPage}
+              <a
+                href={projectHref}
+                onClick={handleProjectLinkClick}
                 className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#E96932]"
               >
                 <h3 className="text-base sm:text-[17px] font-bold leading-snug tracking-tight text-[#202629] dark:text-[#F5F5F2] group-hover:text-[#B84514] dark:group-hover:text-[#F48A5D] transition-colors break-words">
@@ -410,7 +416,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                     {[safeDeveloperName, project.subcategory || project.category].filter(Boolean).join(' · ')}
                   </p>
                 )}
-              </button>
+              </a>
 
               {/* Compact Non-Zero Availability & Yield Telemetry */}
               <div className="pt-2.5 border-t border-[#F0EDE7] dark:border-[#232A30] space-y-1.5 text-xs">
@@ -495,13 +501,13 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               >
                 {primaryCtaLabel}
               </button>
-              <button
-                type="button"
-                onClick={onOpenFullPage}
-                className="min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] transition-colors whitespace-nowrap"
+              <a
+                href={projectHref}
+                onClick={handleProjectLinkClick}
+                className="inline-flex items-center justify-center min-h-11 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] text-xs font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C] transition-colors whitespace-nowrap"
               >
                 Project Details
-              </button>
+              </a>
             </div>
             {onToggleCompare && (
               <button

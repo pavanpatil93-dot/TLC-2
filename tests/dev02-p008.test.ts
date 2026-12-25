@@ -137,7 +137,8 @@ test('TLC-DEV02-P008: PropertyDetailPage, Homepage footer, ProjectDirectory, sto
   assert.match(projectDir, /tlc\.projects\.initialTab/);
 
   const store = read('src/store/useTlcStore.ts');
-  assert.match(store, /page === '\/projects' \|\| page === '\/developers'/);
+  const seoUrls = read('src/utils/seoUrls.ts');
+  assert.match(`${store}\n${seoUrls}`, /page === '\/projects' \|\| page === '\/developers'/);
 
   const shell = read('src/components/AppShell.tsx');
   const brokerSection = shell.slice(shell.indexOf("case 'broker':"), shell.indexOf("case 'owner':"));
