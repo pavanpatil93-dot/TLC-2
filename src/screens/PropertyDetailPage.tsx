@@ -56,6 +56,10 @@ import { WhatsAppIcon } from '../components/WhatsAppIcon';
 import { ArchitecturalMediaShowcase } from '../components/ArchitecturalMediaShowcase';
 import { FinancialYieldBreakdown } from '../components/FinancialYieldBreakdown';
 import { StickyEnquiryBookingRail } from '../components/StickyEnquiryBookingRail';
+import {
+  buildSourceCpConfirmUrl,
+  formatRelativeLastPosted,
+} from '../utils/waDumpSimple';
 
 interface PropertyDetailPageProps {
   onShareWhatsApp: (property: PropertyItem) => void;
@@ -652,6 +656,45 @@ export const PropertyDetailPage: React.FC<PropertyDetailPageProps> = ({
                     {property.floor && property.floor !== '-' ? ` · ${property.floor} Floor` : ''}
                   </span>
                 </p>
+
+                {isStaff && (vaultDetails?.ownerPhone || property.ownerPhone) && (
+                  <div className="mt-3 rounded-xl border border-[#E96932]/40 bg-[#FFF8F5] dark:bg-[#241B17] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#202629] dark:text-[#F5F5F2] truncate">
+                        Source CP: {vaultDetails?.ownerName || property.ownerName || 'Unlisted'}
+                      </div>
+                      <div className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] font-mono-num">
+                        {vaultDetails?.ownerPhone || property.ownerPhone}
+                        {property.lastUpdated
+                          ? ` · Last Posted: ${formatRelativeLastPosted(property.lastUpdated)}`
+                          : ''}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <a
+                        href={`tel:${(vaultDetails?.ownerPhone || property.ownerPhone).replace(/[^+\d]/g, '')}`}
+                        className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20] font-semibold text-[#202629] dark:text-[#F5F5F2]"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-[#E96932]" />
+                        <span>Call CP</span>
+                      </a>
+                      <a
+                        href={buildSourceCpConfirmUrl({
+                          phone: vaultDetails?.ownerPhone || property.ownerPhone,
+                          propertyCode: property.propertyCode,
+                          projectName: property.projectName,
+                          canonicalUrl: getCanonicalPropertyUrl(property),
+                        })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-10 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#157A3D] hover:bg-[#116631] text-white font-semibold"
+                      >
+                        <WhatsAppIcon className="w-3.5 h-3.5" />
+                        <span>WhatsApp CP to Confirm Availability</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
