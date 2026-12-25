@@ -299,7 +299,7 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
   // 2. TLC SHORTS PLAYABLE REELS (200+ CURSOR FEED, UPLOAD & MODERATION)
   // =========================================================================
   router.get('/public/shorts/reels', async (req, res) => {
-    res.set('Cache-Control', 'private, no-store, max-age=0');
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.set('X-Robots-Tag', 'noindex, nofollow');
     try {
       const page = await repo.listPublishedReelsPage({
@@ -318,7 +318,47 @@ export function createDev05DomainRouter(deps: Dev05DomainRouteDeps): Router {
             ? req.query.propertyCode.trim()
             : null,
       });
-      res.json({ ok: true, ...page });
+
+      const items = [...((page.items ?? []) as unknown as Array<Record<string, unknown>>)];
+      if (deps.pool && !req.query.cursor) {
+        try {
+          const ytRes = await deps.pool.query<{ content_id: string; record: Record<string, unknown> }>(
+            `SELECT content_id, record
+             FROM tlc_shorts_p1_video
+             WHERE record->>'approvalStatus' = 'published'
+             ORDER BY updated_at DESC`
+          );
+          const seenIds = new Set(
+            items
+              .map((it) => String(it.contentId ?? it.videoId ?? it.id ?? ''))
+              .filter(Boolean)
+          );
+          for (const row of ytRes.rows) {
+            const vid = String(row.content_id || '');
+            if (!vid || seenIds.has(vid)) continue;
+            seenIds.add(vid);
+            const rec = row.record || {};
+            items.push({
+              id: String(rec.id ?? `yt-${vid}`),
+              provider: 'youtube',
+              contentId: vid,
+              title: String(rec.title ?? ''),
+              channel: String(rec.channel ?? ''),
+              attribution: String(rec.attribution ?? ''),
+              summary: String(rec.summary ?? ''),
+              canonicalUrl: String(rec.canonicalUrl ?? `https://www.youtube.com/watch?v=${vid}`),
+              thumbnailUrl: String(rec.thumbnailUrl ?? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`),
+              category: String(rec.category ?? ''),
+              isShort: Boolean(rec.isShort),
+              format: rec.isShort ? 'short' : 'video',
+            });
+          }
+        } catch {
+          // Graceful fallback: return existing reels if query is unavailable
+        }
+      }
+
+      res.json({ ok: true, ...page, items, count: items.length });
     } catch (err: any) {
       if (err?.message === 'INVALID_REEL_CURSOR') {
         res.status(400).json({ ok: false, code: 'INVALID_REEL_CURSOR', message: 'Invalid pagination cursor.' });
