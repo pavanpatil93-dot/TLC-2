@@ -3596,6 +3596,9 @@ export function createTlcApiApp(deps: TlcServerDeps): Express {
           mediaAvailable = true;
         }
       }
+      if (!mediaAvailable) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
 
       if (databaseProjectAuthority) {
         if (!dbAvailable) {
