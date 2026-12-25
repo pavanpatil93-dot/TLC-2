@@ -110,6 +110,149 @@ type UploadStudioMode = 'single' | 'bulk' | 'whatsapp' | 'queue';
 type PostingMethod = 'quick' | 'smart' | 'detailed';
 type FormStepTab = 'property' | 'pricing' | 'photos' | 'contacts' | 'all';
 
+export const CORE_COMMERCIAL_CATEGORIES: ReadonlyArray<CommercialAssetCategory> = [
+  'Office',
+  'Retail',
+  'Warehouse / Logistics',
+  'Industrial',
+  'Food & Beverage',
+];
+
+export const MORE_COMMERCIAL_CATEGORIES: ReadonlyArray<CommercialAssetCategory> = [
+  'Coworking / Flexible Workspace',
+  'Commercial Land',
+  'Hospitality',
+  'Healthcare / Wellness',
+  'Education / Institutional',
+  'Specialized Commercial',
+  'Commercial Building / Development',
+];
+
+export const QUICK_LOADING_CHIPS = [30, 35, 40, 45, 50] as const;
+
+export function ordinalFloorLabel(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th Floor`;
+  const mod10 = n % 10;
+  if (mod10 === 1) return `${n}st Floor`;
+  if (mod10 === 2) return `${n}nd Floor`;
+  if (mod10 === 3) return `${n}rd Floor`;
+  return `${n}th Floor`;
+}
+
+export const FLOOR_STEP_OPTIONS: readonly string[] = [
+  'Basement 2',
+  'Basement 1',
+  'Lower Ground',
+  'Ground Floor',
+  'Upper Ground',
+  ...Array.from({ length: 35 }, (_, idx) => ordinalFloorLabel(idx + 1)),
+  'Entire Building',
+];
+
+export function normalizeFloorOption(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const exact = FLOOR_STEP_OPTIONS.find((opt) => opt.toLowerCase() === trimmed.toLowerCase());
+  if (exact) return exact;
+  const low = trimmed.toLowerCase().replace(/\s+/g, ' ');
+  if (/^(?:b[-\s]?2|basement\s*2|second\s*basement)$/.test(low)) return 'Basement 2';
+  if (/^(?:b[-\s]?1|basement(?:\s*1)?|first\s*basement)$/.test(low)) return 'Basement 1';
+  if (/^(?:lg|lgf|lower\s*ground(?:\s*floor)?)$/.test(low)) return 'Lower Ground';
+  if (/^(?:0|g|gf|gr|ground|ground\s*floor)$/.test(low)) return 'Ground Floor';
+  if (/^(?:ug|ugf|upper\s*ground(?:\s*floor)?|mezzanine)$/.test(low)) return 'Upper Ground';
+  if (/^(?:entire|entire\s*building|full\s*building|whole\s*building)$/.test(low)) {
+    return 'Entire Building';
+  }
+  const numMatch = low.match(/^(\d{1,2})(?:st|nd|rd|th)?(?:\s*(?:floor|flr|fl))?$/);
+  if (numMatch) {
+    const num = Number(numMatch[1]);
+    if (num === 0) return 'Ground Floor';
+    if (num >= 1 && num <= 35) return ordinalFloorLabel(num);
+  }
+  return trimmed;
+}
+
+export function stepFloorOption(current: string, delta: 1 | -1): string {
+  const norm = normalizeFloorOption(current);
+  if (!norm) {
+    return delta > 0 ? '1st Floor' : 'Ground Floor';
+  }
+  const idx = FLOOR_STEP_OPTIONS.indexOf(norm);
+  if (idx === -1) {
+    return delta > 0 ? '1st Floor' : 'Ground Floor';
+  }
+  const nextIdx = Math.max(0, Math.min(FLOOR_STEP_OPTIONS.length - 1, idx + delta));
+  return FLOOR_STEP_OPTIONS[nextIdx];
+}
+
+export const PARKING_TYPE_CHIPS = ['Covered', 'Open', 'Common / Visitor'] as const;
+export type CompactParkingType = (typeof PARKING_TYPE_CHIPS)[number];
+
+export function parseCompactParkingState(
+  rawParking?: string | null,
+  carCol?: number | null,
+  twoCol?: number | null
+): { car: number; two: number; type: CompactParkingType } {
+  const text = (rawParking || '').trim();
+  const type: CompactParkingType = /common|visitor/i.test(text)
+    ? 'Common / Visitor'
+    : /\bopen\b/i.test(text)
+      ? 'Open'
+      : 'Covered';
+
+  let car =
+    typeof carCol === 'number' && Number.isFinite(carCol) && carCol >= 0
+      ? Math.min(50, Math.round(carCol))
+      : null;
+  let two =
+    typeof twoCol === 'number' && Number.isFinite(twoCol) && twoCol >= 0
+      ? Math.min(100, Math.round(twoCol))
+      : null;
+
+  if (car === null && text) {
+    const m4w =
+      text.match(/(\d+)\s*\+?\s*(?:4w|car|four[-\s]?wheeler|covered|reserved)/i) ||
+      text.match(/^\s*(\d+)(?:\s*;|\s*$)/);
+    if (m4w) {
+      car = Math.max(0, Math.min(50, Number(m4w[1]) || 0));
+    }
+  }
+
+  if (two === null && text) {
+    const m2w =
+      text.match(/two[-\s]?wheelers?\s*:\s*(\d+)/i) ||
+      text.match(/(\d+)\s*\+?\s*(?:2w|two[-\s]?wheeler|bike|scooter)/i);
+    if (m2w) {
+      two = Math.max(0, Math.min(100, Number(m2w[1]) || 0));
+    }
+  }
+
+  return {
+    car: car ?? 0,
+    two: two ?? 0,
+    type,
+  };
+}
+
+export function formatCompactParkingString(
+  car: number,
+  two: number,
+  type: CompactParkingType,
+  touched = true
+): string {
+  const safeCar = Math.max(0, Math.min(50, Math.round(Number(car) || 0)));
+  const safeTwo = Math.max(0, Math.min(100, Math.round(Number(two) || 0)));
+  if (safeCar === 0 && safeTwo === 0) {
+    if (!touched) return '';
+    return type === 'Common / Visitor' ? 'Common / Visitor' : 'None';
+  }
+  const parts: string[] = [];
+  if (safeCar > 0) parts.push(`${safeCar} 4W`);
+  if (safeTwo > 0) parts.push(`${safeTwo} 2W`);
+  return `${parts.join(' + ')} (${type})`;
+}
+
 const QUICK_PHOTO_CATEGORY_PILLS: ReadonlyArray<{ label: string; value: MediaCategory }> = [
   { label: 'Interior', value: 'Interior' },
   { label: 'Workstations', value: 'Workstations' },
@@ -145,6 +288,15 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const [postingMethod, setPostingMethod] = useState<PostingMethod>('detailed');
   const [activeFormTab, setActiveFormTab] = useState<FormStepTab>('property');
   const [waQuickOpen, setWaQuickOpen] = useState(false);
+  const [moreTypesExpanded, setMoreTypesExpanded] = useState(false);
+  const [parking4W, setParking4W] = useState<number>(0);
+  const [parking2W, setParking2W] = useState<number>(0);
+  const [parkingType, setParkingType] = useState<CompactParkingType>('Covered');
+  const [parkingTouched, setParkingTouched] = useState<boolean>(false);
+  const parkingTouchYRef = useRef<{ car: number | null; two: number | null }>({
+    car: null,
+    two: null,
+  });
   const [showDetailedMediaCards, setShowDetailedMediaCards] = useState(false);
   const [loadingPreset, setLoadingPreset] = useState<number>(DEFAULT_COMMERCIAL_LOADING_PERCENT);
   const [psfInput, setPsfInput] = useState('');
@@ -357,7 +509,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setDeveloperName(item.developerName || '');
     setLocation(item.location || '');
     setUnitNumber(item.unitNumber || '');
-    setFloor(item.floor || '');
+    setFloor(normalizeFloorOption(item.floor || ''));
     setPropertyType(item.propertyType || 'Office');
     setBuildingGrade(item.buildingGrade || 'Grade A');
     setCarpetArea(item.carpetAreaSqFt ? String(item.carpetAreaSqFt) : '');
@@ -385,7 +537,20 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setWorkstations(item.workstations ? String(item.workstations) : '');
     setCabins(item.cabins ? String(item.cabins) : '');
     setConferenceRooms(item.conferenceRooms ? String(item.conferenceRooms) : '');
+    const hydratedParking = parseCompactParkingState(
+      item.parking || '',
+      item.carParkingCount,
+      item.twoWheelerParkingCount
+    );
     setParking(item.parking || '');
+    setParking4W(hydratedParking.car);
+    setParking2W(hydratedParking.two);
+    setParkingType(hydratedParking.type);
+    setParkingTouched(
+      Boolean((item.parking || '').trim()) ||
+        hydratedParking.car > 0 ||
+        hydratedParking.two > 0
+    );
     setFrontageFt(item.frontageFt ? String(item.frontageFt) : '');
     setRoadWidthFt(item.roadWidthFt ? String(item.roadWidthFt) : '');
     setPowerLoadKw(item.powerLoadKw ? String(item.powerLoadKw) : '');
@@ -466,6 +631,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
   const resetForm = (nextTab: InventoryTab = InventoryTab.OFFICE_LEASE) => {
     requestId.current++;
     clearOffer();setPicked(false);setKindPicked(false);setLocation('');setLocalSearch(false);
+    setMoreTypesExpanded(false);
     setLoadingEdit(false);
     setResult('');
     setEditingId(null);setOriginalEdit(null);setUnitSpecs({});setBrokerName('');setBrokerPhone('');
@@ -484,7 +650,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setLockInMonths('');
     setRentFreeDays('');
     setEscalationText('');
-    setPossession(isRentalTab(nextTab) ? 'Immediately' : '');
+    setPossession('Immediately');
     setAvailability(
       canApprovePublish(activeAccount.role)
         ? AvailabilityStatus.AVAILABLE
@@ -506,6 +672,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     setCabins('');
     setConferenceRooms('');
     setParking('');
+    setParking4W(0);
+    setParking2W(0);
+    setParkingType('Covered');
+    setParkingTouched(false);
     setFrontageFt('');
     setRoadWidthFt('');
     setPowerLoadKw('');
@@ -582,6 +752,29 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       const nextCarpet = calculateCarpetFromBuiltUp(b, pct);
       if (nextCarpet) setCarpetArea(String(nextCarpet));
     }
+  };
+
+  const applyParkingFromRaw = (raw: string) => {
+    setParking(raw);
+    const parsedPark = parseCompactParkingState(raw);
+    setParking4W(parsedPark.car);
+    setParking2W(parsedPark.two);
+    setParkingType(parsedPark.type);
+    setParkingTouched(Boolean(raw.trim()));
+  };
+
+  const updateCompactParking = (
+    nextCar: number,
+    nextTwo: number,
+    nextType: CompactParkingType
+  ) => {
+    const safeCar = Math.max(0, Math.min(50, Math.round(Number(nextCar) || 0)));
+    const safeTwo = Math.max(0, Math.min(100, Math.round(Number(nextTwo) || 0)));
+    setParking4W(safeCar);
+    setParking2W(safeTwo);
+    setParkingType(nextType);
+    setParkingTouched(true);
+    setParking(formatCompactParkingString(safeCar, safeTwo, nextType, true));
   };
 
   const handlePsfChange = (val: string, basis: 'carpet' | 'builtup' = psfBasis) => {
@@ -844,6 +1037,19 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       ...unitSpecs,
       source: source.trim(),
       parking: editingId ? parking.trim() : parking.trim() || undefined,
+      ...(parkingTouched || editingId
+        ? {
+            carParkingCount:
+              parking4W > 0 ? Math.min(50, parking4W) : editingId ? null : undefined,
+            twoWheelerParkingCount:
+              parking2W > 0 && parking2W <= 50 ? parking2W : editingId ? null : undefined,
+            ...(editingId &&
+            originalEdit?.parkingCharges === 'Not available' &&
+            (parking4W > 0 || parking2W > 0)
+              ? { parkingCharges: null }
+              : {}),
+          }
+        : {}),
       workstations: !isShop && furnishing!==FurnishingType.BARE_SHELL && workstations ? Number(workstations) || undefined : undefined,
       cabins: !isShop && furnishing!==FurnishingType.BARE_SHELL && cabins ? Number(cabins) || undefined : undefined,
       conferenceRooms: !isShop && furnishing!==FurnishingType.BARE_SHELL && conferenceRooms ? Number(conferenceRooms) || undefined : undefined,
@@ -925,6 +1131,9 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     ownerPhone,
     source,
     parking,
+    parking4W,
+    parking2W,
+    parkingTouched,
     workstations,
     cabins,
     conferenceRooms,
@@ -1523,14 +1732,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     }
     setLocation(parsed.location);
     setUnitNumber(parsed.unitNumber);
-    setFloor(parsed.floor);
+    setFloor(normalizeFloorOption(parsed.floor));
     setCarpetArea(parsed.carpetAreaSqFt);
     setBuiltUpArea(parsed.builtUpAreaSqFt);
     setAmountStr(parsed.amountStr);
     setFurnishing(parsed.furnishing);
     setWorkstations(parsed.workstations);
     setCabins(parsed.cabins);
-    setParking(parsed.parking);
+    applyParkingFromRaw(parsed.parking);
     setBhk(parsed.bhk);
     setOwnerName(parsed.ownerName);
     setOwnerPhone(parsed.ownerPhone);
@@ -1567,14 +1776,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
     }
     if (parsed.location) setLocation(parsed.location);
     setUnitNumber(parsed.unitNumber);
-    setFloor(parsed.floor);
+    setFloor(normalizeFloorOption(parsed.floor));
     setCarpetArea(parsed.carpetAreaSqFt);
     setBuiltUpArea(parsed.builtUpAreaSqFt);
     setAmountStr(parsed.amountStr);
     setFurnishing(parsed.furnishing);
     setWorkstations(parsed.workstations);
     setCabins(parsed.cabins);
-    setParking(parsed.parking);
+    applyParkingFromRaw(parsed.parking);
     setOwnerName(parsed.ownerName);
     setOwnerPhone(parsed.ownerPhone);
     setSource(parsed.source);
@@ -1669,14 +1878,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
       }
     }
     if (parsed.unitNumber) setUnitNumber(parsed.unitNumber);
-    if (parsed.floor) setFloor(parsed.floor);
+    if (parsed.floor) setFloor(normalizeFloorOption(parsed.floor));
     if (parsed.carpetAreaSqFt) setCarpetArea(parsed.carpetAreaSqFt);
     if (parsed.builtUpAreaSqFt) setBuiltUpArea(parsed.builtUpAreaSqFt);
     if (parsed.amountStr) setAmountStr(parsed.amountStr);
     if (parsed.furnishing) setFurnishing(parsed.furnishing);
     if (parsed.workstations) setWorkstations(parsed.workstations);
     if (parsed.cabins) setCabins(parsed.cabins);
-    if (parsed.parking) setParking(parsed.parking);
+    if (parsed.parking) applyParkingFromRaw(parsed.parking);
     if (parsed.ownerName) setOwnerName(parsed.ownerName);
     if (parsed.ownerPhone) {
       const cleanPhone = normalizeTenDigitMobile(parsed.ownerPhone);
@@ -1915,18 +2124,18 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
           />
 
           {/* Compact ~44px Single-Row Sticky 4-Tab Stepper + X/7 Pill + Optional Desktop "All" Toggle */}
-          <div className="sticky top-14 z-20 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur px-2 py-1.5 shadow-sm flex items-center justify-between gap-1.5">
+          <div className="sticky top-14 z-20 rounded-xl border border-[#DCD8D0] dark:border-[#2F373D] bg-white/95 dark:bg-[#171C20]/95 backdrop-blur px-1.5 sm:px-2.5 py-1 shadow-sm flex items-center justify-between gap-1">
             <progress aria-label="Listing completeness" className="sr-only" max="100" value={progress} />
             <nav
               aria-label="Listing form sections"
-              className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0"
+              className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0 flex-1"
             >
               {(
                 [
                   ['property', '1. Property'],
-                  ['pricing', '2. Price & Specs'],
+                  ['pricing', '2. Specs'],
                   ['photos', '3. Photos'],
-                  ['contacts', '4. Contacts'],
+                  ['contacts', '4. Contact'],
                 ] as const
               ).map(([tabId, label]) => {
                 const isActive = activeFormTab === tabId;
@@ -1936,7 +2145,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     type="button"
                     aria-pressed={isActive}
                     onClick={() => setActiveFormTab(tabId)}
-                    className={`min-h-9 shrink-0 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                    className={`min-h-9 shrink-0 whitespace-nowrap rounded-lg px-1.5 sm:px-2.5 text-[11px] sm:text-xs font-semibold transition-colors ${
                       isActive
                         ? 'bg-[#E96932] text-[#121619]'
                         : 'text-[#444D52] dark:text-[#C5CCD0] hover:bg-[#F4F2EE] dark:hover:bg-[#20272C]'
@@ -1949,10 +2158,10 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
               })}
             </nav>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <span
                 title={`${sevenPointCompleted} of 7 core checks complete (${progress}% detailed completeness)`}
-                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold font-mono-num ${
+                className={`inline-flex items-center rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] font-bold font-mono-num ${
                   sevenPointCompleted === 7
                     ? 'bg-[#DCFCE7] text-[#166534] dark:bg-[#142D1E] dark:text-[#86EFAC]'
                     : 'bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
@@ -2093,9 +2302,63 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                 <strong>Transaction type</strong>
                 <Choices label="Transaction type" options={['Lease','Sale','Pre-Leased']} value={editingId || picked ? transaction : ''}
                   choose={tx=>{selectKind(tx,propertyType);setPicked(true)}}/>
-                {(editingId || picked) && <><strong>Property type</strong>
-                  <Choices label="Property type" options={COMMERCIAL_ASSET_CATEGORIES} value={editingId || kindPicked ? propertyType : ''}
-                    choose={kind=>{selectKind(transaction,kind);setKindPicked(true)}}/></>}
+                {(editingId || picked) && (() => {
+                  const activeKind = editingId || kindPicked ? propertyType : '';
+                  const isNicheSelected = (MORE_COMMERCIAL_CATEGORIES as readonly string[]).includes(activeKind);
+                  const showNiche = moreTypesExpanded || isNicheSelected;
+                  return (
+                    <>
+                      <strong>Property type</strong>
+                      <div role="group" aria-label="Property type" className="flex flex-wrap gap-1.5">
+                        {CORE_COMMERCIAL_CATEGORIES.map((opt) => (
+                          <button
+                            type="button"
+                            key={opt}
+                            aria-pressed={activeKind === opt}
+                            onClick={() => {
+                              selectKind(transaction, opt);
+                              setKindPicked(true);
+                            }}
+                            className={`min-h-10 px-3 text-xs sm:text-sm rounded-lg border font-medium transition-colors ${
+                              activeKind === opt
+                                ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                                : 'border-[#DCD8D0] dark:border-[#2F373D]'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                        {showNiche &&
+                          MORE_COMMERCIAL_CATEGORIES.map((opt) => (
+                            <button
+                              type="button"
+                              key={opt}
+                              aria-pressed={activeKind === opt}
+                              onClick={() => {
+                                selectKind(transaction, opt);
+                                setKindPicked(true);
+                              }}
+                              className={`min-h-10 px-3 text-xs sm:text-sm rounded-lg border font-medium transition-colors ${
+                                activeKind === opt
+                                  ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                                  : 'border-[#DCD8D0] dark:border-[#2F373D]'
+                              }`}
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        <button
+                          type="button"
+                          aria-expanded={showNiche}
+                          onClick={() => setMoreTypesExpanded((prev) => !prev)}
+                          className="min-h-10 px-2.5 text-xs rounded-lg border border-dashed border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-[#525A5F] dark:text-[#A5AEB4] font-semibold"
+                        >
+                          {showNiche ? '− Less Types ▴' : '+ More Types ▾'}
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Duplicate Warning Banner */}
@@ -2170,100 +2433,86 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
 
                 </div>
 
-                {/* Project Directory Search & Link */}
+                {/* Project Directory Search & Compact Locked Project Card (internal projectId hidden) */}
                 <div className="sm:col-span-2">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-medium">
-                      Project / Building Name *{' '}
-                      {selectedProjectId && (
-                        <span className="text-[#16A34A] font-mono-num ml-1">
-                          ({selectedProjectId})
-                        </span>
-                      )}
-                    </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="font-medium">Project / Building Name *</label>
                     <button
                       type="button"
                       onClick={() => setShowNewProject((v) => !v)}
                       aria-expanded={showNewProject}
-                      className="min-h-11 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
+                      className="min-h-9 text-xs font-semibold text-[#B84514] dark:text-[#F48A5D] hover:underline"
                     >
-                      {showNewProject ? 'Hide New Project Form' : '+ Submit New Project to Directory'}
+                      {showNewProject ? 'Hide New Project Form' : '+ Submit New Project'}
                     </button>
                   </div>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      aria-label="Search or enter project name"
-                      placeholder="Search existing project or building"
-                      value={projectName}
-                      onChange={(e) => {
-                        setProjectName(e.target.value);
-                        setProjectSearch(e.target.value);
-                        setSelectedProjectId('');
-                      }}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 py-2"
-                    />
-                  </div>
-                  {projectSuggestions.length > 0 && !selectedProjectId && (
-                    <div className="mt-1 max-h-[42vh] overflow-y-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
-                      {projectSuggestions.map((pr) => (
-                        <button
-                          key={pr.id}
-                          type="button"
-                          onClick={() => handlePickProject(pr.id)}
-                          className="w-full min-h-11 text-left px-3 py-2 hover:bg-white dark:hover:bg-[#1C2226] flex items-center justify-between gap-2"
-                        >
-                          <span>
-                            <strong>{pr.officialName}</strong> · {pr.locality}
-                          </span>
-                          <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
-                            {pr.developerName}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {linkedProject && linkedProjectInheritance && (
-                    <div className="mt-2 rounded-lg border border-[#16A34A]/35 bg-[#F0FDF4] dark:bg-[#12241A] p-2.5 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-[#166534] dark:text-[#86EFAC]">
-                          Linked Directory Project: {linkedProject.officialName} ({linkedProject.locality})
-                          {reusableProjectPhotos.length > 0 && ` · ${reusableProjectPhotos.length} approved project photo(s) inheritable`}
-                        </span>
-                        {!editingId && (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedProjectId('')}
-                            className="text-[11px] font-semibold text-[#B45309] dark:text-[#FCD34D] hover:underline"
-                          >
-                            Unlink project
-                          </button>
-                        )}
+
+                  {linkedProject ? (
+                    <div
+                      aria-label="Linked directory project"
+                      className="rounded-lg border border-[#16A34A]/40 bg-[#F0FDF4] dark:bg-[#12241A] px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#166534] dark:text-[#86EFAC] truncate">
+                          ✓ {linkedProject.officialName} ({linkedProject.locality}) ·{' '}
+                          {linkedProject.constructionStatus || linkedProject.verificationStatus}
+                        </p>
+                        <p className="text-[11px] text-[#646D72] dark:text-[#9AA3A8] truncate">
+                          MahaRERA:{' '}
+                          {linkedProject.reraNumber?.trim() &&
+                          linkedProject.reraNumber.trim() !== '-'
+                            ? linkedProject.reraNumber.trim()
+                            : 'Not Registered / Exempt'}
+                          {reusableProjectPhotos.length > 0
+                            ? ` · ${reusableProjectPhotos.length} project photo(s)`
+                            : ''}
+                        </p>
                       </div>
-                      {linkedProjectInheritance.buildingSummary.length > 0 && (
-                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#374151] dark:text-[#CBD5E1]">
-                          {linkedProjectInheritance.buildingSummary.slice(0, 6).map((item) => (
-                            <span key={item.label}>
-                              <strong>{item.label}:</strong> {item.value}
-                            </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProjectId('')}
+                        className="shrink-0 min-h-8 px-2.5 rounded-md border border-[#16A34A]/35 bg-white dark:bg-[#171C20] text-[11px] font-semibold text-[#202629] dark:text-[#F5F5F2] hover:bg-[#F8F7F4]"
+                      >
+                        Change ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#737C82] absolute left-3 top-3.5" />
+                        <input
+                          type="text"
+                          aria-label="Search or enter project name"
+                          placeholder="Search existing project or building"
+                          value={projectName}
+                          onChange={(e) => {
+                            setProjectName(e.target.value);
+                            setProjectSearch(e.target.value);
+                            setSelectedProjectId('');
+                          }}
+                          className="w-full h-11 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] pl-8 pr-3 text-base sm:text-sm"
+                        />
+                      </div>
+                      {projectSuggestions.length > 0 && !selectedProjectId && (
+                        <div className="mt-1 max-h-[42vh] overflow-y-auto rounded-lg border border-[#E6E3DD] dark:border-[#272E34] bg-[#F8F7F4] dark:bg-[#121619] divide-y divide-[#ECE9E3] dark:divide-[#252C32]">
+                          {projectSuggestions.map((pr) => (
+                            <button
+                              key={pr.id}
+                              type="button"
+                              onClick={() => handlePickProject(pr.id)}
+                              className="w-full min-h-11 text-left px-3 py-2 hover:bg-white dark:hover:bg-[#1C2226] flex items-center justify-between gap-2"
+                            >
+                              <span>
+                                <strong>{pr.officialName}</strong> · {pr.locality}
+                              </span>
+                              <span className="text-[11px] text-[#646D72] dark:text-[#9AA3A8]">
+                                {pr.developerName}
+                              </span>
+                            </button>
                           ))}
                         </div>
                       )}
-                      {linkedProjectInheritance.towers.length > 0 && (
-                        <div className="space-y-1">
-                          <span className="text-[11px] font-medium text-[#166534] dark:text-[#86EFAC]">
-                            Quick-select tower / wing from project:
-                          </span>
-                          <Choices
-                            label="Project towers"
-                            options={linkedProjectInheritance.towers}
-                            value={towerName}
-                            choose={(tw) => setTowerName(tw)}
-                          />
-                        </div>
-                      )}
-                    </div>
+                    </>
                   )}
                 </div>
 
@@ -2300,27 +2549,87 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                   </div>
                 )}
 
-                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-medium mb-1">Tower / Wing (Optional)</label>
+                {/* Strictly 1-Row Side-by-Side Tower & Floor Selector (44px / h-11) */}
+                <div className="sm:col-span-2 grid grid-cols-2 gap-2.5">
+                  <div className="min-w-0">
+                    <label htmlFor="posting-tower" className="block font-medium mb-1 truncate">
+                      Tower / Wing
+                    </label>
                     <input
+                      id="posting-tower"
                       type="text"
-                      placeholder="e.g. Tower 1, Wing B"
+                      list={linkedProjectInheritance?.towers.length ? 'tlc-project-towers-list' : undefined}
+                      placeholder="e.g. Tower 1 / Wing B"
                       value={towerName}
                       onChange={(e) => setTowerName(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
+                      className="h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
                     />
+                    {linkedProjectInheritance?.towers.length ? (
+                      <datalist id="tlc-project-towers-list">
+                        {linkedProjectInheritance.towers.map((tw) => (
+                          <option key={tw} value={tw} />
+                        ))}
+                      </datalist>
+                    ) : null}
                   </div>
 
-                  <div>
-                    <label className="block font-medium mb-1">Floor</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 4th"
-                      value={floor}
-                      onChange={(e) => setFloor(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 py-2 text-base sm:text-sm focus-visible:outline-2 focus-visible:outline-[#E96932]"
-                    />
+                  <div className="min-w-0">
+                    <label htmlFor="posting-floor-select" className="block font-medium mb-1 truncate">
+                      Floor
+                    </label>
+                    {(() => {
+                      const normalizedFloor = normalizeFloorOption(floor);
+                      const hasCustomLegacyFloor =
+                        Boolean(normalizedFloor) && !FLOOR_STEP_OPTIONS.includes(normalizedFloor);
+                      return (
+                        <div
+                          onWheel={(e) => {
+                            if (Math.abs(e.deltaY) < 4) return;
+                            e.preventDefault();
+                            setFloor((prev) => stepFloorOption(prev, e.deltaY < 0 ? 1 : -1));
+                          }}
+                          className="h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] flex items-stretch overflow-hidden focus-within:outline-2 focus-within:outline-[#E96932]"
+                        >
+                          <select
+                            id="posting-floor-select"
+                            aria-label="Floor"
+                            value={normalizedFloor}
+                            onChange={(e) => setFloor(e.target.value)}
+                            className="h-full flex-1 min-w-0 appearance-none bg-transparent px-2.5 text-xs sm:text-sm font-medium text-[#202629] dark:text-[#F5F5F2] focus:outline-none truncate cursor-pointer"
+                          >
+                            <option value="">Select Floor</option>
+                            {hasCustomLegacyFloor && (
+                              <option value={normalizedFloor}>{normalizedFloor}</option>
+                            )}
+                            {FLOOR_STEP_OPTIONS.map((fl) => (
+                              <option key={fl} value={fl}>
+                                {fl}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="w-7 shrink-0 border-l border-[#DCD8D0] dark:border-[#2F373D] flex flex-col divide-y divide-[#DCD8D0] dark:divide-[#2F373D]">
+                            <button
+                              type="button"
+                              aria-label="Step floor up"
+                              title="Step up 1 floor"
+                              onClick={() => setFloor((prev) => stepFloorOption(prev, 1))}
+                              className="flex-1 flex items-center justify-center text-[9px] leading-none text-[#444D52] dark:text-[#C5CCD0] hover:bg-[#ECE9E3] dark:hover:bg-[#20272C] active:bg-[#E96932]/20"
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Step floor down"
+                              title="Step down 1 floor"
+                              onClick={() => setFloor((prev) => stepFloorOption(prev, -1))}
+                              className="flex-1 flex items-center justify-center text-[9px] leading-none text-[#444D52] dark:text-[#C5CCD0] hover:bg-[#ECE9E3] dark:hover:bg-[#20272C] active:bg-[#E96932]/20"
+                            >
+                              ▼
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -2332,7 +2641,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     onClick={() => jumpToFormTab('pricing')}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] px-3.5 text-xs font-semibold text-white dark:text-[#121619]"
                   >
-                    <span>Next: 2. Price &amp; Specs</span>
+                    <span>Next: 2. Specs</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -2403,7 +2712,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       )}
                     </span>
                     <div role="group" aria-label="Approved loading percentage" className="flex flex-wrap gap-1">
-                      {APPROVED_LOADING_PRESETS.map((pct) => (
+                      {QUICK_LOADING_CHIPS.map((pct) => (
                         <button
                           key={pct}
                           type="button"
@@ -2415,7 +2724,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                               : 'border-[#DCD8D0] dark:border-[#2F373D] bg-white dark:bg-[#171C20]'
                           }`}
                         >
-                          {pct}%
+                          +{pct}%
                         </button>
                       ))}
                     </div>
@@ -2504,67 +2813,239 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                     />
                   </div>
 
+                  {/* 1-Row Calendar Available From */}
                   <div>
-                    <p className="block font-medium mb-1">Available From</p>
-                    {isRental ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Choices
-                          compact
-                          label="Available from"
-                          options={['Immediately', 'Choose date']}
-                          value={possession === 'Immediately' ? 'Immediately' : possession ? 'Choose date' : 'Immediately'}
-                          choose={(x) =>
-                            setPossession(
-                              x === 'Immediately' ? 'Immediately' : new Date().toISOString().slice(0, 10)
-                            )
-                          }
-                        />
-                        {possession && possession !== 'Immediately' && (
-                          <input
-                            aria-label="Available from date"
-                            type="date"
-                            value={possession}
-                            className="min-h-9 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-transparent px-2.5 text-xs"
-                            onChange={(e) => setPossession(e.target.value)}
-                          />
-                        )}
-                      </div>
-                    ) : (
-                      <input
-                        placeholder="e.g. Ready Possession / Dec 2027"
-                        className="w-full min-h-10 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] px-3 text-xs"
-                        value={possession}
-                        onChange={(e) => setPossession(e.target.value)}
-                      />
-                    )}
+                    <label htmlFor="posting-available-date" className="block font-medium mb-1">
+                      Available From
+                    </label>
+                    {(() => {
+                      const isIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(possession);
+                      const isImmediate = possession === 'Immediately' || !possession.trim();
+                      return (
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            aria-pressed={isImmediate}
+                            onClick={() => setPossession('Immediately')}
+                            className={`h-11 w-full rounded-lg border px-2.5 text-xs font-semibold transition-colors truncate ${
+                              isImmediate
+                                ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-[#444D52] dark:text-[#C5CCD0]'
+                            }`}
+                          >
+                            ⚡ Immediately
+                          </button>
+                          <div
+                            title={
+                              !isImmediate && !isIsoDate
+                                ? `Saved possession: ${possession}`
+                                : 'Pick availability date'
+                            }
+                            className={`relative h-11 w-full rounded-lg border px-2.5 flex items-center gap-1.5 transition-colors ${
+                              isIsoDate
+                                ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-[#444D52] dark:text-[#C5CCD0]'
+                            }`}
+                          >
+                            {!isIsoDate && (
+                              <span className="pointer-events-none text-[11px] font-semibold text-[#525A5F] dark:text-[#A5AEB4] truncate">
+                                {!isImmediate && possession ? possession : 'Pick Date'}
+                              </span>
+                            )}
+                            <input
+                              id="posting-available-date"
+                              aria-label="Pick Date"
+                              type="date"
+                              value={isIsoDate ? possession : ''}
+                              onChange={(e) =>
+                                setPossession(e.target.value ? e.target.value : 'Immediately')
+                              }
+                              className={`h-full w-full bg-transparent text-xs font-semibold focus:outline-none cursor-pointer ${
+                                isIsoDate ? 'opacity-100' : 'opacity-0 absolute inset-0 px-2.5'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
+                  {/* Ultra-Compact 2-Row Parking Section with 1-Row (h-11) Boxes */}
                   <div>
-                    <label className="block font-medium mb-1">Parking</label>
-                    <div className="flex flex-wrap gap-1 mb-1.5">
-                      {['1 Covered', '2 Covered', '3+ Covered', 'Open', 'None'].map((opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          aria-pressed={parking === opt}
-                          onClick={() => setParking(opt)}
-                          className={`min-h-8 rounded-md border px-2 text-[11px] font-medium ${
-                            parking === opt
-                              ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
-                              : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619]'
-                          }`}
-                        >
-                          {opt}
-                        </button>
-                      ))}
+                    <label className="block font-medium mb-1">Parking Slots</label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {/* Left h-11 Box: 4W (0..50) */}
+                      <div
+                        onWheel={(e) => {
+                          if (Math.abs(e.deltaY) < 4) return;
+                          e.preventDefault();
+                          updateCompactParking(
+                            parking4W + (e.deltaY < 0 ? 1 : -1),
+                            parking2W,
+                            parkingType
+                          );
+                        }}
+                        onTouchStart={(e) => {
+                          parkingTouchYRef.current.car = e.touches[0]?.clientY ?? null;
+                        }}
+                        onTouchMove={(e) => {
+                          const startY = parkingTouchYRef.current.car;
+                          const currY = e.touches[0]?.clientY;
+                          if (startY == null || currY == null) return;
+                          const diff = startY - currY;
+                          if (Math.abs(diff) >= 18) {
+                            parkingTouchYRef.current.car = currY;
+                            updateCompactParking(
+                              parking4W + (diff > 0 ? 1 : -1),
+                              parking2W,
+                              parkingType
+                            );
+                          }
+                        }}
+                        className="h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] flex items-stretch overflow-hidden focus-within:outline-2 focus-within:outline-[#E96932]"
+                      >
+                        <span className="pl-2.5 pr-1 flex items-center text-xs font-semibold text-[#525A5F] dark:text-[#A5AEB4] select-none shrink-0">
+                          🚗 4W:
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          aria-label="4W parking slots"
+                          min={0}
+                          max={50}
+                          value={parking4W}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const num = raw === '' ? 0 : Number(raw);
+                            if (Number.isFinite(num)) {
+                              updateCompactParking(num, parking2W, parkingType);
+                            }
+                          }}
+                          className="h-full flex-1 min-w-0 bg-transparent px-1 text-xs sm:text-sm font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        <div className="w-7 shrink-0 border-l border-[#DCD8D0] dark:border-[#2F373D] flex flex-col divide-y divide-[#DCD8D0] dark:divide-[#2F373D]">
+                          <button
+                            type="button"
+                            aria-label="Increment 4W parking"
+                            onClick={() =>
+                              updateCompactParking(parking4W + 1, parking2W, parkingType)
+                            }
+                            className="flex-1 flex items-center justify-center text-[9px] leading-none text-[#444D52] dark:text-[#C5CCD0] hover:bg-[#ECE9E3] dark:hover:bg-[#20272C] active:bg-[#E96932]/20"
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Decrement 4W parking"
+                            onClick={() =>
+                              updateCompactParking(parking4W - 1, parking2W, parkingType)
+                            }
+                            className="flex-1 flex items-center justify-center text-[9px] leading-none text-[#444D52] dark:text-[#C5CCD0] hover:bg-[#ECE9E3] dark:hover:bg-[#20272C] active:bg-[#E96932]/20"
+                          >
+                            ▼
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Right h-11 Box: 2W (0..100) */}
+                      <div
+                        onWheel={(e) => {
+                          if (Math.abs(e.deltaY) < 4) return;
+                          e.preventDefault();
+                          updateCompactParking(
+                            parking4W,
+                            parking2W + (e.deltaY < 0 ? 1 : -1),
+                            parkingType
+                          );
+                        }}
+                        onTouchStart={(e) => {
+                          parkingTouchYRef.current.two = e.touches[0]?.clientY ?? null;
+                        }}
+                        onTouchMove={(e) => {
+                          const startY = parkingTouchYRef.current.two;
+                          const currY = e.touches[0]?.clientY;
+                          if (startY == null || currY == null) return;
+                          const diff = startY - currY;
+                          if (Math.abs(diff) >= 18) {
+                            parkingTouchYRef.current.two = currY;
+                            updateCompactParking(
+                              parking4W,
+                              parking2W + (diff > 0 ? 1 : -1),
+                              parkingType
+                            );
+                          }
+                        }}
+                        className="h-11 w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] flex items-stretch overflow-hidden focus-within:outline-2 focus-within:outline-[#E96932]"
+                      >
+                        <span className="pl-2.5 pr-1 flex items-center text-xs font-semibold text-[#525A5F] dark:text-[#A5AEB4] select-none shrink-0">
+                          🛵 2W:
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          aria-label="2W parking slots"
+                          min={0}
+                          max={100}
+                          value={parking2W}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const num = raw === '' ? 0 : Number(raw);
+                            if (Number.isFinite(num)) {
+                              updateCompactParking(parking4W, num, parkingType);
+                            }
+                          }}
+                          className="h-full flex-1 min-w-0 bg-transparent px-1 text-xs sm:text-sm font-bold font-mono-num text-[#202629] dark:text-[#F5F5F2] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        <div className="w-7 shrink-0 border-l border-[#DCD8D0] dark:border-[#2F373D] flex flex-col divide-y divide-[#DCD8D0] dark:divide-[#2F373D]">
+                          <button
+                            type="button"
+                            aria-label="Increment 2W parking"
+                            onClick={() =>
+                              updateCompactParking(parking4W, parking2W + 1, parkingType)
+                            }
+                            className="flex-1 flex items-center justify-center text-[9px] leading-none text-[#444D52] dark:text-[#C5CCD0] hover:bg-[#ECE9E3] dark:hover:bg-[#20272C] active:bg-[#E96932]/20"
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Decrement 2W parking"
+                            onClick={() =>
+                              updateCompactParking(parking4W, parking2W - 1, parkingType)
+                            }
+                            className="flex-1 flex items-center justify-center text-[9px] leading-none text-[#444D52] dark:text-[#C5CCD0] hover:bg-[#ECE9E3] dark:hover:bg-[#20272C] active:bg-[#E96932]/20"
+                          >
+                            ▼
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <input
-                      type="text"
-                      placeholder="Or specify custom parking (e.g. 4 Covered + 10 2W)"
-                      value={parking}
-                      onChange={(e) => setParking(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-10 px-3 py-1.5 text-base sm:text-xs"
-                    />
+
+                    {/* Row 2: Compact Parking Type Chips */}
+                    <div
+                      role="group"
+                      aria-label="Parking type"
+                      className="flex flex-wrap items-center gap-1.5 mt-2"
+                    >
+                      {PARKING_TYPE_CHIPS.map((opt) => {
+                        const active = parkingType === opt && (parkingTouched || parking4W > 0 || parking2W > 0);
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => updateCompactParking(parking4W, parking2W, opt)}
+                            className={`min-h-8 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'border-[#E96932] bg-[#FFF1EB] text-[#B84514] dark:bg-[#2B201B] dark:text-[#F48A5D]'
+                                : 'border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] text-[#525A5F] dark:text-[#C5CCD0]'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
@@ -2577,7 +3058,7 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                         placeholder="e.g. 2"
                         value={bathrooms}
                         onChange={(e) => setBathrooms(e.target.value)}
-                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-10 px-3 text-base sm:text-xs font-mono-num"
+                        className="w-full rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] bg-[#F8F7F4] dark:bg-[#121619] min-h-11 px-3 text-base sm:text-xs font-mono-num"
                       />
                     </div>
                     {!isResi && (
@@ -3445,14 +3926,14 @@ export const PropertyUploadScreen: React.FC<PropertyUploadScreenProps> = ({
                       className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#DCD8D0] dark:border-[#2F373D] px-3 text-xs font-semibold"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Back: 2. Price &amp; Specs</span>
+                      <span>Back: 2. Specs</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => jumpToFormTab('contacts')}
                       className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#202629] dark:bg-[#F5F5F2] px-3.5 text-xs font-semibold text-white dark:text-[#121619]"
                     >
-                      <span>Next: 4. Contacts</span>
+                      <span>Next: 4. Contact</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
